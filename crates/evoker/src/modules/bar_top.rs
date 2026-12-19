@@ -1,4 +1,5 @@
-//! `evoker:bar-top`: workspaces, active-workspace apps, clock (opaque TUI style, `r = 0`).
+//! `evoker:bar-top`: workspaces, active-workspace apps, clock, battery, power-profile indicator and
+//! power button (opaque TUI style, `r = 0`).
 
 use evoker_core::{
     config::BarModule,
@@ -18,7 +19,14 @@ const APP_MIN_W: f32 = 46.0;
 pub enum TopHitTarget {
     Workspace(u64),
     App(u64),
+    /// Compact `PWR` / `BAL` / `PRF` indicator opening `evoker:power-profile`.
+    PowerProfile,
+    /// Compact power button opening `evoker:power`.
+    Power,
 }
+
+/// Label of the compact power/session button.
+pub const POWER_BUTTON_LABEL: &str = "OFF";
 
 /// Physical-pixel clickable region recorded during [`draw`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,10 +72,17 @@ pub struct TopView<'a> {
     pub clock: &'a str,
     /// Battery text; `None` when no battery is present (omitted without reserving space).
     pub battery: Option<&'a str>,
+    /// Compact power-profile label; `None` hides the module without reserving space.
+    pub power_profile: Option<&'a str>,
+    /// `true` while `evoker:power-profile` is open (focus style).
+    pub power_profile_open: bool,
+    /// `true` while `evoker:power` is open (focus style).
+    pub power_open: bool,
     pub hovered: Option<TopHitTarget>,
 }
 
 type Item = (String, i32, CellColors);
+type RightItem = (Item, Option<TopHitTarget>);
 
 fn interactive_cell_colors(
     palette: &Palette,
@@ -96,21 +111,58 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     let bar_h = p.pixmap.height();
     let palette = *p.palette;
 
-    let mut right: Vec<Item> = Vec::new();
+    let mut right: Vec<RightItem> = Vec::new();
     for module in view.modules {
         match module {
             BarModule::Clock if !view.clock.is_empty() => {
-                right.push((view.clock.to_owned(), 0, CellColors::chip(&palette)));
+                right.push(((view.clock.to_owned(), 0, CellColors::chip(&palette)), None));
             }
             BarModule::Battery => {
                 if let Some(text) = view.battery {
-                    right.push((text.to_owned(), 0, CellColors::chip(&palette)));
+                    right.push(((text.to_owned(), 0, CellColors::chip(&palette)), None));
                 }
+            }
+            BarModule::PowerProfile => {
+                if let Some(text) = view.power_profile {
+                    let target = TopHitTarget::PowerProfile;
+                    right.push((
+                        (
+                            text.to_owned(),
+                            0,
+                            interactive_cell_colors(
+                                &palette,
+                                view.power_profile_open,
+                                false,
+                                false,
+                                view.hovered == Some(target),
+                            ),
+                        ),
+                        Some(target),
+                    ));
+                }
+            }
+            BarModule::Power => {
+                let target = TopHitTarget::Power;
+                right.push((
+                    (
+                        POWER_BUTTON_LABEL.to_owned(),
+                        0,
+                        interactive_cell_colors(
+                            &palette,
+                            view.power_open,
+                            false,
+                            false,
+                            view.hovered == Some(target),
+                        ),
+                    ),
+                    Some(target),
+                ));
             }
             _ => {}
         }
     }
-    let right_w = p.row_width(&right);
+    let right_items: Vec<Item> = right.iter().map(|(item, _)| item.clone()).collect();
+    let right_w = p.row_width(&right_items);
     let right_x = if right.is_empty() {
         p.width().saturating_sub(edge)
     } else {
@@ -177,7 +229,27 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         }
     }
 
-    p.row(right_x.max(edge), p.width(), &right);
+    // Right-aligned row painted by the shared painter; interactive cells record hit regions with
+    // the exact same placement rules (`Painter::row` stops at the first cell that overflows).
+    let mut rx = right_x.max(edge);
+    let width = p.width();
+    for ((text, min_w, _), target) in &right {
+        let w = p.measure(text, *min_w);
+        if rx.saturating_add(w) > width {
+            break;
+        }
+        if let Some(target) = *target {
+            layout.regions.push(TopHitRegion {
+                x: rx,
+                y: 0,
+                w: u32::try_from(w).unwrap_or(0),
+                h: bar_h,
+                target,
+            });
+        }
+        rx = rx.saturating_add(w).saturating_add(gap);
+    }
+    p.row(right_x.max(edge), width, &right_items);
     layout
 }
 
@@ -195,11 +267,13 @@ mod tests {
     use crate::sources::niri::{AppView, WorkspaceView};
     use crate::wayland::output::ScaleFactor;
 
-    const MODULES: [BarModule; 4] = [
+    const MODULES: [BarModule; 6] = [
         BarModule::Workspaces,
         BarModule::Apps,
         BarModule::Clock,
         BarModule::Battery,
+        BarModule::PowerProfile,
+        BarModule::Power,
     ];
 
     fn render(
@@ -230,6 +304,9 @@ mod tests {
             apps,
             clock: "07/03 09:05",
             battery,
+            power_profile: None,
+            power_profile_open: false,
+            power_open: false,
             hovered,
         };
         let mut painter = Painter::new(&mut pixmap, &mut text, &palette, scale);
@@ -338,7 +415,9 @@ mod tests {
         else {
             return;
         };
-        assert_eq!(layout.regions.len(), 3);
+        // 2 workspaces + 1 app + the always-visible power button.
+        assert_eq!(layout.regions.len(), 4);
+        assert_eq!(layout.regions[3].target, TopHitTarget::Power);
         let r0 = layout.regions[0];
         let r1 = layout.regions[1];
         let r2 = layout.regions[2];
@@ -351,8 +430,10 @@ mod tests {
             Some(TopHitTarget::Workspace(20))
         );
         assert_eq!(layout.hit_test(r2.x + 2, 10), Some(TopHitTarget::App(99)));
+        let r3 = layout.regions[3];
+        assert_eq!(layout.hit_test(r3.x + 2, 10), Some(TopHitTarget::Power));
         assert_eq!(layout.hit_test(0, 10), None);
-        assert_eq!(layout.hit_test(470, 10), None);
+        assert_eq!(layout.hit_test(240, 10), None);
 
         let Some((hover_pm, _, _)) = render_with_hover(
             480,
@@ -366,5 +447,74 @@ mod tests {
         };
         assert_opaque(&hover_pm);
         assert_ne!(normal_pm.data(), hover_pm.data());
+    }
+
+    fn render_power(
+        profile: Option<&str>,
+        hovered: Option<TopHitTarget>,
+    ) -> Option<(Pixmap, TopLayout)> {
+        let mut text = engine()?;
+        let palette = Palette::default();
+        let scale = ScaleFactor::default();
+        let (pw, ph) = scale.physical_size(480, 28);
+        let mut pixmap = new_opaque_pixmap(pw, ph, palette.surface).ok()?;
+        let view = TopView {
+            modules: &MODULES,
+            workspaces: &[],
+            apps: &[],
+            clock: "07/03 09:05",
+            battery: None,
+            power_profile: profile,
+            power_profile_open: false,
+            power_open: false,
+            hovered,
+        };
+        let mut painter = Painter::new(&mut pixmap, &mut text, &palette, scale);
+        let layout = draw(&mut painter, &view);
+        Some((pixmap, layout))
+    }
+
+    #[test]
+    fn power_profile_hidden_without_daemon_and_power_button_is_clickable() {
+        let Some((without, layout_without)) = render_power(None, None) else {
+            return;
+        };
+        let Some((with, layout_with)) = render_power(Some("BAL"), None) else {
+            return;
+        };
+        assert_opaque(&without);
+        assert_opaque(&with);
+        // Hidden module reserves no space and registers no hit region.
+        assert_eq!(layout_without.regions.len(), 1);
+        assert_eq!(layout_without.regions[0].target, TopHitTarget::Power);
+        assert_eq!(layout_with.regions.len(), 2);
+        let profile = layout_with
+            .regions
+            .iter()
+            .find(|r| r.target == TopHitTarget::PowerProfile);
+        let Some(profile) = profile else {
+            panic!("missing power profile region");
+        };
+        assert_eq!(
+            layout_with.hit_test(profile.x + 2, 10),
+            Some(TopHitTarget::PowerProfile)
+        );
+        let power = layout_with
+            .regions
+            .iter()
+            .find(|r| r.target == TopHitTarget::Power);
+        let Some(power) = power else {
+            panic!("missing power region");
+        };
+        assert!(power.x > profile.x);
+        assert_eq!(
+            layout_with.hit_test(power.x + 2, 10),
+            Some(TopHitTarget::Power)
+        );
+        // Hover visual state differs.
+        let Some((hover, _)) = render_power(Some("BAL"), Some(TopHitTarget::PowerProfile)) else {
+            return;
+        };
+        assert_ne!(with.data(), hover.data());
     }
 }

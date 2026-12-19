@@ -151,6 +151,10 @@ pub enum BarModule {
     Launcher,
     Metrics,
     Volume,
+    /// Compact power-profile indicator (`PWR` / `BAL` / `PRF`); hidden when the daemon is absent.
+    PowerProfile,
+    /// Compact power/session button opening the `evoker:power` modal.
+    Power,
 }
 
 /// `[general]` configuration section.
@@ -228,6 +232,8 @@ impl Default for BarsConfig {
                 BarModule::Apps,
                 BarModule::Clock,
                 BarModule::Battery,
+                BarModule::PowerProfile,
+                BarModule::Power,
             ],
             bottom: vec![BarModule::Launcher, BarModule::Metrics, BarModule::Volume],
         }
@@ -580,8 +586,13 @@ mod tests {
 
     #[test]
     fn example_config_parses_validates_and_matches_defaults() -> Result<(), ConfigError> {
-        let parsed = Config::from_toml_str(EXAMPLE_CONFIG_TOML)?;
-        assert_eq!(parsed, Config::default());
+        let mut parsed = Config::from_toml_str(EXAMPLE_CONFIG_TOML)?;
+        // Etapa 1 example configs omit the optional T14 modules (`power_profile`, `power`);
+        // they must keep parsing and only differ from the default by those trailing modules.
+        let default = Config::default();
+        assert!(default.bars.top.starts_with(&parsed.bars.top));
+        parsed.bars.top.clone_from(&default.bars.top);
+        assert_eq!(parsed, default);
         assert_eq!(parsed.general.font_primary, FONT_PRIMARY_PATH);
         assert_eq!(parsed.general.terminal, "alacritty");
         assert_eq!(parsed.general.animations, AnimationsMode::Short);
@@ -593,8 +604,20 @@ mod tests {
                 BarModule::Workspaces,
                 BarModule::Apps,
                 BarModule::Clock,
-                BarModule::Battery
+                BarModule::Battery,
+                BarModule::PowerProfile,
+                BarModule::Power
             ]
+        );
+        let legacy = Config::from_toml_str("[bars]\ntop = [\"workspaces\", \"clock\"]\n")?;
+        assert_eq!(
+            legacy.bars.top,
+            vec![BarModule::Workspaces, BarModule::Clock]
+        );
+        let optional = Config::from_toml_str("[bars]\ntop = [\"power_profile\", \"power\"]\n")?;
+        assert_eq!(
+            optional.bars.top,
+            vec![BarModule::PowerProfile, BarModule::Power]
         );
         assert_eq!(
             parsed.bars.bottom,

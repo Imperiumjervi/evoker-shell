@@ -460,8 +460,14 @@ const ACTION_IO_TIMEOUT: Duration = Duration::from_millis(200);
 /// One-shot `niri` IPC actions triggered by bar pointer interactions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NiriAction {
-    FocusWorkspace { id: u64 },
-    FocusWindow { id: u64 },
+    FocusWorkspace {
+        id: u64,
+    },
+    FocusWindow {
+        id: u64,
+    },
+    /// Ends the `niri` session (`Quit`, confirmation already collected by `evoker:power`).
+    Quit,
 }
 
 impl NiriAction {
@@ -475,6 +481,7 @@ impl NiriAction {
             Self::FocusWindow { id } => {
                 format!("{{\"Action\":{{\"FocusWindow\":{{\"id\":{id}}}}}}}\n")
             }
+            Self::Quit => "{\"Action\":{\"Quit\":{\"skip_confirmation\":true}}}\n".to_owned(),
         }
     }
 }
@@ -523,8 +530,21 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Backoff, LineBuffer, LinkError, MAX_LINE_BYTES, NiriLink, NiriState, compact_label,
+        Backoff, LineBuffer, LinkError, MAX_LINE_BYTES, NiriAction, NiriLink, NiriState,
+        compact_label,
     };
+
+    #[test]
+    fn quit_action_serializes_to_niri_ipc_line() {
+        assert_eq!(
+            NiriAction::Quit.to_ipc_line(),
+            "{\"Action\":{\"Quit\":{\"skip_confirmation\":true}}}\n"
+        );
+        assert_eq!(
+            NiriAction::FocusWindow { id: 7 }.to_ipc_line(),
+            "{\"Action\":{\"FocusWindow\":{\"id\":7}}}\n"
+        );
+    }
 
     const WORKSPACES: &str = r#"{"WorkspacesChanged":{"workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","is_urgent":false,"is_active":true,"is_focused":true,"active_window_id":31}]}}"#;
     const WINDOWS: &str = r#"{"WindowsChanged":{"windows":[{"id":31,"title":"...","app_id":"kitty","pid":25385,"workspace_id":1,"is_focused":true,"is_floating":false,"is_urgent":false,"layout":{"pos_in_scrolling_layout":[2,1],"tile_size":[1144.0,590.0],"window_size":[1144,590],"tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0]},"focus_timestamp":{"secs":8785,"nanos":629458988}}]}}"#;

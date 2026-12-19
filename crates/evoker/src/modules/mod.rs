@@ -7,4 +7,6 @@ pub mod gallery;
 pub mod launcher;
 pub mod notifications;
 pub mod osd;
+pub mod power_menu;
+pub mod power_popup;
 pub mod wallpaper;

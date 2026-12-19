@@ -10,8 +10,8 @@ use evoker_core::{
     config::{ConfigError, resolve_runtime_dir},
     ipc::{
         BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
-        LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerProfileKind, decode_response,
-        encode_request, encode_response,
+        LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction,
+        PowerProfileKind, decode_response, encode_request, encode_response,
     },
 };
 use thiserror::Error;
@@ -127,16 +127,7 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
             profile: None,
         },
         ["osd", "show", "profile", raw] => {
-            let profile = match *raw {
-                "power-saver" => PowerProfileKind::PowerSaver,
-                "balanced" => PowerProfileKind::Balanced,
-                "performance" => PowerProfileKind::Performance,
-                other => {
-                    return Err(format!(
-                        "invalid power profile `{other}`: expected `power-saver`, `balanced`, or `performance`"
-                    ));
-                }
-            };
+            let profile = parse_power_profile(raw)?;
             IpcRequest::Osd {
                 action: OsdAction::Show,
                 kind: OsdKind::Profile,
@@ -146,6 +137,20 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         }
         ["notifications", "clear"] => IpcRequest::Notifications {
             action: NotificationsAction::Clear,
+        },
+        ["power-profile", "toggle"] => IpcRequest::PowerProfile {
+            action: PowerProfileAction::Toggle,
+            profile: None,
+        },
+        ["power-profile", "set", raw] => IpcRequest::PowerProfile {
+            action: PowerProfileAction::Set,
+            profile: Some(parse_power_profile(raw)?),
+        },
+        ["power", "toggle"] => IpcRequest::Power {
+            action: PowerAction::Toggle,
+        },
+        ["power", "close"] => IpcRequest::Power {
+            action: PowerAction::Close,
         },
         [] => {
             return Err("missing subcommand for `ctl` (try `evoker ctl --help`)".to_owned());
@@ -160,6 +165,17 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
 
     request.validate().map_err(|e| e.to_string())?;
     Ok(request)
+}
+
+fn parse_power_profile(raw: &str) -> Result<PowerProfileKind, String> {
+    match raw {
+        "power-saver" => Ok(PowerProfileKind::PowerSaver),
+        "balanced" => Ok(PowerProfileKind::Balanced),
+        "performance" => Ok(PowerProfileKind::Performance),
+        other => Err(format!(
+            "invalid power profile `{other}`: expected `power-saver`, `balanced`, or `performance`"
+        )),
+    }
 }
 
 fn parse_osd_percent(raw: &str) -> Result<u8, String> {

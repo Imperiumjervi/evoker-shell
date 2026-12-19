@@ -24,9 +24,9 @@ use evoker_core::{
     config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
     ipc::{
         BarTarget, ClipAction, GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab,
-        NotificationsAction, OsdAction, OsdKind, PowerProfileKind,
+        NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction, PowerProfileKind,
     },
-    palette::Palette,
+    palette::{Palette, Rgb},
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
@@ -109,6 +109,14 @@ use crate::modules::osd::{
     OSD_AUTO_HIDE_DURATION, OSD_HEIGHT, OSD_TOP_MARGIN_GAP, OSD_WIDTH, OsdContent, OsdState,
     draw_osd,
 };
+use crate::modules::power_menu::{
+    POWER_MENU_HEIGHT, POWER_MENU_WIDTH, PowerMenuAction, PowerMenuHit, PowerMenuLayout,
+    PowerMenuOutcome, PowerMenuState, ResourceSummary, btop_argv, draw_power_menu,
+};
+use crate::modules::power_popup::{
+    POWER_POPUP_HEIGHT, POWER_POPUP_RIGHT_MARGIN, POWER_POPUP_TOP_GAP, POWER_POPUP_WIDTH,
+    PowerPopupLayout, PowerPopupState, draw_power_popup,
+};
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
     WallpaperSurfaceContext, extract_palette_from_decoded,
@@ -132,8 +140,9 @@ use crate::sources::{
     metrics::MetricsState,
     niri::{self, NiriAction, NiriLink},
     notifications::{CloseReason, NotificationCommand, NotificationEvent},
+    power_profiles::{PowerProfilesState, PowerProfilesStatus, profile_change_to_osd},
     session_bus::{self, SessionBusCommand, SessionBusEvent, SessionBusHandle},
-    system_bus::{self, SystemBusEvent, SystemBusHandle},
+    system_bus::{self, SystemBusCommand, SystemBusEvent, SystemBusHandle},
     thumbs::{ThumbLoader, ThumbReady, scan_wallpapers},
 };
 
@@ -256,6 +265,26 @@ struct LauncherOverlay {
     layout: LauncherLayout,
 }
 
+/// Ephemeral `evoker:power-profile` popup (top-right under `bar-top`); owns a dedicated
+/// `wl_shm` `SlotPool` created on open and destroyed immediately on close.
+struct PowerPopupOverlay {
+    output_id: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    state: PowerPopupState,
+    layout: PowerPopupLayout,
+}
+
+/// Ephemeral centered `evoker:power` modal (`Energía y sesión`); owns a dedicated `wl_shm`
+/// `SlotPool` created on open and destroyed immediately on close.
+struct PowerMenuOverlay {
+    output_id: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    state: PowerMenuState,
+    layout: PowerMenuLayout,
+}
+
 /// Ephemeral `evoker:osd` overlay state (`300x72 px`); owns a dedicated `wl_shm` `SlotPool`
 /// (`OutputSurface::canvas`) created on show and destroyed immediately when its timer expires.
 struct OsdOverlay {
@@ -316,6 +345,9 @@ pub struct WaylandState {
     gallery_generation: u64,
     launcher: Option<LauncherOverlay>,
     osd: Option<OsdOverlay>,
+    power_profiles: PowerProfilesState,
+    power_popup: Option<PowerPopupOverlay>,
+    power_menu: Option<PowerMenuOverlay>,
     notifications: Option<NotificationsOverlay>,
     notification_stack: NotificationStack,
     notification_timer: Option<RegistrationToken>,
@@ -416,6 +448,9 @@ impl WaylandState {
             gallery_generation: 0,
             launcher: None,
             osd: None,
+            power_profiles: PowerProfilesState::default(),
+            power_popup: None,
+            power_menu: None,
             notifications: None,
             notification_stack: NotificationStack::new(),
             notification_timer: None,
@@ -490,6 +525,8 @@ impl WaylandState {
     pub fn shutdown(&mut self) {
         self.close_notifications_surface();
         self.close_osd();
+        self.close_power_popup();
+        self.close_power_menu();
         self.close_launcher();
         self.close_gallery();
         self.cancel_clipboard_read();
@@ -625,6 +662,9 @@ impl WaylandState {
                                 apps: &apps,
                                 clock: self.clock.text(),
                                 battery: self.battery.label(),
+                                power_profile: self.power_profiles.bar_label(),
+                                power_profile_open: self.power_popup.is_some(),
+                                power_open: self.power_menu.is_some(),
                                 hovered,
                             },
                         );
@@ -653,9 +693,107 @@ impl WaylandState {
 
         self.draw_gallery_if_dirty()?;
         self.draw_launcher_if_dirty()?;
+        self.draw_power_popup_if_dirty()?;
+        self.draw_power_menu_if_dirty()?;
         self.draw_osd_if_dirty()?;
         self.draw_notifications_if_dirty()?;
         Ok(())
+    }
+
+    /// Shared paint path for ephemeral overlays: opaque region, scale/viewport, pixmap
+    /// (re)allocation and `wl_shm` commit; `draw` renders the pixmap at the render scale.
+    fn paint_overlay_surface<F>(
+        compositor: &CompositorState,
+        surface: &mut OutputSurface,
+        bg: Rgb,
+        draw: F,
+    ) -> Result<(), WaylandError>
+    where
+        F: FnOnce(&mut Pixmap, ScaleFactor),
+    {
+        let Some((logical_w, logical_h)) = surface.redraw.take() else {
+            return Ok(());
+        };
+        if logical_w == 0 || logical_h == 0 {
+            return Ok(());
+        }
+        let Some(ref layer) = surface.layer else {
+            return Ok(());
+        };
+        let wl_surface = layer.wl_surface();
+
+        if let Ok(region) = Region::new(compositor) {
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                region.add(0, 0, lw, lh);
+            }
+            wl_surface.set_opaque_region(Some(region.wl_region()));
+        }
+
+        let render_scale = if let Some(ref viewport) = surface.viewport {
+            wl_surface.set_buffer_scale(1);
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                viewport.set_destination(lw, lh);
+            }
+            surface.scale
+        } else {
+            let buf_scale = surface.scale.fallback_buffer_scale();
+            wl_surface.set_buffer_scale(buf_scale);
+            ScaleFactor::from_integer(buf_scale)
+        };
+
+        let (physical_w, physical_h) = render_scale.physical_size(logical_w, logical_h);
+        let needs_alloc = surface
+            .pixmap
+            .as_ref()
+            .is_none_or(|p| p.width() != physical_w || p.height() != physical_h);
+        if needs_alloc {
+            surface.pixmap = Some(new_opaque_pixmap(physical_w, physical_h, bg)?);
+        }
+        if let Some(ref mut pixmap) = surface.pixmap {
+            draw(pixmap, render_scale);
+            surface.canvas.paint_pixmap(wl_surface, pixmap)?;
+        }
+        Ok(())
+    }
+
+    fn draw_power_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut popup) = self.power_popup else {
+            return Ok(());
+        };
+        Self::paint_overlay_surface(
+            &self.compositor,
+            &mut popup.surface,
+            self.palette.bg,
+            |pixmap, scale| {
+                popup.layout = draw_power_popup(
+                    pixmap,
+                    &mut self.text_engine,
+                    &popup.state,
+                    &self.palette,
+                    scale,
+                );
+            },
+        )
+    }
+
+    fn draw_power_menu_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut menu) = self.power_menu else {
+            return Ok(());
+        };
+        Self::paint_overlay_surface(
+            &self.compositor,
+            &mut menu.surface,
+            self.palette.bg,
+            |pixmap, scale| {
+                menu.layout = draw_power_menu(
+                    pixmap,
+                    &mut self.text_engine,
+                    &menu.state,
+                    &self.palette,
+                    scale,
+                );
+            },
+        )
     }
 
     fn draw_notifications_if_dirty(&mut self) -> Result<(), WaylandError> {
@@ -924,6 +1062,10 @@ impl WaylandState {
                 profile,
             } => self.handle_osd_ipc(action, kind, value, profile),
             IpcRequest::Notifications { action } => self.handle_notifications_ipc(action),
+            IpcRequest::PowerProfile { action, profile } => {
+                self.handle_power_profile_ipc(action, profile)
+            }
+            IpcRequest::Power { action } => self.handle_power_ipc(action),
         }
     }
 
@@ -1060,6 +1202,14 @@ impl WaylandState {
             }
             launcher.surface.redraw.mark_dirty();
         }
+        let popup_margin = self.power_popup_top_margin();
+        if let Some(ref mut popup) = self.power_popup {
+            if let Some(ref layer) = popup.surface.layer {
+                layer.set_margin(popup_margin, POWER_POPUP_RIGHT_MARGIN, 0, 0);
+                layer.commit();
+            }
+            popup.surface.redraw.mark_dirty();
+        }
         let osd_margin = self.osd_top_margin();
         if let Some(ref mut osd) = self.osd {
             if let Some(ref layer) = osd.surface.layer {
@@ -1131,11 +1281,331 @@ impl WaylandState {
         if let Some(ref mut launcher) = self.launcher {
             launcher.surface.redraw.mark_dirty();
         }
+        if let Some(ref mut popup) = self.power_popup {
+            popup.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut menu) = self.power_menu {
+            menu.surface.redraw.mark_dirty();
+        }
         if let Some(ref mut osd) = self.osd {
             osd.surface.redraw.mark_dirty();
         }
         if let Some(ref mut notif) = self.notifications {
             notif.surface.redraw.mark_dirty();
+        }
+    }
+
+    // ---- Power profile popup (`evoker:power-profile`) + modal (`evoker:power`) --------------
+
+    fn power_popup_top_margin(&self) -> i32 {
+        if self.bar_visibility.is_visible(BarKind::Top) {
+            i32::from(self.config.bars.height).saturating_add(POWER_POPUP_TOP_GAP)
+        } else {
+            POWER_POPUP_TOP_GAP
+        }
+    }
+
+    /// Creates one keyboard-exclusive `overlay` layer surface with its own `SlotPool`.
+    fn create_overlay_surface(
+        &mut self,
+        output_id: u64,
+        name: &str,
+        anchor: Anchor,
+        margin: (i32, i32, i32, i32),
+        size: (u32, u32),
+    ) -> Result<OutputSurface, String> {
+        let output = self
+            .wl_outputs
+            .get(&output_id)
+            .cloned()
+            .ok_or_else(|| "active Wayland output proxy unavailable".to_owned())?;
+        let scale = self
+            .tracker
+            .get(output_id)
+            .map(|o| o.scale)
+            .unwrap_or_default();
+        let qh = self.qh.clone();
+        let canvas = ShmCanvas::new(&self.shm).map_err(|err| err.to_string())?;
+        let wl_surface = self.compositor.create_surface(&qh);
+        let (fractional_scale, viewport) =
+            if let Some((ref frac_mgr, ref viewporter)) = self.fractional_scaling {
+                let frac = frac_mgr.get_fractional_scale(&wl_surface, &qh, output_id);
+                let vp = viewporter.get_viewport(&wl_surface, &qh, ());
+                (Some(frac), Some(vp))
+            } else {
+                (None, None)
+            };
+        let layer = self.layer_shell.create_layer_surface(
+            &qh,
+            wl_surface,
+            Layer::Overlay,
+            Some(evoker_core::namespace(name)),
+            Some(&output),
+        );
+        layer.set_anchor(anchor);
+        layer.set_margin(margin.0, margin.1, margin.2, margin.3);
+        layer.set_size(size.0, size.1);
+        layer.set_exclusive_zone(0);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        layer.commit();
+        Ok(OutputSurface {
+            fractional_scale,
+            viewport,
+            layer: Some(layer),
+            canvas,
+            pixmap: None,
+            scale,
+            redraw: Redraw::default(),
+        })
+    }
+
+    fn handle_power_profile_ipc(
+        &mut self,
+        action: PowerProfileAction,
+        profile: Option<PowerProfileKind>,
+    ) -> IpcResponse {
+        match action {
+            PowerProfileAction::Toggle => {
+                if self.power_popup.is_some() {
+                    self.close_power_popup();
+                    return IpcResponse::visible(false);
+                }
+                match self.open_power_popup() {
+                    Ok(()) => IpcResponse::visible(true),
+                    Err(err) => IpcResponse::error(err),
+                }
+            }
+            PowerProfileAction::Set => {
+                let Some(kind) = profile else {
+                    return IpcResponse::error("missing power profile");
+                };
+                if !self.power_profiles.is_present() {
+                    return IpcResponse::error("power-profiles-daemon unavailable");
+                }
+                if !self.power_profiles.can_select(kind) {
+                    return IpcResponse::error("power profile not available on this system");
+                }
+                if self.send_system_command(SystemBusCommand::SetPowerProfile(kind)) {
+                    IpcResponse::ok()
+                } else {
+                    IpcResponse::error("system D-Bus unavailable")
+                }
+            }
+        }
+    }
+
+    fn handle_power_ipc(&mut self, action: PowerAction) -> IpcResponse {
+        match action {
+            PowerAction::Toggle => {
+                if self.power_menu.is_some() {
+                    self.close_power_menu();
+                    return IpcResponse::visible(false);
+                }
+                match self.open_power_menu() {
+                    Ok(()) => IpcResponse::visible(true),
+                    Err(err) => IpcResponse::error(err),
+                }
+            }
+            PowerAction::Close => {
+                self.close_power_menu();
+                IpcResponse::visible(false)
+            }
+        }
+    }
+
+    fn send_system_command(&self, cmd: SystemBusCommand) -> bool {
+        self.system_bus_handle
+            .as_ref()
+            .is_some_and(|handle| handle.send(cmd))
+    }
+
+    fn open_power_popup(&mut self) -> Result<(), String> {
+        if !self.power_profiles.is_present() {
+            return Err("power-profiles-daemon unavailable".to_owned());
+        }
+        // Mutual exclusion with launcher, gallery and the power modal.
+        self.close_launcher();
+        self.close_gallery();
+        self.close_power_menu();
+        self.close_power_popup();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for power-profile".to_owned())?;
+        let requested_size = (POWER_POPUP_WIDTH, POWER_POPUP_HEIGHT);
+        let surface = self.create_overlay_surface(
+            output_id,
+            "power-profile",
+            Anchor::TOP | Anchor::RIGHT,
+            (
+                self.power_popup_top_margin(),
+                POWER_POPUP_RIGHT_MARGIN,
+                0,
+                0,
+            ),
+            requested_size,
+        )?;
+        self.power_popup = Some(PowerPopupOverlay {
+            output_id,
+            requested_size,
+            surface,
+            state: PowerPopupState::new(self.power_profiles.options()),
+            layout: PowerPopupLayout::default(),
+        });
+        self.mark_all_bars_dirty();
+        Ok(())
+    }
+
+    /// Destroys `evoker:power-profile` and its dedicated `SlotPool`.
+    fn close_power_popup(&mut self) {
+        if self.power_popup.take().is_some() {
+            self.mark_all_bars_dirty();
+        }
+    }
+
+    fn open_power_menu(&mut self) -> Result<(), String> {
+        // Mutual exclusion with launcher, gallery and the profile popup.
+        self.close_launcher();
+        self.close_gallery();
+        self.close_power_popup();
+        self.close_power_menu();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for power".to_owned())?;
+        let requested_size = (POWER_MENU_WIDTH, POWER_MENU_HEIGHT);
+        let surface = self.create_overlay_surface(
+            output_id,
+            "power",
+            Anchor::empty(),
+            (0, 0, 0, 0),
+            requested_size,
+        )?;
+        // Single one-shot resource reading (no periodic timers).
+        let summary = ResourceSummary::sample(self.battery.label());
+        self.power_menu = Some(PowerMenuOverlay {
+            output_id,
+            requested_size,
+            surface,
+            state: PowerMenuState::new(summary),
+            layout: PowerMenuLayout::default(),
+        });
+        self.mark_all_bars_dirty();
+        Ok(())
+    }
+
+    /// Destroys `evoker:power` and its dedicated `SlotPool`.
+    fn close_power_menu(&mut self) {
+        if self.power_menu.take().is_some() {
+            self.mark_all_bars_dirty();
+        }
+    }
+
+    fn on_power_profiles_event(&mut self, status: PowerProfilesStatus) {
+        let prev = self.power_profiles.status();
+        if !self.power_profiles.update(status) {
+            return;
+        }
+        self.mark_all_bars_dirty();
+        if self.power_profiles.is_present() {
+            let options = self.power_profiles.options();
+            if let Some(ref mut popup) = self.power_popup
+                && popup.state.sync(options)
+            {
+                popup.surface.redraw.mark_dirty();
+            }
+        } else {
+            self.close_power_popup();
+        }
+        if let Some(profile) = profile_change_to_osd(prev, status) {
+            let _ = self.show_osd(OsdContent::Profile { profile });
+        }
+    }
+
+    fn apply_power_menu_outcome(&mut self, outcome: PowerMenuOutcome) {
+        match outcome {
+            PowerMenuOutcome::None => {}
+            PowerMenuOutcome::Redraw => {
+                if let Some(ref mut menu) = self.power_menu {
+                    menu.surface.redraw.mark_dirty();
+                }
+            }
+            PowerMenuOutcome::Close => self.close_power_menu(),
+            PowerMenuOutcome::Execute(action) => {
+                self.close_power_menu();
+                self.execute_power_action(action);
+            }
+            PowerMenuOutcome::OpenBtop => {
+                self.close_power_menu();
+                self.open_btop();
+            }
+        }
+    }
+
+    fn execute_power_action(&mut self, action: PowerMenuAction) {
+        let mut stderr = io::stderr();
+        match action {
+            PowerMenuAction::Lock => {
+                // Clean hook for T16 (`evoker-lock`); until it exists, warn once and move on.
+                let _ = writeln!(
+                    stderr,
+                    "{}: warning: native lockscreen (evoker-lock) is not available yet; lock request ignored",
+                    evoker_core::APP_ID
+                );
+            }
+            PowerMenuAction::Logout => {
+                if let Err(err) = niri::send_action(NiriAction::Quit) {
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: failed sending niri Quit action: {err}",
+                        evoker_core::APP_ID
+                    );
+                }
+            }
+            PowerMenuAction::Suspend | PowerMenuAction::Reboot | PowerMenuAction::PowerOff => {
+                let cmd = match action {
+                    PowerMenuAction::Suspend => SystemBusCommand::Suspend,
+                    PowerMenuAction::Reboot => SystemBusCommand::Reboot,
+                    _ => SystemBusCommand::PowerOff,
+                };
+                if !self.send_system_command(cmd) {
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: system D-Bus unavailable; `{}` ignored",
+                        evoker_core::APP_ID,
+                        action.label()
+                    );
+                }
+            }
+        }
+    }
+
+    /// Launches `btop` inside `general.terminal`, detached via `setsid`.
+    fn open_btop(&mut self) {
+        let Some(argv) = btop_argv(&self.config.general.terminal) else {
+            return;
+        };
+        if let Err(err) = spawn_detached(&argv, None) {
+            let _ = writeln!(
+                io::stderr(),
+                "{}: warning: failed launching btop: {err}",
+                evoker_core::APP_ID
+            );
+        }
+    }
+
+    fn apply_power_popup_selection(&mut self, kind: Option<PowerProfileKind>) {
+        self.close_power_popup();
+        if let Some(kind) = kind
+            && !self.send_system_command(SystemBusCommand::SetPowerProfile(kind))
+        {
+            let _ = writeln!(
+                io::stderr(),
+                "{}: warning: system D-Bus unavailable; power profile change ignored",
+                evoker_core::APP_ID
+            );
         }
     }
 
@@ -1589,8 +2059,10 @@ impl WaylandState {
     }
 
     fn open_launcher(&mut self, tab: LauncherTab) -> Result<(), String> {
-        // Mutual exclusion with gallery overlay.
+        // Mutual exclusion with gallery, power popup and power modal.
         self.close_gallery();
+        self.close_power_popup();
+        self.close_power_menu();
         self.close_launcher();
 
         let output_id = self
@@ -1793,6 +2265,8 @@ impl WaylandState {
     }
 
     fn open_gallery(&mut self) -> Result<(), String> {
+        self.close_power_popup();
+        self.close_power_menu();
         self.close_launcher();
         self.close_gallery();
 
@@ -1965,6 +2439,53 @@ impl WaylandState {
         serial: u32,
     ) {
         self.last_key_serial = serial;
+
+        if self.power_menu.is_some() {
+            let plain = !self.keyboard_modifiers.ctrl
+                && !self.keyboard_modifiers.alt
+                && !self.keyboard_modifiers.logo;
+            let outcome = self
+                .power_menu
+                .as_mut()
+                .map_or(PowerMenuOutcome::None, |m| match event.keysym {
+                    Keysym::Escape => m.state.press_escape(),
+                    Keysym::Up => m.state.move_up(),
+                    Keysym::Down => m.state.move_down(),
+                    Keysym::Return | Keysym::KP_Enter => m.state.press_enter(),
+                    Keysym::b | Keysym::B if plain => m.state.press_b(),
+                    _ => PowerMenuOutcome::None,
+                });
+            self.apply_power_menu_outcome(outcome);
+            return;
+        }
+
+        if self.power_popup.is_some() {
+            match event.keysym {
+                Keysym::Escape => self.close_power_popup(),
+                Keysym::Up => {
+                    if let Some(ref mut popup) = self.power_popup
+                        && popup.state.move_up()
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Down => {
+                    if let Some(ref mut popup) = self.power_popup
+                        && popup.state.move_down()
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Return | Keysym::KP_Enter => {
+                    let chosen = self.power_popup.as_ref().and_then(|p| p.state.activate());
+                    if chosen.is_some() {
+                        self.apply_power_popup_selection(chosen);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
 
         if self.launcher.is_some() {
             let keysym = event.keysym;
@@ -2247,6 +2768,83 @@ impl WaylandState {
         }
 
         if self
+            .power_popup
+            .as_ref()
+            .is_some_and(|p| p.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(ref mut popup) = self.power_popup {
+                        let (px, py) =
+                            logical_to_physical_point(popup.surface.render_scale(), event.position);
+                        let target = popup.layout.hit_test(px, py);
+                        if popup.state.set_hovered(target) {
+                            popup.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if let Some(ref mut popup) = self.power_popup
+                        && popup.state.set_hovered(None)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let chosen = self.power_popup.as_ref().and_then(|p| {
+                        let (px, py) =
+                            logical_to_physical_point(p.surface.render_scale(), event.position);
+                        p.layout.hit_test(px, py).and_then(|k| p.state.click(k))
+                    });
+                    if chosen.is_some() {
+                        self.apply_power_popup_selection(chosen);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
+            .power_menu
+            .as_ref()
+            .is_some_and(|m| m.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(ref mut menu) = self.power_menu {
+                        let (px, py) =
+                            logical_to_physical_point(menu.surface.render_scale(), event.position);
+                        let target = menu.layout.hit_test(px, py);
+                        if menu.state.set_hovered(target) {
+                            menu.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if let Some(ref mut menu) = self.power_menu
+                        && menu.state.set_hovered(None)
+                    {
+                        menu.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let outcome = self.power_menu.as_mut().and_then(|m| {
+                        let (px, py) =
+                            logical_to_physical_point(m.surface.render_scale(), event.position);
+                        let hit: Option<PowerMenuHit> = m.layout.hit_test(px, py);
+                        hit.map(|h| m.state.click(h))
+                    });
+                    if let Some(outcome) = outcome {
+                        self.apply_power_menu_outcome(outcome);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
             .launcher
             .as_ref()
             .is_some_and(|l| l.surface.matches_wl_surface(surface))
@@ -2448,6 +3046,14 @@ impl WaylandState {
                             Some(NiriAction::FocusWorkspace { id })
                         }
                         Some(TopHitTarget::App(id)) => Some(NiriAction::FocusWindow { id }),
+                        Some(TopHitTarget::PowerProfile) => {
+                            let _ = self.handle_power_profile_ipc(PowerProfileAction::Toggle, None);
+                            None
+                        }
+                        Some(TopHitTarget::Power) => {
+                            let _ = self.handle_power_ipc(PowerAction::Toggle);
+                            None
+                        }
                         None => None,
                     };
                     if let Some(action) = action
@@ -2761,6 +3367,9 @@ impl WaylandState {
                         if state.metrics.set_locked(locked) {
                             state.sync_metrics_timer();
                         }
+                    }
+                    SystemBusEvent::PowerProfiles(status) => {
+                        state.on_power_profiles_event(status);
                     }
                 }
             }
@@ -3083,6 +3692,18 @@ impl WaylandState {
                     launcher.surface.scale = scale;
                     launcher.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut popup) = self.power_popup
+                    && popup.output_id == id
+                {
+                    popup.surface.scale = scale;
+                    popup.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut menu) = self.power_menu
+                    && menu.output_id == id
+                {
+                    menu.surface.scale = scale;
+                    menu.surface.redraw.mark_dirty();
+                }
                 if let Some(ref mut osd) = self.osd
                     && osd.output_id == id
                 {
@@ -3106,6 +3727,12 @@ impl WaylandState {
                 }
                 if self.osd.as_ref().is_some_and(|o| o.output_id == id) {
                     self.close_osd();
+                }
+                if self.power_popup.as_ref().is_some_and(|p| p.output_id == id) {
+                    self.close_power_popup();
+                }
+                if self.power_menu.as_ref().is_some_and(|m| m.output_id == id) {
+                    self.close_power_menu();
                 }
                 if self.launcher.as_ref().is_some_and(|l| l.output_id == id) {
                     self.close_launcher();
@@ -3151,6 +3778,18 @@ impl WaylandState {
                     .as_ref()
                     .filter(|l| l.surface.matches_wl_surface(surface))
                     .map(|l| l.output_id)
+            })
+            .or_else(|| {
+                self.power_popup
+                    .as_ref()
+                    .filter(|p| p.surface.matches_wl_surface(surface))
+                    .map(|p| p.output_id)
+            })
+            .or_else(|| {
+                self.power_menu
+                    .as_ref()
+                    .filter(|m| m.surface.matches_wl_surface(surface))
+                    .map(|m| m.output_id)
             })
             .or_else(|| {
                 self.osd
@@ -3267,6 +3906,18 @@ impl LayerShellHandler for WaylandState {
         {
             self.close_osd();
         } else if self
+            .power_popup
+            .as_ref()
+            .is_some_and(|p| p.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_power_popup();
+        } else if self
+            .power_menu
+            .as_ref()
+            .is_some_and(|m| m.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_power_menu();
+        } else if self
             .launcher
             .as_ref()
             .is_some_and(|l| l.surface.matches_wl_surface(wl_surface))
@@ -3309,6 +3960,42 @@ impl LayerShellHandler for WaylandState {
             };
             if w > 0 && h > 0 {
                 notif.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut popup) = self.power_popup
+            && popup.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                popup.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                popup.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                popup.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut menu) = self.power_menu
+            && menu.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                menu.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                menu.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                menu.surface.redraw.configure(w, h);
             }
             return;
         }

@@ -97,6 +97,24 @@ pub enum NotificationsAction {
     Clear,
 }
 
+/// Action for the `power_profile` IPC command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerProfileAction {
+    /// Opens/closes the `evoker:power-profile` popup.
+    Toggle,
+    /// Sets `net.hadess.PowerProfiles.ActiveProfile` (requires `profile`).
+    Set,
+}
+
+/// Action for the `power` IPC command (`evoker:power` modal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerAction {
+    Toggle,
+    Close,
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -134,6 +152,14 @@ pub enum IpcRequest {
     },
     Notifications {
         action: NotificationsAction,
+    },
+    PowerProfile {
+        action: PowerProfileAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<PowerProfileKind>,
+    },
+    Power {
+        action: PowerAction,
     },
 }
 
@@ -181,6 +207,18 @@ impl IpcRequest {
                 ..
             } => Err(IpcError::InvalidRequest(
                 "only `osd profile` accepts a `profile` field".to_owned(),
+            )),
+            Self::PowerProfile {
+                action: PowerProfileAction::Set,
+                profile: None,
+            } => Err(IpcError::InvalidRequest(
+                "power_profile set requires a `profile` field".to_owned(),
+            )),
+            Self::PowerProfile {
+                action: PowerProfileAction::Toggle,
+                profile: Some(_),
+            } => Err(IpcError::InvalidRequest(
+                "power_profile toggle does not accept a `profile` field".to_owned(),
             )),
             _ => Ok(()),
         }
@@ -340,8 +378,9 @@ pub fn decode_response(line: &str) -> Result<IpcResponse, IpcError> {
 mod tests {
     use super::{
         BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
-        LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerProfileKind, decode_line,
-        decode_request, decode_response, encode_line, encode_request, encode_response,
+        LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction,
+        PowerProfileKind, decode_line, decode_request, decode_response, encode_line,
+        encode_request, encode_response,
     };
     use crate::config::PaletteMode;
 
@@ -491,6 +530,32 @@ mod tests {
                 },
                 r#"{"cmd":"notifications","action":"clear"}"#,
             ),
+            (
+                IpcRequest::PowerProfile {
+                    action: PowerProfileAction::Toggle,
+                    profile: None,
+                },
+                r#"{"cmd":"power_profile","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::PowerProfile {
+                    action: PowerProfileAction::Set,
+                    profile: Some(PowerProfileKind::PowerSaver),
+                },
+                r#"{"cmd":"power_profile","action":"set","profile":"power-saver"}"#,
+            ),
+            (
+                IpcRequest::Power {
+                    action: PowerAction::Toggle,
+                },
+                r#"{"cmd":"power","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::Power {
+                    action: PowerAction::Close,
+                },
+                r#"{"cmd":"power","action":"close"}"#,
+            ),
         ];
 
         for (request, expected_json) in cases {
@@ -505,6 +570,19 @@ mod tests {
         }
 
         Ok(())
+    }
+
+    #[test]
+    fn power_profile_requests_are_validated() {
+        assert!(decode_request(r#"{"cmd":"power_profile","action":"set"}"#).is_err());
+        assert!(
+            decode_request(r#"{"cmd":"power_profile","action":"toggle","profile":"balanced"}"#)
+                .is_err()
+        );
+        assert!(
+            decode_request(r#"{"cmd":"power_profile","action":"set","profile":"turbo"}"#).is_err()
+        );
+        assert!(decode_request(r#"{"cmd":"power","action":"open"}"#).is_err());
     }
 
     #[test]
