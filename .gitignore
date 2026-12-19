@@ -1,0 +1,24 @@
+# Build artifacts
+target/
+
+# Agent context, memories, specs, and backlog
+AGENTS.md
+.agents/
+docs/memory/
+docs/SPEC-*.md
+docs/TICKETS-*.md
+
+# Design, ideas, notes, and local agent state
+design/
+ideas/
+concepts/
+notes/
+scratch/
+.gemini/
+.antigravity/
+.claude/
+
+# Temporary and backup files
+*.tmp
+*.bak
+*.swp
