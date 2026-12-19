@@ -3,6 +3,7 @@ mod ipc_client;
 mod ipc_server;
 mod modules;
 mod render;
+mod sources;
 mod wayland;
 
 use std::backtrace::Backtrace;

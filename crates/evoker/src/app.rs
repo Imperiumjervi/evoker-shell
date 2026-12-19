@@ -166,6 +166,7 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
         EventLoop::try_new().map_err(loop_err)?;
     let handle = event_loop.handle();
     state.set_loop_handle(handle.clone());
+    state.start_sources();
 
     WaylandSource::new(conn.clone(), event_queue)
         .insert(handle.clone())

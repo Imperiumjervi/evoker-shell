@@ -1,0 +1,317 @@
+//! Shared bar primitives: bar kinds, visibility state, and opaque TUI cell painting.
+
+use evoker_core::{
+    ipc::BarTarget,
+    palette::{Palette, Rgb},
+    theme::{ComponentState, Theme},
+};
+use tiny_skia::Pixmap;
+
+use crate::render::{
+    TextEngine, center_y_in_band, composite_opaque_pixel, fill_rect, stroke_rect_border,
+};
+use crate::wayland::output::ScaleFactor;
+
+/// Logical gap between cells.
+pub const CELL_GAP: f32 = 4.0;
+/// Logical padding at the bar edges.
+pub const EDGE_PAD: f32 = 6.0;
+const CELL_PAD_X: f32 = 6.0;
+const CELL_MARGIN_Y: f32 = 3.0;
+
+/// Which bar a surface/draw call refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BarKind {
+    Top,
+    Bottom,
+}
+
+impl BarKind {
+    pub const ALL: [Self; 2] = [Self::Top, Self::Bottom];
+
+    /// Layer-shell surface name (namespace suffix).
+    #[must_use]
+    pub const fn surface_name(self) -> &'static str {
+        match self {
+            Self::Top => "bar-top",
+            Self::Bottom => "bar-bottom",
+        }
+    }
+}
+
+/// Per-bar visibility toggled by `evoker ctl bar toggle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BarVisibility {
+    top: bool,
+    bottom: bool,
+}
+
+impl BarVisibility {
+    #[must_use]
+    pub const fn new(initially_visible: bool) -> Self {
+        Self {
+            top: initially_visible,
+            bottom: initially_visible,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_visible(self, kind: BarKind) -> bool {
+        match kind {
+            BarKind::Top => self.top,
+            BarKind::Bottom => self.bottom,
+        }
+    }
+
+    /// Toggles `target` (`None` = both: hide if any is visible, otherwise show) and
+    /// returns the resulting visibility.
+    pub fn toggle(&mut self, target: Option<BarTarget>) -> bool {
+        match target {
+            Some(BarTarget::Top) => {
+                self.top = !self.top;
+                self.top
+            }
+            Some(BarTarget::Bottom) => {
+                self.bottom = !self.bottom;
+                self.bottom
+            }
+            None => {
+                let next = !(self.top || self.bottom);
+                self.top = next;
+                self.bottom = next;
+                next
+            }
+        }
+    }
+}
+
+/// Opaque colors for one cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellColors {
+    pub fill: Rgb,
+    pub border: Rgb,
+    pub fg: Rgb,
+}
+
+impl CellColors {
+    /// Resolves colors for a workspace/app cell from its flags.
+    #[must_use]
+    pub fn for_flags(palette: &Palette, focused: bool, active: bool, urgent: bool) -> Self {
+        let theme = Theme::from_palette(*palette);
+        let state = if urgent {
+            ComponentState::Error
+        } else if focused {
+            ComponentState::Focus
+        } else if active {
+            ComponentState::Hover
+        } else {
+            ComponentState::Normal
+        };
+        let c = theme.state_colors(state);
+        let fg = if focused || active || urgent {
+            c.fg
+        } else {
+            palette.muted
+        };
+        Self {
+            fill: c.bg,
+            border: c.border,
+            fg,
+        }
+    }
+
+    /// `chip_bg` chip (clock, launcher, volume).
+    #[must_use]
+    pub const fn chip(palette: &Palette) -> Self {
+        Self {
+            fill: palette.chip_bg,
+            border: palette.border,
+            fg: palette.fg,
+        }
+    }
+}
+
+/// Draw context over a physical-resolution opaque pixmap.
+pub struct Painter<'a> {
+    pub pixmap: &'a mut Pixmap,
+    text: &'a mut TextEngine,
+    pub palette: &'a Palette,
+    scale: ScaleFactor,
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(
+        pixmap: &'a mut Pixmap,
+        text: &'a mut TextEngine,
+        palette: &'a Palette,
+        scale: ScaleFactor,
+    ) -> Self {
+        Self {
+            pixmap,
+            text,
+            palette,
+            scale,
+        }
+    }
+
+    /// Logical → physical pixels (snapped, never negative).
+    #[must_use]
+    pub fn px(&self, logical: f32) -> i32 {
+        self.scale.snap_px(logical).max(0)
+    }
+
+    #[must_use]
+    pub fn width(&self) -> i32 {
+        i32::try_from(self.pixmap.width()).unwrap_or(i32::MAX)
+    }
+
+    /// Fills the bar with `palette.bg` and a crisp `1 px` outer border.
+    pub fn paint_frame(&mut self) {
+        let (w, h) = (self.pixmap.width(), self.pixmap.height());
+        fill_rect(self.pixmap, 0, 0, w, h, self.palette.bg);
+        stroke_rect_border(
+            self.pixmap,
+            0,
+            0,
+            w,
+            h,
+            self.scale.border_width_px(),
+            self.palette.border,
+        );
+    }
+
+    fn cell_width(&mut self, text: &str, min_w_px: i32) -> (i32, crate::render::text::ShapedLine) {
+        let shaped = self.text.shape_line(text);
+        let pad = self.px(CELL_PAD_X).max(1);
+        let text_w = i32::try_from(shaped.width_px).unwrap_or(i32::MAX / 4);
+        let w = text_w.saturating_add(pad.saturating_mul(2)).max(min_w_px);
+        (w, shaped)
+    }
+
+    /// Width a cell would occupy.
+    pub fn measure(&mut self, text: &str, min_w_px: i32) -> i32 {
+        self.cell_width(text, min_w_px).0
+    }
+
+    /// Draws a bordered cell with centered text at `x`; returns its width in pixels.
+    pub fn cell(&mut self, x: i32, min_w_px: i32, text: &str, colors: CellColors) -> i32 {
+        let (w, mut shaped) = self.cell_width(text, min_w_px);
+        let bar_h = self.pixmap.height();
+        let my = u32::try_from(self.px(CELL_MARGIN_Y)).unwrap_or(0);
+        let margin = if bar_h > my.saturating_mul(2).saturating_add(2) {
+            my
+        } else {
+            0
+        };
+        let cell_h = bar_h.saturating_sub(margin.saturating_mul(2)).max(1);
+        let y = i32::try_from(margin).unwrap_or(0);
+        let wu = u32::try_from(w).unwrap_or(0);
+        fill_rect(self.pixmap, x, y, wu, cell_h, colors.fill);
+        stroke_rect_border(
+            self.pixmap,
+            x,
+            y,
+            wu,
+            cell_h,
+            self.scale.border_width_px(),
+            colors.border,
+        );
+        let text_w = i32::try_from(shaped.width_px).unwrap_or(0);
+        let tx = x.saturating_add((w - text_w) / 2);
+        let ty = center_y_in_band(y, cell_h, shaped.height_px);
+        let fg = colors.fg;
+        let pixmap = &mut *self.pixmap;
+        self.text
+            .rasterize_shaped(&mut shaped, tx, ty, fg, |px, py, alpha| {
+                composite_opaque_pixel(pixmap, px, py, fg, alpha);
+            });
+        w
+    }
+
+    /// Draws `items` left-to-right starting at `x`, never exceeding `limit_x`.
+    /// Returns the x position after the last drawn item.
+    pub fn row(&mut self, mut x: i32, limit_x: i32, items: &[(String, i32, CellColors)]) -> i32 {
+        let gap = self.px(CELL_GAP);
+        for (text, min_w, colors) in items {
+            let w = self.measure(text, *min_w);
+            if x.saturating_add(w) > limit_x {
+                break;
+            }
+            self.cell(x, *min_w, text, *colors);
+            x = x.saturating_add(w).saturating_add(gap);
+        }
+        x
+    }
+
+    /// Total width of `items` laid out with gaps.
+    pub fn row_width(&mut self, items: &[(String, i32, CellColors)]) -> i32 {
+        let gap = self.px(CELL_GAP);
+        let mut total = 0i32;
+        for (i, (text, min_w, _)) in items.iter().enumerate() {
+            if i > 0 {
+                total = total.saturating_add(gap);
+            }
+            total = total.saturating_add(self.measure(text, *min_w));
+        }
+        total
+    }
+}
+
+#[cfg(test)]
+pub mod test_support {
+    use std::path::Path;
+
+    use super::TextEngine;
+
+    /// Loads the default font if present on this machine (tests skip rendering otherwise).
+    pub fn engine() -> Option<TextEngine> {
+        let any = [
+            evoker_core::config::FONT_PRIMARY_PATH,
+            evoker_core::config::FONT_FALLBACK_NL_PATH,
+            evoker_core::config::FONT_FALLBACK_NERD_PATH,
+        ]
+        .iter()
+        .any(|p| Path::new(p).is_file());
+        if !any {
+            return None;
+        }
+        let mut log = Vec::new();
+        TextEngine::load_default(&mut log).ok()
+    }
+
+    /// Asserts every pixel is fully opaque.
+    pub fn assert_opaque(pixmap: &tiny_skia::Pixmap) {
+        assert!(pixmap.pixels().iter().all(|p| p.alpha() == 0xFF));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use evoker_core::ipc::BarTarget;
+
+    use super::{BarKind, BarVisibility};
+
+    #[test]
+    fn visibility_toggle_targets_and_both() {
+        let mut v = BarVisibility::new(true);
+        assert!(v.is_visible(BarKind::Top) && v.is_visible(BarKind::Bottom));
+        assert!(!v.toggle(Some(BarTarget::Top)));
+        assert!(!v.is_visible(BarKind::Top) && v.is_visible(BarKind::Bottom));
+        // Any visible -> hide all.
+        assert!(!v.toggle(None));
+        assert!(!v.is_visible(BarKind::Top) && !v.is_visible(BarKind::Bottom));
+        // None visible -> show all.
+        assert!(v.toggle(None));
+        assert!(v.is_visible(BarKind::Top) && v.is_visible(BarKind::Bottom));
+        assert!(!v.toggle(Some(BarTarget::Bottom)));
+        assert!(v.toggle(Some(BarTarget::Bottom)));
+    }
+
+    #[test]
+    fn hidden_start_and_surface_names() {
+        let v = BarVisibility::new(false);
+        assert!(!v.is_visible(BarKind::Top) && !v.is_visible(BarKind::Bottom));
+        assert_eq!(BarKind::Top.surface_name(), "bar-top");
+        assert_eq!(BarKind::Bottom.surface_name(), "bar-bottom");
+    }
+}

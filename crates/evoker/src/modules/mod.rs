@@ -1,3 +1,6 @@
 //! Built-in Evoker Shell UI and background modules.
 
+pub mod bar_bottom;
+pub mod bar_common;
+pub mod bar_top;
 pub mod wallpaper;

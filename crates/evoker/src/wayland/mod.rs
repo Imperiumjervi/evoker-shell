@@ -5,18 +5,20 @@ pub mod output;
 pub mod shm;
 
 use std::collections::{BTreeMap, HashMap};
-use std::io;
+use std::io::{self, Read, Write as _};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use calloop::{
-    LoopHandle, RegistrationToken,
+    Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+    generic::Generic,
     timer::{TimeoutAction, Timer},
 };
 use evoker_core::{
     ShellState,
-    config::{AnimationsMode, Config, EvokerPaths, PaletteMode, expand_tilde},
-    ipc::{IpcRequest, IpcResponse},
+    config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
+    ipc::{BarTarget, IpcRequest, IpcResponse},
     palette::Palette,
 };
 use smithay_client_toolkit::{
@@ -54,18 +56,21 @@ use wayland_protocols::wp::{
 
 use self::output::{OutputAction, OutputTracker, ScaleFactor};
 use self::shm::{ShmCanvas, ShmError};
+use crate::modules::bar_common::{BarKind, BarVisibility, Painter};
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
     WallpaperSurfaceContext, extract_palette_from_decoded,
 };
+use crate::modules::{bar_bottom, bar_top};
 use crate::render::{
-    RenderError, TextEngine, draw_verification_bar_scaled,
+    RenderError, TextEngine,
     image::{DecodedImage, decode_image},
     new_opaque_pixmap,
 };
-
-pub const SURFACE_NAME: &str = "test-surface";
-pub const SURFACE_HEIGHT: u32 = 28;
+use crate::sources::{
+    clock::{self, ClockState},
+    niri::{self, NiriLink},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WaylandError {
@@ -174,7 +179,13 @@ pub struct WaylandState {
     tracker: OutputTracker,
     output_ids: HashMap<ObjectId, u64>,
     next_output_id: u64,
-    surfaces: BTreeMap<u64, OutputSurface>,
+    surfaces: BTreeMap<(u64, BarKind), OutputSurface>,
+    wl_outputs: HashMap<u64, wl_output::WlOutput>,
+    qh: QueueHandle<Self>,
+    bar_visibility: BarVisibility,
+    niri: NiriLink,
+    clock: ClockState,
+    clock_timer: Option<RegistrationToken>,
     wallpaper: WallpaperController,
     text_engine: TextEngine,
     config: Config,
@@ -230,6 +241,12 @@ impl WaylandState {
             output_ids: HashMap::new(),
             next_output_id: 1,
             surfaces: BTreeMap::new(),
+            wl_outputs: HashMap::new(),
+            qh: qh.clone(),
+            bar_visibility: BarVisibility::new(ctx.config.bars.always_visible),
+            niri: NiriLink::default(),
+            clock: ClockState::default(),
+            clock_timer: None,
             wallpaper: WallpaperController::new(ctx.initial_wallpaper),
             text_engine: ctx.text_engine,
             config: ctx.config,
@@ -257,6 +274,12 @@ impl WaylandState {
         self.loop_handle = Some(handle);
     }
 
+    /// Starts the `niri` event stream and the minute-aligned clock (needs the loop handle).
+    pub fn start_sources(&mut self) {
+        self.niri_connect();
+        self.start_clock();
+    }
+
     pub fn should_exit(&self) -> bool {
         self.exit
     }
@@ -272,6 +295,16 @@ impl WaylandState {
                 handle.remove(token);
             }
             if let Some(token) = self.palette_timer.take() {
+                handle.remove(token);
+            }
+            for token in [
+                self.clock_timer.take(),
+                self.niri.token.take(),
+                self.niri.retry.take(),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 handle.remove(token);
             }
         }
@@ -297,7 +330,7 @@ impl WaylandState {
         self.wallpaper
             .draw_if_dirty(&self.compositor, self.palette.bg, stderr)?;
 
-        for entry in self.surfaces.values_mut() {
+        for (&(id, kind), entry) in &mut self.surfaces {
             let Some((logical_w, logical_h)) = entry.redraw.take() else {
                 continue;
             };
@@ -341,12 +374,34 @@ impl WaylandState {
                 )?);
             }
             if let Some(ref mut pixmap) = entry.pixmap {
-                draw_verification_bar_scaled(
-                    pixmap,
-                    &mut self.text_engine,
-                    &self.palette,
-                    render_scale,
-                );
+                let out_name = self.tracker.get(id).and_then(|o| o.name.as_deref());
+                let mut painter =
+                    Painter::new(pixmap, &mut self.text_engine, &self.palette, render_scale);
+                match kind {
+                    BarKind::Top => {
+                        let workspaces = self.niri.state.workspaces_for(out_name);
+                        let apps = self.niri.state.apps_for(out_name);
+                        bar_top::draw(
+                            &mut painter,
+                            &bar_top::TopView {
+                                modules: &self.config.bars.top,
+                                workspaces: &workspaces,
+                                apps: &apps,
+                                clock: self.clock.text(),
+                                battery: None,
+                            },
+                        );
+                    }
+                    BarKind::Bottom => bar_bottom::draw(
+                        &mut painter,
+                        &bar_bottom::BottomView {
+                            modules: &self.config.bars.bottom,
+                            metrics_enabled: self.config.modules.metrics_mode != MetricsMode::Off,
+                            metrics: None,
+                            volume: bar_bottom::VOLUME_PLACEHOLDER,
+                        },
+                    ),
+                }
                 entry.canvas.paint_pixmap(wl_surface, pixmap)?;
             }
         }
@@ -377,9 +432,7 @@ impl WaylandState {
             IpcRequest::WallpaperSet { path } => self.handle_wallpaper_set(&path, stderr),
             IpcRequest::PaletteRefresh => self.handle_palette_refresh(),
             IpcRequest::Reload => self.handle_reload(stderr),
-            IpcRequest::BarToggle { .. } => {
-                IpcResponse::error("bar_toggle is not implemented yet (scheduled for T05)")
-            }
+            IpcRequest::BarToggle { target } => self.handle_bar_toggle(target),
             IpcRequest::Gallery { .. } => {
                 IpcResponse::error("gallery is not implemented yet (scheduled for T07)")
             }
@@ -492,6 +545,7 @@ impl WaylandState {
         };
 
         self.config = new_cfg;
+        self.apply_bar_geometry();
         if self.config.general.animations == AnimationsMode::Off {
             self.cancel_crossfade_timer();
             self.wallpaper.finish_crossfade();
@@ -552,6 +606,214 @@ impl WaylandState {
     fn mark_all_bars_dirty(&mut self) {
         for entry in self.surfaces.values_mut() {
             entry.redraw.mark_dirty();
+        }
+    }
+
+    fn handle_bar_toggle(&mut self, target: Option<BarTarget>) -> IpcResponse {
+        let visible = self.bar_visibility.toggle(target);
+        match self.sync_bar_surfaces() {
+            Ok(()) => IpcResponse::visible(visible),
+            Err(err) => IpcResponse::error(err.to_string()),
+        }
+    }
+
+    /// Creates or destroys per-output bar surfaces to match [`BarVisibility`]
+    /// (destroying a layer surface releases its exclusive zone).
+    fn sync_bar_surfaces(&mut self) -> Result<(), ShmError> {
+        let ids: Vec<u64> = self.wl_outputs.keys().copied().collect();
+        for id in ids {
+            for kind in BarKind::ALL {
+                let want = self.bar_visibility.is_visible(kind);
+                let has = self.surfaces.contains_key(&(id, kind));
+                if want && !has {
+                    self.create_bar_surface(id, kind)?;
+                } else if !want && has {
+                    let _ = self.surfaces.remove(&(id, kind));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Re-applies configured bar height/exclusive zone to live surfaces (config reload).
+    fn apply_bar_geometry(&mut self) {
+        let height = u32::from(self.config.bars.height);
+        let zone = i32::try_from(height).unwrap_or(28);
+        for entry in self.surfaces.values_mut() {
+            if let Some(ref layer) = entry.layer {
+                layer.set_size(0, height);
+                layer.set_exclusive_zone(zone);
+                layer.commit();
+            }
+            entry.redraw.mark_dirty();
+        }
+    }
+
+    fn create_bar_surface(&mut self, id: u64, kind: BarKind) -> Result<(), ShmError> {
+        let Some(output) = self.wl_outputs.get(&id).cloned() else {
+            return Ok(());
+        };
+        let scale = self.tracker.get(id).map(|o| o.scale).unwrap_or_default();
+        let qh = self.qh.clone();
+        let canvas = ShmCanvas::new(&self.shm)?;
+        let wl_surface = self.compositor.create_surface(&qh);
+        let (fractional_scale, viewport) =
+            if let Some((ref frac_mgr, ref viewporter)) = self.fractional_scaling {
+                let frac = frac_mgr.get_fractional_scale(&wl_surface, &qh, id);
+                let vp = viewporter.get_viewport(&wl_surface, &qh, ());
+                (Some(frac), Some(vp))
+            } else {
+                (None, None)
+            };
+
+        let height = u32::from(self.config.bars.height);
+        let layer = self.layer_shell.create_layer_surface(
+            &qh,
+            wl_surface,
+            Layer::Top,
+            Some(evoker_core::namespace(kind.surface_name())),
+            Some(&output),
+        );
+        layer.set_anchor(match kind {
+            BarKind::Top => Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            BarKind::Bottom => Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+        });
+        layer.set_size(0, height);
+        layer.set_exclusive_zone(i32::try_from(height).unwrap_or(28));
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer.commit();
+
+        self.surfaces.insert(
+            (id, kind),
+            OutputSurface {
+                fractional_scale,
+                viewport,
+                layer: Some(layer),
+                canvas,
+                pixmap: None,
+                scale,
+                redraw: Redraw::default(),
+            },
+        );
+        Ok(())
+    }
+
+    // ---- `niri` source -------------------------------------------------------------------
+
+    fn niri_connect(&mut self) {
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let stream = match niri::connect_event_stream() {
+            Ok(stream) => stream,
+            Err(err) => {
+                self.niri_disconnected(&err.to_string());
+                return;
+            }
+        };
+        let source = Generic::new(stream, Interest::READ, Mode::Level);
+        match handle.insert_source(source, |_ready, stream, state| state.niri_readable(stream)) {
+            Ok(token) => self.niri.on_connected(token),
+            Err(err) => self.niri_disconnected(&err.to_string()),
+        }
+    }
+
+    fn niri_readable(&mut self, stream: &UnixStream) -> io::Result<PostAction> {
+        let mut reader = stream;
+        let mut buf = [0u8; 8192];
+        let mut changed = false;
+        let mut failure: Option<String> = None;
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => {
+                    failure = Some("connection closed".to_owned());
+                    break;
+                }
+                Ok(n) => match self.niri.feed(buf.get(..n).unwrap_or(&[])) {
+                    Ok(c) => changed |= c,
+                    Err(err) => {
+                        failure = Some(err.to_string());
+                        break;
+                    }
+                },
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => {
+                    failure = Some(err.to_string());
+                    break;
+                }
+            }
+        }
+        if changed {
+            self.on_niri_state_changed();
+        }
+        if let Some(reason) = failure {
+            self.niri_disconnected(&reason);
+            return Ok(PostAction::Remove);
+        }
+        Ok(PostAction::Continue)
+    }
+
+    fn niri_disconnected(&mut self, reason: &str) {
+        self.niri.token = None;
+        let outcome = self.niri.on_disconnected();
+        if outcome.cleared {
+            self.on_niri_state_changed();
+        }
+        if outcome.warn {
+            let _ = writeln!(
+                io::stderr(),
+                "{}: warning: niri IPC unavailable ({reason}); bars show no workspaces, retrying with backoff",
+                evoker_core::APP_ID
+            );
+        }
+        self.schedule_niri_retry(outcome.retry_in);
+    }
+
+    fn schedule_niri_retry(&mut self, delay: std::time::Duration) {
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Some(token) = self.niri.retry.take() {
+            handle.remove(token);
+        }
+        if let Ok(token) = handle.insert_source(Timer::from_duration(delay), |_, _, state| {
+            state.niri.retry = None;
+            state.niri_connect();
+            TimeoutAction::Drop
+        }) {
+            self.niri.retry = Some(token);
+        }
+    }
+
+    /// Propagates the focused output to the tracker and redraws bars on demand.
+    fn on_niri_state_changed(&mut self) {
+        let focused = self.niri.state.focused_output().map(str::to_owned);
+        let _ = self.tracker.set_niri_focused_by_name(focused.as_deref());
+        self.mark_all_bars_dirty();
+    }
+
+    // ---- clock source --------------------------------------------------------------------
+
+    fn start_clock(&mut self) {
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let (text, delay) = clock::sample();
+        if self.clock.update(text) {
+            self.mark_all_bars_dirty();
+        }
+        if let Some(token) = self.clock_timer.take() {
+            handle.remove(token);
+        }
+        if let Ok(token) = handle.insert_source(Timer::from_duration(delay), |_, _, state| {
+            let (text, next) = clock::sample();
+            if state.clock.update(text) {
+                state.mark_all_bars_dirty();
+            }
+            TimeoutAction::ToDuration(next)
+        }) {
+            self.clock_timer = Some(token);
         }
     }
 
@@ -690,6 +952,7 @@ impl WaylandState {
         let action = self
             .tracker
             .on_output_added(id, name, initial_scale, logical_size);
+        self.wl_outputs.insert(id, output.clone());
 
         match action {
             OutputAction::CreateSurface { id, scale } => {
@@ -709,54 +972,21 @@ impl WaylandState {
                     return;
                 }
 
-                let canvas = match ShmCanvas::new(&self.shm) {
-                    Ok(c) => c,
-                    Err(err) => {
+                for kind in BarKind::ALL {
+                    if !self.bar_visibility.is_visible(kind) {
+                        continue;
+                    }
+                    if let Err(err) = self.create_bar_surface(id, kind) {
                         self.wallpaper.remove_output(id);
                         self.pending_error = Some(WaylandError::Shm(err));
                         self.request_exit();
                         return;
                     }
-                };
-
-                let wl_surface = self.compositor.create_surface(qh);
-                let (fractional_scale, viewport) =
-                    if let Some((ref frac_mgr, ref viewporter)) = self.fractional_scaling {
-                        let frac = frac_mgr.get_fractional_scale(&wl_surface, qh, id);
-                        let vp = viewporter.get_viewport(&wl_surface, qh, ());
-                        (Some(frac), Some(vp))
-                    } else {
-                        (None, None)
-                    };
-
-                let layer = self.layer_shell.create_layer_surface(
-                    qh,
-                    wl_surface,
-                    Layer::Top,
-                    Some(evoker_core::namespace(SURFACE_NAME)),
-                    Some(output),
-                );
-                layer.set_anchor(Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
-                layer.set_size(0, SURFACE_HEIGHT);
-                layer.set_exclusive_zone(0);
-                layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-                layer.commit();
-
-                self.surfaces.insert(
-                    id,
-                    OutputSurface {
-                        fractional_scale,
-                        viewport,
-                        layer: Some(layer),
-                        canvas,
-                        pixmap: None,
-                        scale,
-                        redraw: Redraw::default(),
-                    },
-                );
+                }
             }
             other => self.apply_action(other),
         }
+        self.on_niri_state_changed();
     }
 
     fn apply_action(&mut self, action: OutputAction) {
@@ -764,27 +994,36 @@ impl WaylandState {
             OutputAction::NoOp | OutputAction::CreateSurface { .. } => {}
             OutputAction::RedrawSurface { id, scale } => {
                 self.wallpaper.update_scale(id, scale);
-                if let Some(entry) = self.surfaces.get_mut(&id) {
-                    entry.scale = scale;
-                    entry.redraw.mark_dirty();
+                for kind in BarKind::ALL {
+                    if let Some(entry) = self.surfaces.get_mut(&(id, kind)) {
+                        entry.scale = scale;
+                        entry.redraw.mark_dirty();
+                    }
                 }
             }
             OutputAction::DestroyResources { id } => {
-                let _ = self.surfaces.remove(&id);
+                for kind in BarKind::ALL {
+                    let _ = self.surfaces.remove(&(id, kind));
+                }
+                self.wl_outputs.remove(&id);
                 self.wallpaper.remove_output(id);
             }
         }
     }
 
-    fn find_bar_output_by_surface(&self, surface: &wl_surface::WlSurface) -> Option<u64> {
+    fn find_bar_output_by_surface(
+        &self,
+        surface: &wl_surface::WlSurface,
+    ) -> Option<(u64, BarKind)> {
         self.surfaces
             .iter()
             .find(|(_, entry)| entry.matches_wl_surface(surface))
-            .map(|(&id, _)| id)
+            .map(|(&key, _)| key)
     }
 
     fn find_any_output_by_surface(&self, surface: &wl_surface::WlSurface) -> Option<u64> {
         self.find_bar_output_by_surface(surface)
+            .map(|(id, _)| id)
             .or_else(|| self.wallpaper.find_output_by_surface(surface))
     }
 }
@@ -876,8 +1115,8 @@ impl OutputHandler for WaylandState {
 impl LayerShellHandler for WaylandState {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         let wl_surface = layer.wl_surface();
-        if let Some(id) = self.find_bar_output_by_surface(wl_surface) {
-            let _ = self.surfaces.remove(&id);
+        if let Some(key) = self.find_bar_output_by_surface(wl_surface) {
+            let _ = self.surfaces.remove(&key);
         } else if let Some(id) = self.wallpaper.find_output_by_surface(wl_surface) {
             self.wallpaper.remove_output(id);
         }
@@ -892,7 +1131,7 @@ impl LayerShellHandler for WaylandState {
         _serial: u32,
     ) {
         let wl_surface = layer.wl_surface();
-        if let Some(id) = self.find_bar_output_by_surface(wl_surface) {
+        if let Some((id, kind)) = self.find_bar_output_by_surface(wl_surface) {
             let (mut w, h) = configure.new_size;
             if w == 0 {
                 w = self
@@ -904,8 +1143,12 @@ impl LayerShellHandler for WaylandState {
             if w == 0 {
                 return;
             }
-            let h = if h == 0 { SURFACE_HEIGHT } else { h };
-            if let Some(entry) = self.surfaces.get_mut(&id) {
+            let h = if h == 0 {
+                u32::from(self.config.bars.height)
+            } else {
+                h
+            };
+            if let Some(entry) = self.surfaces.get_mut(&(id, kind)) {
                 entry.redraw.configure(w, h);
             }
             return;

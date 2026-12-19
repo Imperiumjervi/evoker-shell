@@ -333,7 +333,7 @@ pub fn pixmap_to_wl_shm_bgra(pixmap: &Pixmap, dst_bgra: &mut [u8]) -> Result<usi
     rgba_to_wl_shm_bgra(pixmap.data(), dst_bgra)
 }
 
-fn center_y_in_band(band_y: i32, band_height: u32, content_height: u32) -> i32 {
+pub fn center_y_in_band(band_y: i32, band_height: u32, content_height: u32) -> i32 {
     let band_h = i64::from(band_height);
     let content_h = i64::from(content_height);
     let offset = (band_h - content_h) / 2;
@@ -357,7 +357,7 @@ fn blend_over_opaque(dst: Rgb, fg: Rgb, alpha: u8) -> Rgb {
     Rgb::new(r, g, b)
 }
 
-fn composite_opaque_pixel(pixmap: &mut Pixmap, x: i32, y: i32, fg: Rgb, alpha: u8) {
+pub fn composite_opaque_pixel(pixmap: &mut Pixmap, x: i32, y: i32, fg: Rgb, alpha: u8) {
     if alpha == 0 {
         return;
     }
