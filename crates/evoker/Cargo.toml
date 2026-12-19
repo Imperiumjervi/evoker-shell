@@ -10,3 +10,5 @@ evoker-core = { path = "../evoker-core" }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 thiserror = { workspace = true }
 tiny-skia = "0.12.0"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }

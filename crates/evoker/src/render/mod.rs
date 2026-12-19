@@ -5,6 +5,8 @@ pub mod text;
 use evoker_core::palette::{Palette, Rgb};
 use tiny_skia::{BlendMode, Paint, Pixmap, PremultipliedColorU8, Rect, Transform};
 
+use crate::wayland::output::ScaleFactor;
+
 pub use self::text::{FontError, TextEngine};
 
 /// Horizontal inner padding on each side of `[ NAME ]` TUI chip labels.
@@ -77,37 +79,53 @@ pub fn fill_rect(pixmap: &mut Pixmap, x: i32, y: i32, width: u32, height: u32, c
 
 /// Draws a crisp, 100 % opaque, exact `1 px` inner border (`r = 0`, zero antialiasing blur)
 /// for the rectangle `[x, x + width) x [y, y + height)`.
+#[allow(dead_code)]
 pub fn stroke_rect_1px(pixmap: &mut Pixmap, x: i32, y: i32, width: u32, height: u32, color: Rgb) {
-    if width == 0 || height == 0 {
+    stroke_rect_border(pixmap, x, y, width, height, 1, color);
+}
+
+/// Draws a crisp, 100 % opaque inner border of `border_px` physical pixels (`r = 0`, no blur).
+pub fn stroke_rect_border(
+    pixmap: &mut Pixmap,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    border_px: u32,
+    color: Rgb,
+) {
+    if width == 0 || height == 0 || border_px == 0 {
         return;
     }
-    if width == 1 || height == 1 {
+    if width <= border_px.saturating_mul(2) || height <= border_px.saturating_mul(2) {
         fill_rect(pixmap, x, y, width, height, color);
         return;
     }
 
-    // Top 1 px edge.
-    fill_rect(pixmap, x, y, width, 1, color);
+    // Top edge.
+    fill_rect(pixmap, x, y, width, border_px, color);
 
-    // Bottom 1 px edge.
+    // Bottom edge.
     if let Some(bottom_y) = i64::from(y)
-        .checked_add(i64::from(height - 1))
+        .checked_add(i64::from(height - border_px))
         .and_then(|v| i32::try_from(v).ok())
     {
-        fill_rect(pixmap, x, bottom_y, width, 1, color);
+        fill_rect(pixmap, x, bottom_y, width, border_px, color);
     }
 
-    // Left and right 1 px vertical edges between top and bottom rows.
-    let inner_height = height - 2;
+    // Left and right vertical edges between top and bottom bands.
+    let inner_height = height - border_px * 2;
     if inner_height > 0
-        && let Some(inner_y) = y.checked_add(1)
+        && let Some(inner_y) = i64::from(y)
+            .checked_add(i64::from(border_px))
+            .and_then(|v| i32::try_from(v).ok())
     {
-        fill_rect(pixmap, x, inner_y, 1, inner_height, color);
+        fill_rect(pixmap, x, inner_y, border_px, inner_height, color);
         if let Some(right_x) = i64::from(x)
-            .checked_add(i64::from(width - 1))
+            .checked_add(i64::from(width - border_px))
             .and_then(|v| i32::try_from(v).ok())
         {
-            fill_rect(pixmap, right_x, inner_y, 1, inner_height, color);
+            fill_rect(pixmap, right_x, inner_y, border_px, inner_height, color);
         }
     }
 }
@@ -127,6 +145,7 @@ pub fn format_chip_text(name: &str) -> String {
 /// `cosmic-text` glyphs alpha-composited onto the opaque `pixmap`.
 ///
 /// Returns the total horizontal width of the rendered chip in pixels.
+#[allow(dead_code)]
 pub fn draw_chip_label(
     pixmap: &mut Pixmap,
     text_engine: &mut TextEngine,
@@ -135,14 +154,43 @@ pub fn draw_chip_label(
     name: &str,
     colors: ChipColors,
 ) -> u32 {
+    draw_chip_label_scaled(
+        pixmap,
+        text_engine,
+        origin,
+        height,
+        name,
+        colors,
+        ScaleFactor::default(),
+    )
+}
+
+/// Draws a TUI `[ NAME ]` chip aligned to physical pixels for `scale`, preserving a crisp
+/// `1 px` physical border (`scale.border_width_px()`) with zero subpixel blur.
+#[allow(clippy::cast_precision_loss)]
+pub fn draw_chip_label_scaled(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    origin: (i32, i32),
+    height: u32,
+    name: &str,
+    colors: ChipColors,
+    scale: ScaleFactor,
+) -> u32 {
     if height == 0 {
         return 0;
     }
     let formatted = format_chip_text(name);
     let mut shaped = text_engine.shape_line(&formatted);
 
-    let total_pad = CHIP_INNER_PAD_X.saturating_mul(2);
-    let chip_width = shaped.width_px.saturating_add(total_pad).max(2);
+    let pad_px =
+        u32::try_from(scale.snap_px(CHIP_INNER_PAD_X as f32).max(1)).unwrap_or(CHIP_INNER_PAD_X);
+    let border_px = scale.border_width_px();
+    let total_pad = pad_px.saturating_mul(2);
+    let chip_width = shaped
+        .width_px
+        .saturating_add(total_pad)
+        .max(border_px.saturating_mul(2));
 
     fill_rect(
         pixmap,
@@ -152,16 +200,17 @@ pub fn draw_chip_label(
         height,
         colors.chip_bg,
     );
-    stroke_rect_1px(
+    stroke_rect_border(
         pixmap,
         origin.0,
         origin.1,
         chip_width,
         height,
+        border_px,
         colors.border,
     );
 
-    let pad_i32 = i32::try_from(CHIP_INNER_PAD_X).unwrap_or(6);
+    let pad_i32 = i32::try_from(pad_px).unwrap_or(6);
     let text_x = origin.0.saturating_add(pad_i32);
     let text_y = center_y_in_band(origin.1, height, shaped.height_px);
 
@@ -194,30 +243,49 @@ pub fn draw_text_in_band(
     shaped.width_px
 }
 
-/// Renders the `T03b` opaque TUI verification bar (`1 px` border, `[ EVOKER ]` chip, and `</3` test string).
+/// Renders the `T03b` opaque TUI verification bar at `1.0` scale.
+#[allow(dead_code)]
 pub fn draw_verification_bar(pixmap: &mut Pixmap, text_engine: &mut TextEngine, palette: &Palette) {
+    draw_verification_bar_scaled(pixmap, text_engine, palette, ScaleFactor::default());
+}
+
+/// Renders the opaque TUI verification bar onto a physical-resolution `pixmap` using `scale`
+/// (`snap_px` layout coordinates and `1 px` physical borders with zero subpixel blur).
+pub fn draw_verification_bar_scaled(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    palette: &Palette,
+    scale: ScaleFactor,
+) {
     let width = pixmap.width();
     let height = pixmap.height();
+    let border_px = scale.border_width_px();
     fill_rect(pixmap, 0, 0, width, height, palette.surface);
-    stroke_rect_1px(pixmap, 0, 0, width, height, palette.border);
+    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.border);
 
-    let chip_margin_y: u32 = if height > 6 { 3 } else { 0 };
+    let snapped_margin_y = u32::try_from(scale.snap_px(3.0).max(0)).unwrap_or(0);
+    let chip_margin_y: u32 = if height > snapped_margin_y.saturating_mul(2) {
+        snapped_margin_y
+    } else {
+        0
+    };
     let chip_height = height
         .saturating_sub(chip_margin_y.saturating_mul(2))
         .max(1);
     let chip_y = i32::try_from(chip_margin_y).unwrap_or(0);
-    let chip_x: i32 = 6;
+    let chip_x = scale.snap_px(6.0).max(0);
 
-    let chip_width = draw_chip_label(
+    let chip_width = draw_chip_label_scaled(
         pixmap,
         text_engine,
         (chip_x, chip_y),
         chip_height,
         TEST_SURFACE_CHIP,
         ChipColors::from_palette(palette),
+        scale,
     );
 
-    let gap_x: i32 = 10;
+    let gap_x = scale.snap_px(10.0).max(0);
     let text_x = chip_x
         .saturating_add(i32::try_from(chip_width).unwrap_or(i32::MAX))
         .saturating_add(gap_x);
@@ -480,5 +548,29 @@ mod tests {
             glyph_pixels_drawn > 0,
             "expected rasterized glyph pixels on verification bar"
         );
+
+        // Verify fractional scales (1.25 and 1.5) keep crisp 1 px physical outer borders.
+        for frac in [150_u32, 180_u32, 240_u32] {
+            let scale = ScaleFactor::from_fractional_120(frac);
+            let (pw, ph) = scale.physical_size(320, 28);
+            let mut scaled_pm = match new_opaque_pixmap(pw, ph, palette.bg) {
+                Ok(p) => p,
+                Err(err) => panic!("scaled pixmap allocation failed: {err}"),
+            };
+            draw_verification_bar_scaled(&mut scaled_pm, &mut engine, &palette, scale);
+            assert_eq!(
+                pixel_rgba(&scaled_pm, 0, 0),
+                [palette.border.r, palette.border.g, palette.border.b, 0xFF]
+            );
+            assert_eq!(
+                pixel_rgba(&scaled_pm, 1, 1),
+                [
+                    palette.surface.r,
+                    palette.surface.g,
+                    palette.surface.b,
+                    0xFF
+                ]
+            );
+        }
     }
 }

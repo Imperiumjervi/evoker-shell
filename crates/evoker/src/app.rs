@@ -101,7 +101,8 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
         })
         .map_err(loop_err)?;
 
-    // Orderly teardown: destroy layer surface and wl_shm pool, then flush requests.
+    // Orderly teardown: destroy all output surfaces and wl_shm pools, then flush requests.
+    state.shutdown();
     drop(state);
     drop(event_loop);
     let _ = conn.flush();

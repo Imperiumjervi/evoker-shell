@@ -188,6 +188,8 @@ dependencies = [
  "smithay-client-toolkit",
  "thiserror",
  "tiny-skia",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]
