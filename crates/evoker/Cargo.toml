@@ -16,7 +16,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 libpulse-binding = { version = "2.30.1", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 thiserror = { workspace = true }
 tiny-skia = "0.12.0"
 wayland-client = "0.31"

@@ -19,7 +19,7 @@ use calloop::{
 use evoker_core::{
     ShellState,
     config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
-    ipc::{BarTarget, IpcRequest, IpcResponse},
+    ipc::{BarTarget, GalleryAction, IpcRequest, IpcResponse},
     palette::Palette,
 };
 use smithay_client_toolkit::{
@@ -30,10 +30,14 @@ use smithay_client_toolkit::{
         Connection, Dispatch, Proxy, QueueHandle,
         backend::ObjectId,
         globals::GlobalList,
-        protocol::{wl_output, wl_surface},
+        protocol::{wl_keyboard, wl_output, wl_seat, wl_surface},
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
+    seat::{
+        Capability, SeatHandler, SeatState,
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
+    },
     shell::{
         WaylandSurface,
         wlr_layer::{
@@ -58,6 +62,7 @@ use wayland_protocols::wp::{
 use self::output::{OutputAction, OutputTracker, ScaleFactor};
 use self::shm::{ShmCanvas, ShmError};
 use crate::modules::bar_common::{BarKind, BarVisibility, Painter};
+use crate::modules::gallery::{GalleryState, draw_gallery, overlay_logical_size};
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
     WallpaperSurfaceContext, extract_palette_from_decoded,
@@ -75,6 +80,7 @@ use crate::sources::{
     metrics::MetricsState,
     niri::{self, NiriLink},
     system_bus::{self, SystemBusEvent, SystemBusHandle},
+    thumbs::{ThumbLoader, ThumbReady, scan_wallpapers},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -164,6 +170,19 @@ struct PaletteTransition {
     started_at: Instant,
 }
 
+/// Ephemeral `evoker:gallery` overlay state; owns a dedicated `wl_shm` `SlotPool`
+/// (`OutputSurface::canvas`) created on open and destroyed immediately on close.
+struct GalleryOverlay {
+    output_id: u64,
+    generation: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    state: GalleryState,
+    loader: Option<ThumbLoader>,
+    thumb_token: Option<RegistrationToken>,
+    slide_token: Option<RegistrationToken>,
+}
+
 /// Initial runtime configuration and preloaded resources passed into [`WaylandState::new`].
 pub struct StartupContext {
     pub text_engine: TextEngine,
@@ -177,6 +196,7 @@ pub struct StartupContext {
 pub struct WaylandState {
     registry_state: RegistryState,
     output_state: OutputState,
+    seat_state: SeatState,
     shm: Shm,
     compositor: CompositorState,
     layer_shell: LayerShell,
@@ -186,6 +206,10 @@ pub struct WaylandState {
     next_output_id: u64,
     surfaces: BTreeMap<(u64, BarKind), OutputSurface>,
     wl_outputs: HashMap<u64, wl_output::WlOutput>,
+    keyboards: HashMap<ObjectId, wl_keyboard::WlKeyboard>,
+    keyboard_focus_surface: Option<ObjectId>,
+    gallery: Option<GalleryOverlay>,
+    gallery_generation: u64,
     qh: QueueHandle<Self>,
     bar_visibility: BarVisibility,
     niri: NiriLink,
@@ -246,6 +270,7 @@ impl WaylandState {
         let mut state = Self {
             registry_state: RegistryState::new(globals),
             output_state: OutputState::new(globals, qh),
+            seat_state: SeatState::new(globals, qh),
             shm,
             compositor,
             layer_shell,
@@ -255,6 +280,10 @@ impl WaylandState {
             next_output_id: 1,
             surfaces: BTreeMap::new(),
             wl_outputs: HashMap::new(),
+            keyboards: HashMap::new(),
+            keyboard_focus_surface: None,
+            gallery: None,
+            gallery_generation: 0,
             qh: qh.clone(),
             bar_visibility: BarVisibility::new(ctx.config.bars.always_visible),
             niri: NiriLink::default(),
@@ -314,6 +343,11 @@ impl WaylandState {
 
     /// Explicitly destroys active timers, per-output surfaces, extension proxies, and `wl_shm` pools.
     pub fn shutdown(&mut self) {
+        self.close_gallery();
+        for (_, kb) in self.keyboards.drain() {
+            kb.release();
+        }
+        self.keyboard_focus_surface = None;
         if let Some(ref handle) = self.loop_handle {
             if let Some(token) = self.crossfade_timer.take() {
                 handle.remove(token);
@@ -441,6 +475,66 @@ impl WaylandState {
                 entry.canvas.paint_pixmap(wl_surface, pixmap)?;
             }
         }
+
+        self.draw_gallery_if_dirty()?;
+        Ok(())
+    }
+
+    fn draw_gallery_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut gallery) = self.gallery else {
+            return Ok(());
+        };
+        let Some((logical_w, logical_h)) = gallery.surface.redraw.take() else {
+            return Ok(());
+        };
+        if logical_w == 0 || logical_h == 0 {
+            return Ok(());
+        }
+        let Some(ref layer) = gallery.surface.layer else {
+            return Ok(());
+        };
+        let wl_surface = layer.wl_surface();
+
+        if let Ok(region) = Region::new(&self.compositor) {
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                region.add(0, 0, lw, lh);
+            }
+            wl_surface.set_opaque_region(Some(region.wl_region()));
+        }
+
+        let render_scale = if let Some(ref viewport) = gallery.surface.viewport {
+            wl_surface.set_buffer_scale(1);
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                viewport.set_destination(lw, lh);
+            }
+            gallery.surface.scale
+        } else {
+            let buf_scale = gallery.surface.scale.fallback_buffer_scale();
+            wl_surface.set_buffer_scale(buf_scale);
+            ScaleFactor::from_integer(buf_scale)
+        };
+
+        let (physical_w, physical_h) = render_scale.physical_size(logical_w, logical_h);
+        let needs_alloc = gallery
+            .surface
+            .pixmap
+            .as_ref()
+            .is_none_or(|p| p.width() != physical_w || p.height() != physical_h);
+        if needs_alloc {
+            gallery.surface.pixmap =
+                Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
+        }
+        if let Some(ref mut pixmap) = gallery.surface.pixmap {
+            draw_gallery(
+                pixmap,
+                &mut self.text_engine,
+                &gallery.state,
+                &self.palette,
+                render_scale,
+                Instant::now(),
+            );
+            gallery.surface.canvas.paint_pixmap(wl_surface, pixmap)?;
+        }
         Ok(())
     }
 
@@ -469,9 +563,7 @@ impl WaylandState {
             IpcRequest::PaletteRefresh => self.handle_palette_refresh(),
             IpcRequest::Reload => self.handle_reload(stderr),
             IpcRequest::BarToggle { target } => self.handle_bar_toggle(target),
-            IpcRequest::Gallery { .. } => {
-                IpcResponse::error("gallery is not implemented yet (scheduled for T07)")
-            }
+            IpcRequest::Gallery { action } => self.handle_gallery_ipc(action),
             IpcRequest::Launcher { .. } => {
                 IpcResponse::error("launcher is not implemented yet (scheduled for T08)")
             }
@@ -484,16 +576,21 @@ impl WaylandState {
             Err(err) => return IpcResponse::error(err.to_string()),
         };
         let resolved_path = std::fs::canonicalize(&expanded).unwrap_or(expanded);
-        let decoded = match decode_image(&resolved_path) {
-            Ok(img) => img,
-            Err(err) => return IpcResponse::error(err.to_string()),
-        };
+        match self.apply_wallpaper_path(resolved_path, stderr) {
+            Ok(palette_updated) => IpcResponse::wallpaper_set(palette_updated),
+            Err(err) => IpcResponse::error(err),
+        }
+    }
+
+    fn apply_wallpaper_path(
+        &mut self,
+        resolved_path: PathBuf,
+        stderr: &mut dyn io::Write,
+    ) -> Result<bool, String> {
+        let decoded = decode_image(&resolved_path).map_err(|err| err.to_string())?;
 
         let auto_palette = if self.config.palette.mode == PaletteMode::Auto {
-            match extract_palette_from_decoded(&decoded) {
-                Ok(p) => Some(p),
-                Err(err) => return IpcResponse::error(err.to_string()),
-            }
+            Some(extract_palette_from_decoded(&decoded).map_err(|err| err.to_string())?)
         } else {
             None
         };
@@ -514,7 +611,7 @@ impl WaylandState {
                     self.cancel_crossfade_timer();
                 }
             }
-            Err(err) => return IpcResponse::error(err.to_string()),
+            Err(err) => return Err(err.to_string()),
         }
 
         let palette_updated = if let Some(next_palette) = auto_palette {
@@ -538,7 +635,7 @@ impl WaylandState {
             }
         }
 
-        IpcResponse::wallpaper_set(palette_updated)
+        Ok(palette_updated)
     }
 
     fn handle_palette_refresh(&mut self) -> IpcResponse {
@@ -586,6 +683,11 @@ impl WaylandState {
         if self.config.general.animations == AnimationsMode::Off {
             self.cancel_crossfade_timer();
             self.wallpaper.finish_crossfade();
+            self.cancel_gallery_slide_timer();
+        }
+        if let Some(ref mut gallery) = self.gallery {
+            gallery.state.set_animations(self.config.general.animations);
+            gallery.surface.redraw.mark_dirty();
         }
 
         let configured_wp = self.config.wallpaper.current.trim().to_owned();
@@ -643,6 +745,250 @@ impl WaylandState {
     fn mark_all_bars_dirty(&mut self) {
         for entry in self.surfaces.values_mut() {
             entry.redraw.mark_dirty();
+        }
+        if let Some(ref mut gallery) = self.gallery {
+            gallery.surface.redraw.mark_dirty();
+        }
+    }
+
+    // ---- Ephemeral gallery (`evoker:gallery`) + keyboard dispatch -------------------------
+
+    fn handle_gallery_ipc(&mut self, action: GalleryAction) -> IpcResponse {
+        match action {
+            GalleryAction::Toggle => {
+                if self.gallery.is_some() {
+                    self.close_gallery();
+                    IpcResponse::visible(false)
+                } else {
+                    match self.open_gallery() {
+                        Ok(()) => IpcResponse::visible(true),
+                        Err(err) => IpcResponse::error(err),
+                    }
+                }
+            }
+        }
+    }
+
+    fn open_gallery(&mut self) -> Result<(), String> {
+        self.close_gallery();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for gallery".to_owned())?;
+        let output = self
+            .wl_outputs
+            .get(&output_id)
+            .cloned()
+            .ok_or_else(|| "active Wayland output proxy unavailable".to_owned())?;
+
+        let tracked = self.tracker.get(output_id);
+        let scale = tracked.map(|o| o.scale).unwrap_or_default();
+        let requested_size = overlay_logical_size(tracked.and_then(|o| o.logical_size));
+
+        let qh = self.qh.clone();
+        // Dedicated wl_shm SlotPool created exclusively for this gallery session.
+        let canvas = ShmCanvas::new(&self.shm).map_err(|err| err.to_string())?;
+        let wl_surface = self.compositor.create_surface(&qh);
+        let (fractional_scale, viewport) =
+            if let Some((ref frac_mgr, ref viewporter)) = self.fractional_scaling {
+                let frac = frac_mgr.get_fractional_scale(&wl_surface, &qh, output_id);
+                let vp = viewporter.get_viewport(&wl_surface, &qh, ());
+                (Some(frac), Some(vp))
+            } else {
+                (None, None)
+            };
+
+        let layer = self.layer_shell.create_layer_surface(
+            &qh,
+            wl_surface,
+            Layer::Overlay,
+            Some(evoker_core::namespace("gallery")),
+            Some(&output),
+        );
+        layer.set_anchor(Anchor::empty());
+        layer.set_size(requested_size.0, requested_size.1);
+        layer.set_exclusive_zone(0);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        layer.commit();
+
+        let wall_dir = expand_tilde(&self.config.wallpaper.dir, self.home_dir.as_deref())
+            .unwrap_or_else(|_| PathBuf::from(&self.config.wallpaper.dir));
+        let paths = scan_wallpapers(&wall_dir);
+        let state = GalleryState::new(
+            paths,
+            self.wallpaper.current_path(),
+            self.config.general.animations,
+        );
+
+        self.gallery_generation = self.gallery_generation.wrapping_add(1);
+        let generation = self.gallery_generation;
+
+        let (loader, thumb_token) = if !state.is_empty()
+            && let Some(ref handle) = self.loop_handle
+        {
+            let (tx, rx) = calloop::channel::channel::<ThumbReady>();
+            let thumbs_dir = self.paths.as_ref().map(EvokerPaths::thumbs_dir);
+            let spawn_paths = state.paths().to_vec();
+            let priority_center = state.selected_index();
+            let token = handle
+                .insert_source(rx, |event, _, st| {
+                    if let ChannelEvent::Msg(ready) = event
+                        && let Some(ref mut g) = st.gallery
+                        && g.generation == ready.generation
+                        && g.state.paths().get(ready.index) == Some(&ready.path)
+                    {
+                        g.state.insert_thumbnail(ready.index, ready.thumb);
+                        g.surface.redraw.mark_dirty();
+                    }
+                })
+                .ok();
+            let loader = token.is_some().then(|| {
+                ThumbLoader::spawn(generation, spawn_paths, priority_center, thumbs_dir, tx)
+            });
+            (loader, token)
+        } else {
+            (None, None)
+        };
+
+        self.gallery = Some(GalleryOverlay {
+            output_id,
+            generation,
+            requested_size,
+            surface: OutputSurface {
+                fractional_scale,
+                viewport,
+                layer: Some(layer),
+                canvas,
+                pixmap: None,
+                scale,
+                redraw: Redraw::default(),
+            },
+            state,
+            loader,
+            thumb_token,
+            slide_token: None,
+        });
+
+        Ok(())
+    }
+
+    /// Closes `evoker:gallery` and immediately destroys its dedicated `wl_shm` `SlotPool`,
+    /// `LayerSurface`, `WpViewport`, `WpFractionalScaleV1`, timers, worker, and thumbnail RAM.
+    fn close_gallery(&mut self) {
+        let Some(mut gallery) = self.gallery.take() else {
+            return;
+        };
+        if let Some(ref mut loader) = gallery.loader {
+            loader.cancel();
+        }
+        if let Some(ref handle) = self.loop_handle {
+            if let Some(token) = gallery.thumb_token.take() {
+                handle.remove(token);
+            }
+            if let Some(token) = gallery.slide_token.take() {
+                handle.remove(token);
+            }
+        }
+        gallery.state.clear_thumbnails();
+        // Dropping `gallery` destroys `OutputSurface` (WpFractionalScaleV1, WpViewport,
+        // LayerSurface, and dedicated `ShmCanvas`/`SlotPool`).
+        drop(gallery);
+    }
+
+    fn cancel_gallery_slide_timer(&mut self) {
+        if let Some(ref mut gallery) = self.gallery
+            && let Some(token) = gallery.slide_token.take()
+            && let Some(ref handle) = self.loop_handle
+        {
+            handle.remove(token);
+        }
+    }
+
+    fn schedule_gallery_slide_timer(&mut self) {
+        self.cancel_gallery_slide_timer();
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let token = handle
+            .insert_source(
+                Timer::from_duration(ANIMATION_FRAME_INTERVAL),
+                |_, _, st| {
+                    let Some(ref mut gallery) = st.gallery else {
+                        return TimeoutAction::Drop;
+                    };
+                    let active = gallery.state.tick_slide(Instant::now());
+                    gallery.surface.redraw.mark_dirty();
+                    if active {
+                        TimeoutAction::ToDuration(ANIMATION_FRAME_INTERVAL)
+                    } else {
+                        gallery.slide_token = None;
+                        TimeoutAction::Drop
+                    }
+                },
+            )
+            .ok();
+        if let Some(ref mut gallery) = self.gallery {
+            gallery.slide_token = token;
+        }
+    }
+
+    fn handle_key_press(&mut self, keysym: Keysym) {
+        if self.gallery.is_some() {
+            match keysym {
+                Keysym::Left | Keysym::h | Keysym::H => {
+                    let now = Instant::now();
+                    let moved = self
+                        .gallery
+                        .as_mut()
+                        .is_some_and(|g| g.state.step_left(now));
+                    if moved {
+                        if let Some(ref mut g) = self.gallery {
+                            g.surface.redraw.mark_dirty();
+                        }
+                        if self.config.general.animations == AnimationsMode::Short {
+                            self.schedule_gallery_slide_timer();
+                        }
+                    }
+                }
+                Keysym::Right | Keysym::l | Keysym::L => {
+                    let now = Instant::now();
+                    let moved = self
+                        .gallery
+                        .as_mut()
+                        .is_some_and(|g| g.state.step_right(now));
+                    if moved {
+                        if let Some(ref mut g) = self.gallery {
+                            g.surface.redraw.mark_dirty();
+                        }
+                        if self.config.general.animations == AnimationsMode::Short {
+                            self.schedule_gallery_slide_timer();
+                        }
+                    }
+                }
+                Keysym::Return | Keysym::KP_Enter => {
+                    let chosen = self
+                        .gallery
+                        .as_ref()
+                        .and_then(|g| g.state.selected_path().map(Path::to_path_buf));
+                    self.close_gallery();
+                    if let Some(path) = chosen {
+                        let resolved = std::fs::canonicalize(&path).unwrap_or(path);
+                        let mut stderr = io::stderr();
+                        if let Err(err) = self.apply_wallpaper_path(resolved, &mut stderr) {
+                            let _ = writeln!(
+                                stderr,
+                                "{}: warning: gallery failed applying wallpaper: {err}",
+                                evoker_core::APP_ID
+                            );
+                        }
+                    }
+                }
+                Keysym::Escape => {
+                    self.close_gallery();
+                }
+                _ => {}
+            }
         }
     }
 
@@ -1150,8 +1496,17 @@ impl WaylandState {
                         entry.redraw.mark_dirty();
                     }
                 }
+                if let Some(ref mut gallery) = self.gallery
+                    && gallery.output_id == id
+                {
+                    gallery.surface.scale = scale;
+                    gallery.surface.redraw.mark_dirty();
+                }
             }
             OutputAction::DestroyResources { id } => {
+                if self.gallery.as_ref().is_some_and(|g| g.output_id == id) {
+                    self.close_gallery();
+                }
                 for kind in BarKind::ALL {
                     let _ = self.surfaces.remove(&(id, kind));
                 }
@@ -1175,6 +1530,12 @@ impl WaylandState {
         self.find_bar_output_by_surface(surface)
             .map(|(id, _)| id)
             .or_else(|| self.wallpaper.find_output_by_surface(surface))
+            .or_else(|| {
+                self.gallery
+                    .as_ref()
+                    .filter(|g| g.surface.matches_wl_surface(surface))
+                    .map(|g| g.output_id)
+            })
     }
 }
 
@@ -1265,7 +1626,13 @@ impl OutputHandler for WaylandState {
 impl LayerShellHandler for WaylandState {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         let wl_surface = layer.wl_surface();
-        if let Some(key) = self.find_bar_output_by_surface(wl_surface) {
+        if self
+            .gallery
+            .as_ref()
+            .is_some_and(|g| g.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_gallery();
+        } else if let Some(key) = self.find_bar_output_by_surface(wl_surface) {
             let _ = self.surfaces.remove(&key);
         } else if let Some(id) = self.wallpaper.find_output_by_surface(wl_surface) {
             self.wallpaper.remove_output(id);
@@ -1281,6 +1648,24 @@ impl LayerShellHandler for WaylandState {
         _serial: u32,
     ) {
         let wl_surface = layer.wl_surface();
+        if let Some(ref mut gallery) = self.gallery
+            && gallery.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                gallery.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                gallery.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                gallery.surface.redraw.configure(w, h);
+            }
+            return;
+        }
         if let Some((id, kind)) = self.find_bar_output_by_surface(wl_surface) {
             let (mut w, h) = configure.new_size;
             if w == 0 {
@@ -1333,7 +1718,122 @@ impl ProvidesRegistryState for WaylandState {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry_state
     }
-    registry_handlers![OutputState];
+    registry_handlers![OutputState, SeatState];
+}
+
+impl SeatHandler for WaylandState {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard
+            && !self.keyboards.contains_key(&seat.id())
+            && let Ok(kb) = self.seat_state.get_keyboard(qh, &seat, None)
+        {
+            self.keyboards.insert(seat.id(), kb);
+        }
+    }
+
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard
+            && let Some(kb) = self.keyboards.remove(&seat.id())
+        {
+            kb.release();
+        }
+    }
+
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        if let Some(kb) = self.keyboards.remove(&seat.id()) {
+            kb.release();
+        }
+    }
+}
+
+impl KeyboardHandler for WaylandState {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+        self.keyboard_focus_surface = Some(surface.id());
+    }
+
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        if self.keyboard_focus_surface.as_ref() == Some(&surface.id()) {
+            self.keyboard_focus_surface = None;
+        }
+    }
+
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        self.handle_key_press(event.keysym);
+    }
+
+    fn repeat_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        event: KeyEvent,
+    ) {
+        self.handle_key_press(event.keysym);
+    }
+
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _: RawModifiers,
+        _: u32,
+    ) {
+    }
 }
 
 impl Dispatch<WpViewporter, ()> for WaylandState {

@@ -7,3 +7,4 @@ pub mod clock;
 pub mod metrics;
 pub mod niri;
 pub mod system_bus;
+pub mod thumbs;
