@@ -1,11 +1,15 @@
 //! `wl_shm` helpers: pure buffer filling plus a thin `SlotPool` wrapper.
 
-use evoker_core::palette::Rgb;
 use smithay_client_toolkit::reexports::client::protocol::{wl_shm, wl_surface::WlSurface};
 use smithay_client_toolkit::shm::{
     Shm,
     slot::{CreateBufferError, SlotPool},
 };
+use tiny_skia::Pixmap;
+
+use crate::render::{RenderError, pixmap_to_wl_shm_bgra};
+#[cfg(test)]
+use evoker_core::palette::Rgb;
 
 /// Pixel format used for every Evoker buffer (alpha always `0xFF`).
 pub const FORMAT: wl_shm::Format = wl_shm::Format::Argb8888;
@@ -19,6 +23,8 @@ pub enum ShmError {
     Overflow { width: u32, height: u32 },
     #[error("wl_shm pool error: {0}")]
     Pool(String),
+    #[error(transparent)]
+    Render(#[from] RenderError),
 }
 
 /// Stride/length layout of a packed 4-byte-per-pixel buffer.
@@ -54,6 +60,7 @@ pub fn buffer_layout(width: u32, height: u32) -> Result<BufferLayout, ShmError> 
 
 /// Fills `canvas` with a flat, 100 % opaque `ARGB8888` colour
 /// (little-endian bytes: `B, G, R, 0xFF`). Trailing partial pixels are left untouched.
+#[cfg(test)]
 pub fn fill_opaque(canvas: &mut [u8], color: Rgb) {
     let (pixels, _tail) = canvas.as_chunks_mut::<4>();
     for px in pixels {
@@ -72,20 +79,14 @@ impl ShmCanvas {
         Ok(Self { pool })
     }
 
-    /// Paints a flat opaque frame and attaches/damages/commits it on `surface`.
-    pub fn paint(
-        &mut self,
-        surface: &WlSurface,
-        width: u32,
-        height: u32,
-        color: Rgb,
-    ) -> Result<(), ShmError> {
-        let layout = buffer_layout(width, height)?;
+    /// Converts an opaque `Pixmap` (`RGBA`) into `BGRA` (`0xFF` alpha) and commits it on `surface`.
+    pub fn paint_pixmap(&mut self, surface: &WlSurface, pixmap: &Pixmap) -> Result<(), ShmError> {
+        let layout = buffer_layout(pixmap.width(), pixmap.height())?;
         let (buffer, canvas) = self
             .pool
             .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
             .map_err(|e: CreateBufferError| ShmError::Pool(e.to_string()))?;
-        fill_opaque(canvas, color);
+        pixmap_to_wl_shm_bgra(pixmap, canvas)?;
         buffer
             .attach_to(surface)
             .map_err(|e| ShmError::Pool(e.to_string()))?;

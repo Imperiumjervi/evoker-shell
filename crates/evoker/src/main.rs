@@ -1,4 +1,5 @@
 mod app;
+mod render;
 mod wayland;
 
 use std::backtrace::Backtrace;
@@ -130,6 +131,47 @@ fn format_crash_entry(
     entry
 }
 
+fn format_fatal_entry(secs: u64, nanos: u32, message: &str) -> String {
+    let mut entry = String::new();
+    let _ = writeln!(entry, "=== {} fatal error ===", evoker_core::APP_ID);
+    let _ = writeln!(entry, "timestamp_unix: {secs}.{nanos:09}");
+    let _ = writeln!(entry, "message: {message}");
+    let _ = writeln!(entry, "====================");
+    entry
+}
+
+/// Pure, non-panicking fatal startup error writer (used e.g. when no configured font exists).
+///
+/// Writes to `stderr` and appends a timestamped record to `<state_base_dir>/evoker/crash.log`.
+fn record_fatal_error(
+    state_base_dir: Option<&Path>,
+    message: &str,
+    stderr: &mut dyn io::Write,
+) -> io::Result<PathBuf> {
+    let (secs, nanos) = current_unix_timestamp();
+    let entry = format_fatal_entry(secs, nanos, message);
+
+    let log_result = match state_base_dir {
+        Some(base_dir) => write_crash_log_entry(base_dir, &entry),
+        None => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "unable to resolve XDG_STATE_HOME or HOME",
+        )),
+    };
+
+    let _ = writeln!(stderr, "{}: {message}", evoker_core::APP_ID);
+    if let Err(ref err) = log_result {
+        let _ = writeln!(
+            stderr,
+            "{}: could not write {}: {err}",
+            evoker_core::APP_ID,
+            evoker_core::CRASH_LOG_FILENAME
+        );
+    }
+
+    log_result
+}
+
 /// Pure crash-log writer that appends a panic entry with timestamp and forced backtrace
 /// into `<state_base_dir>/evoker/crash.log`.
 fn write_crash_log_entry(state_base_dir: &Path, entry: &str) -> io::Result<PathBuf> {
@@ -225,8 +267,14 @@ fn main() -> ExitCode {
             let _ = write!(stdout, "{CTL_HELP}");
             ExitCode::from(0)
         }
-        Ok(Command::Daemon) => match app::run() {
+        Ok(Command::Daemon) => match app::run(&mut stderr) {
             Ok(()) => ExitCode::from(0),
+            Err(app::AppError::Font(err)) => {
+                let state_base_dir = resolve_state_base_dir();
+                let msg = err.to_string();
+                let _ = record_fatal_error(state_base_dir.as_deref(), &msg, &mut stderr);
+                ExitCode::from(1)
+            }
             Err(err) => {
                 let _ = writeln!(stderr, "{}: {err}", evoker_core::APP_ID);
                 ExitCode::from(1)
@@ -241,7 +289,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, parse_args, record_panic_report};
+    use super::{Command, parse_args, record_fatal_error, record_panic_report};
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
@@ -395,5 +443,44 @@ mod tests {
         let missing_result =
             record_panic_report(None, "missing state dir", None, &mut broken_stderr);
         assert!(missing_result.is_err());
+    }
+
+    #[test]
+    fn fatal_error_report_writes_font_failure_to_crash_log_and_stderr() -> io::Result<()> {
+        let base_dir = unique_tmp_dir("fatal-font");
+        let evoker_dir = base_dir.join(evoker_core::APP_ID);
+        let expected_log = evoker_dir.join(evoker_core::CRASH_LOG_FILENAME);
+
+        let mut guard = CreatedPathsGuard::new();
+        guard.dirs.push(base_dir.clone());
+        guard.dirs.push(evoker_dir);
+        guard.files.push(expected_log.clone());
+
+        let mut stderr_buf = Vec::new();
+        let written = record_fatal_error(
+            Some(&base_dir),
+            "unable to load any configured font (tried: /missing.ttf [not found])",
+            &mut stderr_buf,
+        )?;
+        assert_eq!(written, expected_log);
+
+        let log_contents = fs::read_to_string(&expected_log)?;
+        assert!(log_contents.contains("=== evoker fatal error ==="));
+        assert!(log_contents.contains("unable to load any configured font"));
+
+        let stderr_text = String::from_utf8_lossy(&stderr_buf);
+        assert!(stderr_text.contains("evoker: unable to load any configured font"));
+
+        // Also degrades cleanly on unwritable path + broken stderr.
+        let mut broken_stderr = FailingWriter;
+        assert!(
+            record_fatal_error(
+                Path::new("/dev/null").into(),
+                "no fonts",
+                &mut broken_stderr
+            )
+            .is_err()
+        );
+        Ok(())
     }
 }

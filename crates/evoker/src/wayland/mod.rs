@@ -2,7 +2,7 @@
 
 pub mod shm;
 
-use evoker_core::palette::Rgb;
+use evoker_core::palette::Palette;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_registry,
@@ -24,12 +24,13 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 
+use tiny_skia::Pixmap;
+
 use self::shm::{ShmCanvas, ShmError};
+use crate::render::{RenderError, TextEngine, draw_verification_bar, new_opaque_pixmap};
 
 pub const SURFACE_NAME: &str = "test-surface";
 pub const SURFACE_HEIGHT: u32 = 28;
-/// Flat colour of the T03a test surface.
-pub const SURFACE_COLOR: Rgb = Rgb::new(0x1e, 0x1e, 0x2e);
 
 #[derive(Debug, thiserror::Error)]
 pub enum WaylandError {
@@ -41,6 +42,8 @@ pub enum WaylandError {
     Global(String),
     #[error(transparent)]
     Shm(#[from] ShmError),
+    #[error(transparent)]
+    Render(#[from] RenderError),
 }
 
 /// On-demand redraw bookkeeping: a frame is painted only when `dirty` and sized.
@@ -82,12 +85,20 @@ pub struct WaylandState {
     compositor: CompositorState,
     layer: LayerSurface,
     canvas: ShmCanvas,
+    pixmap: Option<Pixmap>,
+    text_engine: TextEngine,
+    palette: Palette,
     redraw: Redraw,
     exit: bool,
 }
 
 impl WaylandState {
-    pub fn new(globals: &GlobalList, qh: &QueueHandle<Self>) -> Result<Self, WaylandError> {
+    pub fn new(
+        globals: &GlobalList,
+        qh: &QueueHandle<Self>,
+        text_engine: TextEngine,
+        palette: Palette,
+    ) -> Result<Self, WaylandError> {
         let global_err = |e: &dyn std::fmt::Display| WaylandError::Global(e.to_string());
         let compositor = CompositorState::bind(globals, qh).map_err(|e| global_err(&e))?;
         let shm = Shm::bind(globals, qh).map_err(|e| global_err(&e))?;
@@ -115,6 +126,9 @@ impl WaylandState {
             compositor,
             layer,
             canvas,
+            pixmap: None,
+            text_engine,
+            palette,
             redraw: Redraw::default(),
             exit: false,
         })
@@ -141,8 +155,17 @@ impl WaylandState {
                 .wl_surface()
                 .set_opaque_region(Some(region.wl_region()));
         }
-        self.canvas
-            .paint(self.layer.wl_surface(), width, height, SURFACE_COLOR)?;
+        let needs_alloc = self
+            .pixmap
+            .as_ref()
+            .is_none_or(|p| p.width() != width || p.height() != height);
+        if needs_alloc {
+            self.pixmap = Some(new_opaque_pixmap(width, height, self.palette.surface)?);
+        }
+        if let Some(ref mut pixmap) = self.pixmap {
+            draw_verification_bar(pixmap, &mut self.text_engine, &self.palette);
+            self.canvas.paint_pixmap(self.layer.wl_surface(), pixmap)?;
+        }
         Ok(())
     }
 }

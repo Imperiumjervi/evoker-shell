@@ -1,0 +1,484 @@
+//! Opaque 2D TUI primitives over `tiny_skia::Pixmap`, `cosmic-text` compositing, and `wl_shm` BGRA conversion.
+
+pub mod text;
+
+use evoker_core::palette::{Palette, Rgb};
+use tiny_skia::{BlendMode, Paint, Pixmap, PremultipliedColorU8, Rect, Transform};
+
+pub use self::text::{FontError, TextEngine};
+
+/// Horizontal inner padding on each side of `[ NAME ]` TUI chip labels.
+const CHIP_INNER_PAD_X: u32 = 6;
+
+/// Verification text rendered on `evoker:test-surface` in `T03b` (includes `</3` ligature check).
+pub const TEST_SURFACE_CHIP: &str = "EVOKER";
+pub const TEST_SURFACE_TEXT: &str = "TUI READY </3";
+
+/// Errors produced during `Pixmap` allocation or `RGBA -> BGRA` `wl_shm` buffer conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RenderError {
+    #[error("unable to allocate tiny-skia pixmap ({width}x{height})")]
+    PixmapAllocation { width: u32, height: u32 },
+    #[error("RGBA source byte length ({len}) is not a multiple of 4")]
+    InvalidRgbaLength { len: usize },
+    #[error(
+        "wl_shm destination buffer too small: need at least {expected_bytes} bytes, got {actual_bytes}"
+    )]
+    DestinationTooSmall {
+        expected_bytes: usize,
+        actual_bytes: usize,
+    },
+}
+
+/// Resolved opaque token triple for a `[ NAME ]` TUI chip label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChipColors {
+    pub chip_bg: Rgb,
+    pub border: Rgb,
+    pub fg: Rgb,
+}
+
+impl ChipColors {
+    #[must_use]
+    pub const fn from_palette(palette: &Palette) -> Self {
+        Self {
+            chip_bg: palette.chip_bg,
+            border: palette.border,
+            fg: palette.fg,
+        }
+    }
+}
+
+/// Allocates a 100 % opaque `Pixmap` pre-filled with `bg`.
+pub fn new_opaque_pixmap(width: u32, height: u32, bg: Rgb) -> Result<Pixmap, RenderError> {
+    let mut pixmap =
+        Pixmap::new(width, height).ok_or(RenderError::PixmapAllocation { width, height })?;
+    fill_rect(&mut pixmap, 0, 0, width, height, bg);
+    Ok(pixmap)
+}
+
+/// Fills a sharp-cornered (`r = 0`), 100 % opaque axis-aligned rectangle on `pixmap`.
+///
+/// Out-of-bounds or zero-sized rectangles are clipped/ignored cleanly without panicking.
+#[allow(clippy::cast_precision_loss)]
+pub fn fill_rect(pixmap: &mut Pixmap, x: i32, y: i32, width: u32, height: u32, color: Rgb) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let Some(rect) = Rect::from_xywh(x as f32, y as f32, width as f32, height as f32) else {
+        return;
+    };
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(color.r, color.g, color.b, 0xFF);
+    paint.anti_alias = false;
+    paint.blend_mode = BlendMode::Source;
+    pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+}
+
+/// Draws a crisp, 100 % opaque, exact `1 px` inner border (`r = 0`, zero antialiasing blur)
+/// for the rectangle `[x, x + width) x [y, y + height)`.
+pub fn stroke_rect_1px(pixmap: &mut Pixmap, x: i32, y: i32, width: u32, height: u32, color: Rgb) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    if width == 1 || height == 1 {
+        fill_rect(pixmap, x, y, width, height, color);
+        return;
+    }
+
+    // Top 1 px edge.
+    fill_rect(pixmap, x, y, width, 1, color);
+
+    // Bottom 1 px edge.
+    if let Some(bottom_y) = i64::from(y)
+        .checked_add(i64::from(height - 1))
+        .and_then(|v| i32::try_from(v).ok())
+    {
+        fill_rect(pixmap, x, bottom_y, width, 1, color);
+    }
+
+    // Left and right 1 px vertical edges between top and bottom rows.
+    let inner_height = height - 2;
+    if inner_height > 0
+        && let Some(inner_y) = y.checked_add(1)
+    {
+        fill_rect(pixmap, x, inner_y, 1, inner_height, color);
+        if let Some(right_x) = i64::from(x)
+            .checked_add(i64::from(width - 1))
+            .and_then(|v| i32::try_from(v).ok())
+        {
+            fill_rect(pixmap, right_x, inner_y, 1, inner_height, color);
+        }
+    }
+}
+
+/// Formats a chip name in canonical TUI `[ NAME ]` notation without duplicating brackets.
+#[must_use]
+pub fn format_chip_text(name: &str) -> String {
+    let trimmed = name.trim();
+    if let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        format!("[ {} ]", inner.trim())
+    } else {
+        format!("[ {trimmed} ]")
+    }
+}
+
+/// Draws a TUI `[ NAME ]` chip at `origin` with `chip_bg` fill, `1 px` crisp border, and
+/// `cosmic-text` glyphs alpha-composited onto the opaque `pixmap`.
+///
+/// Returns the total horizontal width of the rendered chip in pixels.
+pub fn draw_chip_label(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    origin: (i32, i32),
+    height: u32,
+    name: &str,
+    colors: ChipColors,
+) -> u32 {
+    if height == 0 {
+        return 0;
+    }
+    let formatted = format_chip_text(name);
+    let mut shaped = text_engine.shape_line(&formatted);
+
+    let total_pad = CHIP_INNER_PAD_X.saturating_mul(2);
+    let chip_width = shaped.width_px.saturating_add(total_pad).max(2);
+
+    fill_rect(
+        pixmap,
+        origin.0,
+        origin.1,
+        chip_width,
+        height,
+        colors.chip_bg,
+    );
+    stroke_rect_1px(
+        pixmap,
+        origin.0,
+        origin.1,
+        chip_width,
+        height,
+        colors.border,
+    );
+
+    let pad_i32 = i32::try_from(CHIP_INNER_PAD_X).unwrap_or(6);
+    let text_x = origin.0.saturating_add(pad_i32);
+    let text_y = center_y_in_band(origin.1, height, shaped.height_px);
+
+    text_engine.rasterize_shaped(&mut shaped, text_x, text_y, colors.fg, |px, py, alpha| {
+        composite_opaque_pixel(pixmap, px, py, colors.fg, alpha);
+    });
+
+    chip_width
+}
+
+/// Shapes and alpha-composites a single line of `text` vertically centered inside `[band_y, band_y + band_height)`,
+/// preserving 100 % destination opacity (`alpha = 0xFF`). Returns the shaped advance width in pixels.
+pub fn draw_text_in_band(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    origin_x: i32,
+    band_y: i32,
+    band_height: u32,
+    text: &str,
+    fg: Rgb,
+) -> u32 {
+    if band_height == 0 || text.is_empty() {
+        return 0;
+    }
+    let mut shaped = text_engine.shape_line(text);
+    let text_y = center_y_in_band(band_y, band_height, shaped.height_px);
+    text_engine.rasterize_shaped(&mut shaped, origin_x, text_y, fg, |px, py, alpha| {
+        composite_opaque_pixel(pixmap, px, py, fg, alpha);
+    });
+    shaped.width_px
+}
+
+/// Renders the `T03b` opaque TUI verification bar (`1 px` border, `[ EVOKER ]` chip, and `</3` test string).
+pub fn draw_verification_bar(pixmap: &mut Pixmap, text_engine: &mut TextEngine, palette: &Palette) {
+    let width = pixmap.width();
+    let height = pixmap.height();
+    fill_rect(pixmap, 0, 0, width, height, palette.surface);
+    stroke_rect_1px(pixmap, 0, 0, width, height, palette.border);
+
+    let chip_margin_y: u32 = if height > 6 { 3 } else { 0 };
+    let chip_height = height
+        .saturating_sub(chip_margin_y.saturating_mul(2))
+        .max(1);
+    let chip_y = i32::try_from(chip_margin_y).unwrap_or(0);
+    let chip_x: i32 = 6;
+
+    let chip_width = draw_chip_label(
+        pixmap,
+        text_engine,
+        (chip_x, chip_y),
+        chip_height,
+        TEST_SURFACE_CHIP,
+        ChipColors::from_palette(palette),
+    );
+
+    let gap_x: i32 = 10;
+    let text_x = chip_x
+        .saturating_add(i32::try_from(chip_width).unwrap_or(i32::MAX))
+        .saturating_add(gap_x);
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        text_x,
+        0,
+        height,
+        TEST_SURFACE_TEXT,
+        palette.fg,
+    );
+}
+
+/// Explicitly converts packed `RGBA` bytes (`[R, G, B, A]`, as stored by `tiny_skia::Pixmap`)
+/// into Wayland `wl_shm` `Xrgb8888`/`Argb8888` little-endian `BGRA` bytes (`[B, G, R, 0xFF]`)
+/// with zero panics and zero integer overflow.
+///
+/// Returns the number of converted pixels.
+pub fn rgba_to_wl_shm_bgra(src_rgba: &[u8], dst_bgra: &mut [u8]) -> Result<usize, RenderError> {
+    let (src_pixels, remainder) = src_rgba.as_chunks::<4>();
+    if !remainder.is_empty() {
+        return Err(RenderError::InvalidRgbaLength {
+            len: src_rgba.len(),
+        });
+    }
+    if dst_bgra.len() < src_rgba.len() {
+        return Err(RenderError::DestinationTooSmall {
+            expected_bytes: src_rgba.len(),
+            actual_bytes: dst_bgra.len(),
+        });
+    }
+
+    let (dst_pixels, _) = dst_bgra.as_chunks_mut::<4>();
+    for (src, dst) in src_pixels.iter().zip(dst_pixels.iter_mut()) {
+        *dst = [src[2], src[1], src[0], 0xFF];
+    }
+
+    Ok(src_pixels.len())
+}
+
+/// Converts a `tiny_skia::Pixmap` (`RGBA`) into a `wl_shm` `Xrgb8888`/`Argb8888` buffer (`BGRA`, alpha `0xFF`).
+pub fn pixmap_to_wl_shm_bgra(pixmap: &Pixmap, dst_bgra: &mut [u8]) -> Result<usize, RenderError> {
+    rgba_to_wl_shm_bgra(pixmap.data(), dst_bgra)
+}
+
+fn center_y_in_band(band_y: i32, band_height: u32, content_height: u32) -> i32 {
+    let band_h = i64::from(band_height);
+    let content_h = i64::from(content_height);
+    let offset = (band_h - content_h) / 2;
+    let centered = i64::from(band_y).saturating_add(offset);
+    i32::try_from(centered).unwrap_or(band_y)
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn blend_over_opaque(dst: Rgb, fg: Rgb, alpha: u8) -> Rgb {
+    if alpha == 0 {
+        return dst;
+    }
+    if alpha == 0xFF {
+        return fg;
+    }
+    let a = u32::from(alpha);
+    let inv = 255 - a;
+    let r = ((u32::from(fg.r) * a + u32::from(dst.r) * inv + 127) / 255) as u8;
+    let g = ((u32::from(fg.g) * a + u32::from(dst.g) * inv + 127) / 255) as u8;
+    let b = ((u32::from(fg.b) * a + u32::from(dst.b) * inv + 127) / 255) as u8;
+    Rgb::new(r, g, b)
+}
+
+fn composite_opaque_pixel(pixmap: &mut Pixmap, x: i32, y: i32, fg: Rgb, alpha: u8) {
+    if alpha == 0 {
+        return;
+    }
+    let Ok(ux) = u32::try_from(x) else {
+        return;
+    };
+    let Ok(uy) = u32::try_from(y) else {
+        return;
+    };
+    let width = pixmap.width();
+    let height = pixmap.height();
+    if ux >= width || uy >= height {
+        return;
+    }
+    let Ok(ux_usize) = usize::try_from(ux) else {
+        return;
+    };
+    let Ok(uy_usize) = usize::try_from(uy) else {
+        return;
+    };
+    let Ok(w_usize) = usize::try_from(width) else {
+        return;
+    };
+    let Some(idx) = uy_usize
+        .checked_mul(w_usize)
+        .and_then(|row| row.checked_add(ux_usize))
+    else {
+        return;
+    };
+    let Some(slot) = pixmap.pixels_mut().get_mut(idx) else {
+        return;
+    };
+
+    let dst = Rgb::new(slot.red(), slot.green(), slot.blue());
+    let blended = blend_over_opaque(dst, fg, alpha);
+    if let Some(opaque_px) = PremultipliedColorU8::from_rgba(blended.r, blended.g, blended.b, 0xFF)
+    {
+        *slot = opaque_px;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn pixel_rgba(pixmap: &Pixmap, x: u32, y: u32) -> [u8; 4] {
+        let idx = (y * pixmap.width() + x) as usize;
+        let px = pixmap.pixels()[idx];
+        [px.red(), px.green(), px.blue(), px.alpha()]
+    }
+
+    #[test]
+    fn fill_rect_paints_sharp_opaque_region_and_clips_safely() {
+        let bg = Rgb::new(0x10, 0x20, 0x30);
+        let fill = Rgb::new(0xAA, 0xBB, 0xCC);
+        let mut pixmap = match new_opaque_pixmap(8, 6, bg) {
+            Ok(p) => p,
+            Err(err) => panic!("pixmap allocation failed: {err}"),
+        };
+
+        fill_rect(&mut pixmap, 2, 1, 4, 3, fill);
+        // Zero-size and out-of-bounds calls must be clean no-ops.
+        fill_rect(&mut pixmap, 0, 0, 0, 5, Rgb::new(1, 2, 3));
+        fill_rect(&mut pixmap, -20, -20, 5, 5, Rgb::new(1, 2, 3));
+
+        for y in 0..6 {
+            for x in 0..8 {
+                let inside = (2..6).contains(&x) && (1..4).contains(&y);
+                let got = pixel_rgba(&pixmap, x, y);
+                if inside {
+                    assert_eq!(got, [0xAA, 0xBB, 0xCC, 0xFF]);
+                } else {
+                    assert_eq!(got, [0x10, 0x20, 0x30, 0xFF]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stroke_rect_1px_draws_exact_single_pixel_border_with_no_blur() {
+        let bg = Rgb::new(0x11, 0x16, 0x1D);
+        let border = Rgb::new(0xE0, 0x90, 0x40);
+        let mut pixmap = match new_opaque_pixmap(10, 6, bg) {
+            Ok(p) => p,
+            Err(err) => panic!("pixmap allocation failed: {err}"),
+        };
+
+        stroke_rect_1px(&mut pixmap, 1, 1, 8, 4, border);
+
+        for y in 0..6 {
+            for x in 0..10 {
+                let in_box = (1..=8).contains(&x) && (1..=4).contains(&y);
+                let on_edge = in_box && (x == 1 || x == 8 || y == 1 || y == 4);
+                let got = pixel_rgba(&pixmap, x, y);
+                if on_edge {
+                    assert_eq!(
+                        got,
+                        [0xE0, 0x90, 0x40, 0xFF],
+                        "border mismatch at ({x}, {y})"
+                    );
+                } else {
+                    assert_eq!(
+                        got,
+                        [0x11, 0x16, 0x1D, 0xFF],
+                        "interior/exterior bleed at ({x}, {y})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rgba_to_wl_shm_bgra_swaps_r_and_b_and_forces_opaque_alpha() {
+        // Two RGBA pixels: (R=0x12, G=0x34, B=0x56, A=0x00) and (R=0xFE, G=0xDC, B=0xBA, A=0x80)
+        let src_rgba = [0x12, 0x34, 0x56, 0x00, 0xFE, 0xDC, 0xBA, 0x80];
+        let mut dst_bgra = [0u8; 8];
+
+        let count = rgba_to_wl_shm_bgra(&src_rgba, &mut dst_bgra);
+        assert_eq!(count, Ok(2));
+        // Little-endian XRGB8888 / ARGB8888: [B, G, R, 0xFF]
+        assert_eq!(dst_bgra, [0x56, 0x34, 0x12, 0xFF, 0xBA, 0xDC, 0xFE, 0xFF]);
+
+        // Also test direct Pixmap -> wl_shm conversion.
+        let mut pixmap = match new_opaque_pixmap(2, 1, Rgb::new(0xAB, 0xCD, 0xEF)) {
+            Ok(p) => p,
+            Err(err) => panic!("pixmap allocation failed: {err}"),
+        };
+        fill_rect(&mut pixmap, 1, 0, 1, 1, Rgb::new(0x01, 0x02, 0x03));
+
+        let mut shm_buf = [0u8; 8];
+        assert_eq!(pixmap_to_wl_shm_bgra(&pixmap, &mut shm_buf), Ok(2));
+        assert_eq!(shm_buf, [0xEF, 0xCD, 0xAB, 0xFF, 0x03, 0x02, 0x01, 0xFF]);
+
+        // Undersized destination buffer and non-multiple-of-4 source fail cleanly.
+        let mut tiny_dst = [0u8; 4];
+        assert_eq!(
+            rgba_to_wl_shm_bgra(&src_rgba, &mut tiny_dst),
+            Err(RenderError::DestinationTooSmall {
+                expected_bytes: 8,
+                actual_bytes: 4,
+            })
+        );
+        assert_eq!(
+            rgba_to_wl_shm_bgra(&[1, 2, 3], &mut dst_bgra),
+            Err(RenderError::InvalidRgbaLength { len: 3 })
+        );
+    }
+
+    #[test]
+    fn chip_formatting_and_verification_bar_remain_fully_opaque() {
+        assert_eq!(format_chip_text("EVOKER"), "[ EVOKER ]");
+        assert_eq!(format_chip_text("[ EVOKER ]"), "[ EVOKER ]");
+
+        let primary = Path::new(evoker_core::config::FONT_PRIMARY_PATH);
+        let fb_nl = Path::new(evoker_core::config::FONT_FALLBACK_NL_PATH);
+        let fb_nerd = Path::new(evoker_core::config::FONT_FALLBACK_NERD_PATH);
+        if !primary.is_file() && !fb_nl.is_file() && !fb_nerd.is_file() {
+            return;
+        }
+
+        let mut log = Vec::new();
+        let mut engine = match TextEngine::load_default(&mut log) {
+            Ok(eng) => eng,
+            Err(err) => panic!("font load failed: {err}"),
+        };
+        let palette = Palette::default();
+        let mut pixmap = match new_opaque_pixmap(320, 28, palette.bg) {
+            Ok(p) => p,
+            Err(err) => panic!("pixmap allocation failed: {err}"),
+        };
+
+        draw_verification_bar(&mut pixmap, &mut engine, &palette);
+
+        // Every pixel must stay 100 % opaque (`alpha == 0xFF`) and top-left corner must be border color.
+        assert_eq!(
+            pixel_rgba(&pixmap, 0, 0),
+            [palette.border.r, palette.border.g, palette.border.b, 0xFF]
+        );
+        let mut glyph_pixels_drawn = 0usize;
+        for px in pixmap.pixels() {
+            assert_eq!(px.alpha(), 0xFF);
+            let rgb = Rgb::new(px.red(), px.green(), px.blue());
+            if rgb != palette.surface && rgb != palette.border && rgb != palette.chip_bg {
+                glyph_pixels_drawn += 1;
+            }
+        }
+        assert!(
+            glyph_pixels_drawn > 0,
+            "expected rasterized glyph pixels on verification bar"
+        );
+    }
+}

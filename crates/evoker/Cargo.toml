@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 calloop = { version = "0.14", features = ["signals"] }
+cosmic-text = "0.19.0"
 evoker-core = { path = "../evoker-core" }
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
 thiserror = { workspace = true }
+tiny-skia = "0.12.0"
