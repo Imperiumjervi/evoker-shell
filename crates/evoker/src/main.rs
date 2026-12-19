@@ -1,3 +1,6 @@
+mod app;
+mod wayland;
+
 use std::backtrace::Backtrace;
 use std::env;
 use std::fmt::Write as _;
@@ -222,15 +225,13 @@ fn main() -> ExitCode {
             let _ = write!(stdout, "{CTL_HELP}");
             ExitCode::from(0)
         }
-        Ok(Command::Daemon) => {
-            let _ = writeln!(
-                stdout,
-                "{} ({}): daemon placeholder ready (T01 bootstrap)",
-                evoker_core::APP_NAME,
-                evoker_core::APP_ID
-            );
-            ExitCode::from(0)
-        }
+        Ok(Command::Daemon) => match app::run() {
+            Ok(()) => ExitCode::from(0),
+            Err(err) => {
+                let _ = writeln!(stderr, "{}: {err}", evoker_core::APP_ID);
+                ExitCode::from(1)
+            }
+        },
         Err(err) => {
             let _ = writeln!(stderr, "{}: {err}", evoker_core::APP_ID);
             ExitCode::from(2)

@@ -4,4 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+calloop = { version = "0.14", features = ["signals"] }
 evoker-core = { path = "../evoker-core" }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+thiserror = { workspace = true }
