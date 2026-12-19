@@ -10,5 +10,7 @@ pub mod clock;
 pub mod desktop_entries;
 pub mod metrics;
 pub mod niri;
+pub mod notifications;
+pub mod session_bus;
 pub mod system_bus;
 pub mod thumbs;

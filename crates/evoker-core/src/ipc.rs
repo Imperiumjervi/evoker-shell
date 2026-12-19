@@ -90,6 +90,13 @@ pub enum PowerProfileKind {
     Performance,
 }
 
+/// Action for the `notifications` IPC command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationsAction {
+    Clear,
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -124,6 +131,9 @@ pub enum IpcRequest {
         value: Option<u8>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<PowerProfileKind>,
+    },
+    Notifications {
+        action: NotificationsAction,
     },
 }
 
@@ -330,8 +340,8 @@ pub fn decode_response(line: &str) -> Result<IpcResponse, IpcError> {
 mod tests {
     use super::{
         BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
-        LauncherTab, OsdAction, OsdKind, PowerProfileKind, decode_line, decode_request,
-        decode_response, encode_line, encode_request, encode_response,
+        LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerProfileKind, decode_line,
+        decode_request, decode_response, encode_line, encode_request, encode_response,
     };
     use crate::config::PaletteMode;
 
@@ -474,6 +484,12 @@ mod tests {
                     profile: Some(PowerProfileKind::Performance),
                 },
                 r#"{"cmd":"osd","action":"show","kind":"profile","profile":"performance"}"#,
+            ),
+            (
+                IpcRequest::Notifications {
+                    action: NotificationsAction::Clear,
+                },
+                r#"{"cmd":"notifications","action":"clear"}"#,
             ),
         ];
 

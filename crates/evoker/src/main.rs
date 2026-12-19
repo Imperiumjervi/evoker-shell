@@ -64,6 +64,7 @@ SUBCOMMANDS:
     palette refresh
     bar toggle [top|bottom]
     osd show <volume|mute|brightness|profile> [value]
+    notifications clear
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,7 +366,7 @@ mod tests {
     fn cli_parses_supported_arguments() {
         use evoker_core::ipc::{
             BarTarget, ClipAction, GalleryAction, IpcRequest, LauncherAction, LauncherTab,
-            OsdAction, OsdKind, PowerProfileKind,
+            NotificationsAction, OsdAction, OsdKind, PowerProfileKind,
         };
 
         assert_eq!(parse_args::<[&str; 0], &str>([]), Ok(Command::Daemon));
@@ -537,6 +538,12 @@ mod tests {
                 profile: Some(PowerProfileKind::Performance),
             }))
         );
+        assert_eq!(
+            parse_args(["ctl", "notifications", "clear"]),
+            Ok(Command::Ctl(IpcRequest::Notifications {
+                action: NotificationsAction::Clear,
+            }))
+        );
     }
 
     #[test]
@@ -563,6 +570,9 @@ mod tests {
         assert!(parse_args(["ctl", "osd", "show", "brightness", "101"]).is_err());
         assert!(parse_args(["ctl", "osd", "show", "profile"]).is_err());
         assert!(parse_args(["ctl", "osd", "show", "profile", "turbo"]).is_err());
+        assert!(parse_args(["ctl", "notifications"]).is_err());
+        assert!(parse_args(["ctl", "notifications", "list"]).is_err());
+        assert!(parse_args(["ctl", "notifications", "clear", "extra"]).is_err());
         assert!(parse_args(["daemon", "extra"]).is_err());
     }
 

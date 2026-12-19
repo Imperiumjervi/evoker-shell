@@ -10,8 +10,8 @@ use evoker_core::{
     config::{ConfigError, resolve_runtime_dir},
     ipc::{
         BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
-        LauncherTab, OsdAction, OsdKind, PowerProfileKind, decode_response, encode_request,
-        encode_response,
+        LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerProfileKind, decode_response,
+        encode_request, encode_response,
     },
 };
 use thiserror::Error;
@@ -144,6 +144,9 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
                 profile: Some(profile),
             }
         }
+        ["notifications", "clear"] => IpcRequest::Notifications {
+            action: NotificationsAction::Clear,
+        },
         [] => {
             return Err("missing subcommand for `ctl` (try `evoker ctl --help`)".to_owned());
         }
