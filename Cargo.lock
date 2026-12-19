@@ -254,6 +254,7 @@ dependencies = [
  "cosmic-text",
  "evoker-core",
  "image",
+ "libc",
  "libpulse-binding",
  "serde",
  "serde_json",

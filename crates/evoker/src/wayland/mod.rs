@@ -1,6 +1,7 @@
 //! Wayland connection, dynamic per-`wl_output` layer surfaces/pools, and
 //! `wp_fractional_scale_v1` + `wp_viewporter` integration.
 
+pub mod clipboard;
 pub mod output;
 pub mod shm;
 
@@ -19,18 +20,27 @@ use calloop::{
 use evoker_core::{
     ShellState,
     config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
-    ipc::{BarTarget, GalleryAction, IpcRequest, IpcResponse},
+    ipc::{BarTarget, GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab},
     palette::Palette,
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
+    data_device_manager::{
+        WritePipe,
+        data_device::DataDeviceHandler,
+        data_offer::{DataOfferHandler, DragOffer},
+        data_source::DataSourceHandler,
+    },
     delegate_registry,
     output::{OutputHandler, OutputState},
     reexports::client::{
         Connection, Dispatch, Proxy, QueueHandle,
         backend::ObjectId,
         globals::GlobalList,
-        protocol::{wl_keyboard, wl_output, wl_seat, wl_surface},
+        protocol::{
+            wl_data_device::WlDataDevice, wl_data_device_manager::DndAction,
+            wl_data_source::WlDataSource, wl_keyboard, wl_output, wl_seat, wl_surface,
+        },
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
@@ -59,10 +69,14 @@ use wayland_protocols::wp::{
     },
 };
 
+use self::clipboard::ClipboardState;
 use self::output::{OutputAction, OutputTracker, ScaleFactor};
 use self::shm::{ShmCanvas, ShmError};
 use crate::modules::bar_common::{BarKind, BarVisibility, Painter};
 use crate::modules::gallery::{GalleryState, draw_gallery, overlay_logical_size};
+use crate::modules::launcher::{
+    LAUNCHER_HEIGHT, LAUNCHER_WIDTH, LauncherSelection, LauncherState, draw_launcher,
+};
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
     WallpaperSurfaceContext, extract_palette_from_decoded,
@@ -77,6 +91,7 @@ use crate::sources::{
     audio::{self, AudioHandle, AudioState},
     battery::BatteryState,
     clock::{self, ClockState},
+    desktop_entries::{build_launch_argv, scan_desktop_entries, spawn_detached},
     metrics::MetricsState,
     niri::{self, NiriLink},
     system_bus::{self, SystemBusEvent, SystemBusHandle},
@@ -183,6 +198,15 @@ struct GalleryOverlay {
     slide_token: Option<RegistrationToken>,
 }
 
+/// Ephemeral `evoker:launcher` overlay state (`460x352 px`); owns a dedicated `wl_shm` `SlotPool`
+/// (`OutputSurface::canvas`) created on open and destroyed immediately on close.
+struct LauncherOverlay {
+    output_id: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    state: LauncherState,
+}
+
 /// Initial runtime configuration and preloaded resources passed into [`WaylandState::new`].
 pub struct StartupContext {
     pub text_engine: TextEngine,
@@ -208,8 +232,12 @@ pub struct WaylandState {
     wl_outputs: HashMap<u64, wl_output::WlOutput>,
     keyboards: HashMap<ObjectId, wl_keyboard::WlKeyboard>,
     keyboard_focus_surface: Option<ObjectId>,
+    keyboard_modifiers: Modifiers,
+    last_key_serial: u32,
+    clipboard: ClipboardState,
     gallery: Option<GalleryOverlay>,
     gallery_generation: u64,
+    launcher: Option<LauncherOverlay>,
     qh: QueueHandle<Self>,
     bar_visibility: BarVisibility,
     niri: NiriLink,
@@ -267,6 +295,8 @@ impl WaylandState {
             (None, None) => None,
         };
 
+        let clipboard = ClipboardState::bind(globals, qh);
+
         let mut state = Self {
             registry_state: RegistryState::new(globals),
             output_state: OutputState::new(globals, qh),
@@ -282,8 +312,12 @@ impl WaylandState {
             wl_outputs: HashMap::new(),
             keyboards: HashMap::new(),
             keyboard_focus_surface: None,
+            keyboard_modifiers: Modifiers::default(),
+            last_key_serial: 0,
+            clipboard,
             gallery: None,
             gallery_generation: 0,
+            launcher: None,
             qh: qh.clone(),
             bar_visibility: BarVisibility::new(ctx.config.bars.always_visible),
             niri: NiriLink::default(),
@@ -317,6 +351,12 @@ impl WaylandState {
             state.register_output(qh, &output);
         }
 
+        // Register data devices for any seats already known at startup.
+        let ready_seats: Vec<wl_seat::WlSeat> = state.seat_state.seats().collect();
+        for seat in ready_seats {
+            state.clipboard.register_seat(qh, &seat);
+        }
+
         Ok(state)
     }
 
@@ -343,7 +383,9 @@ impl WaylandState {
 
     /// Explicitly destroys active timers, per-output surfaces, extension proxies, and `wl_shm` pools.
     pub fn shutdown(&mut self) {
+        self.close_launcher();
         self.close_gallery();
+        self.clipboard.shutdown();
         for (_, kb) in self.keyboards.drain() {
             kb.release();
         }
@@ -477,6 +519,64 @@ impl WaylandState {
         }
 
         self.draw_gallery_if_dirty()?;
+        self.draw_launcher_if_dirty()?;
+        Ok(())
+    }
+
+    fn draw_launcher_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut launcher) = self.launcher else {
+            return Ok(());
+        };
+        let Some((logical_w, logical_h)) = launcher.surface.redraw.take() else {
+            return Ok(());
+        };
+        if logical_w == 0 || logical_h == 0 {
+            return Ok(());
+        }
+        let Some(ref layer) = launcher.surface.layer else {
+            return Ok(());
+        };
+        let wl_surface = layer.wl_surface();
+
+        if let Ok(region) = Region::new(&self.compositor) {
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                region.add(0, 0, lw, lh);
+            }
+            wl_surface.set_opaque_region(Some(region.wl_region()));
+        }
+
+        let render_scale = if let Some(ref viewport) = launcher.surface.viewport {
+            wl_surface.set_buffer_scale(1);
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                viewport.set_destination(lw, lh);
+            }
+            launcher.surface.scale
+        } else {
+            let buf_scale = launcher.surface.scale.fallback_buffer_scale();
+            wl_surface.set_buffer_scale(buf_scale);
+            ScaleFactor::from_integer(buf_scale)
+        };
+
+        let (physical_w, physical_h) = render_scale.physical_size(logical_w, logical_h);
+        let needs_alloc = launcher
+            .surface
+            .pixmap
+            .as_ref()
+            .is_none_or(|p| p.width() != physical_w || p.height() != physical_h);
+        if needs_alloc {
+            launcher.surface.pixmap =
+                Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
+        }
+        if let Some(ref mut pixmap) = launcher.surface.pixmap {
+            draw_launcher(
+                pixmap,
+                &mut self.text_engine,
+                &launcher.state,
+                &self.palette,
+                render_scale,
+            );
+            launcher.surface.canvas.paint_pixmap(wl_surface, pixmap)?;
+        }
         Ok(())
     }
 
@@ -564,9 +664,7 @@ impl WaylandState {
             IpcRequest::Reload => self.handle_reload(stderr),
             IpcRequest::BarToggle { target } => self.handle_bar_toggle(target),
             IpcRequest::Gallery { action } => self.handle_gallery_ipc(action),
-            IpcRequest::Launcher { .. } => {
-                IpcResponse::error("launcher is not implemented yet (scheduled for T08)")
-            }
+            IpcRequest::Launcher { action, tab } => self.handle_launcher_ipc(action, tab),
         }
     }
 
@@ -689,6 +787,14 @@ impl WaylandState {
             gallery.state.set_animations(self.config.general.animations);
             gallery.surface.redraw.mark_dirty();
         }
+        if let Some(ref mut launcher) = self.launcher {
+            if let Some(ref layer) = launcher.surface.layer {
+                let bottom_margin = i32::from(self.config.bars.height).saturating_add(8);
+                layer.set_margin(0, 0, bottom_margin, 0);
+                layer.commit();
+            }
+            launcher.surface.redraw.mark_dirty();
+        }
 
         let configured_wp = self.config.wallpaper.current.trim().to_owned();
         if !configured_wp.is_empty() {
@@ -749,6 +855,123 @@ impl WaylandState {
         if let Some(ref mut gallery) = self.gallery {
             gallery.surface.redraw.mark_dirty();
         }
+        if let Some(ref mut launcher) = self.launcher {
+            launcher.surface.redraw.mark_dirty();
+        }
+    }
+
+    // ---- Ephemeral launcher (`evoker:launcher`) -------------------------------------------
+
+    fn handle_launcher_ipc(
+        &mut self,
+        action: LauncherAction,
+        tab: Option<LauncherTab>,
+    ) -> IpcResponse {
+        match action {
+            LauncherAction::Toggle => {
+                if let Some(ref mut launcher) = self.launcher {
+                    if let Some(target_tab) = tab
+                        && launcher.state.tab() != target_tab
+                    {
+                        launcher.state.set_tab(target_tab);
+                        launcher.surface.redraw.mark_dirty();
+                        return IpcResponse::visible(true);
+                    }
+                    self.close_launcher();
+                    IpcResponse::visible(false)
+                } else {
+                    match self.open_launcher(tab.unwrap_or(LauncherTab::Apps)) {
+                        Ok(()) => IpcResponse::visible(true),
+                        Err(err) => IpcResponse::error(err),
+                    }
+                }
+            }
+            LauncherAction::Close => {
+                self.close_launcher();
+                IpcResponse::visible(false)
+            }
+        }
+    }
+
+    fn open_launcher(&mut self, tab: LauncherTab) -> Result<(), String> {
+        // Mutual exclusion with gallery overlay.
+        self.close_gallery();
+        self.close_launcher();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for launcher".to_owned())?;
+        let output = self
+            .wl_outputs
+            .get(&output_id)
+            .cloned()
+            .ok_or_else(|| "active Wayland output proxy unavailable".to_owned())?;
+
+        let scale = self
+            .tracker
+            .get(output_id)
+            .map(|o| o.scale)
+            .unwrap_or_default();
+        let requested_size = (LAUNCHER_WIDTH, LAUNCHER_HEIGHT);
+
+        let qh = self.qh.clone();
+        // Dedicated wl_shm SlotPool created exclusively for this launcher session.
+        let canvas = ShmCanvas::new(&self.shm).map_err(|err| err.to_string())?;
+        let wl_surface = self.compositor.create_surface(&qh);
+        let (fractional_scale, viewport) =
+            if let Some((ref frac_mgr, ref viewporter)) = self.fractional_scaling {
+                let frac = frac_mgr.get_fractional_scale(&wl_surface, &qh, output_id);
+                let vp = viewporter.get_viewport(&wl_surface, &qh, ());
+                (Some(frac), Some(vp))
+            } else {
+                (None, None)
+            };
+
+        let layer = self.layer_shell.create_layer_surface(
+            &qh,
+            wl_surface,
+            Layer::Overlay,
+            Some(evoker_core::namespace("launcher")),
+            Some(&output),
+        );
+        // Anchored to BOTTOM centered horizontally over the bottom bar `[ APPS ]` button.
+        let bottom_margin = i32::from(self.config.bars.height).saturating_add(8);
+        layer.set_anchor(Anchor::BOTTOM);
+        layer.set_margin(0, 0, bottom_margin, 0);
+        layer.set_size(requested_size.0, requested_size.1);
+        layer.set_exclusive_zone(0);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        layer.commit();
+
+        let apps = scan_desktop_entries(self.home_dir.as_deref());
+        let state = LauncherState::new(tab, apps);
+
+        self.launcher = Some(LauncherOverlay {
+            output_id,
+            requested_size,
+            surface: OutputSurface {
+                fractional_scale,
+                viewport,
+                layer: Some(layer),
+                canvas,
+                pixmap: None,
+                scale,
+                redraw: Redraw::default(),
+            },
+            state,
+        });
+
+        Ok(())
+    }
+
+    /// Closes `evoker:launcher` and immediately destroys its dedicated `wl_shm` `SlotPool`,
+    /// `LayerSurface`, `WpViewport`, `WpFractionalScaleV1`, and temporary app entry list.
+    ///
+    /// Note: `self.clipboard` is intentionally NOT cleared here so any copied ASCII emoticon
+    /// remains pasteable until cancelled by the compositor or replaced.
+    fn close_launcher(&mut self) {
+        let _ = self.launcher.take();
     }
 
     // ---- Ephemeral gallery (`evoker:gallery`) + keyboard dispatch -------------------------
@@ -770,6 +993,7 @@ impl WaylandState {
     }
 
     fn open_gallery(&mut self) -> Result<(), String> {
+        self.close_launcher();
         self.close_gallery();
 
         let output_id = self
@@ -933,7 +1157,113 @@ impl WaylandState {
         }
     }
 
-    fn handle_key_press(&mut self, keysym: Keysym) {
+    fn handle_key_press(
+        &mut self,
+        keyboard: &wl_keyboard::WlKeyboard,
+        event: &KeyEvent,
+        serial: u32,
+    ) {
+        self.last_key_serial = serial;
+
+        if self.launcher.is_some() {
+            let keysym = event.keysym;
+            let ctrl = self.keyboard_modifiers.ctrl;
+            let alt = self.keyboard_modifiers.alt;
+            let logo = self.keyboard_modifiers.logo;
+
+            match keysym {
+                Keysym::Escape => {
+                    self.close_launcher();
+                }
+                Keysym::Tab | Keysym::ISO_Left_Tab => {
+                    if let Some(ref mut launcher) = self.launcher {
+                        launcher.state.toggle_tab();
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Up => {
+                    if let Some(ref mut launcher) = self.launcher
+                        && launcher.state.move_up()
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Down => {
+                    if let Some(ref mut launcher) = self.launcher
+                        && launcher.state.move_down()
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::p | Keysym::P if ctrl && !alt && !logo => {
+                    if let Some(ref mut launcher) = self.launcher
+                        && launcher.state.move_up()
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::n | Keysym::N if ctrl && !alt && !logo => {
+                    if let Some(ref mut launcher) = self.launcher
+                        && launcher.state.move_down()
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::BackSpace => {
+                    if let Some(ref mut launcher) = self.launcher
+                        && launcher.state.backspace()
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Return | Keysym::KP_Enter => {
+                    let selection = self.launcher.as_ref().and_then(|l| l.state.activate());
+                    self.close_launcher();
+                    match selection {
+                        Some(LauncherSelection::LaunchApp(entry)) => {
+                            let argv = build_launch_argv(&entry, &self.config.general.terminal);
+                            if let Err(err) = spawn_detached(&argv, entry.path.as_deref()) {
+                                let mut stderr = io::stderr();
+                                let _ = writeln!(
+                                    stderr,
+                                    "{}: warning: launcher failed spawning `{}`: {err}",
+                                    evoker_core::APP_ID,
+                                    entry.name
+                                );
+                            }
+                        }
+                        Some(LauncherSelection::CopyAscii(glyph)) => {
+                            let seat_id = self
+                                .keyboards
+                                .iter()
+                                .find(|(_, kb)| kb.id() == keyboard.id())
+                                .map(|(seat_id, _)| seat_id.clone());
+                            let _ = self.clipboard.copy_text(
+                                &self.qh,
+                                seat_id.as_ref(),
+                                glyph.to_owned(),
+                                self.last_key_serial,
+                            );
+                        }
+                        None => {}
+                    }
+                }
+                _ => {
+                    if !ctrl
+                        && !alt
+                        && !logo
+                        && let Some(ref utf8) = event.utf8
+                        && let Some(ref mut launcher) = self.launcher
+                        && launcher.state.push_text(utf8)
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+            }
+            return;
+        }
+
+        let keysym = event.keysym;
         if self.gallery.is_some() {
             match keysym {
                 Keysym::Left | Keysym::h | Keysym::H => {
@@ -1502,8 +1832,17 @@ impl WaylandState {
                     gallery.surface.scale = scale;
                     gallery.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut launcher) = self.launcher
+                    && launcher.output_id == id
+                {
+                    launcher.surface.scale = scale;
+                    launcher.surface.redraw.mark_dirty();
+                }
             }
             OutputAction::DestroyResources { id } => {
+                if self.launcher.as_ref().is_some_and(|l| l.output_id == id) {
+                    self.close_launcher();
+                }
                 if self.gallery.as_ref().is_some_and(|g| g.output_id == id) {
                     self.close_gallery();
                 }
@@ -1535,6 +1874,12 @@ impl WaylandState {
                     .as_ref()
                     .filter(|g| g.surface.matches_wl_surface(surface))
                     .map(|g| g.output_id)
+            })
+            .or_else(|| {
+                self.launcher
+                    .as_ref()
+                    .filter(|l| l.surface.matches_wl_surface(surface))
+                    .map(|l| l.output_id)
             })
     }
 }
@@ -1627,6 +1972,12 @@ impl LayerShellHandler for WaylandState {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         let wl_surface = layer.wl_surface();
         if self
+            .launcher
+            .as_ref()
+            .is_some_and(|l| l.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_launcher();
+        } else if self
             .gallery
             .as_ref()
             .is_some_and(|g| g.surface.matches_wl_surface(wl_surface))
@@ -1648,6 +1999,24 @@ impl LayerShellHandler for WaylandState {
         _serial: u32,
     ) {
         let wl_surface = layer.wl_surface();
+        if let Some(ref mut launcher) = self.launcher
+            && launcher.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                launcher.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                launcher.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                launcher.surface.redraw.configure(w, h);
+            }
+            return;
+        }
         if let Some(ref mut gallery) = self.gallery
             && gallery.surface.matches_wl_surface(wl_surface)
         {
@@ -1726,7 +2095,9 @@ impl SeatHandler for WaylandState {
         &mut self.seat_state
     }
 
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_seat(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.clipboard.register_seat(qh, &seat);
+    }
 
     fn new_capability(
         &mut self,
@@ -1735,6 +2106,7 @@ impl SeatHandler for WaylandState {
         seat: wl_seat::WlSeat,
         capability: Capability,
     ) {
+        self.clipboard.register_seat(qh, &seat);
         if capability == Capability::Keyboard
             && !self.keyboards.contains_key(&seat.id())
             && let Ok(kb) = self.seat_state.get_keyboard(qh, &seat, None)
@@ -1758,6 +2130,7 @@ impl SeatHandler for WaylandState {
     }
 
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.clipboard.remove_seat(&seat);
         if let Some(kb) = self.keyboards.remove(&seat.id()) {
             kb.release();
         }
@@ -1795,22 +2168,22 @@ impl KeyboardHandler for WaylandState {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        keyboard: &wl_keyboard::WlKeyboard,
+        serial: u32,
         event: KeyEvent,
     ) {
-        self.handle_key_press(event.keysym);
+        self.handle_key_press(keyboard, &event, serial);
     }
 
     fn repeat_key(
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        keyboard: &wl_keyboard::WlKeyboard,
+        serial: u32,
         event: KeyEvent,
     ) {
-        self.handle_key_press(event.keysym);
+        self.handle_key_press(keyboard, &event, serial);
     }
 
     fn release_key(
@@ -1829,11 +2202,85 @@ impl KeyboardHandler for WaylandState {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: Modifiers,
+        modifiers: Modifiers,
         _: RawModifiers,
         _: u32,
     ) {
+        self.keyboard_modifiers = modifiers;
     }
+}
+
+impl DataDeviceHandler for WaylandState {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlDataDevice,
+        _: f64,
+        _: f64,
+        _: &wl_surface::WlSurface,
+    ) {
+    }
+
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
+
+    fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, _: f64, _: f64) {}
+
+    fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
+
+    fn drop_performed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
+}
+
+impl DataOfferHandler for WaylandState {
+    fn source_actions(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &mut DragOffer,
+        _: DndAction,
+    ) {
+    }
+
+    fn selected_action(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &mut DragOffer,
+        _: DndAction,
+    ) {
+    }
+}
+
+impl DataSourceHandler for WaylandState {
+    fn accept_mime(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlDataSource,
+        _: Option<String>,
+    ) {
+    }
+
+    fn send_request(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        source: &WlDataSource,
+        _mime: String,
+        fd: WritePipe,
+    ) {
+        self.clipboard.handle_send_request(source, fd);
+    }
+
+    fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        self.clipboard.handle_cancelled(source);
+    }
+
+    fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+
+    fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
 }
 
 impl Dispatch<WpViewporter, ()> for WaylandState {

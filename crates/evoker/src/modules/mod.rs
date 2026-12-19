@@ -4,4 +4,5 @@ pub mod bar_bottom;
 pub mod bar_common;
 pub mod bar_top;
 pub mod gallery;
+pub mod launcher;
 pub mod wallpaper;
