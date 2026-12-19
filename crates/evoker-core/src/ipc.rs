@@ -1,0 +1,407 @@
+//! Line-delimited JSON IPC protocol contracts for `evoker ctl`.
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use thiserror::Error;
+
+use crate::config::PaletteMode;
+
+/// Errors returned while encoding, decoding, or validating line-delimited IPC payloads.
+#[derive(Debug, Error)]
+pub enum IpcError {
+    /// Input line was empty or contained only whitespace.
+    #[error("empty IPC message line")]
+    EmptyLine,
+
+    /// Input contained embedded newline characters rather than a single JSON line.
+    #[error("IPC payload must be a single line without embedded newlines")]
+    MultiLinePayload,
+
+    /// JSON serialization or deserialization failed.
+    #[error("invalid IPC JSON payload: {0}")]
+    Json(#[from] serde_json::Error),
+
+    /// Semantically invalid IPC request payload.
+    #[error("invalid IPC request: {0}")]
+    InvalidRequest(String),
+}
+
+/// Action for the `launcher` IPC command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LauncherAction {
+    Toggle,
+    Close,
+}
+
+/// Active tab target for `evoker ctl launcher toggle [apps|ascii]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LauncherTab {
+    Apps,
+    Ascii,
+}
+
+/// Action for the `gallery` IPC command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GalleryAction {
+    Toggle,
+}
+
+/// Target bar for `evoker ctl bar toggle [top|bottom]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarTarget {
+    Top,
+    Bottom,
+}
+
+/// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum IpcRequest {
+    Ping,
+    Status,
+    Reload,
+    Quit,
+    Launcher {
+        action: LauncherAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<LauncherTab>,
+    },
+    Gallery {
+        action: GalleryAction,
+    },
+    WallpaperSet {
+        path: String,
+    },
+    PaletteRefresh,
+    BarToggle {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<BarTarget>,
+    },
+}
+
+impl IpcRequest {
+    /// Validates semantic constraints beyond structural JSON parsing.
+    pub fn validate(&self) -> Result<(), IpcError> {
+        match self {
+            Self::WallpaperSet { path } if path.trim().is_empty() => Err(IpcError::InvalidRequest(
+                "wallpaper_set path must not be empty".to_owned(),
+            )),
+            Self::WallpaperSet { path } if path.contains('\0') => Err(IpcError::InvalidRequest(
+                "wallpaper_set path must not contain NUL bytes".to_owned(),
+            )),
+            Self::Launcher {
+                action: LauncherAction::Close,
+                tab: Some(_),
+            } => Err(IpcError::InvalidRequest(
+                "launcher close does not accept a `tab` field".to_owned(),
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Typed IPC responses matching Section 3.2 of the Etapa 1 specification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IpcResponse {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pong: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outputs: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallpaper: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<PaletteMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette_updated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl IpcResponse {
+    /// Generic success response (`{"ok":true}`).
+    #[must_use]
+    pub const fn ok() -> Self {
+        Self {
+            ok: true,
+            pong: None,
+            outputs: None,
+            wallpaper: None,
+            palette: None,
+            visible: None,
+            palette_updated: None,
+            error: None,
+        }
+    }
+
+    /// Ping response (`{"ok":true,"pong":true}`).
+    #[must_use]
+    pub const fn pong() -> Self {
+        Self {
+            ok: true,
+            pong: Some(true),
+            outputs: None,
+            wallpaper: None,
+            palette: None,
+            visible: None,
+            palette_updated: None,
+            error: None,
+        }
+    }
+
+    /// Status response (`{"ok":true,"outputs":N,"wallpaper":"...","palette":"auto"}`).
+    #[must_use]
+    pub fn status(outputs: usize, wallpaper: impl Into<String>, palette: PaletteMode) -> Self {
+        Self {
+            outputs: Some(outputs),
+            wallpaper: Some(wallpaper.into()),
+            palette: Some(palette),
+            ..Self::ok()
+        }
+    }
+
+    /// Visibility toggle/close response (`{"ok":true,"visible":true|false}`).
+    #[must_use]
+    pub const fn visible(visible: bool) -> Self {
+        Self {
+            ok: true,
+            pong: None,
+            outputs: None,
+            wallpaper: None,
+            palette: None,
+            visible: Some(visible),
+            palette_updated: None,
+            error: None,
+        }
+    }
+
+    /// Wallpaper set response (`{"ok":true,"palette_updated":true|false}`).
+    #[must_use]
+    pub const fn wallpaper_set(palette_updated: bool) -> Self {
+        Self {
+            ok: true,
+            pong: None,
+            outputs: None,
+            wallpaper: None,
+            palette: None,
+            visible: None,
+            palette_updated: Some(palette_updated),
+            error: None,
+        }
+    }
+
+    /// Error response (`{"ok":false,"error":"..."}`).
+    #[must_use]
+    pub fn error(message: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            error: Some(message.into()),
+            ..Self::ok()
+        }
+    }
+}
+
+/// Encodes any serializable IPC message as a single JSON line terminated with `\n`.
+pub fn encode_line<T: Serialize>(message: &T) -> Result<String, IpcError> {
+    let mut line = serde_json::to_string(message)?;
+    line.push('\n');
+    Ok(line)
+}
+
+/// Decodes a single JSON line, rejecting empty lines, embedded newlines, and malformed JSON.
+pub fn decode_line<T: DeserializeOwned>(line: &str) -> Result<T, IpcError> {
+    let trimmed = line.strip_suffix('\n').unwrap_or(line);
+    let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
+
+    if trimmed.trim().is_empty() {
+        return Err(IpcError::EmptyLine);
+    }
+    if trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err(IpcError::MultiLinePayload);
+    }
+
+    Ok(serde_json::from_str(trimmed)?)
+}
+
+/// Encodes an [`IpcRequest`] after validating it.
+pub fn encode_request(request: &IpcRequest) -> Result<String, IpcError> {
+    request.validate()?;
+    encode_line(request)
+}
+
+/// Decodes and validates an [`IpcRequest`] from a single JSON line.
+pub fn decode_request(line: &str) -> Result<IpcRequest, IpcError> {
+    let request: IpcRequest = decode_line(line)?;
+    request.validate()?;
+    Ok(request)
+}
+
+/// Encodes an [`IpcResponse`] as a single JSON line.
+pub fn encode_response(response: &IpcResponse) -> Result<String, IpcError> {
+    encode_line(response)
+}
+
+/// Decodes an [`IpcResponse`] from a single JSON line.
+pub fn decode_response(line: &str) -> Result<IpcResponse, IpcError> {
+    decode_line(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        BarTarget, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction, LauncherTab,
+        decode_line, decode_request, decode_response, encode_line, encode_request, encode_response,
+    };
+    use crate::config::PaletteMode;
+
+    #[test]
+    fn all_etapa1_requests_roundtrip_with_exact_spec_wire_format() -> Result<(), IpcError> {
+        let cases = [
+            (IpcRequest::Ping, r#"{"cmd":"ping"}"#),
+            (IpcRequest::Status, r#"{"cmd":"status"}"#),
+            (IpcRequest::Reload, r#"{"cmd":"reload"}"#),
+            (IpcRequest::Quit, r#"{"cmd":"quit"}"#),
+            (
+                IpcRequest::Launcher {
+                    action: LauncherAction::Toggle,
+                    tab: Some(LauncherTab::Apps),
+                },
+                r#"{"cmd":"launcher","action":"toggle","tab":"apps"}"#,
+            ),
+            (
+                IpcRequest::Launcher {
+                    action: LauncherAction::Toggle,
+                    tab: Some(LauncherTab::Ascii),
+                },
+                r#"{"cmd":"launcher","action":"toggle","tab":"ascii"}"#,
+            ),
+            (
+                IpcRequest::Launcher {
+                    action: LauncherAction::Toggle,
+                    tab: None,
+                },
+                r#"{"cmd":"launcher","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::Launcher {
+                    action: LauncherAction::Close,
+                    tab: None,
+                },
+                r#"{"cmd":"launcher","action":"close"}"#,
+            ),
+            (
+                IpcRequest::Gallery {
+                    action: GalleryAction::Toggle,
+                },
+                r#"{"cmd":"gallery","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::WallpaperSet {
+                    path: "/home/user/Pictures/wall.png".to_owned(),
+                },
+                r#"{"cmd":"wallpaper_set","path":"/home/user/Pictures/wall.png"}"#,
+            ),
+            (IpcRequest::PaletteRefresh, r#"{"cmd":"palette_refresh"}"#),
+            (
+                IpcRequest::BarToggle {
+                    target: Some(BarTarget::Top),
+                },
+                r#"{"cmd":"bar_toggle","target":"top"}"#,
+            ),
+            (
+                IpcRequest::BarToggle {
+                    target: Some(BarTarget::Bottom),
+                },
+                r#"{"cmd":"bar_toggle","target":"bottom"}"#,
+            ),
+            (
+                IpcRequest::BarToggle { target: None },
+                r#"{"cmd":"bar_toggle"}"#,
+            ),
+        ];
+
+        for (request, expected_json) in cases {
+            let encoded = encode_request(&request)?;
+            assert_eq!(encoded, format!("{expected_json}\n"));
+
+            let decoded = decode_request(&encoded)?;
+            assert_eq!(decoded, request);
+
+            let via_generic: IpcRequest = decode_line(&encode_line(&request)?)?;
+            assert_eq!(via_generic, request);
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn all_etapa1_responses_roundtrip_with_exact_spec_wire_format() -> Result<(), IpcError> {
+        let cases = [
+            (IpcResponse::ok(), r#"{"ok":true}"#),
+            (IpcResponse::pong(), r#"{"ok":true,"pong":true}"#),
+            (
+                IpcResponse::status(2, "/tmp/wall.png", PaletteMode::Auto),
+                r#"{"ok":true,"outputs":2,"wallpaper":"/tmp/wall.png","palette":"auto"}"#,
+            ),
+            (IpcResponse::visible(true), r#"{"ok":true,"visible":true}"#),
+            (
+                IpcResponse::visible(false),
+                r#"{"ok":true,"visible":false}"#,
+            ),
+            (
+                IpcResponse::wallpaper_set(true),
+                r#"{"ok":true,"palette_updated":true}"#,
+            ),
+            (
+                IpcResponse::error("daemon unavailable"),
+                r#"{"ok":false,"error":"daemon unavailable"}"#,
+            ),
+        ];
+
+        for (response, expected_json) in cases {
+            let encoded = encode_response(&response)?;
+            assert_eq!(encoded, format!("{expected_json}\n"));
+
+            let decoded = decode_response(&encoded)?;
+            assert_eq!(decoded, response);
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_ipc_lines_and_payloads_are_rejected_cleanly() {
+        assert!(matches!(decode_request(""), Err(IpcError::EmptyLine)));
+        assert!(matches!(decode_request("   \n"), Err(IpcError::EmptyLine)));
+        assert!(matches!(
+            decode_request("{\"cmd\":\"ping\"}\n{\"cmd\":\"quit\"}\n"),
+            Err(IpcError::MultiLinePayload)
+        ));
+        assert!(matches!(
+            decode_request("{not json}"),
+            Err(IpcError::Json(_))
+        ));
+        assert!(matches!(
+            decode_request(r#"{"cmd":"unknown_cmd"}"#),
+            Err(IpcError::Json(_))
+        ));
+        assert!(matches!(
+            decode_request(r#"{"cmd":"wallpaper_set","path":"   "}"#),
+            Err(IpcError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            decode_request(r#"{"cmd":"launcher","action":"close","tab":"apps"}"#),
+            Err(IpcError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            decode_response(r#"{"ok":true,"unexpected":1}"#),
+            Err(IpcError::Json(_))
+        ));
+    }
+}

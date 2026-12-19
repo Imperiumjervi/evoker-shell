@@ -3,6 +3,11 @@
 //! This crate intentionally has no Wayland or GUI dependencies so all logic
 //! remains testable in headless environments.
 
+pub mod config;
+pub mod ipc;
+pub mod palette;
+pub mod theme;
+
 /// Technical identifier used for XDG directories, sockets, and namespaces.
 pub const APP_ID: &str = "evoker";
 

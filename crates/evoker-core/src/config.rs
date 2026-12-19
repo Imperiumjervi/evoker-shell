@@ -1,0 +1,820 @@
+//! Configuration schema, strict validation, fixed font paths, and pure XDG path resolution.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::palette::Palette;
+use crate::theme::BAR_HEIGHT_DEFAULT_PX;
+use crate::{APP_ID, CRASH_LOG_FILENAME};
+
+/// Fixed JetBrains Mono primary font path verified on CachyOS.
+pub const FONT_PRIMARY_PATH: &str = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf";
+
+/// Fixed JetBrains Mono NL fallback font path (no ligatures).
+pub const FONT_FALLBACK_NL_PATH: &str = "/usr/share/fonts/TTF/JetBrainsMonoNL-Regular.ttf";
+
+/// Fixed JetBrains Mono Nerd Font Mono fallback path.
+pub const FONT_FALLBACK_NERD_PATH: &str =
+    "/usr/share/fonts/TTF/JetBrainsMonoNerdFontMono-Regular.ttf";
+
+/// Ordered fixed font lookup table (no system font scanning).
+pub const FIXED_FONT_PATHS: [&str; 3] = [
+    FONT_PRIMARY_PATH,
+    FONT_FALLBACK_NL_PATH,
+    FONT_FALLBACK_NERD_PATH,
+];
+
+/// Minimum allowed UI font size.
+pub const FONT_SIZE_MIN: u16 = 9;
+/// Maximum allowed UI font size.
+pub const FONT_SIZE_MAX: u16 = 18;
+/// Default UI font size.
+pub const FONT_SIZE_DEFAULT: u16 = 11;
+
+/// Minimum allowed bar height in logical pixels.
+pub const BAR_HEIGHT_MIN: u16 = 22;
+/// Maximum allowed bar height in logical pixels.
+pub const BAR_HEIGHT_MAX: u16 = 36;
+
+/// Minimum allowed hardware metrics polling interval in milliseconds.
+pub const METRICS_INTERVAL_MIN_MS: u64 = 2500;
+/// Maximum allowed hardware metrics polling interval in milliseconds.
+pub const METRICS_INTERVAL_MAX_MS: u64 = 10000;
+/// Default hardware metrics polling interval in milliseconds.
+pub const METRICS_INTERVAL_DEFAULT_MS: u64 = 2500;
+
+/// Errors returned while loading, validating, or resolving Evoker configuration and paths.
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    /// Failed reading a configuration file from disk.
+    #[error("failed to read config file `{path}`: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// Failed parsing TOML syntax or types.
+    #[error("failed to parse config TOML: {0}")]
+    Toml(#[from] toml::de::Error),
+
+    /// Numeric configuration value was outside the Etapa 1 allowed range.
+    #[error("config field `{field}` out of range: got {value}, expected {min}..={max}")]
+    OutOfRange {
+        field: &'static str,
+        value: u64,
+        min: u64,
+        max: u64,
+    },
+
+    /// String configuration field was empty or contained invalid characters.
+    #[error("invalid config field `{field}`: {reason}")]
+    InvalidField {
+        field: &'static str,
+        reason: &'static str,
+    },
+
+    /// Could not resolve an XDG directory because both the XDG variable and `HOME` were absent.
+    #[error("cannot resolve XDG {kind} directory: neither XDG variable nor HOME is set")]
+    MissingBaseDir { kind: &'static str },
+
+    /// `XDG_RUNTIME_DIR` was missing or empty.
+    #[error("cannot resolve XDG runtime directory: XDG_RUNTIME_DIR is not set")]
+    MissingRuntimeDir,
+
+    /// Path expansion requested `~` without a valid `HOME` directory.
+    #[error("cannot expand `~` in path `{input}` without HOME")]
+    MissingHomeDir { input: String },
+
+    /// Path used `~user/...` syntax, which is intentionally unsupported.
+    #[error(
+        "unsupported tilde user expansion in path `{input}` (only `~` and `~/...` are allowed)"
+    )]
+    UnsupportedTildeUser { input: String },
+}
+
+/// Animation policy for Etapa 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimationsMode {
+    #[default]
+    Short,
+    Off,
+}
+
+/// Dynamic vs fixed palette mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaletteMode {
+    #[default]
+    Auto,
+    Fixed,
+}
+
+/// Hardware metrics update mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricsMode {
+    #[default]
+    BarTimer,
+    Off,
+}
+
+/// Supported bar modules in Etapa 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarModule {
+    Workspaces,
+    Apps,
+    Clock,
+    Battery,
+    Launcher,
+    Metrics,
+    Volume,
+}
+
+/// `[general]` configuration section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GeneralConfig {
+    pub font_primary: String,
+    pub font_size: u16,
+    pub animations: AnimationsMode,
+    pub terminal: String,
+}
+
+impl Default for GeneralConfig {
+    fn default() -> Self {
+        Self {
+            font_primary: FONT_PRIMARY_PATH.to_owned(),
+            font_size: FONT_SIZE_DEFAULT,
+            animations: AnimationsMode::Short,
+            terminal: "alacritty".to_owned(),
+        }
+    }
+}
+
+/// `[wallpaper]` configuration section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WallpaperConfig {
+    pub dir: String,
+    pub current: String,
+}
+
+impl Default for WallpaperConfig {
+    fn default() -> Self {
+        Self {
+            dir: "~/Pictures/Wallpapers".to_owned(),
+            current: String::new(),
+        }
+    }
+}
+
+/// `[palette]` configuration section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PaletteConfig {
+    pub mode: PaletteMode,
+    pub fixed: Palette,
+}
+
+impl Default for PaletteConfig {
+    fn default() -> Self {
+        Self {
+            mode: PaletteMode::Auto,
+            fixed: Palette::default_fixed(),
+        }
+    }
+}
+
+/// `[bars]` configuration section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BarsConfig {
+    pub height: u16,
+    pub always_visible: bool,
+    pub top: Vec<BarModule>,
+    pub bottom: Vec<BarModule>,
+}
+
+impl Default for BarsConfig {
+    fn default() -> Self {
+        Self {
+            height: BAR_HEIGHT_DEFAULT_PX,
+            always_visible: true,
+            top: vec![
+                BarModule::Workspaces,
+                BarModule::Apps,
+                BarModule::Clock,
+                BarModule::Battery,
+            ],
+            bottom: vec![BarModule::Launcher, BarModule::Metrics, BarModule::Volume],
+        }
+    }
+}
+
+/// `[modules]` configuration section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModulesConfig {
+    pub metrics_mode: MetricsMode,
+    pub metrics_interval_ms: u64,
+}
+
+impl Default for ModulesConfig {
+    fn default() -> Self {
+        Self {
+            metrics_mode: MetricsMode::BarTimer,
+            metrics_interval_ms: METRICS_INTERVAL_DEFAULT_MS,
+        }
+    }
+}
+
+/// Root Evoker Shell configuration (`$XDG_CONFIG_HOME/evoker/config.toml`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub general: GeneralConfig,
+    pub wallpaper: WallpaperConfig,
+    pub palette: PaletteConfig,
+    pub bars: BarsConfig,
+    pub modules: ModulesConfig,
+}
+
+impl Config {
+    /// Parses and validates a configuration from a TOML string.
+    pub fn from_toml_str(input: &str) -> Result<Self, ConfigError> {
+        let config: Self = toml::from_str(input)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Reads, parses, and validates a configuration file from disk.
+    pub fn from_file(path: &Path) -> Result<Self, ConfigError> {
+        let content = fs::read_to_string(path).map_err(|source| ConfigError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::from_toml_str(&content)
+    }
+
+    /// Validates all Etapa 1 ranges and path/string invariants.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if !(FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&self.general.font_size) {
+            return Err(ConfigError::OutOfRange {
+                field: "general.font_size",
+                value: u64::from(self.general.font_size),
+                min: u64::from(FONT_SIZE_MIN),
+                max: u64::from(FONT_SIZE_MAX),
+            });
+        }
+
+        if !(BAR_HEIGHT_MIN..=BAR_HEIGHT_MAX).contains(&self.bars.height) {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.height",
+                value: u64::from(self.bars.height),
+                min: u64::from(BAR_HEIGHT_MIN),
+                max: u64::from(BAR_HEIGHT_MAX),
+            });
+        }
+
+        if !(METRICS_INTERVAL_MIN_MS..=METRICS_INTERVAL_MAX_MS)
+            .contains(&self.modules.metrics_interval_ms)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "modules.metrics_interval_ms",
+                value: self.modules.metrics_interval_ms,
+                min: METRICS_INTERVAL_MIN_MS,
+                max: METRICS_INTERVAL_MAX_MS,
+            });
+        }
+
+        validate_non_empty_field("general.font_primary", &self.general.font_primary)?;
+        validate_non_empty_field("general.terminal", &self.general.terminal)?;
+        validate_non_empty_field("wallpaper.dir", &self.wallpaper.dir)?;
+        validate_tilde_syntax("general.font_primary", &self.general.font_primary)?;
+        validate_tilde_syntax("wallpaper.dir", &self.wallpaper.dir)?;
+
+        if !self.wallpaper.current.is_empty() {
+            if self.wallpaper.current.contains('\0') {
+                return Err(ConfigError::InvalidField {
+                    field: "wallpaper.current",
+                    reason: "must not contain NUL bytes",
+                });
+            }
+            validate_tilde_syntax("wallpaper.current", &self.wallpaper.current)?;
+        }
+
+        Ok(())
+    }
+}
+
+/// Pure input parameters for XDG directory resolution (avoids touching process env vars).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct XdgEnv<'a> {
+    pub home: Option<&'a Path>,
+    pub config_home: Option<&'a Path>,
+    pub cache_home: Option<&'a Path>,
+    pub data_home: Option<&'a Path>,
+    pub state_home: Option<&'a Path>,
+    pub runtime_dir: Option<&'a Path>,
+}
+
+/// Resolved Evoker-scoped XDG directories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvokerPaths {
+    pub config_dir: PathBuf,
+    pub cache_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub state_dir: PathBuf,
+    pub runtime_dir: Option<PathBuf>,
+}
+
+impl EvokerPaths {
+    /// Resolves all Evoker XDG directories purely from explicit `XdgEnv` parameters.
+    ///
+    /// `runtime_dir` is `Some(...)` when `env.runtime_dir` is provided and non-empty,
+    /// and `None` otherwise (per XDG spec, runtime has no `$HOME` fallback).
+    pub fn resolve(env: &XdgEnv<'_>) -> Result<Self, ConfigError> {
+        Ok(Self {
+            config_dir: resolve_config_dir(env.config_home, env.home)?,
+            cache_dir: resolve_cache_dir(env.cache_home, env.home)?,
+            data_dir: resolve_data_dir(env.data_home, env.home)?,
+            state_dir: resolve_state_dir(env.state_home, env.home)?,
+            runtime_dir: resolve_runtime_dir(env.runtime_dir).ok(),
+        })
+    }
+
+    /// `$XDG_CONFIG_HOME/evoker/config.toml`
+    #[must_use]
+    pub fn config_file(&self) -> PathBuf {
+        self.config_dir.join("config.toml")
+    }
+
+    /// `$XDG_CACHE_HOME/evoker/thumbs`
+    #[must_use]
+    pub fn thumbs_dir(&self) -> PathBuf {
+        self.cache_dir.join("thumbs")
+    }
+
+    /// `$XDG_STATE_HOME/evoker/crash.log`
+    #[must_use]
+    pub fn crash_log(&self) -> PathBuf {
+        self.state_dir.join(CRASH_LOG_FILENAME)
+    }
+
+    /// `$XDG_STATE_HOME/evoker/state.toml`
+    #[must_use]
+    pub fn state_file(&self) -> PathBuf {
+        self.state_dir.join("state.toml")
+    }
+
+    /// `$XDG_RUNTIME_DIR/evoker/ipc.sock`, when runtime dir is available.
+    #[must_use]
+    pub fn ipc_socket(&self) -> Option<PathBuf> {
+        self.runtime_dir.as_ref().map(|dir| dir.join("ipc.sock"))
+    }
+
+    /// `$XDG_RUNTIME_DIR/evoker/pid`, when runtime dir is available.
+    #[must_use]
+    pub fn pid_file(&self) -> Option<PathBuf> {
+        self.runtime_dir.as_ref().map(|dir| dir.join("pid"))
+    }
+}
+
+/// Pure resolver for `$XDG_CONFIG_HOME/evoker` (fallback `$HOME/.config/evoker`).
+pub fn resolve_config_dir(
+    xdg_config_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Result<PathBuf, ConfigError> {
+    resolve_xdg_with_home_fallback("config", xdg_config_home, home, &[".config"])
+}
+
+/// Pure resolver for `$XDG_CACHE_HOME/evoker` (fallback `$HOME/.cache/evoker`).
+pub fn resolve_cache_dir(
+    xdg_cache_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Result<PathBuf, ConfigError> {
+    resolve_xdg_with_home_fallback("cache", xdg_cache_home, home, &[".cache"])
+}
+
+/// Pure resolver for `$XDG_DATA_HOME/evoker` (fallback `$HOME/.local/share/evoker`).
+pub fn resolve_data_dir(
+    xdg_data_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Result<PathBuf, ConfigError> {
+    resolve_xdg_with_home_fallback("data", xdg_data_home, home, &[".local", "share"])
+}
+
+/// Pure resolver for `$XDG_STATE_HOME/evoker` (fallback `$HOME/.local/state/evoker`).
+pub fn resolve_state_dir(
+    xdg_state_home: Option<&Path>,
+    home: Option<&Path>,
+) -> Result<PathBuf, ConfigError> {
+    resolve_xdg_with_home_fallback("state", xdg_state_home, home, &[".local", "state"])
+}
+
+/// Pure resolver for `$XDG_RUNTIME_DIR/evoker` (no `$HOME` fallback per XDG spec).
+pub fn resolve_runtime_dir(xdg_runtime_dir: Option<&Path>) -> Result<PathBuf, ConfigError> {
+    let base = non_empty_path(xdg_runtime_dir).ok_or(ConfigError::MissingRuntimeDir)?;
+    Ok(base.join(APP_ID))
+}
+
+/// Safely expands `~` and `~/...` against an explicit `home` directory without mutating env vars.
+pub fn expand_tilde(raw: &str, home: Option<&Path>) -> Result<PathBuf, ConfigError> {
+    if raw.trim().is_empty() || raw.contains('\0') {
+        return Err(ConfigError::InvalidField {
+            field: "path",
+            reason: "path must be non-empty and must not contain NUL bytes",
+        });
+    }
+
+    if raw == "~" {
+        let home_dir = non_empty_path(home).ok_or_else(|| ConfigError::MissingHomeDir {
+            input: raw.to_owned(),
+        })?;
+        return Ok(home_dir.to_path_buf());
+    }
+
+    if let Some(rest) = raw.strip_prefix("~/") {
+        let home_dir = non_empty_path(home).ok_or_else(|| ConfigError::MissingHomeDir {
+            input: raw.to_owned(),
+        })?;
+        return Ok(home_dir.join(rest));
+    }
+
+    if raw.starts_with('~') {
+        return Err(ConfigError::UnsupportedTildeUser {
+            input: raw.to_owned(),
+        });
+    }
+
+    Ok(PathBuf::from(raw))
+}
+
+fn non_empty_path(path: Option<&Path>) -> Option<&Path> {
+    path.filter(|p| !p.as_os_str().is_empty())
+}
+
+fn resolve_xdg_with_home_fallback(
+    kind: &'static str,
+    xdg_var: Option<&Path>,
+    home: Option<&Path>,
+    fallback_segments: &[&str],
+) -> Result<PathBuf, ConfigError> {
+    if let Some(base) = non_empty_path(xdg_var) {
+        return Ok(base.join(APP_ID));
+    }
+
+    let home_dir = non_empty_path(home).ok_or(ConfigError::MissingBaseDir { kind })?;
+    let mut path = home_dir.to_path_buf();
+    for segment in fallback_segments {
+        path.push(segment);
+    }
+    path.push(APP_ID);
+    Ok(path)
+}
+
+fn validate_non_empty_field(field: &'static str, value: &str) -> Result<(), ConfigError> {
+    if value.trim().is_empty() {
+        return Err(ConfigError::InvalidField {
+            field,
+            reason: "must not be empty",
+        });
+    }
+    if value.contains('\0') {
+        return Err(ConfigError::InvalidField {
+            field,
+            reason: "must not contain NUL bytes",
+        });
+    }
+    Ok(())
+}
+
+fn validate_tilde_syntax(field: &'static str, value: &str) -> Result<(), ConfigError> {
+    if value.starts_with('~') && value != "~" && !value.starts_with("~/") {
+        return Err(ConfigError::InvalidField {
+            field,
+            reason: "only `~` and `~/...` tilde syntax is supported",
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{
+        AnimationsMode, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BarModule, Config, ConfigError,
+        EvokerPaths, FIXED_FONT_PATHS, FONT_FALLBACK_NERD_PATH, FONT_FALLBACK_NL_PATH,
+        FONT_PRIMARY_PATH, FONT_SIZE_MAX, FONT_SIZE_MIN, METRICS_INTERVAL_MAX_MS,
+        METRICS_INTERVAL_MIN_MS, MetricsMode, PaletteMode, XdgEnv, expand_tilde, resolve_cache_dir,
+        resolve_config_dir, resolve_data_dir, resolve_runtime_dir, resolve_state_dir,
+    };
+
+    const EXAMPLE_CONFIG_TOML: &str = include_str!("../../../config/config.example.toml");
+
+    #[test]
+    fn example_config_parses_validates_and_matches_defaults() -> Result<(), ConfigError> {
+        let parsed = Config::from_toml_str(EXAMPLE_CONFIG_TOML)?;
+        assert_eq!(parsed, Config::default());
+        assert_eq!(parsed.general.font_primary, FONT_PRIMARY_PATH);
+        assert_eq!(parsed.general.terminal, "alacritty");
+        assert_eq!(parsed.general.animations, AnimationsMode::Short);
+        assert_eq!(parsed.palette.mode, PaletteMode::Auto);
+        assert_eq!(parsed.modules.metrics_mode, MetricsMode::BarTimer);
+        assert_eq!(
+            parsed.bars.top,
+            vec![
+                BarModule::Workspaces,
+                BarModule::Apps,
+                BarModule::Clock,
+                BarModule::Battery
+            ]
+        );
+        assert_eq!(
+            parsed.bars.bottom,
+            vec![BarModule::Launcher, BarModule::Metrics, BarModule::Volume]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn empty_and_partial_toml_apply_safe_defaults() -> Result<(), ConfigError> {
+        let empty = Config::from_toml_str("")?;
+        assert_eq!(empty, Config::default());
+
+        let partial = Config::from_toml_str(
+            r#"
+[general]
+font_size = 14
+terminal = "foot"
+animations = "off"
+
+[modules]
+metrics_mode = "off"
+metrics_interval_ms = 5000
+"#,
+        )?;
+        assert_eq!(partial.general.font_size, 14);
+        assert_eq!(partial.general.terminal, "foot");
+        assert_eq!(partial.general.animations, AnimationsMode::Off);
+        assert_eq!(partial.bars.height, 28);
+        assert_eq!(partial.modules.metrics_mode, MetricsMode::Off);
+        assert_eq!(partial.modules.metrics_interval_ms, 5000);
+        Ok(())
+    }
+
+    #[test]
+    fn fixed_font_paths_match_verified_cachyos_locations() {
+        assert_eq!(
+            FIXED_FONT_PATHS,
+            [
+                FONT_PRIMARY_PATH,
+                FONT_FALLBACK_NL_PATH,
+                FONT_FALLBACK_NERD_PATH
+            ]
+        );
+        assert_eq!(
+            FONT_PRIMARY_PATH,
+            "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
+        );
+        assert_eq!(
+            FONT_FALLBACK_NL_PATH,
+            "/usr/share/fonts/TTF/JetBrainsMonoNL-Regular.ttf"
+        );
+        assert_eq!(
+            FONT_FALLBACK_NERD_PATH,
+            "/usr/share/fonts/TTF/JetBrainsMonoNerdFontMono-Regular.ttf"
+        );
+    }
+
+    #[test]
+    fn validation_rejects_out_of_range_and_invalid_toml() {
+        let too_small_font = format!("[general]\nfont_size = {}\n", FONT_SIZE_MIN - 1);
+        assert!(matches!(
+            Config::from_toml_str(&too_small_font),
+            Err(ConfigError::OutOfRange {
+                field: "general.font_size",
+                ..
+            })
+        ));
+
+        let too_large_font = format!("[general]\nfont_size = {}\n", FONT_SIZE_MAX + 1);
+        assert!(matches!(
+            Config::from_toml_str(&too_large_font),
+            Err(ConfigError::OutOfRange {
+                field: "general.font_size",
+                ..
+            })
+        ));
+
+        let bad_bar_low = format!("[bars]\nheight = {}\n", BAR_HEIGHT_MIN - 1);
+        assert!(matches!(
+            Config::from_toml_str(&bad_bar_low),
+            Err(ConfigError::OutOfRange {
+                field: "bars.height",
+                ..
+            })
+        ));
+
+        let bad_bar_high = format!("[bars]\nheight = {}\n", BAR_HEIGHT_MAX + 1);
+        assert!(matches!(
+            Config::from_toml_str(&bad_bar_high),
+            Err(ConfigError::OutOfRange {
+                field: "bars.height",
+                ..
+            })
+        ));
+
+        let bad_interval_low = format!(
+            "[modules]\nmetrics_interval_ms = {}\n",
+            METRICS_INTERVAL_MIN_MS - 1
+        );
+        assert!(matches!(
+            Config::from_toml_str(&bad_interval_low),
+            Err(ConfigError::OutOfRange {
+                field: "modules.metrics_interval_ms",
+                ..
+            })
+        ));
+
+        let bad_interval_high = format!(
+            "[modules]\nmetrics_interval_ms = {}\n",
+            METRICS_INTERVAL_MAX_MS + 1
+        );
+        assert!(matches!(
+            Config::from_toml_str(&bad_interval_high),
+            Err(ConfigError::OutOfRange {
+                field: "modules.metrics_interval_ms",
+                ..
+            })
+        ));
+
+        assert!(matches!(
+            Config::from_toml_str("[general]\nanimations = \"bouncy\"\n"),
+            Err(ConfigError::Toml(_))
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[palette]\nmode = \"neon\"\n"),
+            Err(ConfigError::Toml(_))
+        ));
+        assert!(matches!(
+            Config::from_toml_str(
+                "[palette]\nfixed = { bg = \"#111\", surface = \"#171F29\", chip_bg = \"#0A0E14\", border = \"#2C3B4B\", fg = \"#E6EDF3\", muted = \"#7D93A8\", accent1 = \"#5FC3D9\", accent2 = \"#5CC9A7\" }\n"
+            ),
+            Err(ConfigError::Toml(_))
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[modules]\nmetrics_mode = \"poll\"\n"),
+            Err(ConfigError::Toml(_))
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[general]\nterminal = \"   \"\n"),
+            Err(ConfigError::InvalidField {
+                field: "general.terminal",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[general]\nunknown_key = true\n"),
+            Err(ConfigError::Toml(_))
+        ));
+        assert!(matches!(
+            Config::from_toml_str("not = [valid toml"),
+            Err(ConfigError::Toml(_))
+        ));
+    }
+
+    #[test]
+    fn xdg_resolution_works_with_explicit_vars_and_home_fallbacks() -> Result<(), ConfigError> {
+        let home = Path::new("/home/alice");
+
+        let with_xdg = EvokerPaths::resolve(&XdgEnv {
+            home: Some(home),
+            config_home: Some(Path::new("/custom/cfg")),
+            cache_home: Some(Path::new("/custom/cache")),
+            data_home: Some(Path::new("/custom/data")),
+            state_home: Some(Path::new("/custom/state")),
+            runtime_dir: Some(Path::new("/run/user/1000")),
+        })?;
+        assert_eq!(with_xdg.config_dir, PathBuf::from("/custom/cfg/evoker"));
+        assert_eq!(with_xdg.cache_dir, PathBuf::from("/custom/cache/evoker"));
+        assert_eq!(with_xdg.data_dir, PathBuf::from("/custom/data/evoker"));
+        assert_eq!(with_xdg.state_dir, PathBuf::from("/custom/state/evoker"));
+        assert_eq!(
+            with_xdg.runtime_dir,
+            Some(PathBuf::from("/run/user/1000/evoker"))
+        );
+        assert_eq!(
+            with_xdg.config_file(),
+            PathBuf::from("/custom/cfg/evoker/config.toml")
+        );
+        assert_eq!(
+            with_xdg.thumbs_dir(),
+            PathBuf::from("/custom/cache/evoker/thumbs")
+        );
+        assert_eq!(
+            with_xdg.crash_log(),
+            PathBuf::from("/custom/state/evoker/crash.log")
+        );
+        assert_eq!(
+            with_xdg.ipc_socket(),
+            Some(PathBuf::from("/run/user/1000/evoker/ipc.sock"))
+        );
+
+        let fallback = EvokerPaths::resolve(&XdgEnv {
+            home: Some(home),
+            config_home: Some(Path::new("")),
+            cache_home: None,
+            data_home: None,
+            state_home: None,
+            runtime_dir: None,
+        })?;
+        assert_eq!(
+            fallback.config_dir,
+            PathBuf::from("/home/alice/.config/evoker")
+        );
+        assert_eq!(
+            fallback.cache_dir,
+            PathBuf::from("/home/alice/.cache/evoker")
+        );
+        assert_eq!(
+            fallback.data_dir,
+            PathBuf::from("/home/alice/.local/share/evoker")
+        );
+        assert_eq!(
+            fallback.state_dir,
+            PathBuf::from("/home/alice/.local/state/evoker")
+        );
+        assert_eq!(fallback.runtime_dir, None);
+        assert_eq!(fallback.ipc_socket(), None);
+
+        assert!(matches!(
+            resolve_config_dir(None, None),
+            Err(ConfigError::MissingBaseDir { kind: "config" })
+        ));
+        assert!(matches!(
+            resolve_cache_dir(None, None),
+            Err(ConfigError::MissingBaseDir { kind: "cache" })
+        ));
+        assert!(matches!(
+            resolve_data_dir(None, None),
+            Err(ConfigError::MissingBaseDir { kind: "data" })
+        ));
+        assert!(matches!(
+            resolve_state_dir(None, None),
+            Err(ConfigError::MissingBaseDir { kind: "state" })
+        ));
+        assert!(matches!(
+            resolve_runtime_dir(None),
+            Err(ConfigError::MissingRuntimeDir)
+        ));
+        assert!(matches!(
+            resolve_runtime_dir(Some(Path::new(""))),
+            Err(ConfigError::MissingRuntimeDir)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn tilde_expansion_handles_home_subpaths_and_rejects_invalid_forms() -> Result<(), ConfigError>
+    {
+        let home = Path::new("/home/alice");
+        assert_eq!(expand_tilde("~", Some(home))?, PathBuf::from("/home/alice"));
+        assert_eq!(
+            expand_tilde("~/Pictures/Wallpapers", Some(home))?,
+            PathBuf::from("/home/alice/Pictures/Wallpapers")
+        );
+        assert_eq!(
+            expand_tilde("/usr/share/backgrounds", None)?,
+            PathBuf::from("/usr/share/backgrounds")
+        );
+
+        assert!(matches!(
+            expand_tilde("~/Pictures", None),
+            Err(ConfigError::MissingHomeDir { .. })
+        ));
+        assert!(matches!(
+            expand_tilde("~bob/Pictures", Some(home)),
+            Err(ConfigError::UnsupportedTildeUser { .. })
+        ));
+        assert!(matches!(
+            expand_tilde("   ", Some(home)),
+            Err(ConfigError::InvalidField { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn from_file_reports_typed_io_error_for_missing_path() {
+        let result = Config::from_file(Path::new("/tmp/evoker-nonexistent-config-file.toml"));
+        assert!(matches!(result, Err(ConfigError::Io { .. })));
+    }
+}
