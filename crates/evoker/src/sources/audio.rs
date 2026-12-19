@@ -5,6 +5,31 @@ use calloop::channel::{self, Channel, Sender};
 /// Default label shown when no audio server or default sink is available.
 pub const VOLUME_UNAVAILABLE_LABEL: &str = "VOL --";
 
+/// Standard scroll-wheel volume step in percentage points.
+pub const VOLUME_SCROLL_STEP_PERCENT: i8 = 5;
+
+/// Upper bound when increasing volume via bar scroll (never drops an existing boost above 100%).
+#[cfg(any(feature = "audio", test))]
+pub const MAX_SCROLL_VOLUME_PERCENT: u8 = 100;
+
+/// Control command sent to the active [`AudioSource`] backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioCommand {
+    /// Adjusts default sink volume by `delta_percent` (e.g. `+5` or `-5`).
+    AdjustVolume(i8),
+    /// Toggles mute on the default sink.
+    ToggleMute,
+}
+
+/// Applies a signed percentage delta to `current_percent`, clamping to `[0, max(100, current)]`.
+#[cfg(any(feature = "audio", test))]
+#[must_use]
+pub fn apply_volume_delta(current_percent: u8, delta_percent: i8) -> u8 {
+    let ceiling = i16::from(current_percent.max(MAX_SCROLL_VOLUME_PERCENT));
+    let next = (i16::from(current_percent) + i16::from(delta_percent)).clamp(0, ceiling);
+    u8::try_from(next).unwrap_or(0)
+}
+
 /// Normalized volume state for the default output sink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VolumeState {
@@ -71,29 +96,55 @@ impl AudioState {
     }
 }
 
-/// Lifecycle handle for a running [`AudioSource`]; shuts down cleanly without hanging.
+/// Lifecycle and control handle for a running [`AudioSource`]; shuts down cleanly without hanging.
 pub struct AudioHandle {
     stop: Option<Box<dyn FnOnce() + Send>>,
+    send_cmd: Option<Box<dyn Fn(AudioCommand) + Send>>,
 }
 
 impl AudioHandle {
     /// No-op handle for stub or mock backends.
     #[must_use]
     pub fn noop() -> Self {
-        Self { stop: None }
+        Self {
+            stop: None,
+            send_cmd: None,
+        }
     }
 
-    /// Creates a handle that runs `stop` once on shutdown or drop.
-    #[cfg(feature = "audio")]
+    /// Creates a handle with both a command dispatcher and a one-shot shutdown callback.
+    #[cfg(any(feature = "audio", test))]
     #[must_use]
-    pub fn with_shutdown(stop: impl FnOnce() + Send + 'static) -> Self {
+    pub fn with_control(
+        stop: impl FnOnce() + Send + 'static,
+        send_cmd: impl Fn(AudioCommand) + Send + 'static,
+    ) -> Self {
         Self {
             stop: Some(Box::new(stop)),
+            send_cmd: Some(Box::new(send_cmd)),
         }
+    }
+
+    /// Sends a control command to the active audio backend (no-op if unavailable).
+    pub fn send(&self, cmd: AudioCommand) {
+        if let Some(ref send_cmd) = self.send_cmd {
+            send_cmd(cmd);
+        }
+    }
+
+    /// Adjusts default sink volume by `delta_percent`.
+    pub fn adjust_volume(&self, delta_percent: i8) {
+        self.send(AudioCommand::AdjustVolume(delta_percent));
+    }
+
+    /// Toggles mute on the default sink.
+    pub fn toggle_mute(&self) {
+        self.send(AudioCommand::ToggleMute);
     }
 
     /// Stops the audio backend thread (idempotent).
     pub fn shutdown(&mut self) {
+        self.send_cmd = None;
         if let Some(stop) = self.stop.take() {
             stop();
         }
@@ -178,7 +229,7 @@ mod pulse {
     use libpulse_binding::mainloop::threaded::Mainloop;
     use libpulse_binding::volume::Volume;
 
-    use super::{AudioHandle, VolumeState};
+    use super::{AudioCommand, AudioHandle, VolumeState, apply_volume_delta};
 
     const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
     const BACKOFF_MAX: Duration = Duration::from_secs(30);
@@ -187,6 +238,7 @@ mod pulse {
     enum ControlMsg {
         StateChanged,
         Resync,
+        Command(AudioCommand),
         Shutdown,
     }
 
@@ -214,13 +266,19 @@ mod pulse {
             }
         };
 
-        AudioHandle::with_shutdown(move || {
-            stopped.store(true, Ordering::Release);
-            let _ = ctrl_tx.send(ControlMsg::Shutdown);
-            if let Some(handle) = thread {
-                let _ = handle.join();
-            }
-        })
+        let cmd_ctrl_tx = ctrl_tx.clone();
+        AudioHandle::with_control(
+            move || {
+                stopped.store(true, Ordering::Release);
+                let _ = ctrl_tx.send(ControlMsg::Shutdown);
+                if let Some(handle) = thread {
+                    let _ = handle.join();
+                }
+            },
+            move |cmd| {
+                let _ = cmd_ctrl_tx.send(ControlMsg::Command(cmd));
+            },
+        )
     }
 
     fn run_supervisor(
@@ -365,6 +423,13 @@ mod pulse {
                     }
                     mainloop.unlock();
                 }
+                ControlMsg::Command(cmd) => {
+                    mainloop.lock();
+                    if context.get_state() == ContextState::Ready {
+                        apply_sink_command(&context, cmd);
+                    }
+                    mainloop.unlock();
+                }
             }
         }
 
@@ -404,6 +469,37 @@ mod pulse {
             }
             ListResult::End => {}
         });
+    }
+
+    fn apply_sink_command(context: &Context, cmd: AudioCommand) {
+        let introspector = context.introspect();
+        let mut setter = context.introspect();
+        let _ = introspector.get_sink_info_by_name("@DEFAULT_SINK@", move |result| {
+            let ListResult::Item(info) = result else {
+                return;
+            };
+            match cmd {
+                AudioCommand::ToggleMute => {
+                    let _ = setter.set_sink_mute_by_index(info.index, !info.mute, None);
+                }
+                AudioCommand::AdjustVolume(delta) => {
+                    let cur = volume_to_percent(info.volume.avg());
+                    let next_pct = apply_volume_delta(cur, delta);
+                    let mut next_vol = info.volume;
+                    next_vol.set(next_vol.len(), percent_to_volume(next_pct));
+                    let _ = setter.set_sink_volume_by_index(info.index, &next_vol, None);
+                }
+            }
+        });
+    }
+
+    fn percent_to_volume(percent: u8) -> Volume {
+        let normal = f64::from(Volume::NORMAL.0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let raw = ((f64::from(percent) / 100.0) * normal)
+            .round()
+            .clamp(0.0, f64::from(Volume::MAX.0)) as u32;
+        Volume(raw)
     }
 
     fn volume_to_percent(vol: Volume) -> u8 {
@@ -449,7 +545,7 @@ mod pulse {
                 Ok(ControlMsg::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                     return true;
                 }
-                Ok(ControlMsg::StateChanged | ControlMsg::Resync) => {}
+                Ok(ControlMsg::StateChanged | ControlMsg::Resync | ControlMsg::Command(_)) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => return false,
             }
         }
@@ -555,5 +651,44 @@ mod tests {
         // -> "MUTE" (2) -> "MUTE" (muted pct change, same label) -> "VOL 75%" (3).
         assert_eq!(data.1, 3);
         assert_eq!(data.0.label(), "VOL 75%");
+    }
+
+    #[test]
+    fn volume_delta_clamps_and_control_handle_dispatches_commands() {
+        use std::sync::{Arc, Mutex};
+
+        use super::{AudioCommand, apply_volume_delta};
+
+        assert_eq!(apply_volume_delta(50, 5), 55);
+        assert_eq!(apply_volume_delta(98, 5), 100);
+        assert_eq!(apply_volume_delta(2, -5), 0);
+        assert_eq!(apply_volume_delta(120, -5), 115);
+        assert_eq!(apply_volume_delta(120, 5), 120);
+
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let rec_cb = Arc::clone(&recorded);
+        let mut handle = AudioHandle::with_control(
+            || {},
+            move |cmd| {
+                if let Ok(mut g) = rec_cb.lock() {
+                    g.push(cmd);
+                }
+            },
+        );
+        handle.adjust_volume(5);
+        handle.adjust_volume(-5);
+        handle.toggle_mute();
+        handle.shutdown();
+        handle.toggle_mute();
+
+        let items = recorded.lock().map(|g| g.clone()).unwrap_or_default();
+        assert_eq!(
+            items,
+            vec![
+                AudioCommand::AdjustVolume(5),
+                AudioCommand::AdjustVolume(-5),
+                AudioCommand::ToggleMute,
+            ]
+        );
     }
 }

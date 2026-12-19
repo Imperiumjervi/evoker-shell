@@ -22,13 +22,65 @@ pub const LAUNCHER_WIDTH: u32 = 460;
 /// Logical height of `evoker:launcher` in pixels.
 pub const LAUNCHER_HEIGHT: u32 = 352;
 
-/// Number of visible rows in the launcher list viewport.
+/// Number of visible rows in the `APPS` launcher list viewport.
 pub const MAX_VISIBLE_ROWS: usize = 8;
+
+/// Number of columns in the `ASCII` emoticon grid.
+pub const ASCII_GRID_COLS: usize = 3;
+
+/// Number of visible rows in the `ASCII` emoticon grid.
+pub const ASCII_GRID_ROWS: usize = 4;
+
+/// Total visible cells in the `ASCII` emoticon grid (`3 x 4 = 12`).
+pub const ASCII_VISIBLE_CELLS: usize = ASCII_GRID_COLS * ASCII_GRID_ROWS;
 
 /// Explicit empty-state label rendered when the active filter yields zero matches.
 pub const EMPTY_MATCHES_LABEL: &str = "0 coincidencias";
 
-/// Selection returned when the user confirms with `Return` / `KP_Enter`.
+/// Interactive pointer target inside `evoker:launcher`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LauncherHitTarget {
+    Tab(LauncherTab),
+    Item(usize),
+}
+
+/// Physical-pixel clickable region recorded during [`draw_launcher`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LauncherHitRegion {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub target: LauncherHitTarget,
+}
+
+impl LauncherHitRegion {
+    #[must_use]
+    pub fn contains(self, px: i32, py: i32) -> bool {
+        px >= self.x
+            && py >= self.y
+            && i64::from(px) < i64::from(self.x) + i64::from(self.w)
+            && i64::from(py) < i64::from(self.y) + i64::from(self.h)
+    }
+}
+
+/// Clickable layout emitted by [`draw_launcher`] for pure pointer hit-testing.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct LauncherLayout {
+    pub regions: Vec<LauncherHitRegion>,
+}
+
+impl LauncherLayout {
+    #[must_use]
+    pub fn hit_test(&self, px: i32, py: i32) -> Option<LauncherHitTarget> {
+        self.regions
+            .iter()
+            .find(|r| r.contains(px, py))
+            .map(|r| r.target)
+    }
+}
+
+/// Selection returned when the user confirms with `Return` / `KP_Enter` or clicks an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LauncherSelection {
     LaunchApp(DesktopEntry),
@@ -45,6 +97,7 @@ pub struct LauncherState {
     filtered_ascii: Vec<usize>,
     selected: usize,
     scroll_offset: usize,
+    hovered: Option<LauncherHitTarget>,
 }
 
 impl LauncherState {
@@ -59,9 +112,25 @@ impl LauncherState {
             filtered_ascii: Vec::new(),
             selected: 0,
             scroll_offset: 0,
+            hovered: None,
         };
         state.recompute_filters();
         state
+    }
+
+    #[must_use]
+    pub const fn hovered(&self) -> Option<LauncherHitTarget> {
+        self.hovered
+    }
+
+    /// Updates hovered pointer target; returns `true` if hover state changed.
+    pub fn set_hovered(&mut self, target: Option<LauncherHitTarget>) -> bool {
+        if self.hovered == target {
+            false
+        } else {
+            self.hovered = target;
+            true
+        }
     }
 
     #[must_use]
@@ -91,6 +160,7 @@ impl LauncherState {
             self.tab = tab;
             self.selected = 0;
             self.scroll_offset = 0;
+            self.hovered = None;
         }
     }
 
@@ -143,32 +213,131 @@ impl LauncherState {
         }
     }
 
-    /// Moves selection up by one row, updating scroll window. Returns `true` if selection moved.
+    /// Moves selection up by one row (list row in `APPS`, grid row in `ASCII`).
     pub fn move_up(&mut self) -> bool {
-        if self.selected == 0 {
-            return false;
+        let step = self.row_stride();
+        if self.selected < step {
+            if self.selected == 0 {
+                return false;
+            }
+            self.selected = 0;
+        } else {
+            self.selected -= step;
         }
-        self.selected -= 1;
-        if self.selected < self.scroll_offset {
-            self.scroll_offset = self.selected;
-        }
+        self.ensure_selected_visible();
         true
     }
 
-    /// Moves selection down by one row, updating scroll window. Returns `true` if selection moved.
+    /// Moves selection down by one row (list row in `APPS`, grid row in `ASCII`).
     pub fn move_down(&mut self) -> bool {
         let count = self.match_count();
         if count == 0 || self.selected + 1 >= count {
             return false;
         }
-        self.selected += 1;
-        if self.selected >= self.scroll_offset.saturating_add(MAX_VISIBLE_ROWS) {
-            self.scroll_offset = self
-                .selected
-                .saturating_add(1)
-                .saturating_sub(MAX_VISIBLE_ROWS);
-        }
+        let step = self.row_stride();
+        self.selected = (self.selected + step).min(count - 1);
+        self.ensure_selected_visible();
         true
+    }
+
+    /// Moves selection one cell left in `ASCII` grid mode.
+    pub fn move_left(&mut self) -> bool {
+        if self.tab != LauncherTab::Ascii || self.selected == 0 {
+            return false;
+        }
+        self.selected -= 1;
+        self.ensure_selected_visible();
+        true
+    }
+
+    /// Moves selection one cell right in `ASCII` grid mode.
+    pub fn move_right(&mut self) -> bool {
+        let count = self.match_count();
+        if self.tab != LauncherTab::Ascii || count == 0 || self.selected + 1 >= count {
+            return false;
+        }
+        self.selected += 1;
+        self.ensure_selected_visible();
+        true
+    }
+
+    /// Selects a filtered item by index and adjusts scroll if needed.
+    pub fn select_index(&mut self, index: usize) -> bool {
+        let count = self.match_count();
+        if index >= count || index == self.selected {
+            return false;
+        }
+        self.selected = index;
+        self.ensure_selected_visible();
+        true
+    }
+
+    /// Scrolls the visible viewport by `delta_rows` (negative = up, positive = down).
+    pub fn scroll_rows(&mut self, delta_rows: isize) -> bool {
+        let count = self.match_count();
+        let cap = self.visible_capacity();
+        if count <= cap || delta_rows == 0 {
+            return false;
+        }
+        let stride = self.row_stride();
+        let total_rows = count.div_ceil(stride);
+        let visible_rows = cap / stride;
+        let max_row = total_rows.saturating_sub(visible_rows);
+        let cur_row = self.scroll_offset / stride;
+        let next_row = if delta_rows < 0 {
+            cur_row.saturating_sub(delta_rows.unsigned_abs())
+        } else {
+            cur_row
+                .saturating_add(delta_rows.unsigned_abs())
+                .min(max_row)
+        };
+        let next_offset = next_row.saturating_mul(stride);
+        if next_offset == self.scroll_offset {
+            return false;
+        }
+        self.scroll_offset = next_offset;
+        true
+    }
+
+    const fn row_stride(&self) -> usize {
+        match self.tab {
+            LauncherTab::Apps => 1,
+            LauncherTab::Ascii => ASCII_GRID_COLS,
+        }
+    }
+
+    const fn visible_capacity(&self) -> usize {
+        match self.tab {
+            LauncherTab::Apps => MAX_VISIBLE_ROWS,
+            LauncherTab::Ascii => ASCII_VISIBLE_CELLS,
+        }
+    }
+
+    fn ensure_selected_visible(&mut self) {
+        let stride = self.row_stride();
+        let cap = self.visible_capacity();
+        if self.selected < self.scroll_offset {
+            self.scroll_offset = (self.selected / stride).saturating_mul(stride);
+        } else if self.selected >= self.scroll_offset.saturating_add(cap) {
+            let sel_row = self.selected / stride;
+            let visible_rows = cap / stride;
+            let first_row = sel_row.saturating_add(1).saturating_sub(visible_rows);
+            self.scroll_offset = first_row.saturating_mul(stride);
+        }
+    }
+
+    /// Returns the ASCII emoticon shown in the bottom preview bar (hovered cell if any, else selected).
+    #[must_use]
+    pub fn previewed_ascii(&self) -> Option<&'static AsciiEmoticon> {
+        if self.tab != LauncherTab::Ascii {
+            return None;
+        }
+        let pos = match self.hovered {
+            Some(LauncherHitTarget::Item(idx)) if idx < self.filtered_ascii.len() => idx,
+            _ => self.selected,
+        };
+        let &raw_idx = self.filtered_ascii.get(pos)?;
+        ASCII_EMOTICONS.get(raw_idx)
     }
 
     /// Returns the currently highlighted action (`LaunchApp` or `CopyAscii`), or `None` if empty.
@@ -203,14 +372,14 @@ impl LauncherState {
             .collect()
     }
 
-    /// Visible slice of filtered ASCII emoticons `(filtered_position, &AsciiEmoticon)`.
+    /// Visible slice of filtered ASCII emoticons `(filtered_position, &AsciiEmoticon)` for the 3x4 grid.
     #[must_use]
     pub fn visible_ascii(&self) -> Vec<(usize, &'static AsciiEmoticon)> {
         self.filtered_ascii
             .iter()
             .enumerate()
             .skip(self.scroll_offset)
-            .take(MAX_VISIBLE_ROWS)
+            .take(ASCII_VISIBLE_CELLS)
             .filter_map(|(pos, &idx)| ASCII_EMOTICONS.get(idx).map(|item| (pos, item)))
             .collect()
     }
@@ -228,10 +397,7 @@ impl LauncherState {
             self.scroll_offset = 0;
         } else if self.selected >= count {
             self.selected = count - 1;
-            self.scroll_offset = self
-                .selected
-                .saturating_add(1)
-                .saturating_sub(MAX_VISIBLE_ROWS);
+            self.ensure_selected_visible();
         }
     }
 }
@@ -272,22 +438,24 @@ fn filter_apps(apps: &[DesktopEntry], query: &str) -> Vec<usize> {
 }
 
 /// Renders the compact `evoker:launcher` (`460x352 px` logical) onto a 100 % opaque `Pixmap`
-/// (`r = 0`, `1 px` physical borders, `Theme` + `Palette`).
-#[allow(clippy::cast_precision_loss)]
+/// (`r = 0`, `1 px` physical borders, `Theme` + `Palette`) and returns its pointer hit-test layout.
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
 pub fn draw_launcher(
     pixmap: &mut Pixmap,
     text_engine: &mut TextEngine,
     state: &LauncherState,
     palette: &Palette,
     scale: ScaleFactor,
-) {
+) -> LauncherLayout {
+    let mut layout = LauncherLayout::default();
     let width = pixmap.width();
     let height = pixmap.height();
     if width == 0 || height == 0 {
-        return;
+        return layout;
     }
 
     let theme = Theme::from_palette(*palette);
+    let hover_colors = theme.state_colors(ComponentState::Hover);
     let focus_colors = theme.state_colors(ComponentState::Focus);
     let border_px = scale.border_width_px();
     let border_i = i32::try_from(border_px).unwrap_or(1);
@@ -328,13 +496,28 @@ pub fn draw_launcher(
         border_i.saturating_add(i32::try_from(header_h.saturating_sub(chip_h) / 2).unwrap_or(4));
     let active_chip = ChipColors {
         chip_bg: palette.chip_bg,
-        border: palette.accent1,
-        fg: palette.fg,
+        border: focus_colors.border,
+        fg: focus_colors.fg,
+    };
+    let hover_chip = ChipColors {
+        chip_bg: hover_colors.bg,
+        border: hover_colors.border,
+        fg: hover_colors.fg,
     };
     let inactive_chip = ChipColors {
         chip_bg: palette.surface,
         border: palette.border,
         fg: palette.muted,
+    };
+
+    let tab_colors = |tab: LauncherTab| {
+        if state.tab() == tab {
+            active_chip
+        } else if state.hovered() == Some(LauncherHitTarget::Tab(tab)) {
+            hover_chip
+        } else {
+            inactive_chip
+        }
     };
 
     let apps_x = pad_i;
@@ -344,31 +527,37 @@ pub fn draw_launcher(
         (apps_x, chip_y),
         chip_h,
         "APPS",
-        if state.tab() == LauncherTab::Apps {
-            active_chip
-        } else {
-            inactive_chip
-        },
+        tab_colors(LauncherTab::Apps),
         scale,
     );
+    layout.regions.push(LauncherHitRegion {
+        x: apps_x,
+        y: chip_y,
+        w: apps_w,
+        h: chip_h,
+        target: LauncherHitTarget::Tab(LauncherTab::Apps),
+    });
 
     let tab_gap = scale.snap_px(8.0).max(4);
     let ascii_x = apps_x
         .saturating_add(i32::try_from(apps_w).unwrap_or(64))
         .saturating_add(tab_gap);
-    let _ = draw_chip_label_scaled(
+    let ascii_w = draw_chip_label_scaled(
         pixmap,
         text_engine,
         (ascii_x, chip_y),
         chip_h,
         "ASCII",
-        if state.tab() == LauncherTab::Ascii {
-            active_chip
-        } else {
-            inactive_chip
-        },
+        tab_colors(LauncherTab::Ascii),
         scale,
     );
+    layout.regions.push(LauncherHitRegion {
+        x: ascii_x,
+        y: chip_y,
+        w: ascii_w,
+        h: chip_h,
+        target: LauncherHitTarget::Tab(LauncherTab::Ascii),
+    });
 
     let count_text = format!("{}", state.match_count());
     let count_w = text_engine.shape_line(&count_text).width_px;
@@ -452,14 +641,14 @@ pub fn draw_launcher(
         palette.muted,
     );
 
-    // 5) Vertical list area (or explicit `0 coincidencias`).
+    // 5) Body area (list in `APPS`, 3x4 grid + bottom preview bar in `ASCII`, or `0 coincidencias`).
     let list_top = search_y
         .saturating_add(i32::try_from(search_h).unwrap_or(32))
         .saturating_add(i32::try_from(gap_y).unwrap_or(8));
     let list_bottom = footer_y.saturating_sub(i32::try_from(gap_y).unwrap_or(8));
     let list_h = u32::try_from(list_bottom.saturating_sub(list_top).max(0)).unwrap_or(0);
     if list_h == 0 {
-        return;
+        return layout;
     }
 
     if state.match_count() == 0 {
@@ -474,29 +663,58 @@ pub fn draw_launcher(
             EMPTY_MATCHES_LABEL,
             palette.muted,
         );
-        return;
+        return layout;
     }
 
-    let max_rows_u32 = u32::try_from(MAX_VISIBLE_ROWS).unwrap_or(8);
-    let row_h = (list_h / max_rows_u32).max(16);
     let focus_bar_w =
         u32::try_from(scale.snap_px(f32::from(LIST_FOCUS_BAR_PX)).max(2)).unwrap_or(3);
     let row_text_x = search_x.saturating_add(scale.snap_px(10.0).max(5));
 
     match state.tab() {
         LauncherTab::Apps => {
+            let max_rows_u32 = u32::try_from(MAX_VISIBLE_ROWS).unwrap_or(8);
+            let row_h = (list_h / max_rows_u32).max(16);
             for (vis_idx, (pos, entry)) in state.visible_apps().into_iter().enumerate() {
                 let row_y = list_top.saturating_add(
                     i32::try_from(u32::try_from(vis_idx).unwrap_or(0).saturating_mul(row_h))
                         .unwrap_or(0),
                 );
                 let is_selected = pos == state.selected_index();
+                let is_hovered = state.hovered() == Some(LauncherHitTarget::Item(pos));
                 if is_selected {
                     fill_rect(pixmap, search_x, row_y, search_w, row_h, focus_colors.bg);
+                    stroke_rect_border(
+                        pixmap,
+                        search_x,
+                        row_y,
+                        search_w,
+                        row_h,
+                        border_px,
+                        focus_colors.border,
+                    );
                     if let Some(bar_color) = focus_colors.focus_bar {
                         fill_rect(pixmap, search_x, row_y, focus_bar_w, row_h, bar_color);
                     }
+                } else if is_hovered {
+                    fill_rect(pixmap, search_x, row_y, search_w, row_h, hover_colors.bg);
+                    stroke_rect_border(
+                        pixmap,
+                        search_x,
+                        row_y,
+                        search_w,
+                        row_h,
+                        border_px,
+                        hover_colors.border,
+                    );
                 }
+
+                layout.regions.push(LauncherHitRegion {
+                    x: search_x,
+                    y: row_y,
+                    w: search_w,
+                    h: row_h,
+                    target: LauncherHitTarget::Item(pos),
+                });
 
                 let label = if entry.terminal {
                     format!("{} [T]", entry.name)
@@ -505,6 +723,8 @@ pub fn draw_launcher(
                 };
                 let fg = if is_selected {
                     focus_colors.fg
+                } else if is_hovered {
+                    hover_colors.fg
                 } else {
                     palette.fg
                 };
@@ -533,46 +753,109 @@ pub fn draw_launcher(
             }
         }
         LauncherTab::Ascii => {
-            let glyph_col_w = scale.snap_px(110.0).max(72);
-            for (vis_idx, (pos, item)) in state.visible_ascii().into_iter().enumerate() {
-                let row_y = list_top.saturating_add(
-                    i32::try_from(u32::try_from(vis_idx).unwrap_or(0).saturating_mul(row_h))
-                        .unwrap_or(0),
-                );
-                let is_selected = pos == state.selected_index();
-                if is_selected {
-                    fill_rect(pixmap, search_x, row_y, search_w, row_h, focus_colors.bg);
-                    if let Some(bar_color) = focus_colors.focus_bar {
-                        fill_rect(pixmap, search_x, row_y, focus_bar_w, row_h, bar_color);
-                    }
-                }
+            let preview_h = u32::try_from(scale.snap_px(28.0).max(18))
+                .unwrap_or(28)
+                .min(list_h / 3);
+            let preview_gap = u32::try_from(scale.snap_px(6.0).max(3)).unwrap_or(6);
+            let grid_h = list_h
+                .saturating_sub(preview_h)
+                .saturating_sub(preview_gap)
+                .max(1);
 
-                let glyph_fg = if is_selected {
-                    palette.accent1
-                } else {
-                    palette.fg
-                };
-                let _ = draw_text_in_band(
-                    pixmap,
-                    text_engine,
-                    row_text_x,
-                    row_y,
-                    row_h,
-                    item.glyph,
-                    glyph_fg,
+            let cols = u32::try_from(ASCII_GRID_COLS).unwrap_or(3);
+            let rows = u32::try_from(ASCII_GRID_ROWS).unwrap_or(4);
+            let cell_gap = u32::try_from(scale.snap_px(6.0).max(3)).unwrap_or(6);
+            let total_gap_x = cell_gap.saturating_mul(cols.saturating_sub(1));
+            let total_gap_y = cell_gap.saturating_mul(rows.saturating_sub(1));
+            let cell_w = search_w.saturating_sub(total_gap_x) / cols.max(1);
+            let cell_h = grid_h.saturating_sub(total_gap_y) / rows.max(1);
+
+            for (vis_idx, (pos, item)) in state.visible_ascii().into_iter().enumerate() {
+                let col = u32::try_from(vis_idx % ASCII_GRID_COLS).unwrap_or(0);
+                let row = u32::try_from(vis_idx / ASCII_GRID_COLS).unwrap_or(0);
+                let cx = search_x.saturating_add(
+                    i32::try_from(col.saturating_mul(cell_w.saturating_add(cell_gap))).unwrap_or(0),
                 );
+                let cy = list_top.saturating_add(
+                    i32::try_from(row.saturating_mul(cell_h.saturating_add(cell_gap))).unwrap_or(0),
+                );
+
+                let is_selected = pos == state.selected_index();
+                let is_hovered = state.hovered() == Some(LauncherHitTarget::Item(pos));
+                let (cell_bg, cell_border, glyph_fg) = if is_selected {
+                    (focus_colors.bg, focus_colors.border, palette.accent1)
+                } else if is_hovered {
+                    (hover_colors.bg, hover_colors.border, hover_colors.fg)
+                } else {
+                    (palette.chip_bg, palette.border, palette.fg)
+                };
+
+                fill_rect(pixmap, cx, cy, cell_w, cell_h, cell_bg);
+                stroke_rect_border(pixmap, cx, cy, cell_w, cell_h, border_px, cell_border);
+                layout.regions.push(LauncherHitRegion {
+                    x: cx,
+                    y: cy,
+                    w: cell_w,
+                    h: cell_h,
+                    target: LauncherHitTarget::Item(pos),
+                });
+
+                let glyph_w = text_engine.shape_line(item.glyph).width_px;
+                let gx = cx
+                    .saturating_add(i32::try_from(cell_w.saturating_sub(glyph_w) / 2).unwrap_or(0));
+                let _ =
+                    draw_text_in_band(pixmap, text_engine, gx, cy, cell_h, item.glyph, glyph_fg);
+            }
+
+            // Bottom preview bar showing the hovered or selected ASCII emoticon and its description.
+            let preview_y = list_top
+                .saturating_add(i32::try_from(grid_h).unwrap_or(0))
+                .saturating_add(i32::try_from(preview_gap).unwrap_or(6));
+            fill_rect(
+                pixmap,
+                search_x,
+                preview_y,
+                search_w,
+                preview_h,
+                palette.surface,
+            );
+            stroke_rect_border(
+                pixmap,
+                search_x,
+                preview_y,
+                search_w,
+                preview_h,
+                border_px,
+                focus_colors.border,
+            );
+            if let Some(preview) = state.previewed_ascii() {
+                let px_start = search_x.saturating_add(scale.snap_px(8.0).max(4));
+                let gw = draw_text_in_band(
+                    pixmap,
+                    text_engine,
+                    px_start,
+                    preview_y,
+                    preview_h,
+                    preview.glyph,
+                    palette.accent1,
+                );
+                let label_x = px_start
+                    .saturating_add(i32::try_from(gw).unwrap_or(0))
+                    .saturating_add(scale.snap_px(12.0).max(6));
                 let _ = draw_text_in_band(
                     pixmap,
                     text_engine,
-                    row_text_x.saturating_add(glyph_col_w),
-                    row_y,
-                    row_h,
-                    item.label,
-                    palette.muted,
+                    label_x,
+                    preview_y,
+                    preview_h,
+                    preview.label,
+                    palette.fg,
                 );
             }
         }
     }
+
+    layout
 }
 
 #[cfg(test)]
@@ -582,10 +865,7 @@ mod tests {
     use evoker_core::ipc::LauncherTab;
     use evoker_core::palette::{Palette, Rgb};
 
-    use super::{
-        LAUNCHER_HEIGHT, LAUNCHER_WIDTH, LauncherSelection, LauncherState, MAX_VISIBLE_ROWS,
-        draw_launcher,
-    };
+    use super::{LAUNCHER_HEIGHT, LAUNCHER_WIDTH, LauncherSelection, LauncherState, draw_launcher};
     use crate::render::{TextEngine, new_opaque_pixmap};
     use crate::sources::desktop_entries::DesktopEntry;
     use crate::wayland::output::ScaleFactor;
@@ -667,20 +947,31 @@ mod tests {
         assert!(state.move_down());
         assert_eq!(state.selected_index(), 1);
 
-        // Switching tab resets selection to 0.
+        // Switching tab resets selection to 0 and enters ASCII 3x4 grid mode.
         state.toggle_tab();
         assert_eq!(state.tab(), LauncherTab::Ascii);
         assert_eq!(state.selected_index(), 0);
-        assert!(state.match_count() > MAX_VISIBLE_ROWS);
+        assert!(state.match_count() > super::ASCII_VISIBLE_CELLS);
 
-        // Navigating past MAX_VISIBLE_ROWS advances scroll_offset.
-        for _ in 0..=MAX_VISIBLE_ROWS {
+        // Grid right/left + down/up navigation and scroll_offset advancement.
+        assert!(state.move_right());
+        assert_eq!(state.selected_index(), 1);
+        assert!(state.move_left());
+        assert_eq!(state.selected_index(), 0);
+
+        for _ in 0..super::ASCII_GRID_ROWS {
             assert!(state.move_down());
         }
-        assert_eq!(state.selected_index(), MAX_VISIBLE_ROWS + 1);
-        assert!(state.scroll_offset() >= 2);
+        assert_eq!(
+            state.selected_index(),
+            super::ASCII_GRID_ROWS * super::ASCII_GRID_COLS
+        );
+        assert!(state.scroll_offset() >= super::ASCII_GRID_COLS);
         assert!(state.move_up());
-        assert_eq!(state.selected_index(), MAX_VISIBLE_ROWS);
+        assert_eq!(
+            state.selected_index(),
+            (super::ASCII_GRID_ROWS - 1) * super::ASCII_GRID_COLS
+        );
 
         // Filtering to zero matches yields `0 coincidencias` and None activation.
         assert!(state.push_text("no_existe_xyz_999"));
@@ -777,5 +1068,129 @@ mod tests {
             ScaleFactor::default(),
         );
         assert!(pixmap.pixels().iter().all(|px| px.alpha() == 0xFF));
+    }
+
+    #[test]
+    fn hit_test_resolves_tabs_items_ascii_grid_and_hover_preview() {
+        use super::LauncherHitTarget;
+
+        let primary = Path::new(evoker_core::config::FONT_PRIMARY_PATH);
+        let fb_nl = Path::new(evoker_core::config::FONT_FALLBACK_NL_PATH);
+        let fb_nerd = Path::new(evoker_core::config::FONT_FALLBACK_NERD_PATH);
+        if !primary.is_file() && !fb_nl.is_file() && !fb_nerd.is_file() {
+            return;
+        }
+
+        let mut log = Vec::new();
+        let Ok(mut engine) = TextEngine::load_default(&mut log) else {
+            return;
+        };
+        let palette = Palette::default();
+        let Ok(mut pm_apps) = new_opaque_pixmap(LAUNCHER_WIDTH, LAUNCHER_HEIGHT, palette.bg) else {
+            return;
+        };
+        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps());
+        let apps_layout = draw_launcher(
+            &mut pm_apps,
+            &mut engine,
+            &state,
+            &palette,
+            ScaleFactor::default(),
+        );
+
+        let apps_tab = apps_layout
+            .regions
+            .iter()
+            .find(|r| r.target == LauncherHitTarget::Tab(LauncherTab::Apps))
+            .copied();
+        let ascii_tab = apps_layout
+            .regions
+            .iter()
+            .find(|r| r.target == LauncherHitTarget::Tab(LauncherTab::Ascii))
+            .copied();
+        let item1 = apps_layout
+            .regions
+            .iter()
+            .find(|r| r.target == LauncherHitTarget::Item(1))
+            .copied();
+        assert!(apps_tab.is_some() && ascii_tab.is_some() && item1.is_some());
+        if let (Some(at), Some(st), Some(it)) = (apps_tab, ascii_tab, item1) {
+            assert_eq!(
+                apps_layout.hit_test(at.x + 2, at.y + 2),
+                Some(LauncherHitTarget::Tab(LauncherTab::Apps))
+            );
+            assert_eq!(
+                apps_layout.hit_test(st.x + 2, st.y + 2),
+                Some(LauncherHitTarget::Tab(LauncherTab::Ascii))
+            );
+            assert_eq!(
+                apps_layout.hit_test(it.x + 4, it.y + 4),
+                Some(LauncherHitTarget::Item(1))
+            );
+        }
+
+        // Switch to ASCII grid and verify multiple columns + hover preview update.
+        state.set_tab(LauncherTab::Ascii);
+        let Ok(mut pm_ascii) = new_opaque_pixmap(LAUNCHER_WIDTH, LAUNCHER_HEIGHT, palette.bg)
+        else {
+            return;
+        };
+        let ascii_layout = draw_launcher(
+            &mut pm_ascii,
+            &mut engine,
+            &state,
+            &palette,
+            ScaleFactor::default(),
+        );
+        let cell0 = ascii_layout
+            .regions
+            .iter()
+            .find(|r| r.target == LauncherHitTarget::Item(0))
+            .copied();
+        let cell1 = ascii_layout
+            .regions
+            .iter()
+            .find(|r| r.target == LauncherHitTarget::Item(1))
+            .copied();
+        let cell3 = ascii_layout
+            .regions
+            .iter()
+            .find(|r| r.target == LauncherHitTarget::Item(3))
+            .copied();
+        assert!(cell0.is_some() && cell1.is_some() && cell3.is_some());
+        if let (Some(c0), Some(c1), Some(c3)) = (cell0, cell1, cell3) {
+            assert_eq!(c0.y, c1.y, "cells 0 and 1 should be in the same grid row");
+            assert!(c1.x > c0.x, "cell 1 should be to the right of cell 0");
+            assert!(c3.y > c0.y, "cell 3 should be in the second grid row");
+            assert_eq!(
+                ascii_layout.hit_test(c1.x + 4, c1.y + 4),
+                Some(LauncherHitTarget::Item(1))
+            );
+        }
+
+        let initial_preview = state.previewed_ascii().map(|a| a.glyph);
+        assert!(state.set_hovered(Some(LauncherHitTarget::Item(1))));
+        let hovered_preview = state.previewed_ascii().map(|a| a.glyph);
+        assert_ne!(initial_preview, hovered_preview);
+
+        let Ok(mut pm_ascii_hover) = new_opaque_pixmap(LAUNCHER_WIDTH, LAUNCHER_HEIGHT, palette.bg)
+        else {
+            return;
+        };
+        let _ = draw_launcher(
+            &mut pm_ascii_hover,
+            &mut engine,
+            &state,
+            &palette,
+            ScaleFactor::default(),
+        );
+        assert!(pm_ascii_hover.pixels().iter().all(|px| px.alpha() == 0xFF));
+        assert_ne!(pm_ascii.data(), pm_ascii_hover.data());
+
+        // Mouse wheel scroll advances ASCII grid by one row.
+        assert!(state.scroll_rows(1));
+        assert_eq!(state.scroll_offset(), super::ASCII_GRID_COLS);
+        assert!(state.scroll_rows(-1));
+        assert_eq!(state.scroll_offset(), 0);
     }
 }

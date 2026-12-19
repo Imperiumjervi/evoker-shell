@@ -4,6 +4,7 @@
 use std::env;
 use std::io::{self, Write};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::Duration;
 
 use calloop::RegistrationToken;
@@ -95,6 +96,7 @@ struct WindowUrgencyChanged {
 /// Workspace cell data for one output.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceView {
+    pub id: u64,
     pub label: String,
     pub active: bool,
     pub focused: bool,
@@ -104,6 +106,7 @@ pub struct WorkspaceView {
 /// Compact app chip (1–3 letters) for a window of the active workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppView {
+    pub id: u64,
     pub label: String,
     pub focused: bool,
     pub urgent: bool,
@@ -268,6 +271,7 @@ impl NiriState {
         list.sort_by_key(|w| w.idx);
         list.into_iter()
             .map(|w| WorkspaceView {
+                id: w.id,
                 label: w.idx.to_string(),
                 active: w.is_active,
                 focused: w.is_focused,
@@ -297,6 +301,7 @@ impl NiriState {
         list.sort_by_key(|w| w.id);
         list.into_iter()
             .map(|w| AppView {
+                id: w.id,
                 label: compact_label(w.app_id.as_deref(), w.title.as_deref()),
                 focused: w.is_focused,
                 urgent: w.is_urgent,
@@ -450,6 +455,30 @@ fn is_handshake_ok(line: &str) -> bool {
         .is_some_and(|v| v.get("Ok").is_some())
 }
 
+const ACTION_IO_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// One-shot `niri` IPC actions triggered by bar pointer interactions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NiriAction {
+    FocusWorkspace { id: u64 },
+    FocusWindow { id: u64 },
+}
+
+impl NiriAction {
+    /// Serializes the action to a newline-terminated `niri` IPC JSON request.
+    #[must_use]
+    pub fn to_ipc_line(self) -> String {
+        match self {
+            Self::FocusWorkspace { id } => {
+                format!("{{\"Action\":{{\"FocusWorkspace\":{{\"reference\":{{\"Id\":{id}}}}}}}}}\n")
+            }
+            Self::FocusWindow { id } => {
+                format!("{{\"Action\":{{\"FocusWindow\":{{\"id\":{id}}}}}}}\n")
+            }
+        }
+    }
+}
+
 /// Connects to `$NIRI_SOCKET`, requests `EventStream`, and returns a non-blocking stream.
 ///
 /// # Errors
@@ -462,6 +491,31 @@ pub fn connect_event_stream() -> io::Result<UnixStream> {
     stream.write_all(b"\"EventStream\"\n")?;
     stream.set_nonblocking(true)?;
     Ok(stream)
+}
+
+/// Sends one [`NiriAction`] to `$NIRI_SOCKET` without blocking indefinitely.
+///
+/// # Errors
+/// Missing `$NIRI_SOCKET` or any socket I/O failure.
+pub fn send_action(action: NiriAction) -> io::Result<()> {
+    let path = env::var_os("NIRI_SOCKET")
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "NIRI_SOCKET is not set"))?;
+    send_action_to(Path::new(&path), action)
+}
+
+/// Sends one [`NiriAction`] to an explicit Unix socket path.
+///
+/// # Errors
+/// Any socket connection or write failure.
+pub fn send_action_to(socket_path: &Path, action: NiriAction) -> io::Result<()> {
+    let mut stream = UnixStream::connect(socket_path)?;
+    let _ = stream.set_write_timeout(Some(ACTION_IO_TIMEOUT));
+    let _ = stream.set_read_timeout(Some(ACTION_IO_TIMEOUT));
+    let line = action.to_ipc_line();
+    stream.write_all(line.as_bytes())?;
+    stream.flush()?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -634,5 +688,42 @@ mod tests {
         assert_eq!(got, [500, 1000, 2000, 5000, 5000, 5000]);
         b.reset();
         assert_eq!(b.next_delay(), Duration::from_millis(500));
+    }
+
+    #[test]
+    fn niri_actions_serialize_valid_ipc_json_and_roundtrip_socket() {
+        use std::io::Read as _;
+        use std::os::unix::net::UnixListener;
+
+        let ws_line = super::NiriAction::FocusWorkspace { id: 7 }.to_ipc_line();
+        assert_eq!(
+            ws_line,
+            "{\"Action\":{\"FocusWorkspace\":{\"reference\":{\"Id\":7}}}}\n"
+        );
+        assert!(serde_json::from_str::<serde_json::Value>(ws_line.trim()).is_ok());
+
+        let win_line = super::NiriAction::FocusWindow { id: 31 }.to_ipc_line();
+        assert_eq!(win_line, "{\"Action\":{\"FocusWindow\":{\"id\":31}}}\n");
+        assert!(serde_json::from_str::<serde_json::Value>(win_line.trim()).is_ok());
+
+        let sock_path = std::env::temp_dir().join(format!(
+            "evoker-niri-action-test-{}.sock",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&sock_path);
+        let Ok(listener) = UnixListener::bind(&sock_path) else {
+            return;
+        };
+        let path_clone = sock_path.clone();
+        let sender = std::thread::spawn(move || {
+            super::send_action_to(&path_clone, super::NiriAction::FocusWindow { id: 31 })
+        });
+        if let Ok((mut peer, _)) = listener.accept() {
+            let mut got = String::new();
+            let _ = peer.read_to_string(&mut got);
+            assert_eq!(got, win_line);
+        }
+        assert!(sender.join().is_ok_and(|res| res.is_ok()));
+        let _ = std::fs::remove_file(&sock_path);
     }
 }

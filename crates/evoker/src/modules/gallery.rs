@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use evoker_core::config::AnimationsMode;
 use evoker_core::palette::{Palette, Rgb};
+use evoker_core::theme::{ComponentState, Theme};
 use tiny_skia::{Pixmap, PremultipliedColorU8};
 
 use crate::render::{
@@ -38,11 +39,60 @@ pub struct GallerySlot {
     pub offset: i8,
 }
 
+/// Interactive pointer target inside `evoker:gallery`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GalleryHitTarget {
+    Card(usize),
+    Prev,
+    Next,
+    Apply,
+    Close,
+}
+
+/// Physical-pixel clickable region recorded during [`draw_gallery`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GalleryHitRegion {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub target: GalleryHitTarget,
+}
+
+impl GalleryHitRegion {
+    #[must_use]
+    pub fn contains(self, px: i32, py: i32) -> bool {
+        px >= self.x
+            && py >= self.y
+            && i64::from(px) < i64::from(self.x) + i64::from(self.w)
+            && i64::from(py) < i64::from(self.y) + i64::from(self.h)
+    }
+}
+
+/// Clickable layout emitted by [`draw_gallery`] in back-to-front painter order.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct GalleryLayout {
+    pub regions: Vec<GalleryHitRegion>,
+}
+
+impl GalleryLayout {
+    /// Resolves the frontmost interactive target containing `(px, py)`.
+    #[must_use]
+    pub fn hit_test(&self, px: i32, py: i32) -> Option<GalleryHitTarget> {
+        self.regions
+            .iter()
+            .rev()
+            .find(|r| r.contains(px, py))
+            .map(|r| r.target)
+    }
+}
+
 /// Pure gallery state: wallpaper paths, active selection, in-memory thumbnail cache, and slide animation.
 #[derive(Debug, Clone)]
 pub struct GalleryState {
     paths: Vec<PathBuf>,
     selected: usize,
+    hovered: Option<GalleryHitTarget>,
     thumbs: HashMap<usize, ThumbnailData>,
     slide: Option<SlideAnim>,
     animations: AnimationsMode,
@@ -62,10 +112,36 @@ impl GalleryState {
         Self {
             paths,
             selected,
+            hovered: None,
             thumbs: HashMap::new(),
             slide: None,
             animations,
         }
+    }
+
+    #[must_use]
+    pub const fn hovered(&self) -> Option<GalleryHitTarget> {
+        self.hovered
+    }
+
+    /// Updates hovered pointer target; returns `true` if hover state changed.
+    pub fn set_hovered(&mut self, target: Option<GalleryHitTarget>) -> bool {
+        if self.hovered == target {
+            false
+        } else {
+            self.hovered = target;
+            true
+        }
+    }
+
+    #[must_use]
+    pub const fn can_step_left(&self) -> bool {
+        self.selected > 0 && self.paths.len() > 1
+    }
+
+    #[must_use]
+    pub fn can_step_right(&self) -> bool {
+        self.paths.len() > 1 && self.selected + 1 < self.paths.len()
     }
 
     #[must_use]
@@ -138,6 +214,23 @@ impl GalleryState {
         let current_visual = self.slide_offset(now);
         self.selected += 1;
         self.start_slide((current_visual + 1.0).clamp(-3.0, 3.0), now);
+        true
+    }
+
+    /// Selects an arbitrary valid wallpaper `index`. Returns `true` if selection changed.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn select_index(&mut self, index: usize, now: Instant) -> bool {
+        if index >= self.paths.len() || index == self.selected {
+            return false;
+        }
+        let current_visual = self.slide_offset(now);
+        let delta = if index > self.selected {
+            (index - self.selected) as f32
+        } else {
+            -((self.selected - index) as f32)
+        };
+        self.selected = index;
+        self.start_slide((current_visual + delta).clamp(-3.0, 3.0), now);
         true
     }
 
@@ -235,7 +328,8 @@ pub fn overlay_logical_size(output_logical: Option<(u32, u32)>) -> (u32, u32) {
     (target_w.min(out_w.max(1)), target_h.min(out_h.max(1)))
 }
 
-/// Renders the entire `evoker:gallery` overlay onto a 100 % opaque `Pixmap` (`r = 0`, `1 px` borders).
+/// Renders the entire `evoker:gallery` overlay onto a 100 % opaque `Pixmap` (`r = 0`, `1 px` borders)
+/// and returns its interactive pointer hit-testing layout.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -248,12 +342,18 @@ pub fn draw_gallery(
     base_palette: &Palette,
     scale: ScaleFactor,
     now: Instant,
-) {
+) -> GalleryLayout {
+    let mut layout = GalleryLayout::default();
     let width = pixmap.width();
     let height = pixmap.height();
     if width == 0 || height == 0 {
-        return;
+        return layout;
     }
+
+    let theme = Theme::from_palette(*base_palette);
+    let hover_colors = theme.state_colors(ComponentState::Hover);
+    let focus_colors = theme.state_colors(ComponentState::Focus);
+    let disabled_colors = theme.state_colors(ComponentState::Disabled);
 
     let border_px = scale.border_width_px();
     let pad = u32::try_from(scale.snap_px(12.0).max(4)).unwrap_or(12);
@@ -264,7 +364,7 @@ pub fn draw_gallery(
     fill_rect(pixmap, 0, 0, width, height, base_palette.bg);
     stroke_rect_border(pixmap, 0, 0, width, height, border_px, base_palette.border);
 
-    // 2) Header strip: `[ GALLERY ]` chip, counter, and key hints.
+    // 2) Header strip: `[ GALLERY ]` chip, counter, and interactive action buttons.
     fill_rect(
         pixmap,
         i32::try_from(border_px).unwrap_or(1),
@@ -315,19 +415,61 @@ pub fn draw_gallery(
         base_palette.fg,
     );
 
-    let hints = "h/l NAV  ENTER APPLY  ESC CLOSE";
-    let hints_w = text_engine.shape_line(hints).width_px;
-    let hints_x = i32::try_from(width.saturating_sub(hints_w).saturating_sub(pad)).unwrap_or(0);
-    if hints_x > counter_x.saturating_add(64) {
-        let _ = draw_text_in_band(
+    // Header action buttons laid out right-to-left: `[ < ] [ > ] [ APPLY ] [ X ]`.
+    let btn_gap = u32::try_from(scale.snap_px(6.0).max(3)).unwrap_or(6);
+    let btn_pad_x = u32::try_from(scale.snap_px(8.0).max(4)).unwrap_or(8);
+    let buttons = [
+        (GalleryHitTarget::Close, "X", true),
+        (GalleryHitTarget::Apply, "APPLY", !state.is_empty()),
+        (GalleryHitTarget::Next, ">", state.can_step_right()),
+        (GalleryHitTarget::Prev, "<", state.can_step_left()),
+    ];
+    let mut right_edge = width.saturating_sub(pad);
+    for (target, label, enabled) in buttons {
+        let formatted = format!("[ {label} ]");
+        let text_w = text_engine.shape_line(&formatted).width_px;
+        let btn_w = text_w.saturating_add(btn_pad_x.saturating_mul(2));
+        if right_edge <= btn_w {
+            break;
+        }
+        let bx = i32::try_from(right_edge.saturating_sub(btn_w)).unwrap_or(0);
+        if bx <= counter_x.saturating_add(56) {
+            break;
+        }
+        let colors = if !enabled {
+            ChipColors {
+                chip_bg: disabled_colors.bg,
+                border: disabled_colors.border,
+                fg: disabled_colors.fg,
+            }
+        } else if state.hovered() == Some(target) {
+            ChipColors {
+                chip_bg: hover_colors.bg,
+                border: hover_colors.border,
+                fg: hover_colors.fg,
+            }
+        } else {
+            ChipColors::from_palette(base_palette)
+        };
+        let drawn_w = draw_chip_label_scaled(
             pixmap,
             text_engine,
-            hints_x,
-            i32::try_from(border_px).unwrap_or(1),
-            header_h,
-            hints,
-            base_palette.muted,
+            (bx, chip_y),
+            chip_h,
+            label,
+            colors,
+            scale,
         );
+        if enabled {
+            layout.regions.push(GalleryHitRegion {
+                x: bx,
+                y: chip_y,
+                w: drawn_w,
+                h: chip_h,
+                target,
+            });
+        }
+        right_edge = right_edge.saturating_sub(drawn_w).saturating_sub(btn_gap);
     }
 
     // 3) Empty state: `[ GALLERY ]` + `NO WALLPAPERS`.
@@ -341,7 +483,7 @@ pub fn draw_gallery(
             width,
             height,
         );
-        return;
+        return layout;
     }
 
     // 4) Diagonal cascade body (max 7 cards, back-to-front).
@@ -372,15 +514,13 @@ pub fn draw_gallery(
         let card_y = (card_cy - (card_h as f32) * 0.5).round() as i32;
 
         let is_selected = slot.offset == 0;
-        let card_bg = if is_selected {
-            base_palette.surface
+        let is_hovered = state.hovered() == Some(GalleryHitTarget::Card(slot.index));
+        let (card_bg, card_border) = if is_selected {
+            (focus_colors.bg, focus_colors.border)
+        } else if is_hovered {
+            (hover_colors.bg, hover_colors.border)
         } else {
-            base_palette.chip_bg
-        };
-        let card_border = if is_selected {
-            base_palette.accent1
-        } else {
-            base_palette.border
+            (base_palette.chip_bg, base_palette.border)
         };
 
         fill_rect(pixmap, card_x, card_y, card_w, card_h, card_bg);
@@ -393,6 +533,13 @@ pub fn draw_gallery(
             border_px,
             card_border,
         );
+        layout.regions.push(GalleryHitRegion {
+            x: card_x,
+            y: card_y,
+            w: card_w,
+            h: card_h,
+            target: GalleryHitTarget::Card(slot.index),
+        });
 
         let inset = border_px.saturating_add(u32::try_from(scale.snap_px(4.0).max(2)).unwrap_or(4));
         let img_x = card_x.saturating_add(i32::try_from(inset).unwrap_or(5));
@@ -492,6 +639,7 @@ pub fn draw_gallery(
         footer_h,
         pad,
     );
+    layout
 }
 
 fn draw_empty_state(
@@ -839,5 +987,79 @@ mod tests {
             accent_pixels > 0,
             "expected accent1 border/chip pixels on selected gallery card"
         );
+    }
+
+    #[test]
+    fn hit_test_prioritizes_frontmost_card_and_header_buttons() {
+        use super::GalleryHitTarget;
+
+        let primary = Path::new(evoker_core::config::FONT_PRIMARY_PATH);
+        let fb_nl = Path::new(evoker_core::config::FONT_FALLBACK_NL_PATH);
+        let fb_nerd = Path::new(evoker_core::config::FONT_FALLBACK_NERD_PATH);
+        if !primary.is_file() && !fb_nl.is_file() && !fb_nerd.is_file() {
+            return;
+        }
+
+        let mut log = Vec::new();
+        let Ok(mut engine) = TextEngine::load_default(&mut log) else {
+            return;
+        };
+        let palette = Palette::default();
+        let now = Instant::now();
+        let paths = sample_paths(5);
+        let mut state = GalleryState::new(
+            paths,
+            Some(Path::new("/tmp/wall_02.png")),
+            AnimationsMode::Short,
+        );
+        let Ok(mut pm) = new_opaque_pixmap(800, 440, palette.bg) else {
+            return;
+        };
+        let layout = draw_gallery(
+            &mut pm,
+            &mut engine,
+            &state,
+            &palette,
+            ScaleFactor::default(),
+            now,
+        );
+        // Center of the overlay hits the frontmost selected card (index 2).
+        assert_eq!(layout.hit_test(400, 220), Some(GalleryHitTarget::Card(2)));
+        // Header buttons are all enabled at index 2 of 5.
+        for target in [
+            GalleryHitTarget::Prev,
+            GalleryHitTarget::Next,
+            GalleryHitTarget::Apply,
+            GalleryHitTarget::Close,
+        ] {
+            let region = layout.regions.iter().find(|r| r.target == target).copied();
+            assert!(region.is_some(), "missing button {target:?}");
+            if let Some(r) = region {
+                assert_eq!(layout.hit_test(r.x + 2, r.y + 2), Some(target));
+            }
+        }
+
+        // Hovering a side card changes rendered pixels and select_index moves selection.
+        assert!(state.set_hovered(Some(GalleryHitTarget::Card(3))));
+        assert!(!state.set_hovered(Some(GalleryHitTarget::Card(3))));
+        let Ok(mut pm_hover) = new_opaque_pixmap(800, 440, palette.bg) else {
+            return;
+        };
+        let _ = draw_gallery(
+            &mut pm_hover,
+            &mut engine,
+            &state,
+            &palette,
+            ScaleFactor::default(),
+            now,
+        );
+        assert!(pm_hover.pixels().iter().all(|p| p.alpha() == 0xFF));
+        assert_ne!(pm.data(), pm_hover.data());
+
+        assert!(state.select_index(4, now));
+        assert_eq!(state.selected_index(), 4);
+        assert!(!state.can_step_right());
+        assert!(!state.select_index(4, now));
+        assert!(!state.select_index(99, now));
     }
 }

@@ -1,5 +1,6 @@
 //! `wl_shm` helpers: pure buffer filling plus a thin `SlotPool` wrapper.
 
+use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 use smithay_client_toolkit::reexports::client::protocol::{wl_shm, wl_surface::WlSurface};
 use smithay_client_toolkit::shm::{
     Shm,
@@ -13,6 +14,7 @@ use evoker_core::palette::Rgb;
 /// Pixel format used for every Evoker buffer (alpha always `0xFF`).
 pub const FORMAT: wl_shm::Format = wl_shm::Format::Argb8888;
 const BYTES_PER_PIXEL: u32 = 4;
+const INITIAL_POOL_BYTES: usize = 4096;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShmError {
@@ -66,20 +68,101 @@ pub fn fill_opaque(canvas: &mut [u8], color: Rgb) {
     }
 }
 
+/// Action decided by [`PoolResizeTracker`] before allocating a buffer for `(width, height)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolResizeAction {
+    /// Physical dimensions are unchanged; reuse the existing `SlotPool`.
+    Reuse,
+    /// Physical dimensions changed (or first frame); drop the old `SlotPool` and allocate a fresh one.
+    Recreate { initial_bytes: usize },
+}
+
+/// Pure resize policy tracker that decides when `ShmCanvas` must recreate its `SlotPool`
+/// so chained resizes cannot cause permanent `memfd` growth.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PoolResizeTracker {
+    dimensions: Option<(u32, u32)>,
+}
+
+impl PoolResizeTracker {
+    /// Evaluates `(width, height)` and updates the tracked physical dimensions.
+    ///
+    /// # Errors
+    /// Returns [`ShmError::ZeroSize`] or [`ShmError::Overflow`] without mutating the tracked size.
+    pub fn prepare(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<(BufferLayout, PoolResizeAction), ShmError> {
+        let layout = buffer_layout(width, height)?;
+        let next = (width, height);
+        let action = if self.dimensions == Some(next) {
+            PoolResizeAction::Reuse
+        } else {
+            self.dimensions = Some(next);
+            PoolResizeAction::Recreate {
+                initial_bytes: layout.len.max(INITIAL_POOL_BYTES),
+            }
+        };
+        Ok((layout, action))
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn dimensions(&self) -> Option<(u32, u32)> {
+        self.dimensions
+    }
+}
+
+struct BoundShm(wl_shm::WlShm);
+
+impl ProvidesBoundGlobal<wl_shm::WlShm, 1> for BoundShm {
+    fn bound_global(&self) -> Result<wl_shm::WlShm, smithay_client_toolkit::error::GlobalError> {
+        Ok(self.0.clone())
+    }
+}
+
 /// Owns the `wl_shm` pool; dropping it destroys the pool.
+/// Recreates the underlying `SlotPool` whenever physical dimensions `(width, height)` change.
 pub struct ShmCanvas {
+    shm: BoundShm,
     pool: SlotPool,
+    resize: PoolResizeTracker,
 }
 
 impl ShmCanvas {
     pub fn new(shm: &Shm) -> Result<Self, ShmError> {
-        let pool = SlotPool::new(4096, shm).map_err(|e| ShmError::Pool(e.to_string()))?;
-        Ok(Self { pool })
+        let bound = BoundShm(shm.wl_shm().clone());
+        let pool =
+            SlotPool::new(INITIAL_POOL_BYTES, &bound).map_err(|e| ShmError::Pool(e.to_string()))?;
+        Ok(Self {
+            shm: bound,
+            pool,
+            resize: PoolResizeTracker::default(),
+        })
+    }
+
+    fn prepare_pool(&mut self, width: u32, height: u32) -> Result<BufferLayout, ShmError> {
+        let prev = self.resize;
+        let (layout, action) = self.resize.prepare(width, height)?;
+        if let PoolResizeAction::Recreate { initial_bytes } = action {
+            // Allocate the fresh pool before replacing `self.pool` so a failure never leaves
+            // `ShmCanvas` without a valid pool; replacing drops the previous `SlotPool` and closes
+            // its old `memfd`.
+            match SlotPool::new(initial_bytes, &self.shm) {
+                Ok(fresh) => self.pool = fresh,
+                Err(e) => {
+                    self.resize = prev;
+                    return Err(ShmError::Pool(e.to_string()));
+                }
+            }
+        }
+        Ok(layout)
     }
 
     /// Converts an opaque `Pixmap` (`RGBA`) into `BGRA` (`0xFF` alpha) and commits it on `surface`.
     pub fn paint_pixmap(&mut self, surface: &WlSurface, pixmap: &Pixmap) -> Result<(), ShmError> {
-        let layout = buffer_layout(pixmap.width(), pixmap.height())?;
+        let layout = self.prepare_pool(pixmap.width(), pixmap.height())?;
         let (buffer, canvas) = self
             .pool
             .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
@@ -101,7 +184,7 @@ impl ShmCanvas {
         height: u32,
         color: Rgb,
     ) -> Result<(), ShmError> {
-        let layout = buffer_layout(width, height)?;
+        let layout = self.prepare_pool(width, height)?;
         let (buffer, canvas) = self
             .pool
             .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
@@ -132,6 +215,7 @@ impl ShmCanvas {
                 expected_bytes: layout.len,
                 actual_bytes: src_bgra.len(),
             })?;
+        let layout = self.prepare_pool(width, height)?;
         let (buffer, canvas) = self
             .pool
             .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
@@ -175,6 +259,7 @@ impl ShmCanvas {
                 expected_bytes: layout.len,
                 actual_bytes: to_bgra.len(),
             })?;
+        let layout = self.prepare_pool(width, height)?;
         let (buffer, canvas) = self
             .pool
             .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
@@ -254,6 +339,86 @@ mod tests {
         assert!(matches!(
             buffer_layout(1, u32::MAX),
             Err(ShmError::Overflow { .. })
+        ));
+    }
+
+    #[test]
+    fn resize_tracker_reuses_same_size_and_recreates_on_chained_resizes() {
+        let mut tracker = PoolResizeTracker::default();
+        assert_eq!(tracker.dimensions(), None);
+
+        // First frame recreates pool sized to the physical buffer.
+        let first = tracker.prepare(1920, 28);
+        assert!(matches!(
+            first,
+            Ok((
+                BufferLayout {
+                    width: 1920,
+                    height: 28,
+                    len: 215_040,
+                    ..
+                },
+                PoolResizeAction::Recreate {
+                    initial_bytes: 215_040
+                }
+            ))
+        ));
+        assert_eq!(tracker.dimensions(), Some((1920, 28)));
+
+        // Identical physical dimensions reuse the existing SlotPool.
+        let same = tracker.prepare(1920, 28);
+        assert!(matches!(same, Ok((_, PoolResizeAction::Reuse))));
+
+        // Chained resizes (grow -> shrink -> tiny) recreate with exact new size, never peak.
+        let grown = tracker.prepare(2560, 42);
+        assert!(matches!(
+            grown,
+            Ok((
+                _,
+                PoolResizeAction::Recreate {
+                    initial_bytes: 430_080
+                }
+            ))
+        ));
+        let shrunk = tracker.prepare(1280, 28);
+        assert!(matches!(
+            shrunk,
+            Ok((
+                _,
+                PoolResizeAction::Recreate {
+                    initial_bytes: 143_360
+                }
+            ))
+        ));
+        let tiny = tracker.prepare(10, 10);
+        assert!(matches!(
+            tiny,
+            Ok((
+                BufferLayout { len: 400, .. },
+                PoolResizeAction::Recreate {
+                    initial_bytes: INITIAL_POOL_BYTES
+                }
+            ))
+        ));
+        assert_eq!(tracker.dimensions(), Some((10, 10)));
+    }
+
+    #[test]
+    fn resize_tracker_invalid_dimensions_do_not_mutate_state() {
+        let mut tracker = PoolResizeTracker::default();
+        let _ = tracker.prepare(800, 28);
+        assert!(matches!(
+            tracker.prepare(0, 28),
+            Err(ShmError::ZeroSize { .. })
+        ));
+        assert!(matches!(
+            tracker.prepare(u32::MAX, 2),
+            Err(ShmError::Overflow { .. })
+        ));
+        assert_eq!(tracker.dimensions(), Some((800, 28)));
+        assert!(matches!(
+            tracker.prepare(800, 28),
+            Ok((_, PoolResizeAction::Reuse))
         ));
     }
 }

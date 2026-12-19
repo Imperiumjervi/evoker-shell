@@ -39,7 +39,7 @@ use smithay_client_toolkit::{
         globals::GlobalList,
         protocol::{
             wl_data_device::WlDataDevice, wl_data_device_manager::DndAction,
-            wl_data_source::WlDataSource, wl_keyboard, wl_output, wl_seat, wl_surface,
+            wl_data_source::WlDataSource, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface,
         },
     },
     registry::{ProvidesRegistryState, RegistryState},
@@ -47,6 +47,7 @@ use smithay_client_toolkit::{
     seat::{
         Capability, SeatHandler, SeatState,
         keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
+        pointer::{BTN_LEFT, BTN_MIDDLE, PointerEvent, PointerEventKind, PointerHandler},
     },
     shell::{
         WaylandSurface,
@@ -73,27 +74,33 @@ use self::clipboard::ClipboardState;
 use self::output::{OutputAction, OutputTracker, ScaleFactor};
 use self::shm::{ShmCanvas, ShmError};
 use crate::modules::bar_common::{BarKind, BarVisibility, Painter};
-use crate::modules::gallery::{GalleryState, draw_gallery, overlay_logical_size};
+use crate::modules::gallery::{
+    GalleryHitTarget, GalleryLayout, GalleryState, draw_gallery, overlay_logical_size,
+};
 use crate::modules::launcher::{
-    LAUNCHER_HEIGHT, LAUNCHER_WIDTH, LauncherSelection, LauncherState, draw_launcher,
+    LAUNCHER_HEIGHT, LAUNCHER_WIDTH, LauncherHitTarget, LauncherLayout, LauncherSelection,
+    LauncherState, draw_launcher,
 };
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
     WallpaperSurfaceContext, extract_palette_from_decoded,
 };
-use crate::modules::{bar_bottom, bar_top};
+use crate::modules::{
+    bar_bottom::{self, BottomHitTarget, BottomLayout},
+    bar_top::{self, TopHitTarget, TopLayout},
+};
 use crate::render::{
     RenderError, TextEngine,
     image::{DecodedImage, decode_image},
     new_opaque_pixmap,
 };
 use crate::sources::{
-    audio::{self, AudioHandle, AudioState},
+    audio::{self, AudioHandle, AudioState, VOLUME_SCROLL_STEP_PERCENT},
     battery::BatteryState,
     clock::{self, ClockState},
     desktop_entries::{build_launch_argv, scan_desktop_entries, spawn_detached},
     metrics::MetricsState,
-    niri::{self, NiriLink},
+    niri::{self, NiriAction, NiriLink},
     system_bus::{self, SystemBusEvent, SystemBusHandle},
     thumbs::{ThumbLoader, ThumbReady, scan_wallpapers},
 };
@@ -162,6 +169,14 @@ impl OutputSurface {
             .as_ref()
             .is_some_and(|layer| layer.wl_surface() == surface)
     }
+
+    fn render_scale(&self) -> ScaleFactor {
+        if self.viewport.is_some() {
+            self.scale
+        } else {
+            ScaleFactor::from_integer(self.scale.fallback_buffer_scale())
+        }
+    }
 }
 
 impl Drop for OutputSurface {
@@ -193,6 +208,7 @@ struct GalleryOverlay {
     requested_size: (u32, u32),
     surface: OutputSurface,
     state: GalleryState,
+    layout: GalleryLayout,
     loader: Option<ThumbLoader>,
     thumb_token: Option<RegistrationToken>,
     slide_token: Option<RegistrationToken>,
@@ -205,6 +221,7 @@ struct LauncherOverlay {
     requested_size: (u32, u32),
     surface: OutputSurface,
     state: LauncherState,
+    layout: LauncherLayout,
 }
 
 /// Initial runtime configuration and preloaded resources passed into [`WaylandState::new`].
@@ -229,8 +246,13 @@ pub struct WaylandState {
     output_ids: HashMap<ObjectId, u64>,
     next_output_id: u64,
     surfaces: BTreeMap<(u64, BarKind), OutputSurface>,
+    bar_top_layouts: HashMap<u64, TopLayout>,
+    bar_top_hover: HashMap<u64, TopHitTarget>,
+    bar_bottom_layouts: HashMap<u64, BottomLayout>,
+    bar_bottom_hover: HashMap<u64, BottomHitTarget>,
     wl_outputs: HashMap<u64, wl_output::WlOutput>,
     keyboards: HashMap<ObjectId, wl_keyboard::WlKeyboard>,
+    pointers: HashMap<ObjectId, wl_pointer::WlPointer>,
     keyboard_focus_surface: Option<ObjectId>,
     keyboard_modifiers: Modifiers,
     last_key_serial: u32,
@@ -309,8 +331,13 @@ impl WaylandState {
             output_ids: HashMap::new(),
             next_output_id: 1,
             surfaces: BTreeMap::new(),
+            bar_top_layouts: HashMap::new(),
+            bar_top_hover: HashMap::new(),
+            bar_bottom_layouts: HashMap::new(),
+            bar_bottom_hover: HashMap::new(),
             wl_outputs: HashMap::new(),
             keyboards: HashMap::new(),
+            pointers: HashMap::new(),
             keyboard_focus_surface: None,
             keyboard_modifiers: Modifiers::default(),
             last_key_serial: 0,
@@ -389,6 +416,13 @@ impl WaylandState {
         for (_, kb) in self.keyboards.drain() {
             kb.release();
         }
+        for (_, ptr) in self.pointers.drain() {
+            ptr.release();
+        }
+        self.bar_top_layouts.clear();
+        self.bar_top_hover.clear();
+        self.bar_bottom_layouts.clear();
+        self.bar_bottom_hover.clear();
         self.keyboard_focus_surface = None;
         if let Some(ref handle) = self.loop_handle {
             if let Some(token) = self.crossfade_timer.take() {
@@ -493,7 +527,8 @@ impl WaylandState {
                     BarKind::Top => {
                         let workspaces = self.niri.state.workspaces_for(out_name);
                         let apps = self.niri.state.apps_for(out_name);
-                        bar_top::draw(
+                        let hovered = self.bar_top_hover.get(&id).copied();
+                        let layout = bar_top::draw(
                             &mut painter,
                             &bar_top::TopView {
                                 modules: &self.config.bars.top,
@@ -501,18 +536,27 @@ impl WaylandState {
                                 apps: &apps,
                                 clock: self.clock.text(),
                                 battery: self.battery.label(),
+                                hovered,
                             },
                         );
+                        self.bar_top_layouts.insert(id, layout);
                     }
-                    BarKind::Bottom => bar_bottom::draw(
-                        &mut painter,
-                        &bar_bottom::BottomView {
-                            modules: &self.config.bars.bottom,
-                            metrics_enabled: self.config.modules.metrics_mode != MetricsMode::Off,
-                            metrics: self.metrics.label(),
-                            volume: self.audio.label(),
-                        },
-                    ),
+                    BarKind::Bottom => {
+                        let hovered = self.bar_bottom_hover.get(&id).copied();
+                        let layout = bar_bottom::draw(
+                            &mut painter,
+                            &bar_bottom::BottomView {
+                                modules: &self.config.bars.bottom,
+                                metrics_enabled: self.config.modules.metrics_mode
+                                    != MetricsMode::Off,
+                                metrics: self.metrics.label(),
+                                volume: self.audio.label(),
+                                hovered,
+                                launcher_open: self.launcher.is_some(),
+                            },
+                        );
+                        self.bar_bottom_layouts.insert(id, layout);
+                    }
                 }
                 entry.canvas.paint_pixmap(wl_surface, pixmap)?;
             }
@@ -568,7 +612,7 @@ impl WaylandState {
                 Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
         }
         if let Some(ref mut pixmap) = launcher.surface.pixmap {
-            draw_launcher(
+            launcher.layout = draw_launcher(
                 pixmap,
                 &mut self.text_engine,
                 &launcher.state,
@@ -625,7 +669,7 @@ impl WaylandState {
                 Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
         }
         if let Some(ref mut pixmap) = gallery.surface.pixmap {
-            draw_gallery(
+            gallery.layout = draw_gallery(
                 pixmap,
                 &mut self.text_engine,
                 &gallery.state,
@@ -960,7 +1004,9 @@ impl WaylandState {
                 redraw: Redraw::default(),
             },
             state,
+            layout: LauncherLayout::default(),
         });
+        self.mark_all_bars_dirty();
 
         Ok(())
     }
@@ -971,7 +1017,9 @@ impl WaylandState {
     /// Note: `self.clipboard` is intentionally NOT cleared here so any copied ASCII emoticon
     /// remains pasteable until cancelled by the compositor or replaced.
     fn close_launcher(&mut self) {
-        let _ = self.launcher.take();
+        if self.launcher.take().is_some() {
+            self.mark_all_bars_dirty();
+        }
     }
 
     // ---- Ephemeral gallery (`evoker:gallery`) + keyboard dispatch -------------------------
@@ -1089,6 +1137,7 @@ impl WaylandState {
                 redraw: Redraw::default(),
             },
             state,
+            layout: GalleryLayout::default(),
             loader,
             thumb_token,
             slide_token: None,
@@ -1195,6 +1244,20 @@ impl WaylandState {
                         launcher.surface.redraw.mark_dirty();
                     }
                 }
+                Keysym::Left => {
+                    if let Some(ref mut launcher) = self.launcher
+                        && launcher.state.move_left()
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Right => {
+                    if let Some(ref mut launcher) = self.launcher
+                        && launcher.state.move_right()
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
                 Keysym::p | Keysym::P if ctrl && !alt && !logo => {
                     if let Some(ref mut launcher) = self.launcher
                         && launcher.state.move_up()
@@ -1218,35 +1281,16 @@ impl WaylandState {
                 }
                 Keysym::Return | Keysym::KP_Enter => {
                     let selection = self.launcher.as_ref().and_then(|l| l.state.activate());
-                    self.close_launcher();
-                    match selection {
-                        Some(LauncherSelection::LaunchApp(entry)) => {
-                            let argv = build_launch_argv(&entry, &self.config.general.terminal);
-                            if let Err(err) = spawn_detached(&argv, entry.path.as_deref()) {
-                                let mut stderr = io::stderr();
-                                let _ = writeln!(
-                                    stderr,
-                                    "{}: warning: launcher failed spawning `{}`: {err}",
-                                    evoker_core::APP_ID,
-                                    entry.name
-                                );
-                            }
-                        }
-                        Some(LauncherSelection::CopyAscii(glyph)) => {
-                            let seat_id = self
-                                .keyboards
-                                .iter()
-                                .find(|(_, kb)| kb.id() == keyboard.id())
-                                .map(|(seat_id, _)| seat_id.clone());
-                            let _ = self.clipboard.copy_text(
-                                &self.qh,
-                                seat_id.as_ref(),
-                                glyph.to_owned(),
-                                self.last_key_serial,
-                            );
-                        }
-                        None => {}
-                    }
+                    let seat_id = self
+                        .keyboards
+                        .iter()
+                        .find(|(_, kb)| kb.id() == keyboard.id())
+                        .map(|(seat_id, _)| seat_id.clone());
+                    self.execute_launcher_selection(
+                        selection,
+                        seat_id.as_ref(),
+                        self.last_key_serial,
+                    );
                 }
                 _ => {
                     if !ctrl
@@ -1297,28 +1341,379 @@ impl WaylandState {
                     }
                 }
                 Keysym::Return | Keysym::KP_Enter => {
-                    let chosen = self
-                        .gallery
-                        .as_ref()
-                        .and_then(|g| g.state.selected_path().map(Path::to_path_buf));
-                    self.close_gallery();
-                    if let Some(path) = chosen {
-                        let resolved = std::fs::canonicalize(&path).unwrap_or(path);
-                        let mut stderr = io::stderr();
-                        if let Err(err) = self.apply_wallpaper_path(resolved, &mut stderr) {
-                            let _ = writeln!(
-                                stderr,
-                                "{}: warning: gallery failed applying wallpaper: {err}",
-                                evoker_core::APP_ID
-                            );
-                        }
-                    }
+                    self.apply_gallery_selection();
                 }
                 Keysym::Escape => {
                     self.close_gallery();
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn execute_launcher_selection(
+        &mut self,
+        selection: Option<LauncherSelection>,
+        seat_id: Option<&ObjectId>,
+        serial: u32,
+    ) {
+        self.close_launcher();
+        match selection {
+            Some(LauncherSelection::LaunchApp(entry)) => {
+                let argv = build_launch_argv(&entry, &self.config.general.terminal);
+                if let Err(err) = spawn_detached(&argv, entry.path.as_deref()) {
+                    let mut stderr = io::stderr();
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: launcher failed spawning `{}`: {err}",
+                        evoker_core::APP_ID,
+                        entry.name
+                    );
+                }
+            }
+            Some(LauncherSelection::CopyAscii(glyph)) => {
+                let _ = self
+                    .clipboard
+                    .copy_text(&self.qh, seat_id, glyph.to_owned(), serial);
+            }
+            None => {}
+        }
+    }
+
+    fn apply_gallery_selection(&mut self) {
+        let chosen = self
+            .gallery
+            .as_ref()
+            .and_then(|g| g.state.selected_path().map(Path::to_path_buf));
+        self.close_gallery();
+        if let Some(path) = chosen {
+            let resolved = std::fs::canonicalize(&path).unwrap_or(path);
+            let mut stderr = io::stderr();
+            if let Err(err) = self.apply_wallpaper_path(resolved, &mut stderr) {
+                let _ = writeln!(
+                    stderr,
+                    "{}: warning: gallery failed applying wallpaper: {err}",
+                    evoker_core::APP_ID
+                );
+            }
+        }
+    }
+
+    fn gallery_step_left(&mut self) {
+        let now = Instant::now();
+        let moved = self
+            .gallery
+            .as_mut()
+            .is_some_and(|g| g.state.step_left(now));
+        if moved {
+            if let Some(ref mut g) = self.gallery {
+                g.surface.redraw.mark_dirty();
+            }
+            if self.config.general.animations == AnimationsMode::Short {
+                self.schedule_gallery_slide_timer();
+            }
+        }
+    }
+
+    fn gallery_step_right(&mut self) {
+        let now = Instant::now();
+        let moved = self
+            .gallery
+            .as_mut()
+            .is_some_and(|g| g.state.step_right(now));
+        if moved {
+            if let Some(ref mut g) = self.gallery {
+                g.surface.redraw.mark_dirty();
+            }
+            if self.config.general.animations == AnimationsMode::Short {
+                self.schedule_gallery_slide_timer();
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn handle_pointer_event(&mut self, pointer: &wl_pointer::WlPointer, event: &PointerEvent) {
+        let surface = &event.surface;
+
+        if self
+            .launcher
+            .as_ref()
+            .is_some_and(|l| l.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(ref mut launcher) = self.launcher {
+                        let (px, py) = logical_to_physical_point(
+                            launcher.surface.render_scale(),
+                            event.position,
+                        );
+                        let target = launcher.layout.hit_test(px, py);
+                        if launcher.state.set_hovered(target) {
+                            launcher.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if let Some(ref mut launcher) = self.launcher
+                        && launcher.state.set_hovered(None)
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, serial, .. } if button == BTN_LEFT => {
+                    let target = self.launcher.as_ref().and_then(|l| {
+                        let (px, py) =
+                            logical_to_physical_point(l.surface.render_scale(), event.position);
+                        l.layout.hit_test(px, py)
+                    });
+                    match target {
+                        Some(LauncherHitTarget::Tab(tab)) => {
+                            if let Some(ref mut launcher) = self.launcher {
+                                launcher.state.set_tab(tab);
+                                launcher.surface.redraw.mark_dirty();
+                            }
+                        }
+                        Some(LauncherHitTarget::Item(idx)) => {
+                            let selection = self.launcher.as_mut().and_then(|l| {
+                                let _ = l.state.select_index(idx);
+                                l.state.activate()
+                            });
+                            let seat_id = self
+                                .pointers
+                                .iter()
+                                .find(|(_, ptr)| ptr.id() == pointer.id())
+                                .map(|(seat_id, _)| seat_id.clone());
+                            self.execute_launcher_selection(selection, seat_id.as_ref(), serial);
+                        }
+                        None => {}
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let step = axis_step(vertical.discrete, vertical.absolute);
+                    if step != 0
+                        && let Some(ref mut launcher) = self.launcher
+                        && launcher.state.scroll_rows(isize::from(step))
+                    {
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
+            .gallery
+            .as_ref()
+            .is_some_and(|g| g.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(ref mut gallery) = self.gallery {
+                        let (px, py) = logical_to_physical_point(
+                            gallery.surface.render_scale(),
+                            event.position,
+                        );
+                        let target = gallery.layout.hit_test(px, py);
+                        if gallery.state.set_hovered(target) {
+                            gallery.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if let Some(ref mut gallery) = self.gallery
+                        && gallery.state.set_hovered(None)
+                    {
+                        gallery.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let target = self.gallery.as_ref().and_then(|g| {
+                        let (px, py) =
+                            logical_to_physical_point(g.surface.render_scale(), event.position);
+                        g.layout.hit_test(px, py)
+                    });
+                    match target {
+                        Some(GalleryHitTarget::Card(idx)) => {
+                            let already_selected = self
+                                .gallery
+                                .as_ref()
+                                .is_some_and(|g| g.state.selected_index() == idx);
+                            if already_selected {
+                                self.apply_gallery_selection();
+                            } else {
+                                let now = Instant::now();
+                                let moved = self
+                                    .gallery
+                                    .as_mut()
+                                    .is_some_and(|g| g.state.select_index(idx, now));
+                                if moved {
+                                    if let Some(ref mut g) = self.gallery {
+                                        g.surface.redraw.mark_dirty();
+                                    }
+                                    if self.config.general.animations == AnimationsMode::Short {
+                                        self.schedule_gallery_slide_timer();
+                                    }
+                                }
+                            }
+                        }
+                        Some(GalleryHitTarget::Prev) => self.gallery_step_left(),
+                        Some(GalleryHitTarget::Next) => self.gallery_step_right(),
+                        Some(GalleryHitTarget::Apply) => self.apply_gallery_selection(),
+                        Some(GalleryHitTarget::Close) => self.close_gallery(),
+                        None => {}
+                    }
+                }
+                PointerEventKind::Axis {
+                    vertical,
+                    horizontal,
+                    ..
+                } => {
+                    let vstep = axis_step(vertical.discrete, vertical.absolute);
+                    let step = if vstep != 0 {
+                        vstep
+                    } else {
+                        axis_step(horizontal.discrete, horizontal.absolute)
+                    };
+                    if step < 0 {
+                        self.gallery_step_left();
+                    } else if step > 0 {
+                        self.gallery_step_right();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        let Some((output_id, kind)) = self.find_bar_output_by_surface(surface) else {
+            return;
+        };
+        let Some(scale) = self
+            .surfaces
+            .get(&(output_id, kind))
+            .map(OutputSurface::render_scale)
+        else {
+            return;
+        };
+        let (px, py) = logical_to_physical_point(scale, event.position);
+
+        match kind {
+            BarKind::Top => match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    let target = self
+                        .bar_top_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    let prev = self.bar_top_hover.get(&output_id).copied();
+                    if prev != target {
+                        match target {
+                            Some(t) => {
+                                self.bar_top_hover.insert(output_id, t);
+                            }
+                            None => {
+                                self.bar_top_hover.remove(&output_id);
+                            }
+                        }
+                        if let Some(entry) = self.surfaces.get_mut(&(output_id, BarKind::Top)) {
+                            entry.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.bar_top_hover.remove(&output_id).is_some()
+                        && let Some(entry) = self.surfaces.get_mut(&(output_id, BarKind::Top))
+                    {
+                        entry.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let target = self
+                        .bar_top_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    let action = match target {
+                        Some(TopHitTarget::Workspace(id)) => {
+                            Some(NiriAction::FocusWorkspace { id })
+                        }
+                        Some(TopHitTarget::App(id)) => Some(NiriAction::FocusWindow { id }),
+                        None => None,
+                    };
+                    if let Some(action) = action
+                        && let Err(err) = niri::send_action(action)
+                    {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "{}: warning: failed sending niri IPC action ({action:?}): {err}",
+                            evoker_core::APP_ID
+                        );
+                    }
+                }
+                _ => {}
+            },
+            BarKind::Bottom => match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    let target = self
+                        .bar_bottom_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    let prev = self.bar_bottom_hover.get(&output_id).copied();
+                    if prev != target {
+                        match target {
+                            Some(t) => {
+                                self.bar_bottom_hover.insert(output_id, t);
+                            }
+                            None => {
+                                self.bar_bottom_hover.remove(&output_id);
+                            }
+                        }
+                        if let Some(entry) = self.surfaces.get_mut(&(output_id, BarKind::Bottom)) {
+                            entry.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.bar_bottom_hover.remove(&output_id).is_some()
+                        && let Some(entry) = self.surfaces.get_mut(&(output_id, BarKind::Bottom))
+                    {
+                        entry.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } => {
+                    let target = self
+                        .bar_bottom_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    match (button, target) {
+                        (BTN_LEFT, Some(BottomHitTarget::Launcher)) => {
+                            let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None);
+                        }
+                        (BTN_MIDDLE, Some(BottomHitTarget::Volume)) => {
+                            if let Some(ref audio) = self.audio_handle {
+                                audio.toggle_mute();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let target = self
+                        .bar_bottom_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    if target == Some(BottomHitTarget::Volume) {
+                        let step = axis_step(vertical.discrete, vertical.absolute);
+                        if let Some(ref audio) = self.audio_handle {
+                            if step < 0 {
+                                audio.adjust_volume(VOLUME_SCROLL_STEP_PERCENT);
+                            } else if step > 0 {
+                                audio.adjust_volume(-VOLUME_SCROLL_STEP_PERCENT);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
         }
     }
 
@@ -1849,6 +2244,10 @@ impl WaylandState {
                 for kind in BarKind::ALL {
                     let _ = self.surfaces.remove(&(id, kind));
                 }
+                self.bar_top_layouts.remove(&id);
+                self.bar_top_hover.remove(&id);
+                self.bar_bottom_layouts.remove(&id);
+                self.bar_bottom_hover.remove(&id);
                 self.wl_outputs.remove(&id);
                 self.wallpaper.remove_output(id);
             }
@@ -2113,6 +2512,12 @@ impl SeatHandler for WaylandState {
         {
             self.keyboards.insert(seat.id(), kb);
         }
+        if capability == Capability::Pointer
+            && !self.pointers.contains_key(&seat.id())
+            && let Ok(ptr) = self.seat_state.get_pointer(qh, &seat)
+        {
+            self.pointers.insert(seat.id(), ptr);
+        }
     }
 
     fn remove_capability(
@@ -2127,12 +2532,20 @@ impl SeatHandler for WaylandState {
         {
             kb.release();
         }
+        if capability == Capability::Pointer
+            && let Some(ptr) = self.pointers.remove(&seat.id())
+        {
+            ptr.release();
+        }
     }
 
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
         self.clipboard.remove_seat(&seat);
         if let Some(kb) = self.keyboards.remove(&seat.id()) {
             kb.release();
+        }
+        if let Some(ptr) = self.pointers.remove(&seat.id()) {
+            ptr.release();
         }
     }
 }
@@ -2207,6 +2620,36 @@ impl KeyboardHandler for WaylandState {
         _: u32,
     ) {
         self.keyboard_modifiers = modifiers;
+    }
+}
+
+impl PointerHandler for WaylandState {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        pointer: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for event in events {
+            self.handle_pointer_event(pointer, event);
+        }
+    }
+}
+
+fn logical_to_physical_point(scale: ScaleFactor, pos: (f64, f64)) -> (i32, i32) {
+    #[allow(clippy::cast_possible_truncation)]
+    let (lx, ly) = (pos.0 as f32, pos.1 as f32);
+    (scale.snap_px(lx), scale.snap_px(ly))
+}
+
+fn axis_step(discrete: i32, absolute: f64) -> i8 {
+    if discrete < 0 || (discrete == 0 && absolute < -0.01) {
+        -1
+    } else if discrete > 0 || (discrete == 0 && absolute > 0.01) {
+        1
+    } else {
+        0
     }
 }
 
@@ -2375,5 +2818,25 @@ mod tests {
         r.mark_dirty();
         assert_eq!(r.take(), Some((10, 28)));
         assert_eq!(r.take(), None);
+    }
+
+    #[test]
+    fn pointer_coordinate_scaling_and_axis_step_are_pure() {
+        use super::{ScaleFactor, axis_step, logical_to_physical_point};
+
+        assert_eq!(
+            logical_to_physical_point(ScaleFactor::default(), (10.0, 14.0)),
+            (10, 14)
+        );
+        assert_eq!(
+            logical_to_physical_point(ScaleFactor::from_fractional_120(180), (10.0, 14.0)),
+            (15, 21)
+        );
+
+        assert_eq!(axis_step(-1, 0.0), -1);
+        assert_eq!(axis_step(1, 0.0), 1);
+        assert_eq!(axis_step(0, -15.0), -1);
+        assert_eq!(axis_step(0, 15.0), 1);
+        assert_eq!(axis_step(0, 0.0), 0);
     }
 }

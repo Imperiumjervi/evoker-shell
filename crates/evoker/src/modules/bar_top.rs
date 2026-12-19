@@ -1,13 +1,60 @@
 //! `evoker:bar-top`: workspaces, active-workspace apps, clock (opaque TUI style, `r = 0`).
 
-use evoker_core::config::BarModule;
+use evoker_core::{
+    config::BarModule,
+    palette::Palette,
+    theme::{ComponentState, Theme},
+};
 
-use super::bar_common::{CellColors, EDGE_PAD, Painter};
+use super::bar_common::{CELL_GAP, CellColors, EDGE_PAD, Painter};
 use crate::sources::niri::{AppView, WorkspaceView};
 
 /// Minimum logical cell widths.
 const WORKSPACE_MIN_W: f32 = 22.0;
 const APP_MIN_W: f32 = 46.0;
+
+/// Interactive target inside `evoker:bar-top`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopHitTarget {
+    Workspace(u64),
+    App(u64),
+}
+
+/// Physical-pixel clickable region recorded during [`draw`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TopHitRegion {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub target: TopHitTarget,
+}
+
+impl TopHitRegion {
+    #[must_use]
+    pub fn contains(self, px: i32, py: i32) -> bool {
+        px >= self.x
+            && py >= self.y
+            && i64::from(px) < i64::from(self.x) + i64::from(self.w)
+            && i64::from(py) < i64::from(self.y) + i64::from(self.h)
+    }
+}
+
+/// Clickable layout emitted by [`draw`] for pure pointer hit-testing.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct TopLayout {
+    pub regions: Vec<TopHitRegion>,
+}
+
+impl TopLayout {
+    #[must_use]
+    pub fn hit_test(&self, px: i32, py: i32) -> Option<TopHitTarget> {
+        self.regions
+            .iter()
+            .find(|r| r.contains(px, py))
+            .map(|r| r.target)
+    }
+}
 
 /// Data needed to paint one top bar.
 pub struct TopView<'a> {
@@ -17,15 +64,36 @@ pub struct TopView<'a> {
     pub clock: &'a str,
     /// Battery text; `None` when no battery is present (omitted without reserving space).
     pub battery: Option<&'a str>,
+    pub hovered: Option<TopHitTarget>,
 }
 
 type Item = (String, i32, CellColors);
 
-/// Paints the top bar onto `p.pixmap`.
-pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) {
+fn interactive_cell_colors(
+    palette: &Palette,
+    focused: bool,
+    active: bool,
+    urgent: bool,
+    hovered: bool,
+) -> CellColors {
+    if hovered && !focused && !urgent {
+        let c = Theme::from_palette(*palette).state_colors(ComponentState::Hover);
+        return CellColors {
+            fill: c.bg,
+            border: c.border,
+            fg: c.fg,
+        };
+    }
+    CellColors::for_flags(palette, focused, active, urgent)
+}
+
+/// Paints the top bar onto `p.pixmap` and returns its clickable regions.
+pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     p.paint_frame();
+    let mut layout = TopLayout::default();
     let edge = p.px(EDGE_PAD);
-    let gap = p.px(super::bar_common::CELL_GAP);
+    let gap = p.px(CELL_GAP);
+    let bar_h = p.pixmap.height();
     let palette = *p.palette;
 
     let mut right: Vec<Item> = Vec::new();
@@ -55,39 +123,62 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) {
         match module {
             BarModule::Workspaces => {
                 let min_w = p.px(WORKSPACE_MIN_W);
-                let items: Vec<Item> = view
-                    .workspaces
-                    .iter()
-                    .map(|w| {
-                        (
-                            w.label.clone(),
-                            min_w,
-                            CellColors::for_flags(&palette, w.focused, w.active, w.urgent),
-                        )
-                    })
-                    .collect();
-                x = p.row(x, limit, &items);
+                for w in view.workspaces {
+                    let cell_w = p.measure(&w.label, min_w);
+                    if x.saturating_add(cell_w) > limit {
+                        break;
+                    }
+                    let target = TopHitTarget::Workspace(w.id);
+                    let colors = interactive_cell_colors(
+                        &palette,
+                        w.focused,
+                        w.active,
+                        w.urgent,
+                        view.hovered == Some(target),
+                    );
+                    let drawn_w = p.cell(x, min_w, &w.label, colors);
+                    layout.regions.push(TopHitRegion {
+                        x,
+                        y: 0,
+                        w: u32::try_from(drawn_w).unwrap_or(0),
+                        h: bar_h,
+                        target,
+                    });
+                    x = x.saturating_add(drawn_w).saturating_add(gap);
+                }
             }
             BarModule::Apps => {
                 let min_w = p.px(APP_MIN_W);
-                let items: Vec<Item> = view
-                    .apps
-                    .iter()
-                    .map(|a| {
-                        (
-                            a.label.clone(),
-                            min_w,
-                            CellColors::for_flags(&palette, a.focused, a.focused, a.urgent),
-                        )
-                    })
-                    .collect();
-                x = p.row(x, limit, &items);
+                for a in view.apps {
+                    let cell_w = p.measure(&a.label, min_w);
+                    if x.saturating_add(cell_w) > limit {
+                        break;
+                    }
+                    let target = TopHitTarget::App(a.id);
+                    let colors = interactive_cell_colors(
+                        &palette,
+                        a.focused,
+                        a.focused,
+                        a.urgent,
+                        view.hovered == Some(target),
+                    );
+                    let drawn_w = p.cell(x, min_w, &a.label, colors);
+                    layout.regions.push(TopHitRegion {
+                        x,
+                        y: 0,
+                        w: u32::try_from(drawn_w).unwrap_or(0),
+                        h: bar_h,
+                        target,
+                    });
+                    x = x.saturating_add(drawn_w).saturating_add(gap);
+                }
             }
             _ => {}
         }
     }
 
     p.row(right_x.max(edge), p.width(), &right);
+    layout
 }
 
 #[cfg(test)]
@@ -95,7 +186,7 @@ mod tests {
     use evoker_core::{config::BarModule, palette::Palette};
     use tiny_skia::Pixmap;
 
-    use super::{TopView, draw};
+    use super::{TopHitTarget, TopLayout, TopView, draw};
     use crate::modules::bar_common::{
         Painter,
         test_support::{assert_opaque, engine},
@@ -118,6 +209,17 @@ mod tests {
         apps: &[AppView],
         battery: Option<&str>,
     ) -> Option<(Pixmap, Palette)> {
+        render_with_hover(w, scale, workspaces, apps, battery, None).map(|(pm, pal, _)| (pm, pal))
+    }
+
+    fn render_with_hover(
+        w: u32,
+        scale: ScaleFactor,
+        workspaces: &[WorkspaceView],
+        apps: &[AppView],
+        battery: Option<&str>,
+        hovered: Option<TopHitTarget>,
+    ) -> Option<(Pixmap, Palette, TopLayout)> {
         let mut text = engine()?;
         let palette = Palette::default();
         let (pw, ph) = scale.physical_size(w, 28);
@@ -128,10 +230,11 @@ mod tests {
             apps,
             clock: "07/03 09:05",
             battery,
+            hovered,
         };
         let mut painter = Painter::new(&mut pixmap, &mut text, &palette, scale);
-        draw(&mut painter, &view);
-        Some((pixmap, palette))
+        let layout = draw(&mut painter, &view);
+        Some((pixmap, palette, layout))
     }
 
     fn px(pixmap: &Pixmap, x: u32, y: u32) -> [u8; 4] {
@@ -160,6 +263,7 @@ mod tests {
     fn many_workspaces_and_apps_do_not_panic_or_overflow() {
         let ws: Vec<WorkspaceView> = (1..=200)
             .map(|i| WorkspaceView {
+                id: u64::try_from(i).unwrap_or(0),
                 label: i.to_string(),
                 active: i == 3,
                 focused: i == 3,
@@ -168,6 +272,7 @@ mod tests {
             .collect();
         let apps: Vec<AppView> = (0..200)
             .map(|i| AppView {
+                id: u64::try_from(i).unwrap_or(0),
                 label: "KIT".to_owned(),
                 focused: i == 0,
                 urgent: false,
@@ -202,5 +307,64 @@ mod tests {
         assert_opaque(&without_bat);
         assert_opaque(&with_bat);
         assert_ne!(without_bat.data(), with_bat.data());
+    }
+
+    #[test]
+    fn hit_test_resolves_workspaces_apps_and_hover_visual_state() {
+        let ws = [
+            WorkspaceView {
+                id: 10,
+                label: "1".to_owned(),
+                active: true,
+                focused: true,
+                urgent: false,
+            },
+            WorkspaceView {
+                id: 20,
+                label: "2".to_owned(),
+                active: false,
+                focused: false,
+                urgent: false,
+            },
+        ];
+        let apps = [AppView {
+            id: 99,
+            label: "KIT".to_owned(),
+            focused: false,
+            urgent: false,
+        }];
+        let Some((normal_pm, _, layout)) =
+            render_with_hover(480, ScaleFactor::default(), &ws, &apps, None, None)
+        else {
+            return;
+        };
+        assert_eq!(layout.regions.len(), 3);
+        let r0 = layout.regions[0];
+        let r1 = layout.regions[1];
+        let r2 = layout.regions[2];
+        assert_eq!(
+            layout.hit_test(r0.x + 2, 10),
+            Some(TopHitTarget::Workspace(10))
+        );
+        assert_eq!(
+            layout.hit_test(r1.x + 2, 10),
+            Some(TopHitTarget::Workspace(20))
+        );
+        assert_eq!(layout.hit_test(r2.x + 2, 10), Some(TopHitTarget::App(99)));
+        assert_eq!(layout.hit_test(0, 10), None);
+        assert_eq!(layout.hit_test(470, 10), None);
+
+        let Some((hover_pm, _, _)) = render_with_hover(
+            480,
+            ScaleFactor::default(),
+            &ws,
+            &apps,
+            None,
+            Some(TopHitTarget::Workspace(20)),
+        ) else {
+            return;
+        };
+        assert_opaque(&hover_pm);
+        assert_ne!(normal_pm.data(), hover_pm.data());
     }
 }
