@@ -4,6 +4,7 @@
 pub mod ascii_emoticons;
 pub mod audio;
 pub mod battery;
+pub mod brightness;
 pub mod clipboard_history;
 pub mod clock;
 pub mod desktop_entries;

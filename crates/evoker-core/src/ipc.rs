@@ -64,6 +64,32 @@ pub enum BarTarget {
     Bottom,
 }
 
+/// Action for the `osd` IPC command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OsdAction {
+    Show,
+}
+
+/// Visual variant for `evoker ctl osd show <volume|mute|brightness|profile>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OsdKind {
+    Volume,
+    Mute,
+    Brightness,
+    Profile,
+}
+
+/// Power profile identifier for `OSD · PERFIL`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PowerProfileKind {
+    PowerSaver,
+    Balanced,
+    Performance,
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -91,6 +117,14 @@ pub enum IpcRequest {
     Clip {
         action: ClipAction,
     },
+    Osd {
+        action: OsdAction,
+        kind: OsdKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<PowerProfileKind>,
+    },
 }
 
 impl IpcRequest {
@@ -108,6 +142,35 @@ impl IpcRequest {
                 tab: Some(_),
             } => Err(IpcError::InvalidRequest(
                 "launcher close does not accept a `tab` field".to_owned(),
+            )),
+            Self::Osd {
+                kind: OsdKind::Brightness,
+                value: Some(pct),
+                ..
+            } if *pct > 100 => Err(IpcError::InvalidRequest(
+                "osd brightness value must be within 0..=100".to_owned(),
+            )),
+            Self::Osd {
+                kind: OsdKind::Profile,
+                profile: None,
+                ..
+            } => Err(IpcError::InvalidRequest(
+                "osd profile requires a `profile` (`power-saver`, `balanced`, or `performance`)"
+                    .to_owned(),
+            )),
+            Self::Osd {
+                kind: OsdKind::Profile,
+                value: Some(_),
+                ..
+            } => Err(IpcError::InvalidRequest(
+                "osd profile does not accept a numeric `value`".to_owned(),
+            )),
+            Self::Osd {
+                kind: OsdKind::Volume | OsdKind::Mute | OsdKind::Brightness,
+                profile: Some(_),
+                ..
+            } => Err(IpcError::InvalidRequest(
+                "only `osd profile` accepts a `profile` field".to_owned(),
             )),
             _ => Ok(()),
         }
@@ -267,8 +330,8 @@ pub fn decode_response(line: &str) -> Result<IpcResponse, IpcError> {
 mod tests {
     use super::{
         BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
-        LauncherTab, decode_line, decode_request, decode_response, encode_line, encode_request,
-        encode_response,
+        LauncherTab, OsdAction, OsdKind, PowerProfileKind, decode_line, decode_request,
+        decode_response, encode_line, encode_request, encode_response,
     };
     use crate::config::PaletteMode;
 
@@ -349,6 +412,69 @@ mod tests {
                 },
                 r#"{"cmd":"clip","action":"clear"}"#,
             ),
+            (
+                IpcRequest::Osd {
+                    action: OsdAction::Show,
+                    kind: OsdKind::Volume,
+                    value: None,
+                    profile: None,
+                },
+                r#"{"cmd":"osd","action":"show","kind":"volume"}"#,
+            ),
+            (
+                IpcRequest::Osd {
+                    action: OsdAction::Show,
+                    kind: OsdKind::Volume,
+                    value: Some(75),
+                    profile: None,
+                },
+                r#"{"cmd":"osd","action":"show","kind":"volume","value":75}"#,
+            ),
+            (
+                IpcRequest::Osd {
+                    action: OsdAction::Show,
+                    kind: OsdKind::Mute,
+                    value: None,
+                    profile: None,
+                },
+                r#"{"cmd":"osd","action":"show","kind":"mute"}"#,
+            ),
+            (
+                IpcRequest::Osd {
+                    action: OsdAction::Show,
+                    kind: OsdKind::Brightness,
+                    value: Some(60),
+                    profile: None,
+                },
+                r#"{"cmd":"osd","action":"show","kind":"brightness","value":60}"#,
+            ),
+            (
+                IpcRequest::Osd {
+                    action: OsdAction::Show,
+                    kind: OsdKind::Profile,
+                    value: None,
+                    profile: Some(PowerProfileKind::PowerSaver),
+                },
+                r#"{"cmd":"osd","action":"show","kind":"profile","profile":"power-saver"}"#,
+            ),
+            (
+                IpcRequest::Osd {
+                    action: OsdAction::Show,
+                    kind: OsdKind::Profile,
+                    value: None,
+                    profile: Some(PowerProfileKind::Balanced),
+                },
+                r#"{"cmd":"osd","action":"show","kind":"profile","profile":"balanced"}"#,
+            ),
+            (
+                IpcRequest::Osd {
+                    action: OsdAction::Show,
+                    kind: OsdKind::Profile,
+                    value: None,
+                    profile: Some(PowerProfileKind::Performance),
+                },
+                r#"{"cmd":"osd","action":"show","kind":"profile","profile":"performance"}"#,
+            ),
         ];
 
         for (request, expected_json) in cases {
@@ -422,6 +548,24 @@ mod tests {
         ));
         assert!(matches!(
             decode_request(r#"{"cmd":"launcher","action":"close","tab":"apps"}"#),
+            Err(IpcError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            decode_request(r#"{"cmd":"osd","action":"show","kind":"brightness","value":101}"#),
+            Err(IpcError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            decode_request(r#"{"cmd":"osd","action":"show","kind":"profile"}"#),
+            Err(IpcError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            decode_request(
+                r#"{"cmd":"osd","action":"show","kind":"profile","value":50,"profile":"balanced"}"#
+            ),
+            Err(IpcError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            decode_request(r#"{"cmd":"osd","action":"show","kind":"volume","profile":"balanced"}"#),
             Err(IpcError::InvalidRequest(_))
         ));
         assert!(matches!(

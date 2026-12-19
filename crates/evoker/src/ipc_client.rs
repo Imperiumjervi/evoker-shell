@@ -10,7 +10,8 @@ use evoker_core::{
     config::{ConfigError, resolve_runtime_dir},
     ipc::{
         BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
-        LauncherTab, decode_response, encode_request, encode_response,
+        LauncherTab, OsdAction, OsdKind, PowerProfileKind, decode_response, encode_request,
+        encode_response,
     },
 };
 use thiserror::Error;
@@ -89,6 +90,60 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["clip", "clear"] => IpcRequest::Clip {
             action: ClipAction::Clear,
         },
+        ["osd", "show", "volume"] => IpcRequest::Osd {
+            action: OsdAction::Show,
+            kind: OsdKind::Volume,
+            value: None,
+            profile: None,
+        },
+        ["osd", "show", "volume", raw] => IpcRequest::Osd {
+            action: OsdAction::Show,
+            kind: OsdKind::Volume,
+            value: Some(parse_osd_percent(raw)?),
+            profile: None,
+        },
+        ["osd", "show", "mute"] => IpcRequest::Osd {
+            action: OsdAction::Show,
+            kind: OsdKind::Mute,
+            value: None,
+            profile: None,
+        },
+        ["osd", "show", "mute", raw] => IpcRequest::Osd {
+            action: OsdAction::Show,
+            kind: OsdKind::Mute,
+            value: Some(parse_osd_percent(raw)?),
+            profile: None,
+        },
+        ["osd", "show", "brightness"] => IpcRequest::Osd {
+            action: OsdAction::Show,
+            kind: OsdKind::Brightness,
+            value: None,
+            profile: None,
+        },
+        ["osd", "show", "brightness", raw] => IpcRequest::Osd {
+            action: OsdAction::Show,
+            kind: OsdKind::Brightness,
+            value: Some(parse_osd_percent(raw)?),
+            profile: None,
+        },
+        ["osd", "show", "profile", raw] => {
+            let profile = match *raw {
+                "power-saver" => PowerProfileKind::PowerSaver,
+                "balanced" => PowerProfileKind::Balanced,
+                "performance" => PowerProfileKind::Performance,
+                other => {
+                    return Err(format!(
+                        "invalid power profile `{other}`: expected `power-saver`, `balanced`, or `performance`"
+                    ));
+                }
+            };
+            IpcRequest::Osd {
+                action: OsdAction::Show,
+                kind: OsdKind::Profile,
+                value: None,
+                profile: Some(profile),
+            }
+        }
         [] => {
             return Err("missing subcommand for `ctl` (try `evoker ctl --help`)".to_owned());
         }
@@ -102,6 +157,13 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
 
     request.validate().map_err(|e| e.to_string())?;
     Ok(request)
+}
+
+fn parse_osd_percent(raw: &str) -> Result<u8, String> {
+    let trimmed = raw.trim().strip_suffix('%').unwrap_or(raw.trim());
+    trimmed
+        .parse::<u8>()
+        .map_err(|_| format!("invalid OSD numeric value `{raw}`"))
 }
 
 /// Sends a single [`IpcRequest`] line to `socket_path` with `timeout` and decodes [`IpcResponse`].

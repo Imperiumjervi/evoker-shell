@@ -63,6 +63,7 @@ SUBCOMMANDS:
     wallpaper set <path>
     palette refresh
     bar toggle [top|bottom]
+    osd show <volume|mute|brightness|profile> [value]
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -364,6 +365,7 @@ mod tests {
     fn cli_parses_supported_arguments() {
         use evoker_core::ipc::{
             BarTarget, ClipAction, GalleryAction, IpcRequest, LauncherAction, LauncherTab,
+            OsdAction, OsdKind, PowerProfileKind,
         };
 
         assert_eq!(parse_args::<[&str; 0], &str>([]), Ok(Command::Daemon));
@@ -463,6 +465,78 @@ mod tests {
                 action: ClipAction::Clear,
             }))
         );
+        assert_eq!(
+            parse_args(["ctl", "osd", "show", "volume"]),
+            Ok(Command::Ctl(IpcRequest::Osd {
+                action: OsdAction::Show,
+                kind: OsdKind::Volume,
+                value: None,
+                profile: None,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "osd", "show", "volume", "65"]),
+            Ok(Command::Ctl(IpcRequest::Osd {
+                action: OsdAction::Show,
+                kind: OsdKind::Volume,
+                value: Some(65),
+                profile: None,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "osd", "show", "mute"]),
+            Ok(Command::Ctl(IpcRequest::Osd {
+                action: OsdAction::Show,
+                kind: OsdKind::Mute,
+                value: None,
+                profile: None,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "osd", "show", "brightness"]),
+            Ok(Command::Ctl(IpcRequest::Osd {
+                action: OsdAction::Show,
+                kind: OsdKind::Brightness,
+                value: None,
+                profile: None,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "osd", "show", "brightness", "80%"]),
+            Ok(Command::Ctl(IpcRequest::Osd {
+                action: OsdAction::Show,
+                kind: OsdKind::Brightness,
+                value: Some(80),
+                profile: None,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "osd", "show", "profile", "power-saver"]),
+            Ok(Command::Ctl(IpcRequest::Osd {
+                action: OsdAction::Show,
+                kind: OsdKind::Profile,
+                value: None,
+                profile: Some(PowerProfileKind::PowerSaver),
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "osd", "show", "profile", "balanced"]),
+            Ok(Command::Ctl(IpcRequest::Osd {
+                action: OsdAction::Show,
+                kind: OsdKind::Profile,
+                value: None,
+                profile: Some(PowerProfileKind::Balanced),
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "osd", "show", "profile", "performance"]),
+            Ok(Command::Ctl(IpcRequest::Osd {
+                action: OsdAction::Show,
+                kind: OsdKind::Profile,
+                value: None,
+                profile: Some(PowerProfileKind::Performance),
+            }))
+        );
     }
 
     #[test]
@@ -482,6 +556,13 @@ mod tests {
         assert!(parse_args(["ctl", "clip"]).is_err());
         assert!(parse_args(["ctl", "clip", "list"]).is_err());
         assert!(parse_args(["ctl", "clip", "clear", "extra"]).is_err());
+        assert!(parse_args(["ctl", "osd"]).is_err());
+        assert!(parse_args(["ctl", "osd", "show"]).is_err());
+        assert!(parse_args(["ctl", "osd", "show", "unknown"]).is_err());
+        assert!(parse_args(["ctl", "osd", "show", "volume", "abc"]).is_err());
+        assert!(parse_args(["ctl", "osd", "show", "brightness", "101"]).is_err());
+        assert!(parse_args(["ctl", "osd", "show", "profile"]).is_err());
+        assert!(parse_args(["ctl", "osd", "show", "profile", "turbo"]).is_err());
         assert!(parse_args(["daemon", "extra"]).is_err());
     }
 

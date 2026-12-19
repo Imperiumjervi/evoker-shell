@@ -24,6 +24,7 @@ use evoker_core::{
     config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
     ipc::{
         BarTarget, ClipAction, GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab,
+        OsdAction, OsdKind, PowerProfileKind,
     },
     palette::Palette,
 };
@@ -100,6 +101,10 @@ use crate::modules::launcher::{
     LAUNCHER_HEIGHT, LAUNCHER_WIDTH, LauncherHitTarget, LauncherLayout, LauncherSelection,
     LauncherState, draw_launcher,
 };
+use crate::modules::osd::{
+    OSD_AUTO_HIDE_DURATION, OSD_HEIGHT, OSD_TOP_MARGIN_GAP, OSD_WIDTH, OsdContent, OsdState,
+    draw_osd,
+};
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
     WallpaperSurfaceContext, extract_palette_from_decoded,
@@ -114,8 +119,9 @@ use crate::render::{
     new_opaque_pixmap,
 };
 use crate::sources::{
-    audio::{self, AudioHandle, AudioState, VOLUME_SCROLL_STEP_PERCENT},
+    audio::{self, AudioHandle, AudioState, VOLUME_SCROLL_STEP_PERCENT, VolumeState},
     battery::BatteryState,
+    brightness,
     clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
     clock::{self, ClockState},
     desktop_entries::{build_launch_argv, scan_desktop_entries, spawn_detached},
@@ -244,6 +250,16 @@ struct LauncherOverlay {
     layout: LauncherLayout,
 }
 
+/// Ephemeral `evoker:osd` overlay state (`300x72 px`); owns a dedicated `wl_shm` `SlotPool`
+/// (`OutputSurface::canvas`) created on show and destroyed immediately when its timer expires.
+struct OsdOverlay {
+    output_id: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    state: OsdState,
+    dismiss_token: Option<RegistrationToken>,
+}
+
 /// Initial runtime configuration and preloaded resources passed into [`WaylandState::new`].
 pub struct StartupContext {
     pub text_engine: TextEngine,
@@ -284,6 +300,7 @@ pub struct WaylandState {
     gallery: Option<GalleryOverlay>,
     gallery_generation: u64,
     launcher: Option<LauncherOverlay>,
+    osd: Option<OsdOverlay>,
     qh: QueueHandle<Self>,
     bar_visibility: BarVisibility,
     niri: NiriLink,
@@ -291,6 +308,7 @@ pub struct WaylandState {
     clock_timer: Option<RegistrationToken>,
     battery: BatteryState,
     audio: AudioState,
+    last_audio_volume: Option<VolumeState>,
     metrics: MetricsState,
     system_bus_token: Option<RegistrationToken>,
     system_bus_handle: Option<SystemBusHandle>,
@@ -377,6 +395,7 @@ impl WaylandState {
             gallery: None,
             gallery_generation: 0,
             launcher: None,
+            osd: None,
             qh: qh.clone(),
             bar_visibility: BarVisibility::new(ctx.config.bars.always_visible),
             niri: NiriLink::default(),
@@ -384,6 +403,7 @@ impl WaylandState {
             clock_timer: None,
             battery: BatteryState::default(),
             audio: AudioState::default(),
+            last_audio_volume: None,
             metrics: MetricsState::default(),
             system_bus_token: None,
             system_bus_handle: None,
@@ -442,6 +462,7 @@ impl WaylandState {
 
     /// Explicitly destroys active timers, per-output surfaces, extension proxies, and `wl_shm` pools.
     pub fn shutdown(&mut self) {
+        self.close_osd();
         self.close_launcher();
         self.close_gallery();
         self.cancel_clipboard_read();
@@ -597,6 +618,66 @@ impl WaylandState {
 
         self.draw_gallery_if_dirty()?;
         self.draw_launcher_if_dirty()?;
+        self.draw_osd_if_dirty()?;
+        Ok(())
+    }
+
+    fn draw_osd_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut osd) = self.osd else {
+            return Ok(());
+        };
+        let Some((logical_w, logical_h)) = osd.surface.redraw.take() else {
+            return Ok(());
+        };
+        if logical_w == 0 || logical_h == 0 {
+            return Ok(());
+        }
+        let Some(ref layer) = osd.surface.layer else {
+            return Ok(());
+        };
+        let wl_surface = layer.wl_surface();
+
+        if let Ok(region) = Region::new(&self.compositor) {
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                region.add(0, 0, lw, lh);
+            }
+            wl_surface.set_opaque_region(Some(region.wl_region()));
+        }
+        if let Ok(empty_input) = Region::new(&self.compositor) {
+            wl_surface.set_input_region(Some(empty_input.wl_region()));
+        }
+
+        let render_scale = if let Some(ref viewport) = osd.surface.viewport {
+            wl_surface.set_buffer_scale(1);
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                viewport.set_destination(lw, lh);
+            }
+            osd.surface.scale
+        } else {
+            let buf_scale = osd.surface.scale.fallback_buffer_scale();
+            wl_surface.set_buffer_scale(buf_scale);
+            ScaleFactor::from_integer(buf_scale)
+        };
+
+        let (physical_w, physical_h) = render_scale.physical_size(logical_w, logical_h);
+        let needs_alloc = osd
+            .surface
+            .pixmap
+            .as_ref()
+            .is_none_or(|p| p.width() != physical_w || p.height() != physical_h);
+        if needs_alloc {
+            osd.surface.pixmap = Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
+        }
+        if let Some(ref mut pixmap) = osd.surface.pixmap {
+            draw_osd(
+                pixmap,
+                &mut self.text_engine,
+                &osd.state,
+                &self.palette,
+                render_scale,
+            );
+            osd.surface.canvas.paint_pixmap(wl_surface, pixmap)?;
+        }
         Ok(())
     }
 
@@ -743,6 +824,12 @@ impl WaylandState {
             IpcRequest::Gallery { action } => self.handle_gallery_ipc(action),
             IpcRequest::Launcher { action, tab } => self.handle_launcher_ipc(action, tab),
             IpcRequest::Clip { action } => self.handle_clip_ipc(action),
+            IpcRequest::Osd {
+                action,
+                kind,
+                value,
+                profile,
+            } => self.handle_osd_ipc(action, kind, value, profile),
         }
     }
 
@@ -879,6 +966,14 @@ impl WaylandState {
             }
             launcher.surface.redraw.mark_dirty();
         }
+        let osd_margin = self.osd_top_margin();
+        if let Some(ref mut osd) = self.osd {
+            if let Some(ref layer) = osd.surface.layer {
+                layer.set_margin(osd_margin, 0, 0, 0);
+                layer.commit();
+            }
+            osd.surface.redraw.mark_dirty();
+        }
 
         let configured_wp = self.config.wallpaper.current.trim().to_owned();
         if !configured_wp.is_empty() {
@@ -942,6 +1037,219 @@ impl WaylandState {
         if let Some(ref mut launcher) = self.launcher {
             launcher.surface.redraw.mark_dirty();
         }
+        if let Some(ref mut osd) = self.osd {
+            osd.surface.redraw.mark_dirty();
+        }
+    }
+
+    // ---- Ephemeral unified OSD (`evoker:osd`) ---------------------------------------------
+
+    fn osd_top_margin(&self) -> i32 {
+        if self.bar_visibility.is_visible(BarKind::Top) {
+            i32::from(self.config.bars.height).saturating_add(OSD_TOP_MARGIN_GAP)
+        } else {
+            OSD_TOP_MARGIN_GAP
+        }
+    }
+
+    fn handle_osd_ipc(
+        &mut self,
+        action: OsdAction,
+        kind: OsdKind,
+        value: Option<u8>,
+        profile: Option<PowerProfileKind>,
+    ) -> IpcResponse {
+        match action {
+            OsdAction::Show => {
+                let content = match kind {
+                    OsdKind::Volume => {
+                        if let Some(percent) = value {
+                            OsdContent::Volume {
+                                percent,
+                                subtitle: None,
+                            }
+                        } else {
+                            let Some(vol) = self.last_audio_volume else {
+                                return IpcResponse::error("audio volume unavailable");
+                            };
+                            let Some(percent) = vol.percent else {
+                                return IpcResponse::error("audio volume unavailable");
+                            };
+                            if vol.muted {
+                                OsdContent::Mute {
+                                    percent: Some(percent),
+                                    subtitle: None,
+                                }
+                            } else {
+                                OsdContent::Volume {
+                                    percent,
+                                    subtitle: None,
+                                }
+                            }
+                        }
+                    }
+                    OsdKind::Mute => {
+                        let percent =
+                            value.or_else(|| self.last_audio_volume.and_then(|v| v.percent));
+                        OsdContent::Mute {
+                            percent,
+                            subtitle: None,
+                        }
+                    }
+                    OsdKind::Brightness => {
+                        if let Some(percent) = value {
+                            OsdContent::Brightness {
+                                percent: percent.min(100),
+                                device: None,
+                            }
+                        } else if let Some(reading) = brightness::read_system_brightness() {
+                            OsdContent::Brightness {
+                                percent: reading.percent,
+                                device: Some(reading.device),
+                            }
+                        } else {
+                            return IpcResponse::error("no backlight device available");
+                        }
+                    }
+                    OsdKind::Profile => {
+                        let Some(profile) = profile else {
+                            return IpcResponse::error("missing power profile");
+                        };
+                        OsdContent::Profile { profile }
+                    }
+                };
+
+                match self.show_osd(content) {
+                    Ok(()) => IpcResponse::visible(true),
+                    Err(err) => IpcResponse::error(err),
+                }
+            }
+        }
+    }
+
+    fn show_osd(&mut self, content: OsdContent) -> Result<(), String> {
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for osd".to_owned())?;
+
+        // Single active OSD: replace in-place on the same output and reset the timer.
+        if let Some(ref mut osd) = self.osd
+            && osd.output_id == output_id
+        {
+            let generation = osd
+                .state
+                .replace(content, Instant::now(), OSD_AUTO_HIDE_DURATION);
+            osd.surface.redraw.mark_dirty();
+            self.schedule_osd_dismiss_timer(generation);
+            return Ok(());
+        }
+
+        self.close_osd();
+
+        let output = self
+            .wl_outputs
+            .get(&output_id)
+            .cloned()
+            .ok_or_else(|| "active Wayland output proxy unavailable".to_owned())?;
+        let scale = self
+            .tracker
+            .get(output_id)
+            .map(|o| o.scale)
+            .unwrap_or_default();
+        let requested_size = (OSD_WIDTH, OSD_HEIGHT);
+
+        let qh = self.qh.clone();
+        // Dedicated wl_shm SlotPool created exclusively for this ephemeral OSD session.
+        let canvas = ShmCanvas::new(&self.shm).map_err(|err| err.to_string())?;
+        let wl_surface = self.compositor.create_surface(&qh);
+        if let Ok(empty_input) = Region::new(&self.compositor) {
+            wl_surface.set_input_region(Some(empty_input.wl_region()));
+        }
+        let (fractional_scale, viewport) =
+            if let Some((ref frac_mgr, ref viewporter)) = self.fractional_scaling {
+                let frac = frac_mgr.get_fractional_scale(&wl_surface, &qh, output_id);
+                let vp = viewporter.get_viewport(&wl_surface, &qh, ());
+                (Some(frac), Some(vp))
+            } else {
+                (None, None)
+            };
+
+        let layer = self.layer_shell.create_layer_surface(
+            &qh,
+            wl_surface,
+            Layer::Overlay,
+            Some(evoker_core::namespace("osd")),
+            Some(&output),
+        );
+        layer.set_anchor(Anchor::TOP);
+        layer.set_margin(self.osd_top_margin(), 0, 0, 0);
+        layer.set_size(requested_size.0, requested_size.1);
+        layer.set_exclusive_zone(0);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer.commit();
+
+        let state = OsdState::new(content, Instant::now(), OSD_AUTO_HIDE_DURATION);
+        let generation = state.generation();
+        self.osd = Some(OsdOverlay {
+            output_id,
+            requested_size,
+            surface: OutputSurface {
+                fractional_scale,
+                viewport,
+                layer: Some(layer),
+                canvas,
+                pixmap: None,
+                scale,
+                redraw: Redraw::default(),
+            },
+            state,
+            dismiss_token: None,
+        });
+        self.schedule_osd_dismiss_timer(generation);
+        Ok(())
+    }
+
+    fn schedule_osd_dismiss_timer(&mut self, generation: u64) {
+        if let Some(ref mut osd) = self.osd
+            && let Some(token) = osd.dismiss_token.take()
+            && let Some(ref handle) = self.loop_handle
+        {
+            handle.remove(token);
+        }
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let token = handle
+            .insert_source(
+                Timer::from_duration(OSD_AUTO_HIDE_DURATION),
+                move |_, _, st| {
+                    if st
+                        .osd
+                        .as_ref()
+                        .is_some_and(|o| o.state.should_dismiss_for_generation(generation))
+                    {
+                        st.close_osd();
+                    }
+                    TimeoutAction::Drop
+                },
+            )
+            .ok();
+        if let Some(ref mut osd) = self.osd {
+            osd.dismiss_token = token;
+        }
+    }
+
+    /// Destroys `evoker:osd` and immediately frees its dedicated `wl_shm` `SlotPool`,
+    /// `LayerSurface`, `WpViewport`, `WpFractionalScaleV1`, `Pixmap`, and auto-hide timer.
+    fn close_osd(&mut self) {
+        let Some(mut osd) = self.osd.take() else {
+            return;
+        };
+        if let (Some(handle), Some(token)) = (&self.loop_handle, osd.dismiss_token.take()) {
+            handle.remove(token);
+        }
+        drop(osd);
     }
 
     // ---- Ephemeral launcher (`evoker:launcher`) -------------------------------------------
@@ -2128,10 +2436,8 @@ impl WaylandState {
         }
         let (rx, audio_handle) = audio::spawn();
         match handle.insert_source(rx, |event, (), state| {
-            if let ChannelEvent::Msg(vol) = event
-                && state.audio.update(vol)
-            {
-                state.mark_all_bars_dirty();
+            if let ChannelEvent::Msg(vol) = event {
+                state.on_audio_event(vol);
             }
         }) {
             Ok(token) => {
@@ -2142,6 +2448,16 @@ impl WaylandState {
                 let mut audio_handle = audio_handle;
                 audio_handle.shutdown();
             }
+        }
+    }
+
+    fn on_audio_event(&mut self, vol: VolumeState) {
+        if self.audio.update(vol) {
+            self.mark_all_bars_dirty();
+        }
+        let prev = self.last_audio_volume.replace(vol);
+        if let Some(osd_content) = audio_change_to_osd(prev, vol) {
+            let _ = self.show_osd(osd_content);
         }
     }
 
@@ -2384,8 +2700,17 @@ impl WaylandState {
                     launcher.surface.scale = scale;
                     launcher.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut osd) = self.osd
+                    && osd.output_id == id
+                {
+                    osd.surface.scale = scale;
+                    osd.surface.redraw.mark_dirty();
+                }
             }
             OutputAction::DestroyResources { id } => {
+                if self.osd.as_ref().is_some_and(|o| o.output_id == id) {
+                    self.close_osd();
+                }
                 if self.launcher.as_ref().is_some_and(|l| l.output_id == id) {
                     self.close_launcher();
                 }
@@ -2430,6 +2755,12 @@ impl WaylandState {
                     .as_ref()
                     .filter(|l| l.surface.matches_wl_surface(surface))
                     .map(|l| l.output_id)
+            })
+            .or_else(|| {
+                self.osd
+                    .as_ref()
+                    .filter(|o| o.surface.matches_wl_surface(surface))
+                    .map(|o| o.output_id)
             })
     }
 }
@@ -2522,6 +2853,12 @@ impl LayerShellHandler for WaylandState {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         let wl_surface = layer.wl_surface();
         if self
+            .osd
+            .as_ref()
+            .is_some_and(|o| o.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_osd();
+        } else if self
             .launcher
             .as_ref()
             .is_some_and(|l| l.surface.matches_wl_surface(wl_surface))
@@ -2549,6 +2886,24 @@ impl LayerShellHandler for WaylandState {
         _serial: u32,
     ) {
         let wl_surface = layer.wl_surface();
+        if let Some(ref mut osd) = self.osd
+            && osd.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                osd.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                osd.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                osd.surface.redraw.configure(w, h);
+            }
+            return;
+        }
         if let Some(ref mut launcher) = self.launcher
             && launcher.surface.matches_wl_surface(wl_surface)
         {
@@ -3058,6 +3413,26 @@ impl Dispatch<ZwlrDataControlOfferV1, ()> for WaylandState {
 delegate_registry!(WaylandState);
 smithay_client_toolkit::delegate_dispatch2!(WaylandState);
 
+/// Maps a live `AudioSource` transition to an automatic OSD update while ignoring
+/// the initial daemon boot reading and reconnect transitions from unavailable audio.
+fn audio_change_to_osd(prev: Option<VolumeState>, next: VolumeState) -> Option<OsdContent> {
+    let prev = prev?;
+    if prev.percent.is_none() || next.percent.is_none() || prev == next {
+        return None;
+    }
+    if next.muted {
+        Some(OsdContent::Mute {
+            percent: next.percent,
+            subtitle: None,
+        })
+    } else {
+        next.percent.map(|percent| OsdContent::Volume {
+            percent,
+            subtitle: None,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Redraw;
@@ -3115,5 +3490,59 @@ mod tests {
         assert_eq!(axis_step(0, -15.0), -1);
         assert_eq!(axis_step(0, 15.0), 1);
         assert_eq!(axis_step(0, 0.0), 0);
+    }
+
+    #[test]
+    fn audio_change_to_osd_ignores_boot_and_triggers_on_volume_or_mute_change() {
+        use super::{OsdContent, VolumeState, audio_change_to_osd};
+
+        let initial = VolumeState {
+            percent: Some(50),
+            muted: false,
+        };
+        // Initial daemon boot reading must not trigger OSD.
+        assert_eq!(audio_change_to_osd(None, initial), None);
+        // Reconnect from unavailable audio must not trigger OSD.
+        assert_eq!(
+            audio_change_to_osd(Some(VolumeState::unavailable()), initial),
+            None
+        );
+        // Duplicate unchanged state must not trigger OSD.
+        assert_eq!(audio_change_to_osd(Some(initial), initial), None);
+
+        // Volume step triggers OSD · VOLUMEN.
+        let louder = VolumeState {
+            percent: Some(55),
+            muted: false,
+        };
+        assert_eq!(
+            audio_change_to_osd(Some(initial), louder),
+            Some(OsdContent::Volume {
+                percent: 55,
+                subtitle: None,
+            })
+        );
+
+        // Mute toggle triggers OSD · SILENCIADO.
+        let muted = VolumeState {
+            percent: Some(55),
+            muted: true,
+        };
+        assert_eq!(
+            audio_change_to_osd(Some(louder), muted),
+            Some(OsdContent::Mute {
+                percent: Some(55),
+                subtitle: None,
+            })
+        );
+
+        // Unmute triggers OSD · VOLUMEN again.
+        assert_eq!(
+            audio_change_to_osd(Some(muted), louder),
+            Some(OsdContent::Volume {
+                percent: 55,
+                subtitle: None,
+            })
+        );
     }
 }
