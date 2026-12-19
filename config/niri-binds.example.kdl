@@ -1,0 +1,19 @@
+// Evoker Shell — Ejemplo de integracion opcional con niri
+// Copiar manualmente a ~/.config/evoker/niri-binds.kdl e incluir desde tu config de niri
+// si deseas habilitar atajos o reglas de capa. Evoker nunca modifica config.kdl automaticamente.
+
+// Regla opcional para colocar el wallpaper de Evoker en el backdrop del overview de niri:
+// layer-rule {
+//     match namespace="^evoker:wallpaper$"
+//     place-within-backdrop true
+// }
+
+// Atajos opcionales usando `evoker ctl`:
+// binds {
+//     Mod+D { spawn "evoker" "ctl" "launcher" "toggle" "apps"; }
+//     Mod+Shift+E { spawn "evoker" "ctl" "launcher" "toggle" "ascii"; }
+//     Mod+W { spawn "evoker" "ctl" "gallery" "toggle"; }
+//     Mod+Shift+B { spawn "evoker" "ctl" "bar" "toggle" "top"; }
+//     Mod+Alt+B { spawn "evoker" "ctl" "bar" "toggle" "bottom"; }
+//     Mod+Shift+R { spawn "evoker" "ctl" "reload"; }
+// }

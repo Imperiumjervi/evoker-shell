@@ -1,0 +1,398 @@
+use std::backtrace::Backtrace;
+use std::env;
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
+use std::panic::PanicHookInfo;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAIN_HELP: &str = "\
+Evoker Shell (evoker)
+
+USAGE:
+    evoker [COMMAND]
+
+COMMANDS:
+    daemon      Start the Evoker daemon (default when no command is given)
+    ctl         Control a running Evoker daemon (use `evoker ctl --help`)
+
+OPTIONS:
+    -h, --help  Show this help message
+";
+
+const DAEMON_HELP: &str = "\
+Evoker Shell daemon
+
+USAGE:
+    evoker [daemon]
+
+OPTIONS:
+    -h, --help  Show this help message
+";
+
+const CTL_HELP: &str = "\
+Evoker Shell IPC controller
+
+USAGE:
+    evoker ctl <SUBCOMMAND>
+
+OPTIONS:
+    -h, --help  Show this help message
+
+PLANNED SUBCOMMANDS (Etapa 1):
+    ping
+    status
+    reload
+    quit
+    launcher toggle [apps|ascii]
+    launcher close
+    gallery toggle
+    wallpaper set <path>
+    palette refresh
+    bar toggle [top|bottom]
+";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Command {
+    Daemon,
+    MainHelp,
+    DaemonHelp,
+    CtlHelp,
+}
+
+fn parse_args<I, S>(args: I) -> Result<Command, String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let collected: Vec<String> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
+    let slices: Vec<&str> = collected.iter().map(String::as_str).collect();
+
+    match slices.as_slice() {
+        [] | ["daemon"] => Ok(Command::Daemon),
+        ["--help"] | ["-h"] => Ok(Command::MainHelp),
+        ["daemon", "--help"] | ["daemon", "-h"] => Ok(Command::DaemonHelp),
+        ["ctl", "--help"] | ["ctl", "-h"] => Ok(Command::CtlHelp),
+        ["ctl"] => Err("missing subcommand for `ctl` (try `evoker ctl --help`)".to_owned()),
+        ["ctl", rest @ ..] => Err(format!(
+            "invalid or unimplemented `ctl` arguments: {} (try `evoker ctl --help`)",
+            rest.join(" ")
+        )),
+        other => Err(format!(
+            "invalid arguments: {} (try `evoker --help`)",
+            other.join(" ")
+        )),
+    }
+}
+
+fn resolve_state_base_dir() -> Option<PathBuf> {
+    if let Some(xdg_state) = env::var_os("XDG_STATE_HOME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(xdg_state));
+    }
+
+    let home = env::var_os("HOME").filter(|value| !value.is_empty())?;
+    Some(PathBuf::from(home).join(".local").join("state"))
+}
+
+fn current_unix_timestamp() -> (u64, u32) {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(duration) => (duration.as_secs(), duration.subsec_nanos()),
+        Err(_) => (0, 0),
+    }
+}
+
+fn format_crash_entry(
+    secs: u64,
+    nanos: u32,
+    message: &str,
+    location: Option<(&str, u32, u32)>,
+    backtrace: &Backtrace,
+) -> String {
+    let mut entry = String::new();
+    let _ = writeln!(entry, "=== {} panic ===", evoker_core::APP_ID);
+    let _ = writeln!(entry, "timestamp_unix: {secs}.{nanos:09}");
+    match location {
+        Some((file, line, col)) => {
+            let _ = writeln!(entry, "location: {file}:{line}:{col}");
+        }
+        None => {
+            let _ = writeln!(entry, "location: <unknown>");
+        }
+    }
+    let _ = writeln!(entry, "message: {message}");
+    let _ = writeln!(entry, "backtrace:\n{backtrace}");
+    let _ = writeln!(entry, "====================");
+    entry
+}
+
+/// Pure crash-log writer that appends a panic entry with timestamp and forced backtrace
+/// into `<state_base_dir>/evoker/crash.log`.
+fn write_crash_log_entry(state_base_dir: &Path, entry: &str) -> io::Result<PathBuf> {
+    let evoker_state_dir = state_base_dir.join(evoker_core::APP_ID);
+    fs::create_dir_all(&evoker_state_dir)?;
+
+    let crash_log_path = evoker_state_dir.join(evoker_core::CRASH_LOG_FILENAME);
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&crash_log_path)?;
+    file.write_all(entry.as_bytes())?;
+    file.flush()?;
+
+    Ok(crash_log_path)
+}
+
+/// Pure panic-reporting routine testable without mutating environment variables.
+///
+/// Captures timestamp (`SystemTime`) and `Backtrace::force_capture()`, tries to append
+/// to `<state_base_dir>/evoker/crash.log`, and always attempts to write to `stderr`
+/// while ignoring any write errors so it can never trigger a double panic.
+fn record_panic_report(
+    state_base_dir: Option<&Path>,
+    message: &str,
+    location: Option<(&str, u32, u32)>,
+    stderr: &mut dyn io::Write,
+) -> io::Result<PathBuf> {
+    let (secs, nanos) = current_unix_timestamp();
+    let backtrace = Backtrace::force_capture();
+    let entry = format_crash_entry(secs, nanos, message, location, &backtrace);
+
+    let log_result = match state_base_dir {
+        Some(base_dir) => write_crash_log_entry(base_dir, &entry),
+        None => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "unable to resolve XDG_STATE_HOME or HOME",
+        )),
+    };
+
+    let _ = writeln!(stderr, "{entry}");
+    if let Err(ref err) = log_result {
+        let _ = writeln!(
+            stderr,
+            "{}: could not write {}: {err}",
+            evoker_core::APP_ID,
+            evoker_core::CRASH_LOG_FILENAME
+        );
+    }
+
+    log_result
+}
+
+fn panic_payload_message<'a>(info: &'a PanicHookInfo<'_>) -> &'a str {
+    if let Some(msg) = info.payload().downcast_ref::<&str>() {
+        msg
+    } else if let Some(msg) = info.payload().downcast_ref::<String>() {
+        msg.as_str()
+    } else {
+        "non-string panic payload"
+    }
+}
+
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let message = panic_payload_message(info);
+        let location = info
+            .location()
+            .map(|loc| (loc.file(), loc.line(), loc.column()));
+        let state_base_dir = resolve_state_base_dir();
+        let mut stderr = io::stderr();
+
+        let _ = record_panic_report(state_base_dir.as_deref(), message, location, &mut stderr);
+    }));
+}
+
+fn main() -> ExitCode {
+    install_panic_hook();
+
+    let mut stdout = io::stdout();
+    let mut stderr = io::stderr();
+
+    match parse_args(env::args().skip(1)) {
+        Ok(Command::MainHelp) => {
+            let _ = write!(stdout, "{MAIN_HELP}");
+            ExitCode::from(0)
+        }
+        Ok(Command::DaemonHelp) => {
+            let _ = write!(stdout, "{DAEMON_HELP}");
+            ExitCode::from(0)
+        }
+        Ok(Command::CtlHelp) => {
+            let _ = write!(stdout, "{CTL_HELP}");
+            ExitCode::from(0)
+        }
+        Ok(Command::Daemon) => {
+            let _ = writeln!(
+                stdout,
+                "{} ({}): daemon placeholder ready (T01 bootstrap)",
+                evoker_core::APP_NAME,
+                evoker_core::APP_ID
+            );
+            ExitCode::from(0)
+        }
+        Err(err) => {
+            let _ = writeln!(stderr, "{}: {err}", evoker_core::APP_ID);
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, parse_args, record_panic_report};
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::process;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct CreatedPathsGuard {
+        files: Vec<PathBuf>,
+        dirs: Vec<PathBuf>,
+    }
+
+    impl CreatedPathsGuard {
+        fn new() -> Self {
+            Self {
+                files: Vec::new(),
+                dirs: Vec::new(),
+            }
+        }
+    }
+
+    impl Drop for CreatedPathsGuard {
+        fn drop(&mut self) {
+            for file in self.files.iter().rev() {
+                let _ = fs::remove_file(file);
+            }
+            for dir in self.dirs.iter().rev() {
+                let _ = fs::remove_dir(dir);
+            }
+        }
+    }
+
+    struct FailingWriter;
+
+    impl io::Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe"))
+        }
+    }
+
+    fn unique_tmp_dir(label: &str) -> PathBuf {
+        let nanos = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(d) => d.as_nanos(),
+            Err(_) => 0,
+        };
+        let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        PathBuf::from(format!(
+            "/tmp/evoker-test-{label}-{}-{nanos}-{seq}",
+            process::id()
+        ))
+    }
+
+    #[test]
+    fn cli_parses_supported_arguments() {
+        assert_eq!(parse_args::<[&str; 0], &str>([]), Ok(Command::Daemon));
+        assert_eq!(parse_args(["daemon"]), Ok(Command::Daemon));
+        assert_eq!(parse_args(["--help"]), Ok(Command::MainHelp));
+        assert_eq!(parse_args(["-h"]), Ok(Command::MainHelp));
+        assert_eq!(parse_args(["daemon", "--help"]), Ok(Command::DaemonHelp));
+        assert_eq!(parse_args(["ctl", "--help"]), Ok(Command::CtlHelp));
+        assert_eq!(parse_args(["ctl", "-h"]), Ok(Command::CtlHelp));
+    }
+
+    #[test]
+    fn cli_rejects_invalid_arguments() {
+        assert!(parse_args(["--unknown"]).is_err());
+        assert!(parse_args(["ctl"]).is_err());
+        assert!(parse_args(["ctl", "unknown"]).is_err());
+        assert!(parse_args(["daemon", "extra"]).is_err());
+    }
+
+    #[test]
+    fn panic_report_writes_to_unique_tmp_dir_and_stderr() -> io::Result<()> {
+        let base_dir = unique_tmp_dir("crash-ok");
+        let evoker_dir = base_dir.join(evoker_core::APP_ID);
+        let expected_log = evoker_dir.join(evoker_core::CRASH_LOG_FILENAME);
+
+        let mut guard = CreatedPathsGuard::new();
+        guard.dirs.push(base_dir.clone());
+        guard.dirs.push(evoker_dir);
+        guard.files.push(expected_log.clone());
+
+        let mut stderr_buf = Vec::new();
+        let written_path = record_panic_report(
+            Some(&base_dir),
+            "simulated crash one",
+            Some(("crates/evoker/src/main.rs", 42, 7)),
+            &mut stderr_buf,
+        )?;
+        assert_eq!(written_path, expected_log);
+
+        let second_path = record_panic_report(
+            Some(&base_dir),
+            "simulated crash two",
+            None,
+            &mut stderr_buf,
+        )?;
+        assert_eq!(second_path, expected_log);
+
+        let log_contents = fs::read_to_string(&expected_log)?;
+        assert!(log_contents.contains("=== evoker panic ==="));
+        assert!(log_contents.contains("timestamp_unix:"));
+        assert!(log_contents.contains("location: crates/evoker/src/main.rs:42:7"));
+        assert!(log_contents.contains("simulated crash one"));
+        assert!(log_contents.contains("simulated crash two"));
+        assert!(log_contents.contains("backtrace:"));
+
+        let stderr_text = String::from_utf8_lossy(&stderr_buf);
+        assert!(stderr_text.contains("simulated crash one"));
+        assert!(stderr_text.contains("simulated crash two"));
+
+        Ok(())
+    }
+
+    #[test]
+    fn panic_report_degrades_without_panicking_on_unwritable_path_and_stderr() {
+        // `/dev/null` is a character device, so creating `/dev/null/evoker` always fails
+        // even under privileged users, without touching or polluting the filesystem.
+        let unwritable_base = Path::new("/dev/null");
+        let mut stderr_buf = Vec::new();
+
+        let result = record_panic_report(
+            Some(unwritable_base),
+            "unwritable state dir test",
+            Some(("test.rs", 1, 1)),
+            &mut stderr_buf,
+        );
+        assert!(result.is_err());
+
+        let stderr_text = String::from_utf8_lossy(&stderr_buf);
+        assert!(stderr_text.contains("unwritable state dir test"));
+        assert!(stderr_text.contains("could not write crash.log"));
+
+        // Even if stderr itself returns BrokenPipe, reporting must not double-panic.
+        let mut broken_stderr = FailingWriter;
+        let broken_result = record_panic_report(
+            Some(unwritable_base),
+            "broken stderr test",
+            None,
+            &mut broken_stderr,
+        );
+        assert!(broken_result.is_err());
+
+        // Missing state base dir also degrades cleanly.
+        let missing_result =
+            record_panic_report(None, "missing state dir", None, &mut broken_stderr);
+        assert!(missing_result.is_err());
+    }
+}

@@ -1,0 +1,30 @@
+# Evoker Shell — Configuracion de ejemplo (Etapa 1)
+# Copiar a: $XDG_CONFIG_HOME/evoker/config.toml (por defecto ~/.config/evoker/config.toml)
+
+[general]
+# Rutas fijas verificadas para JetBrains Mono (sin escaneo del sistema):
+#   1. Principal:  /usr/share/fonts/TTF/JetBrainsMono-Regular.ttf
+#   2. Respaldo 1: /usr/share/fonts/TTF/JetBrainsMonoNL-Regular.ttf
+#   3. Respaldo 2: /usr/share/fonts/TTF/JetBrainsMonoNerdFontMono-Regular.ttf
+font_primary = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
+font_size = 11                  # u16, rango 9..18
+animations = "short"            # "short" (crossfade/paleta/galeria) | "off"
+terminal = "alacritty"          # ejecutable para apps .desktop con Terminal=true
+
+[wallpaper]
+dir = "~/Pictures/Wallpapers"   # carpeta origen
+current = ""                    # opcional; si vacio usa ultimo state.toml o 1a imagen
+
+[palette]
+mode = "auto"                   # "auto" (WCAG AA sobre miniatura) | "fixed"
+fixed = { bg = "#11161D", surface = "#171F29", chip_bg = "#0A0E14", border = "#2C3B4B", fg = "#E6EDF3", muted = "#7D93A8", accent1 = "#5FC3D9", accent2 = "#5CC9A7" }
+
+[bars]
+height = 28                     # u16, rango 22..36
+always_visible = true           # ocultas solo en fullscreen de niri
+top = ["workspaces", "apps", "clock", "battery"]
+bottom = ["launcher", "metrics", "volume"]
+
+[modules]
+metrics_mode = "bar_timer"      # "bar_timer" | "off"
+metrics_interval_ms = 2500      # u64, rango 2500..10000; pausa al bloquear sesion

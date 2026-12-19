@@ -1,0 +1,7 @@
+[package]
+name = "evoker"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+evoker-core = { path = "../evoker-core" }
