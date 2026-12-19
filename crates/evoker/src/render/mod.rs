@@ -1,5 +1,6 @@
 //! Opaque 2D TUI primitives over `tiny_skia::Pixmap`, `cosmic-text` compositing, and `wl_shm` BGRA conversion.
 
+pub mod image;
 pub mod text;
 
 use evoker_core::palette::{Palette, Rgb};

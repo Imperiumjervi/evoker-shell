@@ -1,4 +1,7 @@
 mod app;
+mod ipc_client;
+mod ipc_server;
+mod modules;
 mod render;
 mod wayland;
 
@@ -11,6 +14,8 @@ use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use evoker_core::ipc::IpcRequest;
 
 const MAIN_HELP: &str = "\
 Evoker Shell (evoker)
@@ -45,7 +50,7 @@ USAGE:
 OPTIONS:
     -h, --help  Show this help message
 
-PLANNED SUBCOMMANDS (Etapa 1):
+SUBCOMMANDS (Etapa 1):
     ping
     status
     reload
@@ -58,9 +63,10 @@ PLANNED SUBCOMMANDS (Etapa 1):
     bar toggle [top|bottom]
 ";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Command {
     Daemon,
+    Ctl(IpcRequest),
     MainHelp,
     DaemonHelp,
     CtlHelp,
@@ -79,11 +85,7 @@ where
         ["--help"] | ["-h"] => Ok(Command::MainHelp),
         ["daemon", "--help"] | ["daemon", "-h"] => Ok(Command::DaemonHelp),
         ["ctl", "--help"] | ["ctl", "-h"] => Ok(Command::CtlHelp),
-        ["ctl"] => Err("missing subcommand for `ctl` (try `evoker ctl --help`)".to_owned()),
-        ["ctl", rest @ ..] => Err(format!(
-            "invalid or unimplemented `ctl` arguments: {} (try `evoker ctl --help`)",
-            rest.join(" ")
-        )),
+        ["ctl", rest @ ..] => ipc_client::parse_ctl_subcommand(rest).map(Command::Ctl),
         other => Err(format!(
             "invalid arguments: {} (try `evoker --help`)",
             other.join(" ")
@@ -267,6 +269,14 @@ fn main() -> ExitCode {
             let _ = write!(stdout, "{CTL_HELP}");
             ExitCode::from(0)
         }
+        Ok(Command::Ctl(request)) => {
+            let xdg_runtime = env::var_os("XDG_RUNTIME_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+            let code =
+                ipc_client::run_ctl(&request, xdg_runtime.as_deref(), &mut stdout, &mut stderr);
+            ExitCode::from(code)
+        }
         Ok(Command::Daemon) => match app::run(&mut stderr) {
             Ok(()) => ExitCode::from(0),
             Err(app::AppError::Font(err)) => {
@@ -350,6 +360,8 @@ mod tests {
 
     #[test]
     fn cli_parses_supported_arguments() {
+        use evoker_core::ipc::{BarTarget, GalleryAction, IpcRequest, LauncherAction, LauncherTab};
+
         assert_eq!(parse_args::<[&str; 0], &str>([]), Ok(Command::Daemon));
         assert_eq!(parse_args(["daemon"]), Ok(Command::Daemon));
         assert_eq!(parse_args(["--help"]), Ok(Command::MainHelp));
@@ -357,6 +369,83 @@ mod tests {
         assert_eq!(parse_args(["daemon", "--help"]), Ok(Command::DaemonHelp));
         assert_eq!(parse_args(["ctl", "--help"]), Ok(Command::CtlHelp));
         assert_eq!(parse_args(["ctl", "-h"]), Ok(Command::CtlHelp));
+
+        assert_eq!(
+            parse_args(["ctl", "ping"]),
+            Ok(Command::Ctl(IpcRequest::Ping))
+        );
+        assert_eq!(
+            parse_args(["ctl", "status"]),
+            Ok(Command::Ctl(IpcRequest::Status))
+        );
+        assert_eq!(
+            parse_args(["ctl", "reload"]),
+            Ok(Command::Ctl(IpcRequest::Reload))
+        );
+        assert_eq!(
+            parse_args(["ctl", "quit"]),
+            Ok(Command::Ctl(IpcRequest::Quit))
+        );
+        assert_eq!(
+            parse_args(["ctl", "wallpaper", "set", "/tmp/wall.png"]),
+            Ok(Command::Ctl(IpcRequest::WallpaperSet {
+                path: "/tmp/wall.png".to_owned(),
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "palette", "refresh"]),
+            Ok(Command::Ctl(IpcRequest::PaletteRefresh))
+        );
+        assert_eq!(
+            parse_args(["ctl", "bar", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::BarToggle { target: None }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "bar", "toggle", "top"]),
+            Ok(Command::Ctl(IpcRequest::BarToggle {
+                target: Some(BarTarget::Top),
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "bar", "toggle", "bottom"]),
+            Ok(Command::Ctl(IpcRequest::BarToggle {
+                target: Some(BarTarget::Bottom),
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "gallery", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Gallery {
+                action: GalleryAction::Toggle,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "launcher", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Launcher {
+                action: LauncherAction::Toggle,
+                tab: None,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "launcher", "toggle", "apps"]),
+            Ok(Command::Ctl(IpcRequest::Launcher {
+                action: LauncherAction::Toggle,
+                tab: Some(LauncherTab::Apps),
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "launcher", "toggle", "ascii"]),
+            Ok(Command::Ctl(IpcRequest::Launcher {
+                action: LauncherAction::Toggle,
+                tab: Some(LauncherTab::Ascii),
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "launcher", "close"]),
+            Ok(Command::Ctl(IpcRequest::Launcher {
+                action: LauncherAction::Close,
+                tab: None,
+            }))
+        );
     }
 
     #[test]
@@ -364,6 +453,15 @@ mod tests {
         assert!(parse_args(["--unknown"]).is_err());
         assert!(parse_args(["ctl"]).is_err());
         assert!(parse_args(["ctl", "unknown"]).is_err());
+        assert!(parse_args(["ctl", "ping", "extra"]).is_err());
+        assert!(parse_args(["ctl", "wallpaper"]).is_err());
+        assert!(parse_args(["ctl", "wallpaper", "set"]).is_err());
+        assert!(parse_args(["ctl", "wallpaper", "set", "   "]).is_err());
+        assert!(parse_args(["ctl", "palette"]).is_err());
+        assert!(parse_args(["ctl", "bar", "toggle", "left"]).is_err());
+        assert!(parse_args(["ctl", "gallery", "close"]).is_err());
+        assert!(parse_args(["ctl", "launcher", "toggle", "files"]).is_err());
+        assert!(parse_args(["ctl", "launcher", "close", "apps"]).is_err());
         assert!(parse_args(["daemon", "extra"]).is_err());
     }
 

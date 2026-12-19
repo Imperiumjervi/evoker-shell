@@ -5,8 +5,20 @@ pub mod output;
 pub mod shm;
 
 use std::collections::{BTreeMap, HashMap};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
-use evoker_core::palette::Palette;
+use calloop::{
+    LoopHandle, RegistrationToken,
+    timer::{TimeoutAction, Timer},
+};
+use evoker_core::{
+    ShellState,
+    config::{AnimationsMode, Config, EvokerPaths, PaletteMode, expand_tilde},
+    ipc::{IpcRequest, IpcResponse},
+    palette::Palette,
+};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_registry,
@@ -42,7 +54,15 @@ use wayland_protocols::wp::{
 
 use self::output::{OutputAction, OutputTracker, ScaleFactor};
 use self::shm::{ShmCanvas, ShmError};
-use crate::render::{RenderError, TextEngine, draw_verification_bar_scaled, new_opaque_pixmap};
+use crate::modules::wallpaper::{
+    ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
+    WallpaperSurfaceContext, extract_palette_from_decoded,
+};
+use crate::render::{
+    RenderError, TextEngine, draw_verification_bar_scaled,
+    image::{DecodedImage, decode_image},
+    new_opaque_pixmap,
+};
 
 pub const SURFACE_NAME: &str = "test-surface";
 pub const SURFACE_HEIGHT: u32 = 28;
@@ -127,6 +147,23 @@ impl Drop for OutputSurface {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct PaletteTransition {
+    from: Palette,
+    to: Palette,
+    started_at: Instant,
+}
+
+/// Initial runtime configuration and preloaded resources passed into [`WaylandState::new`].
+pub struct StartupContext {
+    pub text_engine: TextEngine,
+    pub config: Config,
+    pub paths: Option<EvokerPaths>,
+    pub home_dir: Option<PathBuf>,
+    pub initial_wallpaper: Option<(PathBuf, DecodedImage)>,
+    pub palette: Palette,
+}
+
 pub struct WaylandState {
     registry_state: RegistryState,
     output_state: OutputState,
@@ -138,8 +175,16 @@ pub struct WaylandState {
     output_ids: HashMap<ObjectId, u64>,
     next_output_id: u64,
     surfaces: BTreeMap<u64, OutputSurface>,
+    wallpaper: WallpaperController,
     text_engine: TextEngine,
+    config: Config,
+    paths: Option<EvokerPaths>,
+    home_dir: Option<PathBuf>,
     palette: Palette,
+    palette_transition: Option<PaletteTransition>,
+    loop_handle: Option<LoopHandle<'static, Self>>,
+    crossfade_timer: Option<RegistrationToken>,
+    palette_timer: Option<RegistrationToken>,
     pending_error: Option<WaylandError>,
     exit: bool,
 }
@@ -148,8 +193,7 @@ impl WaylandState {
     pub fn new(
         globals: &GlobalList,
         qh: &QueueHandle<Self>,
-        text_engine: TextEngine,
-        palette: Palette,
+        ctx: StartupContext,
     ) -> Result<Self, WaylandError> {
         let global_err = |e: &dyn std::fmt::Display| WaylandError::Global(e.to_string());
         let compositor = CompositorState::bind(globals, qh).map_err(|e| global_err(&e))?;
@@ -186,8 +230,16 @@ impl WaylandState {
             output_ids: HashMap::new(),
             next_output_id: 1,
             surfaces: BTreeMap::new(),
-            text_engine,
-            palette,
+            wallpaper: WallpaperController::new(ctx.initial_wallpaper),
+            text_engine: ctx.text_engine,
+            config: ctx.config,
+            paths: ctx.paths,
+            home_dir: ctx.home_dir,
+            palette: ctx.palette,
+            palette_transition: None,
+            loop_handle: None,
+            crossfade_timer: None,
+            palette_timer: None,
             pending_error: None,
             exit: false,
         };
@@ -201,6 +253,10 @@ impl WaylandState {
         Ok(state)
     }
 
+    pub fn set_loop_handle(&mut self, handle: LoopHandle<'static, Self>) {
+        self.loop_handle = Some(handle);
+    }
+
     pub fn should_exit(&self) -> bool {
         self.exit
     }
@@ -209,9 +265,22 @@ impl WaylandState {
         self.exit = true;
     }
 
-    /// Explicitly destroys all per-output surfaces, extension proxies, and `wl_shm` pools.
+    /// Explicitly destroys active timers, per-output surfaces, extension proxies, and `wl_shm` pools.
     pub fn shutdown(&mut self) {
+        if let Some(ref handle) = self.loop_handle {
+            if let Some(token) = self.crossfade_timer.take() {
+                handle.remove(token);
+            }
+            if let Some(token) = self.palette_timer.take() {
+                handle.remove(token);
+            }
+        }
+        self.crossfade_timer = None;
+        self.palette_timer = None;
+        self.palette_transition = None;
+        self.loop_handle = None;
         self.surfaces.clear();
+        self.wallpaper.shutdown();
         self.output_ids.clear();
         if let Some((frac_mgr, viewporter)) = self.fractional_scaling.take() {
             frac_mgr.destroy();
@@ -219,11 +288,14 @@ impl WaylandState {
         }
     }
 
-    /// Paints one frame per output whose `Redraw` is dirty and configured.
-    pub fn draw_if_dirty(&mut self) -> Result<(), WaylandError> {
+    /// Paints one frame per output whose wallpaper or bar `Redraw` is dirty and configured.
+    pub fn draw_if_dirty(&mut self, stderr: &mut dyn io::Write) -> Result<(), WaylandError> {
         if let Some(err) = self.pending_error.take() {
             return Err(err);
         }
+
+        self.wallpaper
+            .draw_if_dirty(&self.compositor, self.palette.bg, stderr)?;
 
         for entry in self.surfaces.values_mut() {
             let Some((logical_w, logical_h)) = entry.redraw.take() else {
@@ -281,6 +353,309 @@ impl WaylandState {
         Ok(())
     }
 
+    /// Dispatches a validated [`IpcRequest`] against live daemon state (`0` panics).
+    pub fn handle_ipc_request(
+        &mut self,
+        request: IpcRequest,
+        stderr: &mut dyn io::Write,
+    ) -> IpcResponse {
+        match request {
+            IpcRequest::Ping => IpcResponse::pong(),
+            IpcRequest::Status => {
+                let outputs = self.tracker.len();
+                let current_wp = self
+                    .wallpaper
+                    .current_path()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                IpcResponse::status(outputs, current_wp, self.config.palette.mode)
+            }
+            IpcRequest::Quit => {
+                self.request_exit();
+                IpcResponse::ok()
+            }
+            IpcRequest::WallpaperSet { path } => self.handle_wallpaper_set(&path, stderr),
+            IpcRequest::PaletteRefresh => self.handle_palette_refresh(),
+            IpcRequest::Reload => self.handle_reload(stderr),
+            IpcRequest::BarToggle { .. } => {
+                IpcResponse::error("bar_toggle is not implemented yet (scheduled for T05)")
+            }
+            IpcRequest::Gallery { .. } => {
+                IpcResponse::error("gallery is not implemented yet (scheduled for T07)")
+            }
+            IpcRequest::Launcher { .. } => {
+                IpcResponse::error("launcher is not implemented yet (scheduled for T08)")
+            }
+        }
+    }
+
+    fn handle_wallpaper_set(&mut self, raw_path: &str, stderr: &mut dyn io::Write) -> IpcResponse {
+        let expanded = match expand_tilde(raw_path, self.home_dir.as_deref()) {
+            Ok(p) => p,
+            Err(err) => return IpcResponse::error(err.to_string()),
+        };
+        let resolved_path = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+        let decoded = match decode_image(&resolved_path) {
+            Ok(img) => img,
+            Err(err) => return IpcResponse::error(err.to_string()),
+        };
+
+        let auto_palette = if self.config.palette.mode == PaletteMode::Auto {
+            match extract_palette_from_decoded(&decoded) {
+                Ok(p) => Some(p),
+                Err(err) => return IpcResponse::error(err.to_string()),
+            }
+        } else {
+            None
+        };
+
+        let animate = self.config.general.animations == AnimationsMode::Short;
+        match self.wallpaper.apply_wallpaper(
+            resolved_path.clone(),
+            &decoded,
+            animate,
+            self.palette.bg,
+            Instant::now(),
+        ) {
+            Ok(needs_timer) => {
+                drop(decoded);
+                if needs_timer {
+                    self.schedule_crossfade_timer();
+                } else {
+                    self.cancel_crossfade_timer();
+                }
+            }
+            Err(err) => return IpcResponse::error(err.to_string()),
+        }
+
+        let palette_updated = if let Some(next_palette) = auto_palette {
+            self.start_palette_transition(next_palette);
+            true
+        } else {
+            false
+        };
+
+        if let Some(ref paths) = self.paths {
+            let persisted = ShellState {
+                last_wallpaper: Some(resolved_path),
+            };
+            if let Err(err) = persisted.save(paths) {
+                let _ = writeln!(
+                    stderr,
+                    "{}: warning: failed saving state.toml (`{}`): {err}",
+                    evoker_core::APP_ID,
+                    paths.state_file().display()
+                );
+            }
+        }
+
+        IpcResponse::wallpaper_set(palette_updated)
+    }
+
+    fn handle_palette_refresh(&mut self) -> IpcResponse {
+        match self.config.palette.mode {
+            PaletteMode::Fixed => {
+                self.start_palette_transition(self.config.palette.fixed);
+                IpcResponse::ok()
+            }
+            PaletteMode::Auto => {
+                if let Some(path) = self.wallpaper.current_path().map(Path::to_path_buf) {
+                    match decode_image(&path).and_then(|img| extract_palette_from_decoded(&img)) {
+                        Ok(next_palette) => {
+                            self.start_palette_transition(next_palette);
+                            IpcResponse::ok()
+                        }
+                        Err(err) => IpcResponse::error(err.to_string()),
+                    }
+                } else {
+                    self.start_palette_transition(Palette::default_fixed());
+                    IpcResponse::ok()
+                }
+            }
+        }
+    }
+
+    fn handle_reload(&mut self, stderr: &mut dyn io::Write) -> IpcResponse {
+        let new_cfg = match self.paths.as_ref().map(EvokerPaths::config_file) {
+            Some(cfg_file) if cfg_file.is_file() => match Config::from_file(&cfg_file) {
+                Ok(cfg) => cfg,
+                Err(err) => {
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: reload rejected invalid config.toml: {err}",
+                        evoker_core::APP_ID
+                    );
+                    return IpcResponse::error(err.to_string());
+                }
+            },
+            _ => Config::default(),
+        };
+
+        self.config = new_cfg;
+        if self.config.general.animations == AnimationsMode::Off {
+            self.cancel_crossfade_timer();
+            self.wallpaper.finish_crossfade();
+        }
+
+        let configured_wp = self.config.wallpaper.current.trim().to_owned();
+        if !configured_wp.is_empty() {
+            match expand_tilde(&configured_wp, self.home_dir.as_deref()) {
+                Ok(expanded) => {
+                    let resolved = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+                    if self.wallpaper.current_path() != Some(resolved.as_path()) {
+                        match decode_image(&resolved) {
+                            Ok(decoded) => {
+                                let animate =
+                                    self.config.general.animations == AnimationsMode::Short;
+                                match self.wallpaper.apply_wallpaper(
+                                    resolved,
+                                    &decoded,
+                                    animate,
+                                    self.palette.bg,
+                                    Instant::now(),
+                                ) {
+                                    Ok(true) => self.schedule_crossfade_timer(),
+                                    Ok(false) => self.cancel_crossfade_timer(),
+                                    Err(err) => return IpcResponse::error(err.to_string()),
+                                }
+                            }
+                            Err(err) => {
+                                let _ = writeln!(
+                                    stderr,
+                                    "{}: warning: reload failed decoding `wallpaper.current`: {err}",
+                                    evoker_core::APP_ID
+                                );
+                                return IpcResponse::error(err.to_string());
+                            }
+                        }
+                    }
+                }
+                Err(err) => return IpcResponse::error(err.to_string()),
+            }
+        }
+
+        match self.config.palette.mode {
+            PaletteMode::Fixed => self.start_palette_transition(self.config.palette.fixed),
+            PaletteMode::Auto => {
+                if let Some(path) = self.wallpaper.current_path().map(Path::to_path_buf)
+                    && let Ok(img) = decode_image(&path)
+                    && let Ok(next_palette) = extract_palette_from_decoded(&img)
+                {
+                    self.start_palette_transition(next_palette);
+                }
+            }
+        }
+
+        IpcResponse::ok()
+    }
+
+    fn mark_all_bars_dirty(&mut self) {
+        for entry in self.surfaces.values_mut() {
+            entry.redraw.mark_dirty();
+        }
+    }
+
+    fn cancel_crossfade_timer(&mut self) {
+        if let (Some(handle), Some(token)) = (&self.loop_handle, self.crossfade_timer.take()) {
+            handle.remove(token);
+        }
+    }
+
+    fn schedule_crossfade_timer(&mut self) {
+        self.cancel_crossfade_timer();
+        let Some(ref handle) = self.loop_handle else {
+            self.wallpaper.finish_crossfade();
+            return;
+        };
+        match handle.insert_source(
+            Timer::from_duration(ANIMATION_FRAME_INTERVAL),
+            |_deadline, _meta, state| {
+                if state.wallpaper.tick_crossfade(Instant::now()) {
+                    TimeoutAction::ToDuration(ANIMATION_FRAME_INTERVAL)
+                } else {
+                    state.crossfade_timer = None;
+                    TimeoutAction::Drop
+                }
+            },
+        ) {
+            Ok(token) => {
+                self.crossfade_timer = Some(token);
+            }
+            Err(_) => {
+                self.wallpaper.finish_crossfade();
+            }
+        }
+    }
+
+    fn cancel_palette_timer(&mut self) {
+        if let (Some(handle), Some(token)) = (&self.loop_handle, self.palette_timer.take()) {
+            handle.remove(token);
+        }
+        self.palette_transition = None;
+    }
+
+    fn start_palette_transition(&mut self, target: Palette) {
+        self.cancel_palette_timer();
+        let animate = self.config.general.animations == AnimationsMode::Short;
+        if !animate || self.palette == target {
+            if self.palette != target {
+                self.palette = target;
+                self.mark_all_bars_dirty();
+                self.wallpaper.mark_solid_dirty();
+            }
+            return;
+        }
+
+        let Some(ref handle) = self.loop_handle else {
+            self.palette = target;
+            self.mark_all_bars_dirty();
+            self.wallpaper.mark_solid_dirty();
+            return;
+        };
+
+        self.palette_transition = Some(PaletteTransition {
+            from: self.palette,
+            to: target,
+            started_at: Instant::now(),
+        });
+
+        match handle.insert_source(
+            Timer::from_duration(ANIMATION_FRAME_INTERVAL),
+            |_deadline, _meta, state| {
+                let Some(tr) = state.palette_transition else {
+                    state.palette_timer = None;
+                    return TimeoutAction::Drop;
+                };
+                let elapsed = Instant::now().saturating_duration_since(tr.started_at);
+                let t = (elapsed.as_secs_f32() / PALETTE_TRANSITION_DURATION.as_secs_f32())
+                    .clamp(0.0, 1.0);
+                if t >= 1.0 {
+                    state.palette = tr.to;
+                    state.palette_transition = None;
+                    state.palette_timer = None;
+                    state.mark_all_bars_dirty();
+                    state.wallpaper.mark_solid_dirty();
+                    TimeoutAction::Drop
+                } else {
+                    state.palette = tr.from.lerp(&tr.to, t);
+                    state.mark_all_bars_dirty();
+                    state.wallpaper.mark_solid_dirty();
+                    TimeoutAction::ToDuration(ANIMATION_FRAME_INTERVAL)
+                }
+            },
+        ) {
+            Ok(token) => {
+                self.palette_timer = Some(token);
+            }
+            Err(_) => {
+                self.palette_transition = None;
+                self.palette = target;
+                self.mark_all_bars_dirty();
+                self.wallpaper.mark_solid_dirty();
+            }
+        }
+    }
+
     fn extract_output_metadata(
         &self,
         output: &wl_output::WlOutput,
@@ -318,9 +693,26 @@ impl WaylandState {
 
         match action {
             OutputAction::CreateSurface { id, scale } => {
+                let wp_ctx = WallpaperSurfaceContext {
+                    shm: &self.shm,
+                    compositor: &self.compositor,
+                    layer_shell: &self.layer_shell,
+                    fractional_scaling: self.fractional_scaling.as_ref(),
+                    qh,
+                };
+                if let Err(err) = self
+                    .wallpaper
+                    .create_output_surface(id, scale, output, &wp_ctx)
+                {
+                    self.pending_error = Some(WaylandError::Shm(err));
+                    self.request_exit();
+                    return;
+                }
+
                 let canvas = match ShmCanvas::new(&self.shm) {
                     Ok(c) => c,
                     Err(err) => {
+                        self.wallpaper.remove_output(id);
                         self.pending_error = Some(WaylandError::Shm(err));
                         self.request_exit();
                         return;
@@ -371,6 +763,7 @@ impl WaylandState {
         match action {
             OutputAction::NoOp | OutputAction::CreateSurface { .. } => {}
             OutputAction::RedrawSurface { id, scale } => {
+                self.wallpaper.update_scale(id, scale);
                 if let Some(entry) = self.surfaces.get_mut(&id) {
                     entry.scale = scale;
                     entry.redraw.mark_dirty();
@@ -378,15 +771,21 @@ impl WaylandState {
             }
             OutputAction::DestroyResources { id } => {
                 let _ = self.surfaces.remove(&id);
+                self.wallpaper.remove_output(id);
             }
         }
     }
 
-    fn find_output_by_surface(&self, surface: &wl_surface::WlSurface) -> Option<u64> {
+    fn find_bar_output_by_surface(&self, surface: &wl_surface::WlSurface) -> Option<u64> {
         self.surfaces
             .iter()
             .find(|(_, entry)| entry.matches_wl_surface(surface))
             .map(|(&id, _)| id)
+    }
+
+    fn find_any_output_by_surface(&self, surface: &wl_surface::WlSurface) -> Option<u64> {
+        self.find_bar_output_by_surface(surface)
+            .or_else(|| self.wallpaper.find_output_by_surface(surface))
     }
 }
 
@@ -404,7 +803,7 @@ impl CompositorHandler for WaylandState {
         surface: &wl_surface::WlSurface,
         new_factor: i32,
     ) {
-        if let Some(id) = self.find_output_by_surface(surface) {
+        if let Some(id) = self.find_any_output_by_surface(surface) {
             let action = self.tracker.on_integer_scale_changed(id, new_factor);
             self.apply_action(action);
         }
@@ -476,8 +875,11 @@ impl OutputHandler for WaylandState {
 
 impl LayerShellHandler for WaylandState {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
-        if let Some(id) = self.find_output_by_surface(layer.wl_surface()) {
+        let wl_surface = layer.wl_surface();
+        if let Some(id) = self.find_bar_output_by_surface(wl_surface) {
             let _ = self.surfaces.remove(&id);
+        } else if let Some(id) = self.wallpaper.find_output_by_surface(wl_surface) {
+            self.wallpaper.remove_output(id);
         }
     }
 
@@ -489,23 +891,41 @@ impl LayerShellHandler for WaylandState {
         configure: LayerSurfaceConfigure,
         _serial: u32,
     ) {
-        let Some(id) = self.find_output_by_surface(layer.wl_surface()) else {
+        let wl_surface = layer.wl_surface();
+        if let Some(id) = self.find_bar_output_by_surface(wl_surface) {
+            let (mut w, h) = configure.new_size;
+            if w == 0 {
+                w = self
+                    .tracker
+                    .get(id)
+                    .and_then(|o| o.logical_size)
+                    .map_or(0, |(lw, _)| lw);
+            }
+            if w == 0 {
+                return;
+            }
+            let h = if h == 0 { SURFACE_HEIGHT } else { h };
+            if let Some(entry) = self.surfaces.get_mut(&id) {
+                entry.redraw.configure(w, h);
+            }
             return;
-        };
-        let (mut w, h) = configure.new_size;
-        if w == 0 {
-            w = self
-                .tracker
-                .get(id)
-                .and_then(|o| o.logical_size)
-                .map_or(0, |(lw, _)| lw);
         }
-        if w == 0 {
-            return;
-        }
-        let h = if h == 0 { SURFACE_HEIGHT } else { h };
-        if let Some(entry) = self.surfaces.get_mut(&id) {
-            entry.redraw.configure(w, h);
+
+        if let Some(id) = self.wallpaper.find_output_by_surface(wl_surface) {
+            let (mut w, mut h) = configure.new_size;
+            if (w == 0 || h == 0)
+                && let Some((lw, lh)) = self.tracker.get(id).and_then(|o| o.logical_size)
+            {
+                if w == 0 {
+                    w = lw;
+                }
+                if h == 0 {
+                    h = lh;
+                }
+            }
+            if w > 0 && h > 0 {
+                self.wallpaper.configure_output(id, w, h);
+            }
         }
     }
 }

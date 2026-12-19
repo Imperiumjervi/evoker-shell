@@ -1,0 +1,211 @@
+//! Line-delimited JSON Unix socket client and CLI parser for `evoker ctl`.
+
+use std::env;
+use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use evoker_core::{
+    config::{ConfigError, resolve_runtime_dir},
+    ipc::{
+        BarTarget, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction, LauncherTab,
+        decode_response, encode_request, encode_response,
+    },
+};
+use thiserror::Error;
+
+/// Bounded read/write socket timeout for `evoker ctl`.
+pub const DEFAULT_CLIENT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Maximum response line size accepted by `evoker ctl` (`64 KiB`).
+const MAX_IPC_RESPONSE_BYTES: usize = 64 * 1024;
+
+/// Errors returned by the `evoker ctl` Unix socket client.
+#[derive(Debug, Error)]
+pub enum IpcClientError {
+    /// Failed resolving `$XDG_RUNTIME_DIR/evoker`.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+
+    /// Failed encoding request or decoding response JSON line.
+    #[error(transparent)]
+    Protocol(#[from] IpcError),
+
+    /// Failed connecting to or reading/writing `ipc.sock`.
+    #[error("cannot communicate with evoker daemon at `{socket_path}`: {source}")]
+    Socket {
+        socket_path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+
+    /// Daemon returned non-UTF-8 or oversized payload.
+    #[error("invalid response from evoker daemon: {0}")]
+    InvalidResponse(&'static str),
+}
+
+/// Parses `evoker ctl <SUBCOMMAND...>` slices into a validated [`IpcRequest`].
+pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
+    let request = match args {
+        ["ping"] => IpcRequest::Ping,
+        ["status"] => IpcRequest::Status,
+        ["reload"] => IpcRequest::Reload,
+        ["quit"] => IpcRequest::Quit,
+        ["wallpaper", "set", path] => IpcRequest::WallpaperSet {
+            path: (*path).to_owned(),
+        },
+        ["palette", "refresh"] => IpcRequest::PaletteRefresh,
+        ["bar", "toggle"] => IpcRequest::BarToggle { target: None },
+        ["bar", "toggle", "top"] => IpcRequest::BarToggle {
+            target: Some(BarTarget::Top),
+        },
+        ["bar", "toggle", "bottom"] => IpcRequest::BarToggle {
+            target: Some(BarTarget::Bottom),
+        },
+        ["gallery", "toggle"] => IpcRequest::Gallery {
+            action: GalleryAction::Toggle,
+        },
+        ["launcher", "toggle"] => IpcRequest::Launcher {
+            action: LauncherAction::Toggle,
+            tab: None,
+        },
+        ["launcher", "toggle", "apps"] => IpcRequest::Launcher {
+            action: LauncherAction::Toggle,
+            tab: Some(LauncherTab::Apps),
+        },
+        ["launcher", "toggle", "ascii"] => IpcRequest::Launcher {
+            action: LauncherAction::Toggle,
+            tab: Some(LauncherTab::Ascii),
+        },
+        ["launcher", "close"] => IpcRequest::Launcher {
+            action: LauncherAction::Close,
+            tab: None,
+        },
+        [] => {
+            return Err("missing subcommand for `ctl` (try `evoker ctl --help`)".to_owned());
+        }
+        other => {
+            return Err(format!(
+                "invalid `ctl` arguments: {} (try `evoker ctl --help`)",
+                other.join(" ")
+            ));
+        }
+    };
+
+    request.validate().map_err(|e| e.to_string())?;
+    Ok(request)
+}
+
+/// Sends a single [`IpcRequest`] line to `socket_path` with `timeout` and decodes [`IpcResponse`].
+pub fn send_request_to_socket(
+    socket_path: &Path,
+    request: &IpcRequest,
+    timeout: Duration,
+) -> Result<IpcResponse, IpcClientError> {
+    let encoded = encode_request(request)?;
+    let mut stream = UnixStream::connect(socket_path).map_err(|source| IpcClientError::Socket {
+        socket_path: socket_path.to_path_buf(),
+        source,
+    })?;
+
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|source| IpcClientError::Socket {
+            socket_path: socket_path.to_path_buf(),
+            source,
+        })?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(|source| IpcClientError::Socket {
+            socket_path: socket_path.to_path_buf(),
+            source,
+        })?;
+
+    stream
+        .write_all(encoded.as_bytes())
+        .and_then(|()| stream.flush())
+        .map_err(|source| IpcClientError::Socket {
+            socket_path: socket_path.to_path_buf(),
+            source,
+        })?;
+
+    let mut raw = Vec::new();
+    let limit = (MAX_IPC_RESPONSE_BYTES + 1) as u64;
+    let mut reader = BufReader::new(stream.take(limit));
+    reader
+        .read_until(b'\n', &mut raw)
+        .map_err(|source| IpcClientError::Socket {
+            socket_path: socket_path.to_path_buf(),
+            source,
+        })?;
+
+    if raw.len() > MAX_IPC_RESPONSE_BYTES {
+        return Err(IpcClientError::InvalidResponse(
+            "response exceeded maximum line length",
+        ));
+    }
+
+    let line =
+        std::str::from_utf8(&raw).map_err(|_| IpcClientError::InvalidResponse("invalid UTF-8"))?;
+    Ok(decode_response(line)?)
+}
+
+/// Normalizes relative wallpaper paths against the caller's working directory before sending to the daemon.
+#[must_use]
+fn normalize_request(request: &IpcRequest) -> IpcRequest {
+    match request {
+        IpcRequest::WallpaperSet { path } => {
+            let trimmed = path.trim();
+            if !trimmed.is_empty()
+                && !trimmed.starts_with('~')
+                && !Path::new(trimmed).is_absolute()
+                && let Ok(cwd) = env::current_dir()
+            {
+                return IpcRequest::WallpaperSet {
+                    path: cwd.join(trimmed).to_string_lossy().into_owned(),
+                };
+            }
+            request.clone()
+        }
+        _ => request.clone(),
+    }
+}
+
+/// Executes an `evoker ctl` request against `$XDG_RUNTIME_DIR/evoker/ipc.sock`, prints the JSON
+/// response line to `stdout` via `writeln!`, and returns exit code `0` (`ok == true`) or `1`.
+pub fn run_ctl(
+    request: &IpcRequest,
+    xdg_runtime_base: Option<&Path>,
+    stdout: &mut dyn io::Write,
+    stderr: &mut dyn io::Write,
+) -> u8 {
+    let socket_path = match resolve_runtime_dir(xdg_runtime_base) {
+        Ok(dir) => dir.join("ipc.sock"),
+        Err(err) => {
+            write_json_response(&IpcResponse::error(err.to_string()), stdout);
+            let _ = writeln!(stderr, "{}: {err}", evoker_core::APP_ID);
+            return 1;
+        }
+    };
+
+    let normalized = normalize_request(request);
+    match send_request_to_socket(&socket_path, &normalized, DEFAULT_CLIENT_TIMEOUT) {
+        Ok(response) => {
+            write_json_response(&response, stdout);
+            u8::from(!response.ok)
+        }
+        Err(err) => {
+            write_json_response(&IpcResponse::error(err.to_string()), stdout);
+            let _ = writeln!(stderr, "{}: {err}", evoker_core::APP_ID);
+            1
+        }
+    }
+}
+
+fn write_json_response(response: &IpcResponse, stdout: &mut dyn io::Write) {
+    if let Ok(encoded) = encode_response(response) {
+        let single_line = encoded.trim_end_matches('\n');
+        let _ = writeln!(stdout, "{single_line}");
+    }
+}

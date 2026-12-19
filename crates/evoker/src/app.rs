@@ -1,4 +1,4 @@
-//! Daemon event loop: `calloop` + Wayland source + `SIGINT`/`SIGTERM` via signalfd.
+//! Daemon event loop: `calloop` + Wayland source + Unix IPC + `SIGINT`/`SIGTERM` via signalfd.
 
 use std::env;
 use std::io;
@@ -9,7 +9,10 @@ use calloop::{
     signals::{Signal, Signals},
 };
 use evoker_core::{
-    config::{Config, ConfigError, expand_tilde, resolve_config_dir},
+    ShellState,
+    config::{
+        Config, ConfigError, EvokerPaths, PaletteMode, XdgEnv, expand_tilde, resolve_config_dir,
+    },
     palette::Palette,
 };
 use smithay_client_toolkit::reexports::{
@@ -17,8 +20,10 @@ use smithay_client_toolkit::reexports::{
     client::{Connection, globals::registry_queue_init},
 };
 
+use crate::ipc_server::{IpcServer, IpcServerError};
+use crate::modules::wallpaper::{extract_palette_from_decoded, resolve_initial_wallpaper};
 use crate::render::{FontError, TextEngine};
-use crate::wayland::{WaylandError, WaylandState};
+use crate::wayland::{StartupContext, WaylandError, WaylandState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -26,6 +31,8 @@ pub enum AppError {
     Font(#[from] FontError),
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Ipc(#[from] IpcServerError),
     #[error(transparent)]
     Wayland(#[from] WaylandError),
     #[error("event loop error: {0}")]
@@ -36,15 +43,47 @@ fn loop_err(e: impl std::fmt::Display) -> AppError {
     AppError::Loop(e.to_string())
 }
 
-fn load_startup_font_settings() -> Result<(PathBuf, f32), AppError> {
-    let home = env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    let xdg_config = env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
+struct EnvSnapshot {
+    home: Option<PathBuf>,
+    config_home: Option<PathBuf>,
+    cache_home: Option<PathBuf>,
+    data_home: Option<PathBuf>,
+    state_home: Option<PathBuf>,
+    runtime_dir: Option<PathBuf>,
+}
 
-    let cfg = match resolve_config_dir(xdg_config.as_deref(), home.as_deref()) {
+impl EnvSnapshot {
+    fn capture() -> Self {
+        let get = |key: &str| {
+            env::var_os(key)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        };
+        Self {
+            home: get("HOME"),
+            config_home: get("XDG_CONFIG_HOME"),
+            cache_home: get("XDG_CACHE_HOME"),
+            data_home: get("XDG_DATA_HOME"),
+            state_home: get("XDG_STATE_HOME"),
+            runtime_dir: get("XDG_RUNTIME_DIR"),
+        }
+    }
+
+    fn resolve_paths(&self) -> Option<EvokerPaths> {
+        EvokerPaths::resolve(&XdgEnv {
+            home: self.home.as_deref(),
+            config_home: self.config_home.as_deref(),
+            cache_home: self.cache_home.as_deref(),
+            data_home: self.data_home.as_deref(),
+            state_home: self.state_home.as_deref(),
+            runtime_dir: self.runtime_dir.as_deref(),
+        })
+        .ok()
+    }
+}
+
+fn load_startup_config(env_snap: &EnvSnapshot) -> Result<Config, AppError> {
+    let cfg = match resolve_config_dir(env_snap.config_home.as_deref(), env_snap.home.as_deref()) {
         Ok(dir) => {
             let config_path = dir.join("config.toml");
             if config_path.is_file() {
@@ -55,29 +94,79 @@ fn load_startup_font_settings() -> Result<(PathBuf, f32), AppError> {
         }
         Err(_) => Config::default(),
     };
-
-    let primary_path = expand_tilde(&cfg.general.font_primary, home.as_deref())?;
-    Ok((primary_path, f32::from(cfg.general.font_size)))
+    Ok(cfg)
 }
 
-/// Runs the daemon until a signal or compositor close; resources are released in order.
+/// Runs the daemon until `Quit`, a signal, or compositor close; resources are released in order.
 pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
+    let env_snap = EnvSnapshot::capture();
+    let paths = env_snap.resolve_paths();
+    let cfg = load_startup_config(&env_snap)?;
+
     // Initialize text engine before opening any Wayland connection or surfaces so
     // missing fonts fail cleanly upfront.
-    let (primary_font, font_size) = load_startup_font_settings()?;
+    let primary_font = expand_tilde(&cfg.general.font_primary, env_snap.home.as_deref())?;
+    let font_size = f32::from(cfg.general.font_size);
     let text_engine = TextEngine::load(&primary_font, font_size, stderr)?;
 
     if env::var_os("WAYLAND_DISPLAY").is_none_or(|v| v.is_empty()) {
         return Err(WaylandError::NoDisplay.into());
     }
+
+    // Bind `$XDG_RUNTIME_DIR/evoker/ipc.sock` (`0700` dir, `0600` socket + `pid`), aborting
+    // cleanly if another live daemon already responds on the socket.
+    let ipc_server = IpcServer::bind_in_xdg(env_snap.runtime_dir.as_deref())?;
+
+    let shell_state = match paths.as_ref() {
+        Some(resolved_paths) => match ShellState::load(resolved_paths) {
+            Ok(loaded) => loaded,
+            Err(err) => {
+                let _ = writeln!(
+                    stderr,
+                    "{}: warning: ignoring invalid state.toml (`{}`): {err}",
+                    evoker_core::APP_ID,
+                    resolved_paths.state_file().display()
+                );
+                ShellState::default()
+            }
+        },
+        None => ShellState::default(),
+    };
+
+    let initial_wallpaper =
+        resolve_initial_wallpaper(&cfg, &shell_state, env_snap.home.as_deref(), stderr);
+    let initial_palette = match cfg.palette.mode {
+        PaletteMode::Fixed => cfg.palette.fixed,
+        PaletteMode::Auto => match initial_wallpaper.as_ref() {
+            Some((_, decoded)) => {
+                extract_palette_from_decoded(decoded).unwrap_or_else(|_| Palette::default_fixed())
+            }
+            None => Palette::default_fixed(),
+        },
+    };
+
     let conn = Connection::connect_to_env().map_err(|e| WaylandError::Connect(e.to_string()))?;
     let (globals, event_queue) =
         registry_queue_init(&conn).map_err(|e| WaylandError::Global(e.to_string()))?;
     let qh = event_queue.handle();
-    let mut state = WaylandState::new(&globals, &qh, text_engine, Palette::default())?;
+    let mut state = WaylandState::new(
+        &globals,
+        &qh,
+        StartupContext {
+            text_engine,
+            config: cfg,
+            paths,
+            home_dir: env_snap.home,
+            initial_wallpaper,
+            palette: initial_palette,
+        },
+    )?;
 
-    let mut event_loop: EventLoop<WaylandState> = EventLoop::try_new().map_err(loop_err)?;
+    let mut event_loop: EventLoop<'static, WaylandState> =
+        EventLoop::try_new().map_err(loop_err)?;
     let handle = event_loop.handle();
+    state.set_loop_handle(handle.clone());
+
     WaylandSource::new(conn.clone(), event_queue)
         .insert(handle.clone())
         .map_err(loop_err)?;
@@ -87,22 +176,30 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
         .insert_source(signals, |_event, _, state| state.request_exit())
         .map_err(loop_err)?;
 
+    let mut ipc_guard = ipc_server.register(&handle, |state, req| {
+        let mut err_out = io::stderr();
+        state.handle_ipc_request(req, &mut err_out)
+    })?;
+
     let stop = event_loop.get_signal();
     let mut failure: Option<WaylandError> = None;
     event_loop
         .run(None, &mut state, |state| {
-            if let Err(e) = state.draw_if_dirty() {
+            if let Err(e) = state.draw_if_dirty(stderr) {
                 failure = Some(e);
                 state.request_exit();
             }
+            let _ = conn.flush();
             if state.should_exit() {
                 stop.stop();
             }
         })
         .map_err(loop_err)?;
 
-    // Orderly teardown: destroy all output surfaces and wl_shm pools, then flush requests.
+    // Orderly teardown: remove `ipc.sock` + `pid`, destroy all output surfaces/timers/pools, flush.
+    ipc_guard.shutdown(&handle);
     state.shutdown();
+    drop(ipc_guard);
     drop(state);
     drop(event_loop);
     let _ = conn.flush();

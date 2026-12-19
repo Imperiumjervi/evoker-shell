@@ -6,7 +6,10 @@
 pub mod config;
 pub mod ipc;
 pub mod palette;
+pub mod state;
 pub mod theme;
+
+pub use state::{ShellState, StateError};
 
 /// Technical identifier used for XDG directories, sockets, and namespaces.
 pub const APP_ID: &str = "evoker";

@@ -7,8 +7,7 @@ use smithay_client_toolkit::shm::{
 };
 use tiny_skia::Pixmap;
 
-use crate::render::{RenderError, pixmap_to_wl_shm_bgra};
-#[cfg(test)]
+use crate::render::{RenderError, image::blend_bgra, pixmap_to_wl_shm_bgra};
 use evoker_core::palette::Rgb;
 
 /// Pixel format used for every Evoker buffer (alpha always `0xFF`).
@@ -60,7 +59,6 @@ pub fn buffer_layout(width: u32, height: u32) -> Result<BufferLayout, ShmError> 
 
 /// Fills `canvas` with a flat, 100 % opaque `ARGB8888` colour
 /// (little-endian bytes: `B, G, R, 0xFF`). Trailing partial pixels are left untouched.
-#[cfg(test)]
 pub fn fill_opaque(canvas: &mut [u8], color: Rgb) {
     let (pixels, _tail) = canvas.as_chunks_mut::<4>();
     for px in pixels {
@@ -87,6 +85,108 @@ impl ShmCanvas {
             .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
             .map_err(|e: CreateBufferError| ShmError::Pool(e.to_string()))?;
         pixmap_to_wl_shm_bgra(pixmap, canvas)?;
+        buffer
+            .attach_to(surface)
+            .map_err(|e| ShmError::Pool(e.to_string()))?;
+        surface.damage_buffer(0, 0, layout.width, layout.height);
+        surface.commit();
+        Ok(())
+    }
+
+    /// Fills a `wl_shm` buffer of `(width, height)` with a flat opaque `color` and commits it.
+    pub fn paint_solid(
+        &mut self,
+        surface: &WlSurface,
+        width: u32,
+        height: u32,
+        color: Rgb,
+    ) -> Result<(), ShmError> {
+        let layout = buffer_layout(width, height)?;
+        let (buffer, canvas) = self
+            .pool
+            .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
+            .map_err(|e: CreateBufferError| ShmError::Pool(e.to_string()))?;
+        if let Some(dst) = canvas.get_mut(..layout.len) {
+            fill_opaque(dst, color);
+        }
+        buffer
+            .attach_to(surface)
+            .map_err(|e| ShmError::Pool(e.to_string()))?;
+        surface.damage_buffer(0, 0, layout.width, layout.height);
+        surface.commit();
+        Ok(())
+    }
+
+    /// Copies a pre-scaled opaque `BGRA` buffer of `(width, height)` into `wl_shm` and commits it.
+    pub fn paint_bgra(
+        &mut self,
+        surface: &WlSurface,
+        width: u32,
+        height: u32,
+        src_bgra: &[u8],
+    ) -> Result<(), ShmError> {
+        let layout = buffer_layout(width, height)?;
+        let src = src_bgra
+            .get(..layout.len)
+            .ok_or(RenderError::DestinationTooSmall {
+                expected_bytes: layout.len,
+                actual_bytes: src_bgra.len(),
+            })?;
+        let (buffer, canvas) = self
+            .pool
+            .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
+            .map_err(|e: CreateBufferError| ShmError::Pool(e.to_string()))?;
+        let canvas_len = canvas.len();
+        let dst = canvas
+            .get_mut(..layout.len)
+            .ok_or(RenderError::DestinationTooSmall {
+                expected_bytes: layout.len,
+                actual_bytes: canvas_len,
+            })?;
+        dst.copy_from_slice(src);
+        buffer
+            .attach_to(surface)
+            .map_err(|e| ShmError::Pool(e.to_string()))?;
+        surface.damage_buffer(0, 0, layout.width, layout.height);
+        surface.commit();
+        Ok(())
+    }
+
+    /// Linearly blends `from_bgra` and `to_bgra` at `t` directly into a `wl_shm` slot and commits it.
+    pub fn paint_blended_bgra(
+        &mut self,
+        surface: &WlSurface,
+        width: u32,
+        height: u32,
+        from_bgra: &[u8],
+        to_bgra: &[u8],
+        t: f32,
+    ) -> Result<(), ShmError> {
+        let layout = buffer_layout(width, height)?;
+        let from = from_bgra
+            .get(..layout.len)
+            .ok_or(RenderError::DestinationTooSmall {
+                expected_bytes: layout.len,
+                actual_bytes: from_bgra.len(),
+            })?;
+        let to = to_bgra
+            .get(..layout.len)
+            .ok_or(RenderError::DestinationTooSmall {
+                expected_bytes: layout.len,
+                actual_bytes: to_bgra.len(),
+            })?;
+        let (buffer, canvas) = self
+            .pool
+            .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
+            .map_err(|e: CreateBufferError| ShmError::Pool(e.to_string()))?;
+        let canvas_len = canvas.len();
+        let dst = canvas
+            .get_mut(..layout.len)
+            .ok_or(RenderError::DestinationTooSmall {
+                expected_bytes: layout.len,
+                actual_bytes: canvas_len,
+            })?;
+        blend_bgra(from, to, t, dst);
         buffer
             .attach_to(surface)
             .map_err(|e| ShmError::Pool(e.to_string()))?;
