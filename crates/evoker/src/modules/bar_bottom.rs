@@ -1,10 +1,11 @@
-//! `evoker:bar-bottom`: launcher chip, optional metrics, volume placeholder (opaque TUI style).
+//! `evoker:bar-bottom`: launcher chip, optional metrics, and live volume (opaque TUI style).
 
 use evoker_core::config::BarModule;
 
 use super::bar_common::{CellColors, EDGE_PAD, Painter};
 
-/// Placeholder shown until T06 provides volume data.
+/// Fallback volume label when no audio backend or default sink is available.
+#[cfg(test)]
 pub const VOLUME_PLACEHOLDER: &str = "VOL --";
 /// Launcher chip label.
 pub const LAUNCHER_LABEL: &str = "[ APPS ]";
@@ -14,7 +15,7 @@ pub struct BottomView<'a> {
     pub modules: &'a [BarModule],
     /// `false` when `metrics_mode == Off`.
     pub metrics_enabled: bool,
-    /// Metrics text; `None` until T06 provides data (omitted without reserving space).
+    /// Metrics text; `None` when disabled or unavailable (omitted without reserving space).
     pub metrics: Option<&'a str>,
     pub volume: &'a str,
 }
@@ -117,5 +118,46 @@ mod tests {
         let mut painter = Painter::new(&mut pm, &mut text, &palette, ScaleFactor::default());
         draw(&mut painter, &view);
         assert_opaque(&pm);
+    }
+
+    #[test]
+    fn metrics_some_vs_none_and_live_volume_render_distinct_frames() {
+        let Some(mut text) = engine() else {
+            return;
+        };
+        let palette = Palette::default();
+        let modules = [BarModule::Launcher, BarModule::Metrics, BarModule::Volume];
+
+        let Ok(mut pm_none) = new_opaque_pixmap(480, 28, palette.surface) else {
+            return;
+        };
+        let mut p1 = Painter::new(&mut pm_none, &mut text, &palette, ScaleFactor::default());
+        draw(
+            &mut p1,
+            &BottomView {
+                modules: &modules,
+                metrics_enabled: true,
+                metrics: None,
+                volume: "VOL 60%",
+            },
+        );
+
+        let Ok(mut pm_some) = new_opaque_pixmap(480, 28, palette.surface) else {
+            return;
+        };
+        let mut p2 = Painter::new(&mut pm_some, &mut text, &palette, ScaleFactor::default());
+        draw(
+            &mut p2,
+            &BottomView {
+                modules: &modules,
+                metrics_enabled: true,
+                metrics: Some("CPU 12% RAM 41%"),
+                volume: "VOL 60%",
+            },
+        );
+
+        assert_opaque(&pm_none);
+        assert_opaque(&pm_some);
+        assert_ne!(pm_none.data(), pm_some.data());
     }
 }

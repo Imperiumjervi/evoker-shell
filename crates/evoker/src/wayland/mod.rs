@@ -8,10 +8,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Read, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use calloop::{
     Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+    channel::Event as ChannelEvent,
     generic::Generic,
     timer::{TimeoutAction, Timer},
 };
@@ -68,8 +69,12 @@ use crate::render::{
     new_opaque_pixmap,
 };
 use crate::sources::{
+    audio::{self, AudioHandle, AudioState},
+    battery::BatteryState,
     clock::{self, ClockState},
+    metrics::MetricsState,
     niri::{self, NiriLink},
+    system_bus::{self, SystemBusEvent, SystemBusHandle},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -186,6 +191,14 @@ pub struct WaylandState {
     niri: NiriLink,
     clock: ClockState,
     clock_timer: Option<RegistrationToken>,
+    battery: BatteryState,
+    audio: AudioState,
+    metrics: MetricsState,
+    system_bus_token: Option<RegistrationToken>,
+    system_bus_handle: Option<SystemBusHandle>,
+    audio_token: Option<RegistrationToken>,
+    audio_handle: Option<AudioHandle>,
+    metrics_timer: Option<RegistrationToken>,
     wallpaper: WallpaperController,
     text_engine: TextEngine,
     config: Config,
@@ -247,6 +260,14 @@ impl WaylandState {
             niri: NiriLink::default(),
             clock: ClockState::default(),
             clock_timer: None,
+            battery: BatteryState::default(),
+            audio: AudioState::default(),
+            metrics: MetricsState::default(),
+            system_bus_token: None,
+            system_bus_handle: None,
+            audio_token: None,
+            audio_handle: None,
+            metrics_timer: None,
             wallpaper: WallpaperController::new(ctx.initial_wallpaper),
             text_engine: ctx.text_engine,
             config: ctx.config,
@@ -274,10 +295,13 @@ impl WaylandState {
         self.loop_handle = Some(handle);
     }
 
-    /// Starts the `niri` event stream and the minute-aligned clock (needs the loop handle).
+    /// Starts the `niri` stream, clock, system D-Bus monitor, audio source, and optional metrics timer.
     pub fn start_sources(&mut self) {
         self.niri_connect();
         self.start_clock();
+        self.start_system_bus();
+        self.start_audio();
+        self.sync_metrics_timer();
     }
 
     pub fn should_exit(&self) -> bool {
@@ -301,6 +325,9 @@ impl WaylandState {
                 self.clock_timer.take(),
                 self.niri.token.take(),
                 self.niri.retry.take(),
+                self.system_bus_token.take(),
+                self.audio_token.take(),
+                self.metrics_timer.take(),
             ]
             .into_iter()
             .flatten()
@@ -308,6 +335,15 @@ impl WaylandState {
                 handle.remove(token);
             }
         }
+        if let Some(mut audio) = self.audio_handle.take() {
+            audio.shutdown();
+        }
+        if let Some(mut sysbus) = self.system_bus_handle.take() {
+            sysbus.shutdown();
+        }
+        self.metrics_timer = None;
+        self.system_bus_token = None;
+        self.audio_token = None;
         self.crossfade_timer = None;
         self.palette_timer = None;
         self.palette_transition = None;
@@ -388,7 +424,7 @@ impl WaylandState {
                                 workspaces: &workspaces,
                                 apps: &apps,
                                 clock: self.clock.text(),
-                                battery: None,
+                                battery: self.battery.label(),
                             },
                         );
                     }
@@ -397,8 +433,8 @@ impl WaylandState {
                         &bar_bottom::BottomView {
                             modules: &self.config.bars.bottom,
                             metrics_enabled: self.config.modules.metrics_mode != MetricsMode::Off,
-                            metrics: None,
-                            volume: bar_bottom::VOLUME_PLACEHOLDER,
+                            metrics: self.metrics.label(),
+                            volume: self.audio.label(),
                         },
                     ),
                 }
@@ -546,6 +582,7 @@ impl WaylandState {
 
         self.config = new_cfg;
         self.apply_bar_geometry();
+        self.sync_metrics_timer();
         if self.config.general.animations == AnimationsMode::Off {
             self.cancel_crossfade_timer();
             self.wallpaper.finish_crossfade();
@@ -814,6 +851,119 @@ impl WaylandState {
             TimeoutAction::ToDuration(next)
         }) {
             self.clock_timer = Some(token);
+        }
+    }
+
+    // ---- system D-Bus (UPower + logind LockedHint), audio, and metrics -------------------
+
+    fn start_system_bus(&mut self) {
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Some(token) = self.system_bus_token.take() {
+            handle.remove(token);
+        }
+        if let Some(mut prev) = self.system_bus_handle.take() {
+            prev.shutdown();
+        }
+        let (rx, bus_handle) = system_bus::spawn();
+        match handle.insert_source(rx, |event, (), state| {
+            if let ChannelEvent::Msg(msg) = event {
+                match msg {
+                    SystemBusEvent::Battery(reading) => {
+                        if state.battery.update(reading) {
+                            state.mark_all_bars_dirty();
+                        }
+                    }
+                    SystemBusEvent::Locked(locked) => {
+                        if state.metrics.set_locked(locked) {
+                            state.sync_metrics_timer();
+                        }
+                    }
+                }
+            }
+        }) {
+            Ok(token) => {
+                self.system_bus_token = Some(token);
+                self.system_bus_handle = Some(bus_handle);
+            }
+            Err(_) => {
+                let mut bus_handle = bus_handle;
+                bus_handle.shutdown();
+            }
+        }
+    }
+
+    fn start_audio(&mut self) {
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Some(token) = self.audio_token.take() {
+            handle.remove(token);
+        }
+        if let Some(mut prev) = self.audio_handle.take() {
+            prev.shutdown();
+        }
+        let (rx, audio_handle) = audio::spawn();
+        match handle.insert_source(rx, |event, (), state| {
+            if let ChannelEvent::Msg(vol) = event
+                && state.audio.update(vol)
+            {
+                state.mark_all_bars_dirty();
+            }
+        }) {
+            Ok(token) => {
+                self.audio_token = Some(token);
+                self.audio_handle = Some(audio_handle);
+            }
+            Err(_) => {
+                let mut audio_handle = audio_handle;
+                audio_handle.shutdown();
+            }
+        }
+    }
+
+    fn cancel_metrics_timer(&mut self) {
+        if let (Some(handle), Some(token)) = (&self.loop_handle, self.metrics_timer.take()) {
+            handle.remove(token);
+        }
+    }
+
+    /// Arms the metrics timer iff `metrics_mode != Off && !locked`; otherwise removes it (`0` timers).
+    fn sync_metrics_timer(&mut self) {
+        self.cancel_metrics_timer();
+        let mode = self.config.modules.metrics_mode;
+        if mode == MetricsMode::Off {
+            if self.metrics.clear() {
+                self.mark_all_bars_dirty();
+            }
+            return;
+        }
+        if !self.metrics.should_run_timer(mode) {
+            return;
+        }
+
+        if self.metrics.sample_system(mode) {
+            self.mark_all_bars_dirty();
+        }
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let interval = Duration::from_millis(self.config.modules.metrics_interval_ms);
+        if let Ok(token) = handle.insert_source(Timer::from_duration(interval), |_, _, state| {
+            let live_mode = state.config.modules.metrics_mode;
+            if !state.metrics.should_run_timer(live_mode) {
+                state.metrics_timer = None;
+                return TimeoutAction::Drop;
+            }
+            if state.metrics.sample_system(live_mode) {
+                state.mark_all_bars_dirty();
+            }
+            TimeoutAction::ToDuration(Duration::from_millis(
+                state.config.modules.metrics_interval_ms,
+            ))
+        }) {
+            self.metrics_timer = Some(token);
         }
     }
 

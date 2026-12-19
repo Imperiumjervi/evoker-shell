@@ -121,6 +121,8 @@ pub enum PaletteMode {
 pub enum MetricsMode {
     #[default]
     BarTimer,
+    Basic,
+    Extended,
     Off,
 }
 
