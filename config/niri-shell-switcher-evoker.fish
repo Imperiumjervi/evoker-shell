@@ -1,0 +1,140 @@
+# Adaptador Evoker Shell para niri-shell-switcher (runtime=binary).
+# Arranca evoker daemon directamente y detiene con evoker ctl quit (respaldo SIGTERM al PID propio).
+# Nunca modifica iNiR, Noctalia ni ~/.config/niri/config.kdl.
+
+set -g EVOKER_REGEX '(^|/)evoker[[:space:]]+daemon([[:space:]]|$)'
+
+function _evoker_bin
+    if test -x "$HOME/.local/bin/evoker"
+        echo "$HOME/.local/bin/evoker"
+    else if command -q evoker
+        command -s evoker
+    else
+        echo "$HOME/.local/bin/evoker"
+    end
+end
+
+function _evoker_sock
+    if set -q XDG_RUNTIME_DIR; and test -n "$XDG_RUNTIME_DIR"
+        echo "$XDG_RUNTIME_DIR/evoker/ipc.sock"
+    else
+        echo "/tmp/evoker-"(id -u)"/ipc.sock"
+    end
+end
+
+function _evoker_pid_file
+    if set -q XDG_RUNTIME_DIR; and test -n "$XDG_RUNTIME_DIR"
+        echo "$XDG_RUNTIME_DIR/evoker/pid"
+    else
+        echo "/tmp/evoker-"(id -u)"/pid"
+    end
+end
+
+function adapter_meta
+    echo "NAME=evoker"
+    echo "DISPLAY_NAME=Evoker Shell"
+    echo "DESCRIPTION=Shell Wayland nativa en Rust (TUI opaca, bajo RSS)"
+    echo "ICON=$PROJECT_ROOT/assets/logos/default.svg"
+    echo "RUNTIME=binary"
+    echo "EXCLUSIVE_DBUS=1"
+    echo "CONFIG_DIR=$HOME/.config/evoker"
+end
+
+function adapter_check
+    set -l missing
+    set -l bin (_evoker_bin)
+    if not test -x "$bin"
+        set -a missing "falta binario ejecutable $bin (ejecuta scripts/install.fish)"
+    end
+    if not command -q setsid
+        set -a missing "falta binario setsid"
+    end
+    if test (count $missing) -gt 0
+        string join "; " -- $missing
+        return 1
+    end
+    return 0
+end
+
+function adapter_status
+    if rt_binary_status evoker "$EVOKER_REGEX"
+        return 0
+    end
+    set -l pf (_evoker_pid_file)
+    if test -f "$pf"
+        set -l pid (string trim < "$pf" 2>/dev/null)
+        if _rt_pid_valid "$pid" "$EVOKER_REGEX"
+            return 0
+        end
+    end
+    return 1
+end
+
+function adapter_start
+    set -l bin (_evoker_bin)
+    rt_binary_start evoker "$EVOKER_REGEX" (_rt_log_dir)"/evoker.log" "$bin" daemon
+end
+
+function adapter_is_ready
+    if not adapter_status
+        return 1
+    end
+    set -l sock (_evoker_sock)
+    if not test -S "$sock"
+        return 1
+    end
+    set -l bin (_evoker_bin)
+    "$bin" ctl ping >/dev/null 2>&1
+end
+
+function adapter_stop
+    set -l bin (_evoker_bin)
+    set -l sock (_evoker_sock)
+    if test -S "$sock"; and test -x "$bin"
+        "$bin" ctl quit >/dev/null 2>&1
+        for i in (seq 1 20)
+            if not adapter_status
+                rm -f (_rt_runtime_dir)"/evoker.pid" (_rt_runtime_dir)"/evoker.started_at"
+                return 0
+            end
+            sleep 0.1
+        end
+    end
+    rt_binary_stop evoker "$EVOKER_REGEX" 5
+    set -l pf (_evoker_pid_file)
+    if test -f "$pf"
+        set -l pid (string trim < "$pf" 2>/dev/null)
+        if _rt_pid_valid "$pid" "$EVOKER_REGEX"
+            _rt_stop_pid "$pid" "$EVOKER_REGEX" 5
+        end
+    end
+    not adapter_status
+end
+
+function adapter_action
+    set -l action $argv[1]
+    set -l bin (_evoker_bin)
+    if not test -x "$bin"
+        echo "evoker: binario no encontrado en $bin" >&2
+        return 1
+    end
+    switch "$action"
+        case "launcher"
+            "$bin" ctl launcher toggle apps
+        case "ascii" "launcher-ascii"
+            "$bin" ctl launcher toggle ascii
+        case "gallery" "wallpaper"
+            "$bin" ctl gallery toggle
+        case "bar-toggle"
+            "$bin" ctl bar toggle
+        case "bar-top"
+            "$bin" ctl bar toggle top
+        case "bar-bottom"
+            "$bin" ctl bar toggle bottom
+        case "reload"
+            "$bin" ctl reload
+        case "*"
+            echo "evoker: accion '$action' no soportada en Etapa 1." >&2
+            return 1
+    end
+end
