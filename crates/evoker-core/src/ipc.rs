@@ -33,12 +33,20 @@ pub enum LauncherAction {
     Close,
 }
 
-/// Active tab target for `evoker ctl launcher toggle [apps|ascii]`.
+/// Active tab target for `evoker ctl launcher toggle [apps|ascii|clip]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LauncherTab {
     Apps,
     Ascii,
+    Clip,
+}
+
+/// Action for the `clip` IPC command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipAction {
+    Clear,
 }
 
 /// Action for the `gallery` IPC command.
@@ -79,6 +87,9 @@ pub enum IpcRequest {
     BarToggle {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<BarTarget>,
+    },
+    Clip {
+        action: ClipAction,
     },
 }
 
@@ -255,8 +266,9 @@ pub fn decode_response(line: &str) -> Result<IpcResponse, IpcError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BarTarget, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction, LauncherTab,
-        decode_line, decode_request, decode_response, encode_line, encode_request, encode_response,
+        BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
+        LauncherTab, decode_line, decode_request, decode_response, encode_line, encode_request,
+        encode_response,
     };
     use crate::config::PaletteMode;
 
@@ -280,6 +292,13 @@ mod tests {
                     tab: Some(LauncherTab::Ascii),
                 },
                 r#"{"cmd":"launcher","action":"toggle","tab":"ascii"}"#,
+            ),
+            (
+                IpcRequest::Launcher {
+                    action: LauncherAction::Toggle,
+                    tab: Some(LauncherTab::Clip),
+                },
+                r#"{"cmd":"launcher","action":"toggle","tab":"clip"}"#,
             ),
             (
                 IpcRequest::Launcher {
@@ -323,6 +342,12 @@ mod tests {
             (
                 IpcRequest::BarToggle { target: None },
                 r#"{"cmd":"bar_toggle"}"#,
+            ),
+            (
+                IpcRequest::Clip {
+                    action: ClipAction::Clear,
+                },
+                r#"{"cmd":"clip","action":"clear"}"#,
             ),
         ];
 

@@ -6,7 +6,9 @@ pub mod output;
 pub mod shm;
 
 use std::collections::{BTreeMap, HashMap};
+use std::fs::File;
 use std::io::{self, Read, Write as _};
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -20,7 +22,9 @@ use calloop::{
 use evoker_core::{
     ShellState,
     config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
-    ipc::{BarTarget, GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab},
+    ipc::{
+        BarTarget, ClipAction, GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab,
+    },
     palette::Palette,
 };
 use smithay_client_toolkit::{
@@ -33,13 +37,21 @@ use smithay_client_toolkit::{
     },
     delegate_registry,
     output::{OutputHandler, OutputState},
-    reexports::client::{
-        Connection, Dispatch, Proxy, QueueHandle,
-        backend::ObjectId,
-        globals::GlobalList,
-        protocol::{
-            wl_data_device::WlDataDevice, wl_data_device_manager::DndAction,
-            wl_data_source::WlDataSource, wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface,
+    reexports::{
+        client::{
+            Connection, Dispatch, Proxy, QueueHandle,
+            backend::ObjectId,
+            globals::GlobalList,
+            protocol::{
+                wl_data_device::WlDataDevice, wl_data_device_manager::DndAction,
+                wl_data_source::WlDataSource, wl_keyboard, wl_output, wl_pointer, wl_seat,
+                wl_surface,
+            },
+        },
+        protocols_wlr::data_control::v1::client::{
+            zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
+            zwlr_data_control_manager_v1::{self, ZwlrDataControlManagerV1},
+            zwlr_data_control_offer_v1::{self, ZwlrDataControlOfferV1},
         },
     },
     registry::{ProvidesRegistryState, RegistryState},
@@ -59,18 +71,25 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler},
 };
 use tiny_skia::Pixmap;
-use wayland_protocols::wp::{
-    fractional_scale::v1::client::{
-        wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1},
-        wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+use wayland_protocols::{
+    ext::data_control::v1::client::{
+        ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+        ext_data_control_manager_v1::{self, ExtDataControlManagerV1},
+        ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
     },
-    viewporter::client::{
-        wp_viewport::{self, WpViewport},
-        wp_viewporter::{self, WpViewporter},
+    wp::{
+        fractional_scale::v1::client::{
+            wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1},
+            wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+        },
+        viewporter::client::{
+            wp_viewport::{self, WpViewport},
+            wp_viewporter::{self, WpViewporter},
+        },
     },
 };
 
-use self::clipboard::ClipboardState;
+use self::clipboard::{ClipboardState, DataControlOffer};
 use self::output::{OutputAction, OutputTracker, ScaleFactor};
 use self::shm::{ShmCanvas, ShmError};
 use crate::modules::bar_common::{BarKind, BarVisibility, Painter};
@@ -97,6 +116,7 @@ use crate::render::{
 use crate::sources::{
     audio::{self, AudioHandle, AudioState, VOLUME_SCROLL_STEP_PERCENT},
     battery::BatteryState,
+    clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
     clock::{self, ClockState},
     desktop_entries::{build_launch_argv, scan_desktop_entries, spawn_detached},
     metrics::MetricsState,
@@ -257,6 +277,10 @@ pub struct WaylandState {
     keyboard_modifiers: Modifiers,
     last_key_serial: u32,
     clipboard: ClipboardState,
+    clipboard_history: ClipboardHistory,
+    clipboard_read_token: Option<RegistrationToken>,
+    clipboard_read_timer: Option<RegistrationToken>,
+    clipboard_read_buf: Option<PipeReadBuffer>,
     gallery: Option<GalleryOverlay>,
     gallery_generation: u64,
     launcher: Option<LauncherOverlay>,
@@ -318,6 +342,10 @@ impl WaylandState {
         };
 
         let clipboard = ClipboardState::bind(globals, qh);
+        let clipboard_history = ClipboardHistory::new(
+            ctx.config.clipboard.max_entries,
+            ctx.config.clipboard.max_entry_bytes,
+        );
 
         let mut state = Self {
             registry_state: RegistryState::new(globals),
@@ -342,6 +370,10 @@ impl WaylandState {
             keyboard_modifiers: Modifiers::default(),
             last_key_serial: 0,
             clipboard,
+            clipboard_history,
+            clipboard_read_token: None,
+            clipboard_read_timer: None,
+            clipboard_read_buf: None,
             gallery: None,
             gallery_generation: 0,
             launcher: None,
@@ -412,6 +444,7 @@ impl WaylandState {
     pub fn shutdown(&mut self) {
         self.close_launcher();
         self.close_gallery();
+        self.cancel_clipboard_read();
         self.clipboard.shutdown();
         for (_, kb) in self.keyboards.drain() {
             kb.release();
@@ -709,6 +742,7 @@ impl WaylandState {
             IpcRequest::BarToggle { target } => self.handle_bar_toggle(target),
             IpcRequest::Gallery { action } => self.handle_gallery_ipc(action),
             IpcRequest::Launcher { action, tab } => self.handle_launcher_ipc(action, tab),
+            IpcRequest::Clip { action } => self.handle_clip_ipc(action),
         }
     }
 
@@ -820,6 +854,12 @@ impl WaylandState {
         };
 
         self.config = new_cfg;
+        if self.clipboard_history.reconfigure(
+            self.config.clipboard.max_entries,
+            self.config.clipboard.max_entry_bytes,
+        ) {
+            self.sync_open_launcher_clipboard();
+        }
         self.apply_bar_geometry();
         self.sync_metrics_timer();
         if self.config.general.animations == AnimationsMode::Off {
@@ -989,7 +1029,7 @@ impl WaylandState {
         layer.commit();
 
         let apps = scan_desktop_entries(self.home_dir.as_deref());
-        let state = LauncherState::new(tab, apps);
+        let state = LauncherState::new(tab, apps, self.clipboard_history.snapshot());
 
         self.launcher = Some(LauncherOverlay {
             output_id,
@@ -1009,6 +1049,107 @@ impl WaylandState {
         self.mark_all_bars_dirty();
 
         Ok(())
+    }
+
+    fn handle_clip_ipc(&mut self, action: ClipAction) -> IpcResponse {
+        match action {
+            ClipAction::Clear => {
+                self.cancel_clipboard_read();
+                if self.clipboard_history.clear() {
+                    self.sync_open_launcher_clipboard();
+                }
+                IpcResponse::ok()
+            }
+        }
+    }
+
+    fn sync_open_launcher_clipboard(&mut self) {
+        if let Some(ref mut launcher) = self.launcher {
+            launcher
+                .state
+                .set_clipboard_entries(self.clipboard_history.snapshot());
+            launcher.surface.redraw.mark_dirty();
+        }
+    }
+
+    fn cancel_clipboard_read(&mut self) {
+        if let Some(ref handle) = self.loop_handle {
+            if let Some(token) = self.clipboard_read_token.take() {
+                handle.remove(token);
+            }
+            if let Some(token) = self.clipboard_read_timer.take() {
+                handle.remove(token);
+            }
+        }
+        self.clipboard_read_token = None;
+        self.clipboard_read_timer = None;
+        self.clipboard_read_buf = None;
+    }
+
+    fn start_clipboard_read(&mut self, read_fd: OwnedFd) {
+        self.cancel_clipboard_read();
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let max_bytes = self.clipboard_history.max_entry_bytes();
+        self.clipboard_read_buf = Some(PipeReadBuffer::new(max_bytes));
+
+        let file = File::from(read_fd);
+        let source = Generic::new(file, Interest::READ, Mode::Level);
+        let token = handle
+            .insert_source(source, |_ready, file, state| {
+                let step = {
+                    let Some(ref mut buf) = state.clipboard_read_buf else {
+                        return Ok(PostAction::Remove);
+                    };
+                    let mut reader: &File = file;
+                    buf.read_available(&mut reader)
+                };
+                match step {
+                    PipeReadStep::Pending => Ok(PostAction::Continue),
+                    PipeReadStep::Complete(bytes) => {
+                        if let (Some(lh), Some(timer)) =
+                            (&state.loop_handle, state.clipboard_read_timer.take())
+                        {
+                            lh.remove(timer);
+                        }
+                        state.clipboard_read_token = None;
+                        state.clipboard_read_buf = None;
+                        if state.clipboard_history.push_bytes(&bytes) {
+                            state.sync_open_launcher_clipboard();
+                        }
+                        Ok(PostAction::Remove)
+                    }
+                    PipeReadStep::Oversized | PipeReadStep::Error => {
+                        if let (Some(lh), Some(timer)) =
+                            (&state.loop_handle, state.clipboard_read_timer.take())
+                        {
+                            lh.remove(timer);
+                        }
+                        state.clipboard_read_token = None;
+                        state.clipboard_read_buf = None;
+                        Ok(PostAction::Remove)
+                    }
+                }
+            })
+            .ok();
+
+        let Some(read_token) = token else {
+            self.clipboard_read_buf = None;
+            return;
+        };
+        self.clipboard_read_token = Some(read_token);
+
+        if let Ok(timer_token) = handle.insert_source(
+            Timer::from_duration(CLIPBOARD_PIPE_TIMEOUT),
+            |_, _, state| {
+                state.clipboard_read_timer = None;
+                state.cancel_clipboard_read();
+                TimeoutAction::Drop
+            },
+        ) {
+            self.clipboard_read_timer = Some(timer_token);
+        }
     }
 
     /// Closes `evoker:launcher` and immediately destroys its dedicated `wl_shm` `SlotPool`,
@@ -1224,9 +1365,15 @@ impl WaylandState {
                 Keysym::Escape => {
                     self.close_launcher();
                 }
-                Keysym::Tab | Keysym::ISO_Left_Tab => {
+                Keysym::Tab => {
                     if let Some(ref mut launcher) = self.launcher {
                         launcher.state.toggle_tab();
+                        launcher.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::ISO_Left_Tab => {
+                    if let Some(ref mut launcher) = self.launcher {
+                        launcher.state.toggle_tab_prev();
                         launcher.surface.redraw.mark_dirty();
                     }
                 }
@@ -1372,9 +1519,13 @@ impl WaylandState {
                 }
             }
             Some(LauncherSelection::CopyAscii(glyph)) => {
-                let _ = self
-                    .clipboard
-                    .copy_text(&self.qh, seat_id, glyph.to_owned(), serial);
+                let text = glyph.to_owned();
+                let _ = self.clipboard_history.push_text(&text);
+                let _ = self.clipboard.copy_text(&self.qh, seat_id, text, serial);
+            }
+            Some(LauncherSelection::CopyClip(text)) => {
+                let _ = self.clipboard_history.push_text(&text);
+                let _ = self.clipboard.copy_text(&self.qh, seat_id, text, serial);
             }
             None => {}
         }
@@ -2774,6 +2925,132 @@ impl Dispatch<WpFractionalScaleV1, u64> for WaylandState {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
             let action = state.tracker.on_preferred_scale(*output_id, scale);
             state.apply_action(action);
+        }
+    }
+}
+
+impl Dispatch<ExtDataControlManagerV1, ()> for WaylandState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ExtDataControlManagerV1,
+        _event: ext_data_control_manager_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtDataControlDeviceV1, ObjectId> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _proxy: &ExtDataControlDeviceV1,
+        event: ext_data_control_device_v1::Event,
+        seat_id: &ObjectId,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_data_control_device_v1::Event::DataOffer { .. } => {}
+            ext_data_control_device_v1::Event::Selection { id } => {
+                if let Some(read_fd) = state
+                    .clipboard
+                    .handle_selection_offer(id.map(DataControlOffer::Ext))
+                {
+                    state.start_clipboard_read(read_fd);
+                }
+            }
+            ext_data_control_device_v1::Event::PrimarySelection { id } => {
+                state
+                    .clipboard
+                    .ignore_primary_selection_offer(id.map(DataControlOffer::Ext));
+            }
+            ext_data_control_device_v1::Event::Finished => {
+                state.clipboard.handle_control_device_finished(seat_id);
+            }
+            _ => {}
+        }
+    }
+
+    wayland_client::event_created_child!(WaylandState, ExtDataControlDeviceV1, [
+        ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
+    ]);
+}
+
+impl Dispatch<ExtDataControlOfferV1, ()> for WaylandState {
+    fn event(
+        state: &mut Self,
+        proxy: &ExtDataControlOfferV1,
+        event: ext_data_control_offer_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let ext_data_control_offer_v1::Event::Offer { mime_type } = event {
+            state.clipboard.record_offer_mime(proxy.id(), mime_type);
+        }
+    }
+}
+
+impl Dispatch<ZwlrDataControlManagerV1, ()> for WaylandState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwlrDataControlManagerV1,
+        _event: zwlr_data_control_manager_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwlrDataControlDeviceV1, ObjectId> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwlrDataControlDeviceV1,
+        event: zwlr_data_control_device_v1::Event,
+        seat_id: &ObjectId,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_data_control_device_v1::Event::DataOffer { .. } => {}
+            zwlr_data_control_device_v1::Event::Selection { id } => {
+                if let Some(read_fd) = state
+                    .clipboard
+                    .handle_selection_offer(id.map(DataControlOffer::Wlr))
+                {
+                    state.start_clipboard_read(read_fd);
+                }
+            }
+            zwlr_data_control_device_v1::Event::PrimarySelection { id } => {
+                state
+                    .clipboard
+                    .ignore_primary_selection_offer(id.map(DataControlOffer::Wlr));
+            }
+            zwlr_data_control_device_v1::Event::Finished => {
+                state.clipboard.handle_control_device_finished(seat_id);
+            }
+            _ => {}
+        }
+    }
+
+    wayland_client::event_created_child!(WaylandState, ZwlrDataControlDeviceV1, [
+        zwlr_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ZwlrDataControlOfferV1, ()),
+    ]);
+}
+
+impl Dispatch<ZwlrDataControlOfferV1, ()> for WaylandState {
+    fn event(
+        state: &mut Self,
+        proxy: &ZwlrDataControlOfferV1,
+        event: zwlr_data_control_offer_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let zwlr_data_control_offer_v1::Event::Offer { mime_type } = event {
+            state.clipboard.record_offer_mime(proxy.id(), mime_type);
         }
     }
 }

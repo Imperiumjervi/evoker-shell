@@ -47,6 +47,20 @@ pub const METRICS_INTERVAL_MAX_MS: u64 = 10000;
 /// Default hardware metrics polling interval in milliseconds.
 pub const METRICS_INTERVAL_DEFAULT_MS: u64 = 2500;
 
+/// Minimum allowed clipboard history capacity in entries.
+pub const CLIPBOARD_MAX_ENTRIES_MIN: usize = 1;
+/// Maximum allowed clipboard history capacity in entries.
+pub const CLIPBOARD_MAX_ENTRIES_MAX: usize = 500;
+/// Default clipboard history capacity in entries.
+pub const CLIPBOARD_MAX_ENTRIES_DEFAULT: usize = 60;
+
+/// Minimum allowed clipboard entry payload size in bytes (`1 KiB`).
+pub const CLIPBOARD_MAX_ENTRY_BYTES_MIN: usize = 1024;
+/// Maximum allowed clipboard entry payload size in bytes (`4 MiB`).
+pub const CLIPBOARD_MAX_ENTRY_BYTES_MAX: usize = 4 * 1024 * 1024;
+/// Default clipboard entry payload size in bytes (`256 KiB`).
+pub const CLIPBOARD_MAX_ENTRY_BYTES_DEFAULT: usize = 256 * 1024;
+
 /// Errors returned while loading, validating, or resolving Evoker configuration and paths.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -237,6 +251,23 @@ impl Default for ModulesConfig {
     }
 }
 
+/// `[clipboard]` configuration section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClipboardConfig {
+    pub max_entries: usize,
+    pub max_entry_bytes: usize,
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        Self {
+            max_entries: CLIPBOARD_MAX_ENTRIES_DEFAULT,
+            max_entry_bytes: CLIPBOARD_MAX_ENTRY_BYTES_DEFAULT,
+        }
+    }
+}
+
 /// Root Evoker Shell configuration (`$XDG_CONFIG_HOME/evoker/config.toml`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -246,6 +277,7 @@ pub struct Config {
     pub palette: PaletteConfig,
     pub bars: BarsConfig,
     pub modules: ModulesConfig,
+    pub clipboard: ClipboardConfig,
 }
 
 impl Config {
@@ -293,6 +325,28 @@ impl Config {
                 value: self.modules.metrics_interval_ms,
                 min: METRICS_INTERVAL_MIN_MS,
                 max: METRICS_INTERVAL_MAX_MS,
+            });
+        }
+
+        if !(CLIPBOARD_MAX_ENTRIES_MIN..=CLIPBOARD_MAX_ENTRIES_MAX)
+            .contains(&self.clipboard.max_entries)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "clipboard.max_entries",
+                value: u64::try_from(self.clipboard.max_entries).unwrap_or(u64::MAX),
+                min: u64::try_from(CLIPBOARD_MAX_ENTRIES_MIN).unwrap_or(u64::MAX),
+                max: u64::try_from(CLIPBOARD_MAX_ENTRIES_MAX).unwrap_or(u64::MAX),
+            });
+        }
+
+        if !(CLIPBOARD_MAX_ENTRY_BYTES_MIN..=CLIPBOARD_MAX_ENTRY_BYTES_MAX)
+            .contains(&self.clipboard.max_entry_bytes)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "clipboard.max_entry_bytes",
+                value: u64::try_from(self.clipboard.max_entry_bytes).unwrap_or(u64::MAX),
+                min: u64::try_from(CLIPBOARD_MAX_ENTRY_BYTES_MIN).unwrap_or(u64::MAX),
+                max: u64::try_from(CLIPBOARD_MAX_ENTRY_BYTES_MAX).unwrap_or(u64::MAX),
             });
         }
 
@@ -513,7 +567,9 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        AnimationsMode, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BarModule, Config, ConfigError,
+        AnimationsMode, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BarModule, CLIPBOARD_MAX_ENTRIES_DEFAULT,
+        CLIPBOARD_MAX_ENTRIES_MAX, CLIPBOARD_MAX_ENTRIES_MIN, CLIPBOARD_MAX_ENTRY_BYTES_DEFAULT,
+        CLIPBOARD_MAX_ENTRY_BYTES_MAX, CLIPBOARD_MAX_ENTRY_BYTES_MIN, Config, ConfigError,
         EvokerPaths, FIXED_FONT_PATHS, FONT_FALLBACK_NERD_PATH, FONT_FALLBACK_NL_PATH,
         FONT_PRIMARY_PATH, FONT_SIZE_MAX, FONT_SIZE_MIN, METRICS_INTERVAL_MAX_MS,
         METRICS_INTERVAL_MIN_MS, MetricsMode, PaletteMode, XdgEnv, expand_tilde, resolve_cache_dir,
@@ -570,6 +626,21 @@ metrics_interval_ms = 5000
         assert_eq!(partial.bars.height, 28);
         assert_eq!(partial.modules.metrics_mode, MetricsMode::Off);
         assert_eq!(partial.modules.metrics_interval_ms, 5000);
+        assert_eq!(partial.clipboard.max_entries, CLIPBOARD_MAX_ENTRIES_DEFAULT);
+        assert_eq!(
+            partial.clipboard.max_entry_bytes,
+            CLIPBOARD_MAX_ENTRY_BYTES_DEFAULT
+        );
+
+        let with_clip = Config::from_toml_str(
+            r#"
+[clipboard]
+max_entries = 120
+max_entry_bytes = 65536
+"#,
+        )?;
+        assert_eq!(with_clip.clipboard.max_entries, 120);
+        assert_eq!(with_clip.clipboard.max_entry_bytes, 65536);
         Ok(())
     }
 
@@ -655,6 +726,54 @@ metrics_interval_ms = 5000
             Config::from_toml_str(&bad_interval_high),
             Err(ConfigError::OutOfRange {
                 field: "modules.metrics_interval_ms",
+                ..
+            })
+        ));
+
+        let bad_clip_entries_low = format!(
+            "[clipboard]\nmax_entries = {}\n",
+            CLIPBOARD_MAX_ENTRIES_MIN - 1
+        );
+        assert!(matches!(
+            Config::from_toml_str(&bad_clip_entries_low),
+            Err(ConfigError::OutOfRange {
+                field: "clipboard.max_entries",
+                ..
+            })
+        ));
+
+        let bad_clip_entries_high = format!(
+            "[clipboard]\nmax_entries = {}\n",
+            CLIPBOARD_MAX_ENTRIES_MAX + 1
+        );
+        assert!(matches!(
+            Config::from_toml_str(&bad_clip_entries_high),
+            Err(ConfigError::OutOfRange {
+                field: "clipboard.max_entries",
+                ..
+            })
+        ));
+
+        let bad_clip_bytes_low = format!(
+            "[clipboard]\nmax_entry_bytes = {}\n",
+            CLIPBOARD_MAX_ENTRY_BYTES_MIN - 1
+        );
+        assert!(matches!(
+            Config::from_toml_str(&bad_clip_bytes_low),
+            Err(ConfigError::OutOfRange {
+                field: "clipboard.max_entry_bytes",
+                ..
+            })
+        ));
+
+        let bad_clip_bytes_high = format!(
+            "[clipboard]\nmax_entry_bytes = {}\n",
+            CLIPBOARD_MAX_ENTRY_BYTES_MAX + 1
+        );
+        assert!(matches!(
+            Config::from_toml_str(&bad_clip_bytes_high),
+            Err(ConfigError::OutOfRange {
+                field: "clipboard.max_entry_bytes",
                 ..
             })
         ));

@@ -51,13 +51,14 @@ USAGE:
 OPTIONS:
     -h, --help  Show this help message
 
-SUBCOMMANDS (Etapa 1):
+SUBCOMMANDS:
     ping
     status
     reload
     quit
-    launcher toggle [apps|ascii]
+    launcher toggle [apps|ascii|clip]
     launcher close
+    clip clear
     gallery toggle
     wallpaper set <path>
     palette refresh
@@ -361,7 +362,9 @@ mod tests {
 
     #[test]
     fn cli_parses_supported_arguments() {
-        use evoker_core::ipc::{BarTarget, GalleryAction, IpcRequest, LauncherAction, LauncherTab};
+        use evoker_core::ipc::{
+            BarTarget, ClipAction, GalleryAction, IpcRequest, LauncherAction, LauncherTab,
+        };
 
         assert_eq!(parse_args::<[&str; 0], &str>([]), Ok(Command::Daemon));
         assert_eq!(parse_args(["daemon"]), Ok(Command::Daemon));
@@ -441,10 +444,23 @@ mod tests {
             }))
         );
         assert_eq!(
+            parse_args(["ctl", "launcher", "toggle", "clip"]),
+            Ok(Command::Ctl(IpcRequest::Launcher {
+                action: LauncherAction::Toggle,
+                tab: Some(LauncherTab::Clip),
+            }))
+        );
+        assert_eq!(
             parse_args(["ctl", "launcher", "close"]),
             Ok(Command::Ctl(IpcRequest::Launcher {
                 action: LauncherAction::Close,
                 tab: None,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "clip", "clear"]),
+            Ok(Command::Ctl(IpcRequest::Clip {
+                action: ClipAction::Clear,
             }))
         );
     }
@@ -463,6 +479,9 @@ mod tests {
         assert!(parse_args(["ctl", "gallery", "close"]).is_err());
         assert!(parse_args(["ctl", "launcher", "toggle", "files"]).is_err());
         assert!(parse_args(["ctl", "launcher", "close", "apps"]).is_err());
+        assert!(parse_args(["ctl", "clip"]).is_err());
+        assert!(parse_args(["ctl", "clip", "list"]).is_err());
+        assert!(parse_args(["ctl", "clip", "clear", "extra"]).is_err());
         assert!(parse_args(["daemon", "extra"]).is_err());
     }
 

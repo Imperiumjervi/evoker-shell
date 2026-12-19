@@ -9,8 +9,8 @@ use std::time::Duration;
 use evoker_core::{
     config::{ConfigError, resolve_runtime_dir},
     ipc::{
-        BarTarget, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction, LauncherTab,
-        decode_response, encode_request, encode_response,
+        BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
+        LauncherTab, decode_response, encode_request, encode_response,
     },
 };
 use thiserror::Error;
@@ -78,9 +78,16 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Ascii),
         },
+        ["launcher", "toggle", "clip"] => IpcRequest::Launcher {
+            action: LauncherAction::Toggle,
+            tab: Some(LauncherTab::Clip),
+        },
         ["launcher", "close"] => IpcRequest::Launcher {
             action: LauncherAction::Close,
             tab: None,
+        },
+        ["clip", "clear"] => IpcRequest::Clip {
+            action: ClipAction::Clear,
         },
         [] => {
             return Err("missing subcommand for `ctl` (try `evoker ctl --help`)".to_owned());

@@ -1,5 +1,5 @@
-//! Compact ephemeral launcher (`evoker:launcher`, `460x352 px`) with `APPS` and `ASCII` tabs,
-//! UTF-8 safe query editing (`ñ`/accents), and 100 % opaque TUI rendering (`r = 0`, `1 px` borders).
+//! Compact ephemeral launcher (`evoker:launcher`, `460x352 px`) with `APPS`, `ASCII`, and `CLIP`
+//! tabs, UTF-8 safe query editing (`ñ`/accents), and 100 % opaque TUI rendering (`r = 0`, `1 px` borders).
 
 use evoker_core::ipc::LauncherTab;
 use evoker_core::palette::Palette;
@@ -13,6 +13,7 @@ use crate::render::{
 use crate::sources::ascii_emoticons::{
     ASCII_EMOTICONS, AsciiEmoticon, filter_ascii_emoticons, normalize_search,
 };
+use crate::sources::clipboard_history::format_clipboard_preview;
 use crate::sources::desktop_entries::DesktopEntry;
 use crate::wayland::output::ScaleFactor;
 
@@ -36,6 +37,12 @@ pub const ASCII_VISIBLE_CELLS: usize = ASCII_GRID_COLS * ASCII_GRID_ROWS;
 
 /// Explicit empty-state label rendered when the active filter yields zero matches.
 pub const EMPTY_MATCHES_LABEL: &str = "0 coincidencias";
+
+/// Explicit empty-state label rendered in `CLIP` when no clipboard entries have been captured yet.
+pub const EMPTY_CLIP_LABEL: &str = "Sin historial";
+
+/// Maximum Unicode scalar characters rendered per single-line `CLIP` row preview.
+const CLIP_PREVIEW_MAX_CHARS: usize = 52;
 
 /// Interactive pointer target inside `evoker:launcher`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +92,7 @@ impl LauncherLayout {
 pub enum LauncherSelection {
     LaunchApp(DesktopEntry),
     CopyAscii(&'static str),
+    CopyClip(String),
 }
 
 /// Pure, Wayland-independent state for `evoker:launcher`.
@@ -93,29 +101,46 @@ pub struct LauncherState {
     tab: LauncherTab,
     query: String,
     apps: Vec<DesktopEntry>,
+    clip_entries: Vec<String>,
     filtered_apps: Vec<usize>,
     filtered_ascii: Vec<usize>,
+    filtered_clip: Vec<usize>,
     selected: usize,
     scroll_offset: usize,
     hovered: Option<LauncherHitTarget>,
 }
 
 impl LauncherState {
-    /// Creates a new launcher state initialized on `tab` with `apps` loaded.
+    /// Creates a new launcher state initialized on `tab` with `apps` and `clip_entries` loaded.
     #[must_use]
-    pub fn new(tab: LauncherTab, apps: Vec<DesktopEntry>) -> Self {
+    pub fn new(tab: LauncherTab, apps: Vec<DesktopEntry>, clip_entries: Vec<String>) -> Self {
         let mut state = Self {
             tab,
             query: String::new(),
             apps,
+            clip_entries,
             filtered_apps: Vec::new(),
             filtered_ascii: Vec::new(),
+            filtered_clip: Vec::new(),
             selected: 0,
             scroll_offset: 0,
             hovered: None,
         };
         state.recompute_filters();
         state
+    }
+
+    /// Replaces the live clipboard snapshot (e.g. on new copy or `clip clear`) and refreshes filters.
+    pub fn set_clipboard_entries(&mut self, entries: Vec<String>) {
+        self.clip_entries = entries;
+        self.filtered_clip = filter_clip(&self.clip_entries, &self.query);
+        self.clamp_selection();
+    }
+
+    /// Returns `true` when the underlying clipboard history has zero entries.
+    #[must_use]
+    pub fn clipboard_is_empty(&self) -> bool {
+        self.clip_entries.is_empty()
     }
 
     #[must_use]
@@ -164,13 +189,24 @@ impl LauncherState {
         }
     }
 
-    /// Alternates between `LauncherTab::Apps` and `LauncherTab::Ascii`, resetting selection to `0`.
+    /// Cycles forward across `APPS -> ASCII -> CLIP -> APPS`, resetting selection to `0`.
     pub fn toggle_tab(&mut self) {
         let next = match self.tab {
             LauncherTab::Apps => LauncherTab::Ascii,
-            LauncherTab::Ascii => LauncherTab::Apps,
+            LauncherTab::Ascii => LauncherTab::Clip,
+            LauncherTab::Clip => LauncherTab::Apps,
         };
         self.set_tab(next);
+    }
+
+    /// Cycles backward across `APPS -> CLIP -> ASCII -> APPS`, resetting selection to `0`.
+    pub fn toggle_tab_prev(&mut self) {
+        let prev = match self.tab {
+            LauncherTab::Apps => LauncherTab::Clip,
+            LauncherTab::Ascii => LauncherTab::Apps,
+            LauncherTab::Clip => LauncherTab::Ascii,
+        };
+        self.set_tab(prev);
     }
 
     /// Appends printable UTF-8 text (including `ñ` and composed accents) to `query`.
@@ -210,6 +246,7 @@ impl LauncherState {
         match self.tab {
             LauncherTab::Apps => self.filtered_apps.len(),
             LauncherTab::Ascii => self.filtered_ascii.len(),
+            LauncherTab::Clip => self.filtered_clip.len(),
         }
     }
 
@@ -301,14 +338,14 @@ impl LauncherState {
 
     const fn row_stride(&self) -> usize {
         match self.tab {
-            LauncherTab::Apps => 1,
+            LauncherTab::Apps | LauncherTab::Clip => 1,
             LauncherTab::Ascii => ASCII_GRID_COLS,
         }
     }
 
     const fn visible_capacity(&self) -> usize {
         match self.tab {
-            LauncherTab::Apps => MAX_VISIBLE_ROWS,
+            LauncherTab::Apps | LauncherTab::Clip => MAX_VISIBLE_ROWS,
             LauncherTab::Ascii => ASCII_VISIBLE_CELLS,
         }
     }
@@ -340,7 +377,7 @@ impl LauncherState {
         ASCII_EMOTICONS.get(raw_idx)
     }
 
-    /// Returns the currently highlighted action (`LaunchApp` or `CopyAscii`), or `None` if empty.
+    /// Returns the currently highlighted action (`LaunchApp`, `CopyAscii`, or `CopyClip`), or `None` if empty.
     #[must_use]
     pub fn activate(&self) -> Option<LauncherSelection> {
         match self.tab {
@@ -356,6 +393,13 @@ impl LauncherState {
                 ASCII_EMOTICONS
                     .get(idx)
                     .map(|item| LauncherSelection::CopyAscii(item.glyph))
+            }
+            LauncherTab::Clip => {
+                let &idx = self.filtered_clip.get(self.selected)?;
+                self.clip_entries
+                    .get(idx)
+                    .cloned()
+                    .map(LauncherSelection::CopyClip)
             }
         }
     }
@@ -384,9 +428,22 @@ impl LauncherState {
             .collect()
     }
 
+    /// Visible slice of filtered clipboard entries `(filtered_position, &str)`.
+    #[must_use]
+    pub fn visible_clip(&self) -> Vec<(usize, &str)> {
+        self.filtered_clip
+            .iter()
+            .enumerate()
+            .skip(self.scroll_offset)
+            .take(MAX_VISIBLE_ROWS)
+            .filter_map(|(pos, &idx)| self.clip_entries.get(idx).map(|s| (pos, s.as_str())))
+            .collect()
+    }
+
     fn recompute_filters(&mut self) {
         self.filtered_apps = filter_apps(&self.apps, &self.query);
         self.filtered_ascii = filter_ascii_emoticons(&self.query);
+        self.filtered_clip = filter_clip(&self.clip_entries, &self.query);
         self.clamp_selection();
     }
 
@@ -435,6 +492,21 @@ fn filter_apps(apps: &[DesktopEntry], query: &str) -> Vec<usize> {
 
     prefix.extend(contains);
     prefix
+}
+
+fn filter_clip(entries: &[String], query: &str) -> Vec<usize> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return (0..entries.len()).collect();
+    }
+
+    let needle = normalize_search(trimmed);
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| normalize_search(entry).contains(&needle))
+        .map(|(idx, _)| idx)
+        .collect()
 }
 
 /// Renders the compact `evoker:launcher` (`460x352 px` logical) onto a 100 % opaque `Pixmap`
@@ -559,6 +631,26 @@ pub fn draw_launcher(
         target: LauncherHitTarget::Tab(LauncherTab::Ascii),
     });
 
+    let clip_x = ascii_x
+        .saturating_add(i32::try_from(ascii_w).unwrap_or(64))
+        .saturating_add(tab_gap);
+    let clip_w = draw_chip_label_scaled(
+        pixmap,
+        text_engine,
+        (clip_x, chip_y),
+        chip_h,
+        "CLIP",
+        tab_colors(LauncherTab::Clip),
+        scale,
+    );
+    layout.regions.push(LauncherHitRegion {
+        x: clip_x,
+        y: chip_y,
+        w: clip_w,
+        h: chip_h,
+        target: LauncherHitTarget::Tab(LauncherTab::Clip),
+    });
+
     let count_text = format!("{}", state.match_count());
     let count_w = text_engine.shape_line(&count_text).width_px;
     let count_x = i32::try_from(width.saturating_sub(count_w).saturating_sub(pad)).unwrap_or(0);
@@ -629,7 +721,8 @@ pub fn draw_launcher(
     );
     let footer_hints = match state.tab() {
         LauncherTab::Apps => "TAB ASCII  ENTER ABRIR  ESC CERRAR",
-        LauncherTab::Ascii => "TAB APPS  ENTER COPIAR  ESC CERRAR",
+        LauncherTab::Ascii => "TAB CLIP  ENTER COPIAR  ESC CERRAR",
+        LauncherTab::Clip => "TAB APPS  ENTER COPIAR  ESC CERRAR",
     };
     let _ = draw_text_in_band(
         pixmap,
@@ -652,7 +745,12 @@ pub fn draw_launcher(
     }
 
     if state.match_count() == 0 {
-        let msg_w = text_engine.shape_line(EMPTY_MATCHES_LABEL).width_px;
+        let empty_label = if state.tab() == LauncherTab::Clip && state.clipboard_is_empty() {
+            EMPTY_CLIP_LABEL
+        } else {
+            EMPTY_MATCHES_LABEL
+        };
+        let msg_w = text_engine.shape_line(empty_label).width_px;
         let msg_x = i32::try_from(width.saturating_sub(msg_w) / 2).unwrap_or(pad_i);
         let _ = draw_text_in_band(
             pixmap,
@@ -660,7 +758,7 @@ pub fn draw_launcher(
             msg_x,
             list_top,
             list_h,
-            EMPTY_MATCHES_LABEL,
+            empty_label,
             palette.muted,
         );
         return layout;
@@ -853,6 +951,63 @@ pub fn draw_launcher(
                 );
             }
         }
+        LauncherTab::Clip => {
+            let max_rows_u32 = u32::try_from(MAX_VISIBLE_ROWS).unwrap_or(8);
+            let row_h = (list_h / max_rows_u32).max(16);
+            for (vis_idx, (pos, entry)) in state.visible_clip().into_iter().enumerate() {
+                let row_y = list_top.saturating_add(
+                    i32::try_from(u32::try_from(vis_idx).unwrap_or(0).saturating_mul(row_h))
+                        .unwrap_or(0),
+                );
+                let is_selected = pos == state.selected_index();
+                let is_hovered = state.hovered() == Some(LauncherHitTarget::Item(pos));
+                if is_selected {
+                    fill_rect(pixmap, search_x, row_y, search_w, row_h, focus_colors.bg);
+                    stroke_rect_border(
+                        pixmap,
+                        search_x,
+                        row_y,
+                        search_w,
+                        row_h,
+                        border_px,
+                        focus_colors.border,
+                    );
+                    if let Some(bar_color) = focus_colors.focus_bar {
+                        fill_rect(pixmap, search_x, row_y, focus_bar_w, row_h, bar_color);
+                    }
+                } else if is_hovered {
+                    fill_rect(pixmap, search_x, row_y, search_w, row_h, hover_colors.bg);
+                    stroke_rect_border(
+                        pixmap,
+                        search_x,
+                        row_y,
+                        search_w,
+                        row_h,
+                        border_px,
+                        hover_colors.border,
+                    );
+                }
+
+                layout.regions.push(LauncherHitRegion {
+                    x: search_x,
+                    y: row_y,
+                    w: search_w,
+                    h: row_h,
+                    target: LauncherHitTarget::Item(pos),
+                });
+
+                let preview = format_clipboard_preview(entry, CLIP_PREVIEW_MAX_CHARS);
+                let fg = if is_selected {
+                    focus_colors.fg
+                } else if is_hovered {
+                    hover_colors.fg
+                } else {
+                    palette.fg
+                };
+                let _ =
+                    draw_text_in_band(pixmap, text_engine, row_text_x, row_y, row_h, &preview, fg);
+            }
+        }
     }
 
     layout
@@ -904,7 +1059,7 @@ mod tests {
 
     #[test]
     fn utf8_input_with_enie_accents_and_multibyte_backspace() {
-        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps());
+        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
         assert!(state.push_text("ñáéü"));
         assert_eq!(state.query(), "ñáéü");
 
@@ -939,7 +1094,7 @@ mod tests {
 
     #[test]
     fn tab_switching_navigation_scroll_and_empty_matches() {
-        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps());
+        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
         assert_eq!(state.tab(), LauncherTab::Apps);
         assert_eq!(state.match_count(), 3);
 
@@ -1005,7 +1160,7 @@ mod tests {
             Err(err) => panic!("pixmap alloc failed: {err}"),
         };
 
-        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps());
+        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
         let _ = state.push_text("ñá");
         draw_launcher(
             &mut pixmap,
@@ -1089,7 +1244,7 @@ mod tests {
         let Ok(mut pm_apps) = new_opaque_pixmap(LAUNCHER_WIDTH, LAUNCHER_HEIGHT, palette.bg) else {
             return;
         };
-        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps());
+        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
         let apps_layout = draw_launcher(
             &mut pm_apps,
             &mut engine,
@@ -1108,13 +1263,18 @@ mod tests {
             .iter()
             .find(|r| r.target == LauncherHitTarget::Tab(LauncherTab::Ascii))
             .copied();
+        let clip_tab = apps_layout
+            .regions
+            .iter()
+            .find(|r| r.target == LauncherHitTarget::Tab(LauncherTab::Clip))
+            .copied();
         let item1 = apps_layout
             .regions
             .iter()
             .find(|r| r.target == LauncherHitTarget::Item(1))
             .copied();
-        assert!(apps_tab.is_some() && ascii_tab.is_some() && item1.is_some());
-        if let (Some(at), Some(st), Some(it)) = (apps_tab, ascii_tab, item1) {
+        assert!(apps_tab.is_some() && ascii_tab.is_some() && clip_tab.is_some() && item1.is_some());
+        if let (Some(at), Some(st), Some(ct), Some(it)) = (apps_tab, ascii_tab, clip_tab, item1) {
             assert_eq!(
                 apps_layout.hit_test(at.x + 2, at.y + 2),
                 Some(LauncherHitTarget::Tab(LauncherTab::Apps))
@@ -1122,6 +1282,10 @@ mod tests {
             assert_eq!(
                 apps_layout.hit_test(st.x + 2, st.y + 2),
                 Some(LauncherHitTarget::Tab(LauncherTab::Ascii))
+            );
+            assert_eq!(
+                apps_layout.hit_test(ct.x + 2, ct.y + 2),
+                Some(LauncherHitTarget::Tab(LauncherTab::Clip))
             );
             assert_eq!(
                 apps_layout.hit_test(it.x + 4, it.y + 4),
@@ -1192,5 +1356,49 @@ mod tests {
         assert_eq!(state.scroll_offset(), super::ASCII_GRID_COLS);
         assert!(state.scroll_rows(-1));
         assert_eq!(state.scroll_offset(), 0);
+    }
+
+    #[test]
+    fn clip_tab_cycles_filters_activates_and_handles_empty_history() {
+        let clip = vec![
+            "cargo test --workspace".to_owned(),
+            "línea uno\nlínea dos con ñandú".to_owned(),
+            "https://example.org".to_owned(),
+        ];
+        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps(), clip);
+
+        // Tab cycles APPS -> ASCII -> CLIP -> APPS and Shift+Tab cycles backward.
+        state.toggle_tab();
+        assert_eq!(state.tab(), LauncherTab::Ascii);
+        state.toggle_tab();
+        assert_eq!(state.tab(), LauncherTab::Clip);
+        assert_eq!(state.match_count(), 3);
+        assert_eq!(
+            state.activate(),
+            Some(LauncherSelection::CopyClip(
+                "cargo test --workspace".to_owned()
+            ))
+        );
+
+        // Incremental UTF-8/accent-insensitive filtering in CLIP.
+        assert!(state.push_text("nandu"));
+        assert_eq!(state.match_count(), 1);
+        assert_eq!(
+            state.activate(),
+            Some(LauncherSelection::CopyClip(
+                "línea uno\nlínea dos con ñandú".to_owned()
+            ))
+        );
+
+        // Clearing clipboard history updates open launcher state cleanly.
+        state.set_clipboard_entries(Vec::new());
+        assert!(state.clipboard_is_empty());
+        assert_eq!(state.match_count(), 0);
+        assert_eq!(state.activate(), None);
+
+        state.toggle_tab();
+        assert_eq!(state.tab(), LauncherTab::Apps);
+        state.toggle_tab_prev();
+        assert_eq!(state.tab(), LauncherTab::Clip);
     }
 }
