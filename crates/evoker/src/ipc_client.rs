@@ -354,8 +354,9 @@ fn parse_widget_kind(raw: &str) -> Result<WidgetKind, String> {
         "notes" => Ok(WidgetKind::Notes),
         "command" => Ok(WidgetKind::Command),
         "ping" => Ok(WidgetKind::Ping),
+        "now_playing" | "now-playing" | "media" => Ok(WidgetKind::NowPlaying),
         other => Err(format!(
-            "invalid widget `{other}`: expected `pomodoro`, `notes`, `command`, or `ping`"
+            "invalid widget `{other}`: expected `pomodoro`, `notes`, `command`, `ping`, or `now_playing`"
         )),
     }
 }
@@ -366,9 +367,10 @@ fn parse_widget_target(raw: &str) -> Result<WidgetTarget, String> {
         "notes" => Ok(WidgetTarget::Notes),
         "command" => Ok(WidgetTarget::Command),
         "ping" => Ok(WidgetTarget::Ping),
+        "now_playing" | "now-playing" | "media" => Ok(WidgetTarget::NowPlaying),
         "all" => Ok(WidgetTarget::All),
         other => Err(format!(
-            "invalid widget target `{other}`: expected `pomodoro`, `notes`, `command`, `ping`, or `all`"
+            "invalid widget target `{other}`: expected `pomodoro`, `notes`, `command`, `ping`, `now_playing`, or `all`"
         )),
     }
 }
@@ -545,6 +547,24 @@ mod tests {
                 },
             }
         );
+        for alias in ["now_playing", "now-playing", "media"] {
+            assert_eq!(
+                parse_ctl_subcommand(&["widget", "toggle", alias])?,
+                IpcRequest::Widget {
+                    action: WidgetAction::Toggle {
+                        kind: WidgetKind::NowPlaying,
+                    },
+                }
+            );
+            assert_eq!(
+                parse_ctl_subcommand(&["widget", "show", alias])?,
+                IpcRequest::Widget {
+                    action: WidgetAction::Show {
+                        target: WidgetTarget::NowPlaying,
+                    },
+                }
+            );
+        }
         assert_eq!(
             parse_ctl_subcommand(&["widget", "pomodoro", "start"])?,
             IpcRequest::Widget {

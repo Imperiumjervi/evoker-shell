@@ -4,17 +4,18 @@
 //! - `evoker:widget-command` — Direct `argv` command runner (no shell) with bounded timeout.
 //! - `evoker:widget-ping` — Background ICMP latency probe with average and TUI sparkline.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use calloop::channel::Sender;
 use evoker_core::{
-    config::WidgetsConfig,
+    config::{WidgetKind, WidgetsConfig},
     palette::{Palette, Rgb},
     theme::{ComponentState, Theme},
 };
@@ -23,9 +24,10 @@ use tiny_skia::Pixmap;
 
 use crate::modules::bar_common::Painter;
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
+use crate::sources::mpris::PlaybackStatus;
 use crate::wayland::output::ScaleFactor;
 
-/// Logical width shared by all four desktop widgets.
+/// Logical width shared by all five desktop widgets.
 pub const WIDGET_WIDTH: u32 = 276;
 /// Logical height of `evoker:widget-pomodoro`.
 pub const POMODORO_HEIGHT: u32 = 136;
@@ -35,8 +37,11 @@ pub const NOTES_HEIGHT: u32 = 196;
 pub const COMMAND_HEIGHT: u32 = 148;
 /// Logical height of `evoker:widget-ping`.
 pub const PING_HEIGHT: u32 = 140;
+/// Logical height of `evoker:widget-now-playing`.
+pub const NOW_PLAYING_HEIGHT: u32 = 132;
 
-const HEADER_H: f32 = 24.0;
+/// Shared logical height of the draggable `[ HEADER ]` bar on every desktop widget.
+pub const HEADER_H: f32 = 24.0;
 const PAD: f32 = 8.0;
 const BUTTON_H: f32 = 22.0;
 const ROW_H: f32 = 20.0;
@@ -1286,7 +1291,289 @@ pub fn draw_ping_widget(
 }
 
 // ============================================================================
-// Shared TUI Chrome Helpers
+// 5. Now Playing Widget (`evoker:widget-now-playing`, reuses MPRIS state)
+// ============================================================================
+
+/// Clickable targets inside `evoker:widget-now-playing`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NowPlayingHitTarget {
+    Header,
+    Prev,
+    PlayPause,
+    Next,
+}
+
+/// Lightweight view model fed from `MprisState::active_player()` into `draw_now_playing_widget`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NowPlayingView {
+    pub title: String,
+    pub artist: String,
+    pub status: PlaybackStatus,
+    pub progress: f32,
+    pub can_prev: bool,
+    pub can_next: bool,
+    pub has_player: bool,
+    pub hovered: Option<NowPlayingHitTarget>,
+}
+
+impl Default for NowPlayingView {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            artist: String::new(),
+            status: PlaybackStatus::Stopped,
+            progress: 0.0,
+            can_prev: false,
+            can_next: false,
+            has_player: false,
+            hovered: None,
+        }
+    }
+}
+
+/// Renders `evoker:widget-now-playing` onto an opaque pixmap.
+pub fn draw_now_playing_widget(
+    pixmap: &mut Pixmap,
+    text: &mut TextEngine,
+    palette: &Palette,
+    scale: ScaleFactor,
+    view: &NowPlayingView,
+) -> WidgetLayout<NowPlayingHitTarget> {
+    let mut layout = WidgetLayout::default();
+    let badge = if !view.has_player {
+        "SIN MEDIA"
+    } else {
+        match view.status {
+            PlaybackStatus::Playing => "PLAY",
+            PlaybackStatus::Paused => "PAUSA",
+            PlaybackStatus::Stopped => "STOP",
+        }
+    };
+    let is_playing = view.has_player && view.status == PlaybackStatus::Playing;
+    let (inner_x, inner_w, mut y, border_px) = paint_widget_chrome(
+        pixmap,
+        text,
+        palette,
+        scale,
+        "[ NOW PLAYING ]",
+        Some(badge),
+        is_playing,
+    );
+
+    let border_i32 = i32::try_from(border_px).unwrap_or(1);
+    let header_hu = u32::try_from(scale.snap_px(HEADER_H).max(1)).unwrap_or(1);
+    layout.regions.push(WidgetHitRegion {
+        x: border_i32,
+        y: border_i32,
+        w: pixmap.width().saturating_sub(border_px.saturating_mul(2)),
+        h: header_hu,
+        target: NowPlayingHitTarget::Header,
+    });
+
+    // Title row.
+    let title_h = scale.snap_px(18.0).max(1);
+    let title_hu = u32::try_from(title_h).unwrap_or(1);
+    let (title_text, title_fg) = if !view.has_player || view.title.trim().is_empty() {
+        ("Sin reproducción".to_owned(), palette.muted)
+    } else {
+        (truncate_chars(view.title.trim(), 30), palette.fg)
+    };
+    let _ = draw_text_in_band(pixmap, text, inner_x, y, title_hu, &title_text, title_fg);
+    y = y.saturating_add(title_h).saturating_add(scale.snap_px(2.0));
+
+    // Artist row.
+    let artist_h = scale.snap_px(16.0).max(1);
+    let artist_hu = u32::try_from(artist_h).unwrap_or(1);
+    let artist_text = if !view.has_player {
+        "MPRIS inactivo".to_owned()
+    } else if view.artist.trim().is_empty() {
+        "—".to_owned()
+    } else {
+        truncate_chars(view.artist.trim(), 32)
+    };
+    let _ = draw_text_in_band(
+        pixmap,
+        text,
+        inner_x,
+        y,
+        artist_hu,
+        &artist_text,
+        palette.muted,
+    );
+    y = y
+        .saturating_add(artist_h)
+        .saturating_add(scale.snap_px(6.0));
+
+    // TUI progress bar (100% opaque, sharp corners).
+    let bar_h = scale.snap_px(10.0).max(4);
+    let bar_hu = u32::try_from(bar_h).unwrap_or(4);
+    let inner_wu = u32::try_from(inner_w).unwrap_or(1);
+    fill_rect(pixmap, inner_x, y, inner_wu, bar_hu, palette.chip_bg);
+    stroke_rect_border(
+        pixmap,
+        inner_x,
+        y,
+        inner_wu,
+        bar_hu,
+        border_px,
+        palette.border,
+    );
+    let clamped_progress = if view.progress.is_finite() {
+        view.progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let track_inner_w = inner_wu.saturating_sub(border_px.saturating_mul(2));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let fill_wu = ((f64::from(track_inner_w) * f64::from(clamped_progress)).round() as u32)
+        .min(track_inner_w);
+    if fill_wu > 0 {
+        fill_rect(
+            pixmap,
+            inner_x.saturating_add(border_i32),
+            y.saturating_add(border_i32),
+            fill_wu,
+            bar_hu.saturating_sub(border_px.saturating_mul(2)).max(1),
+            palette.accent1,
+        );
+    }
+    y = y.saturating_add(bar_h).saturating_add(scale.snap_px(8.0));
+
+    // Three clickable transport buttons: [PREV] [PLAY/PAUSE] [NEXT].
+    let gap = scale.snap_px(4.0).max(2);
+    let btn_w = (inner_w.saturating_sub(gap.saturating_mul(2)) / 3).max(1);
+    let btn_h = scale.snap_px(BUTTON_H).max(1);
+    let buttons = [
+        (NowPlayingHitTarget::Prev, "PREV", false, view.can_prev),
+        (
+            NowPlayingHitTarget::PlayPause,
+            if is_playing { "PAUSE" } else { "PLAY" },
+            is_playing,
+            view.has_player,
+        ),
+        (NowPlayingHitTarget::Next, "NEXT", false, view.can_next),
+    ];
+    for (idx, (target, label, active, enabled)) in buttons.into_iter().enumerate() {
+        let idx_i32 = i32::try_from(idx).unwrap_or(0);
+        let bx = inner_x.saturating_add(idx_i32.saturating_mul(btn_w.saturating_add(gap)));
+        let hovered = enabled && view.hovered == Some(target);
+        draw_button(
+            pixmap, text, palette, border_px, bx, y, btn_w, btn_h, label, hovered, active,
+        );
+        layout.regions.push(WidgetHitRegion {
+            x: bx,
+            y,
+            w: u32::try_from(btn_w).unwrap_or(1),
+            h: u32::try_from(btn_h).unwrap_or(1),
+            target,
+        });
+    }
+
+    layout
+}
+
+// ============================================================================
+// Free Positioning & Atomic Layout Persistence (`widgets-layout.json`)
+// ============================================================================
+
+/// Persisted top-left logical position of a desktop widget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WidgetPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Persisted map of desktop widget positions (`<state_dir>/widgets-layout.json`).
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WidgetsLayoutStore {
+    pub positions: BTreeMap<WidgetKind, WidgetPosition>,
+}
+
+impl WidgetsLayoutStore {
+    /// Loads saved widget positions from `path`, falling back to empty defaults on missing or invalid JSON.
+    #[must_use]
+    pub fn load_from_file(path: &Path) -> Self {
+        match fs::read_to_string(path) {
+            Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Atomically persists widget positions to `path` (`write temp` + `rename`).
+    pub fn save_atomic(&self, path: &Path) -> io::Result<()> {
+        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let payload =
+            serde_json::to_string_pretty(self).map_err(|err| io::Error::other(err.to_string()))?;
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("widgets-layout.json");
+        let tmp_path =
+            path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+        if let Err(err) = fs::write(&tmp_path, payload.as_bytes()) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+        if let Err(err) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn get(&self, kind: WidgetKind) -> Option<WidgetPosition> {
+        self.positions.get(&kind).copied()
+    }
+
+    pub fn set(&mut self, kind: WidgetKind, pos: WidgetPosition) {
+        self.positions.insert(kind, pos);
+    }
+}
+
+/// Clamps a widget's logical `(x, y)` inside the output bounds while respecting top/bottom bar insets.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn clamp_widget_pos(
+    x: i32,
+    y: i32,
+    widget_w: u32,
+    widget_h: u32,
+    out_w: u32,
+    out_h: u32,
+    top_inset: i32,
+    bottom_inset: i32,
+) -> WidgetPosition {
+    let min_x = 0;
+    let max_x = i32::try_from(out_w)
+        .unwrap_or(i32::MAX)
+        .saturating_sub(i32::try_from(widget_w).unwrap_or(0))
+        .max(min_x);
+    let min_y = top_inset.max(0);
+    let max_y = i32::try_from(out_h)
+        .unwrap_or(i32::MAX)
+        .saturating_sub(bottom_inset.max(0))
+        .saturating_sub(i32::try_from(widget_h).unwrap_or(0))
+        .max(min_y);
+    WidgetPosition {
+        x: x.clamp(min_x, max_x),
+        y: y.clamp(min_y, max_y),
+    }
+}
+
+/// Returns `true` when surface-local logical `y` falls within a widget's draggable header band.
+#[must_use]
+pub fn is_widget_header_y(local_y: f64) -> bool {
+    local_y >= 0.0 && local_y <= f64::from(HEADER_H) + 2.0
+}
 // ============================================================================
 
 /// Paints the shared 100% opaque TUI widget frame + `[ HEADER ]` band using [`Painter`].
@@ -1416,17 +1703,23 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use evoker_core::{config::WidgetsConfig, palette::Palette};
+    use evoker_core::{
+        config::{WidgetKind, WidgetsConfig},
+        palette::Palette,
+    };
     use tiny_skia::Pixmap;
 
     use crate::modules::bar_common::test_support::{assert_opaque, engine};
+    use crate::sources::mpris::PlaybackStatus;
     use crate::wayland::output::ScaleFactor;
 
     use super::{
-        COMMAND_HEIGHT, CommandHitTarget, CommandWidgetState, NOTES_HEIGHT, NotesHitTarget,
-        NotesWidgetState, PING_HEIGHT, POMODORO_HEIGHT, PingHitTarget, PingSample, PingWidgetState,
-        PomodoroHitTarget, PomodoroPhase, PomodoroWidgetState, WIDGET_WIDTH, draw_command_widget,
-        draw_notes_widget, draw_ping_widget, draw_pomodoro_widget, parse_ping_output,
+        COMMAND_HEIGHT, CommandHitTarget, CommandWidgetState, NOTES_HEIGHT, NOW_PLAYING_HEIGHT,
+        NotesHitTarget, NotesWidgetState, NowPlayingHitTarget, NowPlayingView, PING_HEIGHT,
+        POMODORO_HEIGHT, PingHitTarget, PingSample, PingWidgetState, PomodoroHitTarget,
+        PomodoroPhase, PomodoroWidgetState, WIDGET_WIDTH, WidgetPosition, WidgetsLayoutStore,
+        clamp_widget_pos, draw_command_widget, draw_notes_widget, draw_now_playing_widget,
+        draw_ping_widget, draw_pomodoro_widget, is_widget_header_y, parse_ping_output,
     };
 
     #[test]
@@ -1572,5 +1865,101 @@ mod tests {
             ping_layout.hit_test(probe_btn.x + 2, probe_btn.y + 2),
             Some(PingHitTarget::ProbeNow)
         );
+
+        // 5. Now Playing (active track + empty state)
+        let mut pix = Pixmap::new(WIDGET_WIDTH, NOW_PLAYING_HEIGHT).expect("pixmap");
+        let active_view = NowPlayingView {
+            title: "Bohemian Rhapsody (Remastered 2011)".to_owned(),
+            artist: "Queen".to_owned(),
+            status: PlaybackStatus::Playing,
+            progress: 0.42,
+            can_prev: true,
+            can_next: true,
+            has_player: true,
+            hovered: Some(NowPlayingHitTarget::PlayPause),
+        };
+        let np_layout = draw_now_playing_widget(&mut pix, &mut text, &palette, scale, &active_view);
+        assert_opaque(&pix);
+        for target in [
+            NowPlayingHitTarget::Header,
+            NowPlayingHitTarget::Prev,
+            NowPlayingHitTarget::PlayPause,
+            NowPlayingHitTarget::Next,
+        ] {
+            let region = np_layout
+                .regions
+                .iter()
+                .find(|r| r.target == target)
+                .expect("now playing hit region");
+            assert_eq!(np_layout.hit_test(region.x + 2, region.y + 2), Some(target));
+        }
+
+        let mut empty_pix = Pixmap::new(WIDGET_WIDTH, NOW_PLAYING_HEIGHT).expect("pixmap");
+        let empty_layout = draw_now_playing_widget(
+            &mut empty_pix,
+            &mut text,
+            &palette,
+            scale,
+            &NowPlayingView::default(),
+        );
+        assert_opaque(&empty_pix);
+        assert!(
+            empty_layout
+                .regions
+                .iter()
+                .any(|r| r.target == NowPlayingHitTarget::Header)
+        );
+    }
+
+    #[test]
+    fn clamp_widget_pos_respects_output_and_bar_insets() {
+        // Inside bounds -> unchanged.
+        assert_eq!(
+            clamp_widget_pos(100, 80, 276, 132, 1920, 1080, 28, 28),
+            WidgetPosition { x: 100, y: 80 }
+        );
+        // Negative / overlapping top bar -> clamped to (0, top_inset).
+        assert_eq!(
+            clamp_widget_pos(-40, 5, 276, 132, 1920, 1080, 28, 28),
+            WidgetPosition { x: 0, y: 28 }
+        );
+        // Past right/bottom edges -> clamped inside visible area above bottom bar.
+        assert_eq!(
+            clamp_widget_pos(5000, 5000, 276, 132, 1920, 1080, 28, 28),
+            WidgetPosition {
+                x: 1920 - 276,
+                y: 1080 - 28 - 132
+            }
+        );
+        assert!(is_widget_header_y(12.0));
+        assert!(!is_widget_header_y(60.0));
+    }
+
+    #[test]
+    fn widgets_layout_store_atomic_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "evoker-widgets-layout-test-{}-{nanos}",
+            std::process::id()
+        ));
+        let file = dir.join("widgets-layout.json");
+
+        // Missing file loads empty without error.
+        let mut store = WidgetsLayoutStore::load_from_file(&file);
+        assert!(store.positions.is_empty());
+
+        store.set(WidgetKind::Pomodoro, WidgetPosition { x: 24, y: 48 });
+        store.set(WidgetKind::NowPlaying, WidgetPosition { x: 320, y: 96 });
+        store.save_atomic(&file)?;
+
+        let reloaded = WidgetsLayoutStore::load_from_file(&file);
+        assert_eq!(reloaded, store);
+        assert_eq!(
+            reloaded.get(WidgetKind::NowPlaying),
+            Some(WidgetPosition { x: 320, y: 96 })
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 }

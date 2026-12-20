@@ -216,6 +216,7 @@ pub enum WidgetTarget {
     Notes,
     Command,
     Ping,
+    NowPlaying,
     All,
 }
 
@@ -1242,6 +1243,16 @@ mod tests {
                 },
             },
             IpcRequest::Widget {
+                action: super::WidgetAction::Toggle {
+                    kind: super::WidgetKind::NowPlaying,
+                },
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::Show {
+                    target: super::WidgetTarget::NowPlaying,
+                },
+            },
+            IpcRequest::Widget {
                 action: super::WidgetAction::Status,
             },
             IpcRequest::Widget {
@@ -1298,7 +1309,11 @@ mod tests {
         ));
 
         let status = super::WidgetsStatus {
-            visible: vec![super::WidgetKind::Pomodoro, super::WidgetKind::Ping],
+            visible: vec![
+                super::WidgetKind::Pomodoro,
+                super::WidgetKind::Ping,
+                super::WidgetKind::NowPlaying,
+            ],
             pomodoro_running: true,
             pomodoro_phase: "focus".to_owned(),
             pomodoro_remaining_secs: 1200,

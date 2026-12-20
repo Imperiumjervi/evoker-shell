@@ -495,7 +495,7 @@ impl Default for PopupsConfig {
     }
 }
 
-/// Identifier of each Stage 4A desktop TUI widget (`Layer::Bottom`).
+/// Identifier of each Stage 4 desktop TUI widget (`Layer::Bottom`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WidgetKind {
@@ -503,13 +503,21 @@ pub enum WidgetKind {
     Notes,
     Command,
     Ping,
+    #[serde(rename = "now_playing")]
+    NowPlaying,
 }
 
 impl WidgetKind {
-    /// All four built-in desktop widgets in deterministic order.
-    pub const ALL: [Self; 4] = [Self::Pomodoro, Self::Notes, Self::Command, Self::Ping];
+    /// All five built-in desktop widgets in deterministic order.
+    pub const ALL: [Self; 5] = [
+        Self::Pomodoro,
+        Self::Notes,
+        Self::Command,
+        Self::Ping,
+        Self::NowPlaying,
+    ];
 
-    /// Canonical lowercase identifier (`"pomodoro"`, `"notes"`, `"command"`, `"ping"`).
+    /// Canonical lowercase identifier (`"pomodoro"`, `"notes"`, `"command"`, `"ping"`, `"now_playing"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -517,6 +525,7 @@ impl WidgetKind {
             Self::Notes => "notes",
             Self::Command => "command",
             Self::Ping => "ping",
+            Self::NowPlaying => "now_playing",
         }
     }
 
@@ -528,6 +537,7 @@ impl WidgetKind {
             Self::Notes => "widget-notes",
             Self::Command => "widget-command",
             Self::Ping => "widget-ping",
+            Self::NowPlaying => "widget-now-playing",
         }
     }
 }
@@ -951,6 +961,12 @@ impl EvokerPaths {
     #[must_use]
     pub fn widgets_notes_file(&self) -> PathBuf {
         self.state_dir.join("widgets-notes.json")
+    }
+
+    /// `$XDG_STATE_HOME/evoker/widgets-layout.json`
+    #[must_use]
+    pub fn widgets_layout_file(&self) -> PathBuf {
+        self.state_dir.join("widgets-layout.json")
     }
 
     /// `$XDG_RUNTIME_DIR/evoker/ipc.sock`, when runtime dir is available.
@@ -1394,6 +1410,10 @@ max_entry_bytes = 65536
             PathBuf::from("/custom/state/evoker/crash.log")
         );
         assert_eq!(
+            with_xdg.widgets_layout_file(),
+            PathBuf::from("/custom/state/evoker/widgets-layout.json")
+        );
+        assert_eq!(
             with_xdg.ipc_socket(),
             Some(PathBuf::from("/run/user/1000/evoker/ipc.sock"))
         );
@@ -1725,7 +1745,7 @@ metrics_interval_ms = 2000
         let custom = Config::from_toml_str(
             r#"
 [widgets]
-enabled = ["pomodoro", "notes", "ping"]
+enabled = ["pomodoro", "notes", "ping", "now_playing"]
 pomodoro_work_mins = 50
 pomodoro_break_mins = 10
 command_argv = ["cargo", "check", "--release"]
@@ -1741,8 +1761,14 @@ margin_y = 20
             vec![
                 super::WidgetKind::Pomodoro,
                 super::WidgetKind::Notes,
-                super::WidgetKind::Ping
+                super::WidgetKind::Ping,
+                super::WidgetKind::NowPlaying,
             ]
+        );
+        assert_eq!(super::WidgetKind::NowPlaying.as_str(), "now_playing");
+        assert_eq!(
+            super::WidgetKind::NowPlaying.surface_name(),
+            "widget-now-playing"
         );
         assert_eq!(custom.widgets.pomodoro_work_mins, 50);
         assert_eq!(custom.widgets.pomodoro_break_mins, 10);

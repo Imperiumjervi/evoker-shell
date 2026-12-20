@@ -124,7 +124,7 @@ use crate::modules::gallery::{
 };
 use crate::modules::launcher::{
     LAUNCHER_HEIGHT, LAUNCHER_WIDTH, LauncherHitTarget, LauncherLayout, LauncherSelection,
-    LauncherState, draw_launcher,
+    LauncherState, build_web_search_url, draw_launcher,
 };
 use crate::modules::lock::{
     LockAuthOutcome, LockState, LockSubmitOutcome, draw_lock_screen, sample_lock_clock,
@@ -175,11 +175,13 @@ use crate::modules::wallpaper::{
     WallpaperSurfaceContext, extract_palette_from_decoded,
 };
 use crate::modules::widgets::{
-    COMMAND_HEIGHT, CommandHitTarget, CommandWidgetState, NOTES_HEIGHT, NotesHitTarget,
-    NotesWidgetState, PING_HEIGHT, POMODORO_HEIGHT, PingHitTarget, PingWidgetState,
-    PomodoroHitTarget, PomodoroWidgetState, WIDGET_WIDTH, WidgetBgEvent, WidgetLayout,
-    draw_command_widget, draw_notes_widget, draw_ping_widget, draw_pomodoro_widget,
-    spawn_command_run, spawn_ping_probe,
+    COMMAND_HEIGHT, CommandHitTarget, CommandWidgetState, NOTES_HEIGHT, NOW_PLAYING_HEIGHT,
+    NotesHitTarget, NotesWidgetState, NowPlayingHitTarget, NowPlayingView, PING_HEIGHT,
+    POMODORO_HEIGHT, PingHitTarget, PingWidgetState, PomodoroHitTarget, PomodoroWidgetState,
+    WIDGET_WIDTH, WidgetBgEvent, WidgetLayout, WidgetPosition, WidgetsLayoutStore,
+    clamp_widget_pos, draw_command_widget, draw_notes_widget, draw_now_playing_widget,
+    draw_ping_widget, draw_pomodoro_widget, is_widget_header_y, spawn_command_run,
+    spawn_ping_probe,
 };
 use crate::modules::{
     bar_bottom::{self, BottomHitTarget, BottomLayout},
@@ -597,6 +599,10 @@ pub struct WaylandState {
     notes_widget: Option<WidgetSurface<NotesHitTarget>>,
     command_widget: Option<WidgetSurface<CommandHitTarget>>,
     ping_widget: Option<WidgetSurface<PingHitTarget>>,
+    now_playing_widget: Option<WidgetSurface<NowPlayingHitTarget>>,
+    now_playing_hovered: Option<NowPlayingHitTarget>,
+    widgets_layout: WidgetsLayoutStore,
+    widget_drag: Option<(WidgetKind, f64, f64)>,
     pomodoro_state: PomodoroWidgetState,
     notes_state: NotesWidgetState,
     command_state: CommandWidgetState,
@@ -723,6 +729,11 @@ impl WaylandState {
             .unwrap_or_default();
         let command_state = CommandWidgetState::from_config(&ctx.config.widgets);
         let ping_state = PingWidgetState::from_config(&ctx.config.widgets);
+        let widgets_layout = ctx
+            .paths
+            .as_ref()
+            .map(|p| WidgetsLayoutStore::load_from_file(&p.widgets_layout_file()))
+            .unwrap_or_default();
 
         let mut state = Self {
             registry_state: RegistryState::new(globals),
@@ -779,6 +790,10 @@ impl WaylandState {
             notes_widget: None,
             command_widget: None,
             ping_widget: None,
+            now_playing_widget: None,
+            now_playing_hovered: None,
+            widgets_layout,
+            widget_drag: None,
             pomodoro_state,
             notes_state,
             command_state,
@@ -1412,6 +1427,56 @@ impl WaylandState {
                         &self.palette,
                         scale,
                         state,
+                    );
+                },
+            )?;
+        }
+        if let Some(ref mut w) = self.now_playing_widget {
+            let now = Instant::now();
+            let view = if let Some(player) = self.mpris.active_player() {
+                let title = if player.metadata.title.is_empty() {
+                    player.identity.clone()
+                } else {
+                    player.metadata.title.clone()
+                };
+                let progress =
+                    player
+                        .metadata
+                        .length_us
+                        .filter(|&len| len > 0)
+                        .map_or(0.0, |len| {
+                            let pos = player.extrapolated_position_us(now);
+                            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                            let ratio = (pos as f64 / len as f64).clamp(0.0, 1.0) as f32;
+                            ratio
+                        });
+                NowPlayingView {
+                    title,
+                    artist: player.metadata.artist.clone(),
+                    status: player.status,
+                    progress,
+                    can_prev: player.capabilities.can_go_previous,
+                    can_next: player.capabilities.can_go_next,
+                    has_player: true,
+                    hovered: self.now_playing_hovered,
+                }
+            } else {
+                NowPlayingView {
+                    hovered: self.now_playing_hovered,
+                    ..NowPlayingView::default()
+                }
+            };
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                |pixmap, scale| {
+                    w.layout = draw_now_playing_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        &view,
                     );
                 },
             )?;
@@ -2261,6 +2326,9 @@ impl WaylandState {
             w.surface.redraw.mark_dirty();
         }
         if let Some(ref mut w) = self.ping_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.now_playing_widget {
             w.surface.redraw.mark_dirty();
         }
         if let Some(ref mut osd) = self.osd {
@@ -3623,6 +3691,10 @@ impl WaylandState {
         }
         self.mark_all_bars_dirty();
 
+        if let Some(ref mut w) = self.now_playing_widget {
+            w.surface.redraw.mark_dirty();
+        }
+
         if self.media_popup.is_some() {
             let mask = MediaControlMask::from_player(
                 self.mpris.active_player(),
@@ -4094,50 +4166,78 @@ impl WaylandState {
 
     // ---- Stage 4A Desktop TUI Widgets (`Layer::Bottom`, `evoker:widget-*`) ----------------
 
-    fn widget_top_margin(&self) -> i32 {
-        let base = if self.bar_visibility.is_visible(BarKind::Top) {
-            i32::from(self.config.bars.height)
-        } else {
-            0
-        };
-        base.saturating_add(self.config.widgets.margin_y)
-    }
-
-    fn widget_bottom_margin(&self) -> i32 {
-        let base = if self.bar_visibility.is_visible(BarKind::Bottom) {
-            i32::from(self.config.bars.height)
-        } else {
-            0
-        };
-        base.saturating_add(self.config.widgets.margin_y)
-    }
-
-    fn widget_placement(&self, kind: WidgetKind) -> (Anchor, (i32, i32, i32, i32), (u32, u32)) {
-        let mx = self.config.widgets.margin_x;
-        let top = self.widget_top_margin();
-        let bottom = self.widget_bottom_margin();
+    const fn widget_size(kind: WidgetKind) -> (u32, u32) {
         match kind {
-            WidgetKind::Pomodoro => (
-                Anchor::TOP | Anchor::LEFT,
-                (top, 0, 0, mx),
-                (WIDGET_WIDTH, POMODORO_HEIGHT),
-            ),
-            WidgetKind::Notes => (
-                Anchor::TOP | Anchor::RIGHT,
-                (top, mx, 0, 0),
-                (WIDGET_WIDTH, NOTES_HEIGHT),
-            ),
-            WidgetKind::Command => (
-                Anchor::BOTTOM | Anchor::LEFT,
-                (0, 0, bottom, mx),
-                (WIDGET_WIDTH, COMMAND_HEIGHT),
-            ),
-            WidgetKind::Ping => (
-                Anchor::BOTTOM | Anchor::RIGHT,
-                (0, mx, bottom, 0),
-                (WIDGET_WIDTH, PING_HEIGHT),
-            ),
+            WidgetKind::Pomodoro => (WIDGET_WIDTH, POMODORO_HEIGHT),
+            WidgetKind::Notes => (WIDGET_WIDTH, NOTES_HEIGHT),
+            WidgetKind::Command => (WIDGET_WIDTH, COMMAND_HEIGHT),
+            WidgetKind::Ping => (WIDGET_WIDTH, PING_HEIGHT),
+            WidgetKind::NowPlaying => (WIDGET_WIDTH, NOW_PLAYING_HEIGHT),
         }
+    }
+
+    fn widget_output_bounds(&self, output_id: u64) -> (u32, u32, i32, i32) {
+        let (out_w, out_h) = self
+            .tracker
+            .get(output_id)
+            .and_then(|o| o.logical_size)
+            .unwrap_or((1920, 1080));
+        let top_inset = if self.bar_visibility.is_visible(BarKind::Top) {
+            i32::from(self.config.bars.height)
+        } else {
+            0
+        };
+        let bottom_inset = if self.bar_visibility.is_visible(BarKind::Bottom) {
+            i32::from(self.config.bars.height)
+        } else {
+            0
+        };
+        (out_w, out_h, top_inset, bottom_inset)
+    }
+
+    fn default_widget_pos(
+        &self,
+        kind: WidgetKind,
+        out_w: u32,
+        out_h: u32,
+        top_inset: i32,
+        bottom_inset: i32,
+    ) -> WidgetPosition {
+        let mx = self.config.widgets.margin_x;
+        let my = self.config.widgets.margin_y;
+        let (w, h) = Self::widget_size(kind);
+        let out_wi = i32::try_from(out_w).unwrap_or(1920);
+        let out_hi = i32::try_from(out_h).unwrap_or(1080);
+        let wi = i32::try_from(w).unwrap_or(276);
+        let hi = i32::try_from(h).unwrap_or(132);
+        let top_y = top_inset.saturating_add(my);
+        let bottom_y = out_hi
+            .saturating_sub(bottom_inset)
+            .saturating_sub(hi)
+            .saturating_sub(my);
+        let right_x = out_wi.saturating_sub(wi).saturating_sub(mx);
+        let (raw_x, raw_y) = match kind {
+            WidgetKind::Pomodoro => (mx, top_y),
+            WidgetKind::Notes => (right_x, top_y),
+            WidgetKind::Command => (mx, bottom_y),
+            WidgetKind::Ping => (right_x, bottom_y),
+            WidgetKind::NowPlaying => (
+                mx,
+                top_y
+                    .saturating_add(i32::try_from(POMODORO_HEIGHT).unwrap_or(136))
+                    .saturating_add(my),
+            ),
+        };
+        clamp_widget_pos(raw_x, raw_y, w, h, out_w, out_h, top_inset, bottom_inset)
+    }
+
+    fn resolved_widget_pos(&self, kind: WidgetKind, output_id: u64) -> WidgetPosition {
+        let (out_w, out_h, top_inset, bottom_inset) = self.widget_output_bounds(output_id);
+        let (w, h) = Self::widget_size(kind);
+        let raw = self.widgets_layout.get(kind).unwrap_or_else(|| {
+            self.default_widget_pos(kind, out_w, out_h, top_inset, bottom_inset)
+        });
+        clamp_widget_pos(raw.x, raw.y, w, h, out_w, out_h, top_inset, bottom_inset)
     }
 
     fn create_widget_surface(
@@ -4155,7 +4255,8 @@ impl WaylandState {
             .get(output_id)
             .map(|o| o.scale)
             .unwrap_or_default();
-        let (anchor, margin, size) = self.widget_placement(kind);
+        let size = Self::widget_size(kind);
+        let pos = self.resolved_widget_pos(kind, output_id);
         let qh = self.qh.clone();
         let canvas = ShmCanvas::new(&self.shm).map_err(|err| err.to_string())?;
         let wl_surface = self.compositor.create_surface(&qh);
@@ -4174,8 +4275,8 @@ impl WaylandState {
             Some(evoker_core::namespace(kind.surface_name())),
             Some(&output),
         );
-        layer.set_anchor(anchor);
-        layer.set_margin(margin.0, margin.1, margin.2, margin.3);
+        layer.set_anchor(Anchor::TOP | Anchor::LEFT);
+        layer.set_margin(pos.y, 0, 0, pos.x);
         layer.set_size(size.0, size.1);
         layer.set_exclusive_zone(0);
         let kb_mode = if kind == WidgetKind::Notes {
@@ -4253,6 +4354,7 @@ impl WaylandState {
             WidgetKind::Notes => self.notes_widget.is_some(),
             WidgetKind::Command => self.command_widget.is_some(),
             WidgetKind::Ping => self.ping_widget.is_some(),
+            WidgetKind::NowPlaying => self.now_playing_widget.is_some(),
         }
     }
 
@@ -4301,11 +4403,25 @@ impl WaylandState {
                 self.trigger_ping_probe();
                 self.arm_ping_timer();
             }
+            WidgetKind::NowPlaying => {
+                self.now_playing_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+            }
         }
         Ok(())
     }
 
     fn hide_widget(&mut self, kind: WidgetKind) {
+        if self
+            .widget_drag
+            .is_some_and(|(drag_kind, _, _)| drag_kind == kind)
+        {
+            self.widget_drag = None;
+        }
         match kind {
             WidgetKind::Pomodoro => {
                 self.pomodoro_widget = None;
@@ -4325,6 +4441,10 @@ impl WaylandState {
                 self.ping_widget = None;
                 self.ping_state.set_hovered(None);
             }
+            WidgetKind::NowPlaying => {
+                self.now_playing_widget = None;
+                self.now_playing_hovered = None;
+            }
         }
     }
 
@@ -4335,6 +4455,83 @@ impl WaylandState {
         self.cancel_pomodoro_timer();
     }
 
+    fn handle_widget_drag_motion(&mut self, kind: WidgetKind, cur_x: f64, cur_y: f64) -> bool {
+        let Some((drag_kind, grab_x, grab_y)) = self.widget_drag else {
+            return false;
+        };
+        if drag_kind != kind {
+            return false;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let dx = (cur_x - grab_x).round() as i32;
+        #[allow(clippy::cast_possible_truncation)]
+        let dy = (cur_y - grab_y).round() as i32;
+        if dx == 0 && dy == 0 {
+            return true;
+        }
+        let output_id = match kind {
+            WidgetKind::Pomodoro => self.pomodoro_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Notes => self.notes_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Command => self.command_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Ping => self.ping_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::NowPlaying => self.now_playing_widget.as_ref().map(|w| w.output_id),
+        };
+        let Some(output_id) = output_id else {
+            return true;
+        };
+        let cur_pos = self.resolved_widget_pos(kind, output_id);
+        let (out_w, out_h, top_inset, bottom_inset) = self.widget_output_bounds(output_id);
+        let (w, h) = Self::widget_size(kind);
+        let next_pos = clamp_widget_pos(
+            cur_pos.x.saturating_add(dx),
+            cur_pos.y.saturating_add(dy),
+            w,
+            h,
+            out_w,
+            out_h,
+            top_inset,
+            bottom_inset,
+        );
+        self.widgets_layout.set(kind, next_pos);
+        let layer_opt = match kind {
+            WidgetKind::Pomodoro => self
+                .pomodoro_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::Notes => self
+                .notes_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::Command => self
+                .command_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::Ping => self
+                .ping_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::NowPlaying => self
+                .now_playing_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+        };
+        if let Some(layer) = layer_opt {
+            layer.set_margin(next_pos.y, 0, 0, next_pos.x);
+            layer.wl_surface().commit();
+        }
+        true
+    }
+
+    fn finish_widget_drag(&mut self) {
+        if self.widget_drag.take().is_some()
+            && let Some(ref paths) = self.paths
+        {
+            let _ = self
+                .widgets_layout
+                .save_atomic(&paths.widgets_layout_file());
+        }
+    }
+
     fn reconfigure_widgets(&mut self) {
         self.pomodoro_state.reconfigure(
             self.config.widgets.pomodoro_work_mins,
@@ -4343,38 +4540,56 @@ impl WaylandState {
         self.command_state.reconfigure(&self.config.widgets);
         self.ping_state.reconfigure(&self.config.widgets);
 
-        let (_, pomo_m, _) = self.widget_placement(WidgetKind::Pomodoro);
-        if let Some(ref mut w) = self.pomodoro_widget {
-            if let Some(ref layer) = w.surface.layer {
-                layer.set_margin(pomo_m.0, pomo_m.1, pomo_m.2, pomo_m.3);
-                layer.commit();
+        if let Some(output_id) = self.pomodoro_widget.as_ref().map(|w| w.output_id) {
+            let pos = self.resolved_widget_pos(WidgetKind::Pomodoro, output_id);
+            if let Some(ref mut w) = self.pomodoro_widget {
+                if let Some(ref layer) = w.surface.layer {
+                    layer.set_margin(pos.y, 0, 0, pos.x);
+                    layer.commit();
+                }
+                w.surface.redraw.mark_dirty();
             }
-            w.surface.redraw.mark_dirty();
         }
-        let (_, notes_m, _) = self.widget_placement(WidgetKind::Notes);
-        if let Some(ref mut w) = self.notes_widget {
-            if let Some(ref layer) = w.surface.layer {
-                layer.set_margin(notes_m.0, notes_m.1, notes_m.2, notes_m.3);
-                layer.commit();
+        if let Some(output_id) = self.notes_widget.as_ref().map(|w| w.output_id) {
+            let pos = self.resolved_widget_pos(WidgetKind::Notes, output_id);
+            if let Some(ref mut w) = self.notes_widget {
+                if let Some(ref layer) = w.surface.layer {
+                    layer.set_margin(pos.y, 0, 0, pos.x);
+                    layer.commit();
+                }
+                w.surface.redraw.mark_dirty();
             }
-            w.surface.redraw.mark_dirty();
         }
-        let (_, cmd_m, _) = self.widget_placement(WidgetKind::Command);
-        if let Some(ref mut w) = self.command_widget {
-            if let Some(ref layer) = w.surface.layer {
-                layer.set_margin(cmd_m.0, cmd_m.1, cmd_m.2, cmd_m.3);
-                layer.commit();
+        if let Some(output_id) = self.command_widget.as_ref().map(|w| w.output_id) {
+            let pos = self.resolved_widget_pos(WidgetKind::Command, output_id);
+            if let Some(ref mut w) = self.command_widget {
+                if let Some(ref layer) = w.surface.layer {
+                    layer.set_margin(pos.y, 0, 0, pos.x);
+                    layer.commit();
+                }
+                w.surface.redraw.mark_dirty();
             }
-            w.surface.redraw.mark_dirty();
         }
-        let (_, ping_m, _) = self.widget_placement(WidgetKind::Ping);
-        if let Some(ref mut w) = self.ping_widget {
-            if let Some(ref layer) = w.surface.layer {
-                layer.set_margin(ping_m.0, ping_m.1, ping_m.2, ping_m.3);
-                layer.commit();
+        if let Some(output_id) = self.ping_widget.as_ref().map(|w| w.output_id) {
+            let pos = self.resolved_widget_pos(WidgetKind::Ping, output_id);
+            if let Some(ref mut w) = self.ping_widget {
+                if let Some(ref layer) = w.surface.layer {
+                    layer.set_margin(pos.y, 0, 0, pos.x);
+                    layer.commit();
+                }
+                w.surface.redraw.mark_dirty();
             }
-            w.surface.redraw.mark_dirty();
             self.arm_ping_timer();
+        }
+        if let Some(output_id) = self.now_playing_widget.as_ref().map(|w| w.output_id) {
+            let pos = self.resolved_widget_pos(WidgetKind::NowPlaying, output_id);
+            if let Some(ref mut w) = self.now_playing_widget {
+                if let Some(ref layer) = w.surface.layer {
+                    layer.set_margin(pos.y, 0, 0, pos.x);
+                    layer.commit();
+                }
+                w.surface.redraw.mark_dirty();
+            }
         }
     }
 
@@ -4490,6 +4705,7 @@ impl WaylandState {
                     WidgetTarget::Notes => &[WidgetKind::Notes],
                     WidgetTarget::Command => &[WidgetKind::Command],
                     WidgetTarget::Ping => &[WidgetKind::Ping],
+                    WidgetTarget::NowPlaying => &[WidgetKind::NowPlaying],
                     WidgetTarget::All => &WidgetKind::ALL,
                 };
                 for &kind in targets {
@@ -4505,6 +4721,7 @@ impl WaylandState {
                     WidgetTarget::Notes => &[WidgetKind::Notes],
                     WidgetTarget::Command => &[WidgetKind::Command],
                     WidgetTarget::Ping => &[WidgetKind::Ping],
+                    WidgetTarget::NowPlaying => &[WidgetKind::NowPlaying],
                     WidgetTarget::All => &WidgetKind::ALL,
                 };
                 for &kind in targets {
@@ -6494,6 +6711,29 @@ impl WaylandState {
                 let _ = self.clipboard_history.push_text(&text);
                 let _ = self.clipboard.copy_text(&self.qh, seat_id, text, serial);
             }
+            Some(LauncherSelection::ShellCommand(cmd)) => {
+                let argv = ["sh".to_owned(), "-c".to_owned(), cmd];
+                if let Err(err) = spawn_detached(&argv, None) {
+                    let mut stderr = io::stderr();
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: launcher failed spawning shell command: {err}",
+                        evoker_core::APP_ID,
+                    );
+                }
+            }
+            Some(LauncherSelection::WebSearch(query)) => {
+                let url = build_web_search_url(&query);
+                let argv = ["xdg-open".to_owned(), url];
+                if let Err(err) = spawn_detached(&argv, None) {
+                    let mut stderr = io::stderr();
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: launcher failed opening web search: {err}",
+                        evoker_core::APP_ID,
+                    );
+                }
+            }
             None => {}
         }
     }
@@ -6918,6 +7158,13 @@ impl WaylandState {
         {
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if self.handle_widget_drag_motion(
+                        WidgetKind::Pomodoro,
+                        event.position.0,
+                        event.position.1,
+                    ) {
+                        return;
+                    }
                     let target = self.pomodoro_widget.as_ref().and_then(|w| {
                         let (px, py) =
                             logical_to_physical_point(w.surface.render_scale(), event.position);
@@ -6936,6 +7183,9 @@ impl WaylandState {
                         w.surface.redraw.mark_dirty();
                     }
                 }
+                PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                    self.finish_widget_drag();
+                }
                 PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
                     let hit = self.pomodoro_widget.as_ref().and_then(|w| {
                         let (px, py) =
@@ -6952,6 +7202,9 @@ impl WaylandState {
                         if let Some(ref mut w) = self.pomodoro_widget {
                             w.surface.redraw.mark_dirty();
                         }
+                    } else if is_widget_header_y(event.position.1) {
+                        self.widget_drag =
+                            Some((WidgetKind::Pomodoro, event.position.0, event.position.1));
                     }
                 }
                 _ => {}
@@ -6966,6 +7219,13 @@ impl WaylandState {
         {
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if self.handle_widget_drag_motion(
+                        WidgetKind::Notes,
+                        event.position.0,
+                        event.position.1,
+                    ) {
+                        return;
+                    }
                     let target = self.notes_widget.as_ref().and_then(|w| {
                         let (px, py) =
                             logical_to_physical_point(w.surface.render_scale(), event.position);
@@ -6984,22 +7244,30 @@ impl WaylandState {
                         w.surface.redraw.mark_dirty();
                     }
                 }
+                PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                    self.finish_widget_drag();
+                }
                 PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
                     let hit = self.notes_widget.as_ref().and_then(|w| {
                         let (px, py) =
                             logical_to_physical_point(w.surface.render_scale(), event.position);
                         w.layout.hit_test(px, py)
                     });
-                    let changed = match hit {
-                        Some(NotesHitTarget::ToggleItem(idx)) => self.notes_state.toggle(idx),
-                        Some(NotesHitTarget::RemoveItem(idx)) => self.notes_state.remove(idx),
-                        Some(NotesHitTarget::ClearDone) => self.notes_state.clear_done() > 0,
-                        Some(NotesHitTarget::InputArea) | None => false,
-                    };
-                    if changed {
-                        self.save_notes_state();
-                        if let Some(ref mut w) = self.notes_widget {
-                            w.surface.redraw.mark_dirty();
+                    if hit.is_none() && is_widget_header_y(event.position.1) {
+                        self.widget_drag =
+                            Some((WidgetKind::Notes, event.position.0, event.position.1));
+                    } else {
+                        let changed = match hit {
+                            Some(NotesHitTarget::ToggleItem(idx)) => self.notes_state.toggle(idx),
+                            Some(NotesHitTarget::RemoveItem(idx)) => self.notes_state.remove(idx),
+                            Some(NotesHitTarget::ClearDone) => self.notes_state.clear_done() > 0,
+                            Some(NotesHitTarget::InputArea) | None => false,
+                        };
+                        if changed {
+                            self.save_notes_state();
+                            if let Some(ref mut w) = self.notes_widget {
+                                w.surface.redraw.mark_dirty();
+                            }
                         }
                     }
                 }
@@ -7015,6 +7283,13 @@ impl WaylandState {
         {
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if self.handle_widget_drag_motion(
+                        WidgetKind::Command,
+                        event.position.0,
+                        event.position.1,
+                    ) {
+                        return;
+                    }
                     let target = self.command_widget.as_ref().and_then(|w| {
                         let (px, py) =
                             logical_to_physical_point(w.surface.render_scale(), event.position);
@@ -7033,6 +7308,9 @@ impl WaylandState {
                         w.surface.redraw.mark_dirty();
                     }
                 }
+                PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                    self.finish_widget_drag();
+                }
                 PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
                     let hit = self.command_widget.as_ref().and_then(|w| {
                         let (px, py) =
@@ -7041,6 +7319,9 @@ impl WaylandState {
                     });
                     if hit == Some(CommandHitTarget::Run) {
                         self.trigger_command_run();
+                    } else if hit.is_none() && is_widget_header_y(event.position.1) {
+                        self.widget_drag =
+                            Some((WidgetKind::Command, event.position.0, event.position.1));
                     }
                 }
                 _ => {}
@@ -7055,6 +7336,13 @@ impl WaylandState {
         {
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if self.handle_widget_drag_motion(
+                        WidgetKind::Ping,
+                        event.position.0,
+                        event.position.1,
+                    ) {
+                        return;
+                    }
                     let target = self.ping_widget.as_ref().and_then(|w| {
                         let (px, py) =
                             logical_to_physical_point(w.surface.render_scale(), event.position);
@@ -7073,6 +7361,9 @@ impl WaylandState {
                         w.surface.redraw.mark_dirty();
                     }
                 }
+                PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                    self.finish_widget_drag();
+                }
                 PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
                     let hit = self.ping_widget.as_ref().and_then(|w| {
                         let (px, py) =
@@ -7081,6 +7372,91 @@ impl WaylandState {
                     });
                     if hit == Some(PingHitTarget::ProbeNow) {
                         self.trigger_ping_probe();
+                    } else if hit.is_none() && is_widget_header_y(event.position.1) {
+                        self.widget_drag =
+                            Some((WidgetKind::Ping, event.position.0, event.position.1));
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
+            .now_playing_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if self.handle_widget_drag_motion(
+                        WidgetKind::NowPlaying,
+                        event.position.0,
+                        event.position.1,
+                    ) {
+                        return;
+                    }
+                    let target = self.now_playing_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    if self.now_playing_hovered != target {
+                        self.now_playing_hovered = target;
+                        if let Some(ref mut w) = self.now_playing_widget {
+                            w.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.now_playing_hovered.take().is_some()
+                        && let Some(ref mut w) = self.now_playing_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                    self.finish_widget_drag();
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let hit = self.now_playing_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    match hit {
+                        Some(NowPlayingHitTarget::Prev) => {
+                            if let Some(bus_name) =
+                                self.mpris.active_player().map(|p| p.bus_name.clone())
+                            {
+                                let _ =
+                                    self.send_mpris_command(MprisCommand::Previous { bus_name });
+                            }
+                        }
+                        Some(NowPlayingHitTarget::PlayPause) => {
+                            if let Some(bus_name) =
+                                self.mpris.active_player().map(|p| p.bus_name.clone())
+                            {
+                                let _ =
+                                    self.send_mpris_command(MprisCommand::PlayPause { bus_name });
+                            }
+                        }
+                        Some(NowPlayingHitTarget::Next) => {
+                            if let Some(bus_name) =
+                                self.mpris.active_player().map(|p| p.bus_name.clone())
+                            {
+                                let _ = self.send_mpris_command(MprisCommand::Next { bus_name });
+                            }
+                        }
+                        Some(NowPlayingHitTarget::Header) => {
+                            self.widget_drag =
+                                Some((WidgetKind::NowPlaying, event.position.0, event.position.1));
+                        }
+                        None if is_widget_header_y(event.position.1) => {
+                            self.widget_drag =
+                                Some((WidgetKind::NowPlaying, event.position.0, event.position.1));
+                        }
+                        None => {}
                     }
                 }
                 _ => {}
@@ -8405,6 +8781,12 @@ impl WaylandState {
                     w.surface.scale = scale;
                     w.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut w) = self.now_playing_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
                 if let Some(ref mut osd) = self.osd
                     && osd.output_id == id
                 {
@@ -8500,6 +8882,13 @@ impl WaylandState {
                 }
                 if self.ping_widget.as_ref().is_some_and(|w| w.output_id == id) {
                     self.hide_widget(WidgetKind::Ping);
+                }
+                if self
+                    .now_playing_widget
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::NowPlaying);
                 }
                 if self.launcher.as_ref().is_some_and(|l| l.output_id == id) {
                     self.close_launcher();
@@ -8637,6 +9026,12 @@ impl WaylandState {
             })
             .or_else(|| {
                 self.ping_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.now_playing_widget
                     .as_ref()
                     .filter(|w| w.surface.matches_wl_surface(surface))
                     .map(|w| w.output_id)
@@ -8839,6 +9234,12 @@ impl LayerShellHandler for WaylandState {
             .is_some_and(|w| w.surface.matches_wl_surface(wl_surface))
         {
             self.hide_widget(WidgetKind::Ping);
+        } else if self
+            .now_playing_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(wl_surface))
+        {
+            self.hide_widget(WidgetKind::NowPlaying);
         } else if self
             .launcher
             .as_ref()
@@ -9066,6 +9467,24 @@ impl LayerShellHandler for WaylandState {
             return;
         }
         if let Some(ref mut widget) = self.ping_widget
+            && widget.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                widget.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                widget.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                widget.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut widget) = self.now_playing_widget
             && widget.surface.matches_wl_surface(wl_surface)
         {
             let w = if configure.new_size.0 == 0 {

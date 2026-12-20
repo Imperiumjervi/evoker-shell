@@ -83,8 +83,8 @@ impl SettingsTab {
             Self::General => 7,
             // bars.height, bars.always_visible, 10 top modules, 10 bottom modules
             Self::Bars => 2 + ALL_BAR_MODULES.len() * 2,
-            // 4 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
-            Self::Widgets => 8,
+            // 5 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
+            Self::Widgets => WidgetKind::ALL.len() + 4,
             // rec_dir, rec_audio, rec_remux_mp4
             Self::Capture => 3,
         }
@@ -412,7 +412,7 @@ impl SettingsState {
         matches!(
             (self.tab, idx),
             (SettingsTab::General, 0 | 3 | 6)
-                | (SettingsTab::Widgets, 6)
+                | (SettingsTab::Widgets, 7)
                 | (SettingsTab::Capture, 0)
         )
     }
@@ -422,7 +422,7 @@ impl SettingsState {
             (SettingsTab::General, 0) => Some(&mut self.draft.wallpaper.dir),
             (SettingsTab::General, 3) => Some(&mut self.draft.general.font_primary),
             (SettingsTab::General, 6) => Some(&mut self.draft.general.terminal),
-            (SettingsTab::Widgets, 6) => Some(&mut self.draft.widgets.ping_host),
+            (SettingsTab::Widgets, 7) => Some(&mut self.draft.widgets.ping_host),
             (SettingsTab::Capture, 0) => Some(&mut self.draft.capture.rec_dir),
             _ => None,
         }
@@ -432,7 +432,7 @@ impl SettingsState {
         self.banner = None;
         match (self.tab, idx) {
             (SettingsTab::General, 0 | 3 | 6)
-            | (SettingsTab::Widgets, 6)
+            | (SettingsTab::Widgets, 7)
             | (SettingsTab::Capture, 0) => {
                 self.editing_text = true;
                 SettingsOutcome::Redraw
@@ -524,7 +524,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Widgets, 4) => {
+            (SettingsTab::Widgets, 5) => {
                 let next = step_u16(
                     self.draft.widgets.pomodoro_work_mins,
                     dir,
@@ -537,7 +537,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Widgets, 5) => {
+            (SettingsTab::Widgets, 6) => {
                 let next = step_u16(
                     self.draft.widgets.pomodoro_break_mins,
                     dir,
@@ -550,7 +550,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Widgets, 7) => {
+            (SettingsTab::Widgets, 8) => {
                 let next = step_u64(
                     self.draft.widgets.ping_interval_ms,
                     dir,
@@ -1418,11 +1418,11 @@ pub fn draw_settings(
                 text_engine,
                 &mut layout,
                 ctx,
-                4,
+                5,
                 y,
                 "widgets.pomodoro_work_mins",
                 &work_str,
-                sel == 4,
+                sel == 5,
                 hov,
             );
             y = y.saturating_add(row_step);
@@ -1433,11 +1433,11 @@ pub fn draw_settings(
                 text_engine,
                 &mut layout,
                 ctx,
-                5,
+                6,
                 y,
                 "widgets.pomodoro_break_mins",
                 &break_str,
-                sel == 5,
+                sel == 6,
                 hov,
             );
             y = y.saturating_add(row_step);
@@ -1447,13 +1447,13 @@ pub fn draw_settings(
                 text_engine,
                 &mut layout,
                 ctx,
-                6,
+                7,
                 y,
                 "widgets.ping_host",
                 &draft.widgets.ping_host,
-                sel == 6,
-                hov == Some(SettingsHit::Row(6)),
-                sel == 6 && state.is_editing_text(),
+                sel == 7,
+                hov == Some(SettingsHit::Row(7)),
+                sel == 7 && state.is_editing_text(),
             );
             y = y.saturating_add(row_step);
 
@@ -1463,11 +1463,11 @@ pub fn draw_settings(
                 text_engine,
                 &mut layout,
                 ctx,
-                7,
+                8,
                 y,
                 "widgets.ping_interval_ms",
                 &interval_str,
-                sel == 7,
+                sel == 8,
                 hov,
             );
         }
@@ -1662,13 +1662,19 @@ mod tests {
         assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
         assert_eq!(st.draft().bars.top.first(), Some(&BarModule::Workspaces));
 
-        // Toggle widgets.enabled: ping (row 3) then pomodoro (row 0) -> deterministic order [Pomodoro, Ping].
+        // Toggle widgets.enabled: now_playing (row 4), ping (row 3), then pomodoro (row 0)
+        // -> deterministic order [Pomodoro, Ping, NowPlaying].
         st.select_tab(SettingsTab::Widgets);
+        assert_eq!(st.click(SettingsHit::Row(4)), SettingsOutcome::Redraw);
         assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
         assert_eq!(st.click(SettingsHit::Row(0)), SettingsOutcome::Redraw);
         assert_eq!(
             st.draft().widgets.enabled,
-            vec![WidgetKind::Pomodoro, WidgetKind::Ping]
+            vec![
+                WidgetKind::Pomodoro,
+                WidgetKind::Ping,
+                WidgetKind::NowPlaying
+            ]
         );
     }
 
@@ -1696,23 +1702,23 @@ mod tests {
         }
         assert_eq!(st.draft().bars.height, BAR_HEIGHT_MAX);
 
-        // Widgets -> ping_interval_ms (row 7, step 1000)
+        // Widgets -> ping_interval_ms (row 8, step 1000)
         st.select_tab(SettingsTab::Widgets);
         let initial = st.draft().widgets.ping_interval_ms;
-        st.click(SettingsHit::StepInc(7));
+        st.click(SettingsHit::StepInc(8));
         assert_eq!(
             st.draft().widgets.ping_interval_ms,
             initial + PING_INTERVAL_STEP_MS
         );
         for _ in 0..100 {
-            st.click(SettingsHit::StepDec(7));
+            st.click(SettingsHit::StepDec(8));
         }
         assert_eq!(
             st.draft().widgets.ping_interval_ms,
             WIDGET_PING_INTERVAL_MIN_MS
         );
         for _ in 0..100 {
-            st.click(SettingsHit::StepInc(7));
+            st.click(SettingsHit::StepInc(8));
         }
         assert_eq!(
             st.draft().widgets.ping_interval_ms,

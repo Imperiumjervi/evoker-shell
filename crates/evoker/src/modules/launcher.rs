@@ -93,6 +93,32 @@ pub enum LauncherSelection {
     LaunchApp(DesktopEntry),
     CopyAscii(&'static str),
     CopyClip(String),
+    ShellCommand(String),
+    WebSearch(String),
+}
+
+/// Active prefix command mode when `tab == LauncherTab::Apps`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrefixAction<'a> {
+    Shell(&'a str),
+    Web(&'a str),
+}
+
+/// Builds a DuckDuckGo web search URL with UTF-8 percent-encoding (no extra crates).
+#[must_use]
+pub fn build_web_search_url(query: &str) -> String {
+    let mut encoded = String::with_capacity(query.len().saturating_mul(3));
+    for &byte in query.trim().as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else if byte == b' ' {
+            encoded.push_str("%20");
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    format!("https://duckduckgo.com/?q={encoded}")
 }
 
 /// Pure, Wayland-independent state for `evoker:launcher`.
@@ -240,11 +266,33 @@ impl LauncherState {
         }
     }
 
+    /// Detects `$` (shell command) or `?` (web search) prefix mode in the `APPS` tab.
+    #[must_use]
+    fn prefix_action(&self) -> Option<PrefixAction<'_>> {
+        if self.tab != LauncherTab::Apps {
+            return None;
+        }
+        let trimmed = self.query.trim_start();
+        if let Some(rest) = trimmed.strip_prefix('$') {
+            Some(PrefixAction::Shell(rest.trim()))
+        } else {
+            trimmed
+                .strip_prefix('?')
+                .map(|rest| PrefixAction::Web(rest.trim()))
+        }
+    }
+
     /// Total number of filtered matches in the active tab.
     #[must_use]
     pub fn match_count(&self) -> usize {
         match self.tab {
-            LauncherTab::Apps => self.filtered_apps.len(),
+            LauncherTab::Apps => {
+                if self.prefix_action().is_some() {
+                    1
+                } else {
+                    self.filtered_apps.len()
+                }
+            }
             LauncherTab::Ascii => self.filtered_ascii.len(),
             LauncherTab::Clip => self.filtered_clip.len(),
         }
@@ -377,11 +425,22 @@ impl LauncherState {
         ASCII_EMOTICONS.get(raw_idx)
     }
 
-    /// Returns the currently highlighted action (`LaunchApp`, `CopyAscii`, or `CopyClip`), or `None` if empty.
+    /// Returns the currently highlighted action (`LaunchApp`, `ShellCommand`, `WebSearch`, `CopyAscii`, or `CopyClip`), or `None` if empty.
     #[must_use]
     pub fn activate(&self) -> Option<LauncherSelection> {
         match self.tab {
             LauncherTab::Apps => {
+                if let Some(prefix) = self.prefix_action() {
+                    return match prefix {
+                        PrefixAction::Shell(cmd) if !cmd.is_empty() => {
+                            Some(LauncherSelection::ShellCommand(cmd.to_owned()))
+                        }
+                        PrefixAction::Web(query) if !query.is_empty() => {
+                            Some(LauncherSelection::WebSearch(query.to_owned()))
+                        }
+                        PrefixAction::Shell(_) | PrefixAction::Web(_) => None,
+                    };
+                }
                 let &idx = self.filtered_apps.get(self.selected)?;
                 self.apps
                     .get(idx)
@@ -772,80 +831,125 @@ pub fn draw_launcher(
         LauncherTab::Apps => {
             let max_rows_u32 = u32::try_from(MAX_VISIBLE_ROWS).unwrap_or(8);
             let row_h = (list_h / max_rows_u32).max(16);
-            for (vis_idx, (pos, entry)) in state.visible_apps().into_iter().enumerate() {
-                let row_y = list_top.saturating_add(
-                    i32::try_from(u32::try_from(vis_idx).unwrap_or(0).saturating_mul(row_h))
-                        .unwrap_or(0),
+            if let Some(prefix) = state.prefix_action() {
+                let row_y = list_top;
+                fill_rect(pixmap, search_x, row_y, search_w, row_h, focus_colors.bg);
+                stroke_rect_border(
+                    pixmap,
+                    search_x,
+                    row_y,
+                    search_w,
+                    row_h,
+                    border_px,
+                    focus_colors.border,
                 );
-                let is_selected = pos == state.selected_index();
-                let is_hovered = state.hovered() == Some(LauncherHitTarget::Item(pos));
-                if is_selected {
-                    fill_rect(pixmap, search_x, row_y, search_w, row_h, focus_colors.bg);
-                    stroke_rect_border(
-                        pixmap,
-                        search_x,
-                        row_y,
-                        search_w,
-                        row_h,
-                        border_px,
-                        focus_colors.border,
-                    );
-                    if let Some(bar_color) = focus_colors.focus_bar {
-                        fill_rect(pixmap, search_x, row_y, focus_bar_w, row_h, bar_color);
-                    }
-                } else if is_hovered {
-                    fill_rect(pixmap, search_x, row_y, search_w, row_h, hover_colors.bg);
-                    stroke_rect_border(
-                        pixmap,
-                        search_x,
-                        row_y,
-                        search_w,
-                        row_h,
-                        border_px,
-                        hover_colors.border,
-                    );
+                if let Some(bar_color) = focus_colors.focus_bar {
+                    fill_rect(pixmap, search_x, row_y, focus_bar_w, row_h, bar_color);
                 }
-
                 layout.regions.push(LauncherHitRegion {
                     x: search_x,
                     y: row_y,
                     w: search_w,
                     h: row_h,
-                    target: LauncherHitTarget::Item(pos),
+                    target: LauncherHitTarget::Item(0),
                 });
-
-                let label = if entry.terminal {
-                    format!("{} [T]", entry.name)
-                } else {
-                    entry.name.clone()
+                let (label, fg) = match prefix {
+                    PrefixAction::Shell("") => {
+                        ("[ $ ] Escribe un comando...".to_owned(), palette.muted)
+                    }
+                    PrefixAction::Shell(cmd) => (format!("[ $ ] Ejecutar: {cmd}"), focus_colors.fg),
+                    PrefixAction::Web("") => {
+                        ("[ ? ] Escribe tu búsqueda...".to_owned(), palette.muted)
+                    }
+                    PrefixAction::Web(query) => {
+                        (format!("[ ? ] Buscar en web: {query}"), focus_colors.fg)
+                    }
                 };
-                let fg = if is_selected {
-                    focus_colors.fg
-                } else if is_hovered {
-                    hover_colors.fg
-                } else {
-                    palette.fg
-                };
-                let name_w =
+                let _ =
                     draw_text_in_band(pixmap, text_engine, row_text_x, row_y, row_h, &label, fg);
-
-                if let Some(ref generic) = entry.generic_name {
-                    let sub_x = row_text_x
-                        .saturating_add(i32::try_from(name_w).unwrap_or(0))
-                        .saturating_add(scale.snap_px(10.0).max(6));
-                    let max_x = search_x
-                        .saturating_add(i32::try_from(search_w).unwrap_or(0))
-                        .saturating_sub(scale.snap_px(40.0).max(20));
-                    if sub_x < max_x {
-                        let _ = draw_text_in_band(
+            } else {
+                for (vis_idx, (pos, entry)) in state.visible_apps().into_iter().enumerate() {
+                    let row_y = list_top.saturating_add(
+                        i32::try_from(u32::try_from(vis_idx).unwrap_or(0).saturating_mul(row_h))
+                            .unwrap_or(0),
+                    );
+                    let is_selected = pos == state.selected_index();
+                    let is_hovered = state.hovered() == Some(LauncherHitTarget::Item(pos));
+                    if is_selected {
+                        fill_rect(pixmap, search_x, row_y, search_w, row_h, focus_colors.bg);
+                        stroke_rect_border(
                             pixmap,
-                            text_engine,
-                            sub_x,
+                            search_x,
                             row_y,
+                            search_w,
                             row_h,
-                            generic,
-                            palette.muted,
+                            border_px,
+                            focus_colors.border,
                         );
+                        if let Some(bar_color) = focus_colors.focus_bar {
+                            fill_rect(pixmap, search_x, row_y, focus_bar_w, row_h, bar_color);
+                        }
+                    } else if is_hovered {
+                        fill_rect(pixmap, search_x, row_y, search_w, row_h, hover_colors.bg);
+                        stroke_rect_border(
+                            pixmap,
+                            search_x,
+                            row_y,
+                            search_w,
+                            row_h,
+                            border_px,
+                            hover_colors.border,
+                        );
+                    }
+
+                    layout.regions.push(LauncherHitRegion {
+                        x: search_x,
+                        y: row_y,
+                        w: search_w,
+                        h: row_h,
+                        target: LauncherHitTarget::Item(pos),
+                    });
+
+                    let label = if entry.terminal {
+                        format!("{} [T]", entry.name)
+                    } else {
+                        entry.name.clone()
+                    };
+                    let fg = if is_selected {
+                        focus_colors.fg
+                    } else if is_hovered {
+                        hover_colors.fg
+                    } else {
+                        palette.fg
+                    };
+                    let name_w = draw_text_in_band(
+                        pixmap,
+                        text_engine,
+                        row_text_x,
+                        row_y,
+                        row_h,
+                        &label,
+                        fg,
+                    );
+
+                    if let Some(ref generic) = entry.generic_name {
+                        let sub_x = row_text_x
+                            .saturating_add(i32::try_from(name_w).unwrap_or(0))
+                            .saturating_add(scale.snap_px(10.0).max(6));
+                        let max_x = search_x
+                            .saturating_add(i32::try_from(search_w).unwrap_or(0))
+                            .saturating_sub(scale.snap_px(40.0).max(20));
+                        if sub_x < max_x {
+                            let _ = draw_text_in_band(
+                                pixmap,
+                                text_engine,
+                                sub_x,
+                                row_y,
+                                row_h,
+                                generic,
+                                palette.muted,
+                            );
+                        }
                     }
                 }
             }
@@ -1400,5 +1504,47 @@ mod tests {
         assert_eq!(state.tab(), LauncherTab::Apps);
         state.toggle_tab_prev();
         assert_eq!(state.tab(), LauncherTab::Clip);
+    }
+
+    #[test]
+    fn shell_and_web_prefixes_and_url_encoding() {
+        let mut state = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
+
+        // Empty `$` prefix shows row but does not activate.
+        assert!(state.push_text("$"));
+        assert_eq!(state.match_count(), 1);
+        assert_eq!(state.activate(), None);
+
+        // `$ echo hola` activates ShellCommand.
+        assert!(state.push_text(" echo hola"));
+        assert_eq!(state.match_count(), 1);
+        assert_eq!(
+            state.activate(),
+            Some(LauncherSelection::ShellCommand("echo hola".to_owned()))
+        );
+
+        // Reset and test `?` empty prefix.
+        let mut web = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
+        assert!(web.push_text("  ?  "));
+        assert_eq!(web.match_count(), 1);
+        assert_eq!(web.activate(), None);
+
+        // `? rust wayland ñ` activates WebSearch.
+        assert!(web.push_text("rust wayland ñ"));
+        assert_eq!(web.match_count(), 1);
+        assert_eq!(
+            web.activate(),
+            Some(LauncherSelection::WebSearch("rust wayland ñ".to_owned()))
+        );
+
+        // Percent-encoding UTF-8 without extra crates.
+        assert_eq!(
+            super::build_web_search_url("rust wayland ñ"),
+            "https://duckduckgo.com/?q=rust%20wayland%20%C3%B1"
+        );
+        assert_eq!(
+            super::build_web_search_url("a+b&c=1"),
+            "https://duckduckgo.com/?q=a%2Bb%26c%3D1"
+        );
     }
 }
