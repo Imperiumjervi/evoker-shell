@@ -76,6 +76,10 @@ SUBCOMMANDS:
     caffeine on|off|toggle|status
     wifi on|off|toggle|status
     bluetooth on|off|toggle|status
+    calendar toggle
+    weather refresh
+    audio toggle
+    metrics toggle
     lock
 ";
 
@@ -611,6 +615,31 @@ mod tests {
                 action: evoker_core::ipc::ToggleAction::Toggle,
             }))
         );
+        assert_eq!(
+            parse_args(["ctl", "calendar", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Calendar {
+                action: evoker_core::ipc::CalendarAction::Toggle,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "weather", "refresh"]),
+            Ok(Command::Ctl(IpcRequest::Weather {
+                action: evoker_core::ipc::WeatherAction::Refresh,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "audio", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Audio {
+                action: evoker_core::ipc::AudioAction::Toggle,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "metrics", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Metrics {
+                action: evoker_core::ipc::MetricsAction::Toggle,
+            }))
+        );
+        assert!(parse_args(["ctl", "weather", "invalid"]).is_err());
         assert!(parse_args(["ctl", "dnd", "invalid"]).is_err());
         assert!(parse_args(["ctl", "wifi", "scan"]).is_err());
         assert!(parse_args(["ctl", "bluetooth", "pair"]).is_err());

@@ -19,6 +19,7 @@ pub const LAUNCHER_LABEL: &str = "[ APPS ]";
 pub enum BottomHitTarget {
     Launcher,
     Media,
+    Metrics,
     Volume,
 }
 
@@ -71,6 +72,8 @@ pub struct BottomView<'a> {
     pub hovered: Option<BottomHitTarget>,
     pub launcher_open: bool,
     pub media_open: bool,
+    pub audio_open: bool,
+    pub metrics_open: bool,
 }
 
 /// Paints the bottom bar onto `p.pixmap` and returns its clickable regions.
@@ -114,7 +117,9 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     if has(BarModule::Volume) && !view.volume.is_empty() {
         let w = p.measure(view.volume, 0);
         right_x = width.saturating_sub(edge).saturating_sub(w).max(edge);
-        let vol_colors = if view.hovered == Some(BottomHitTarget::Volume) {
+        let vol_colors = if view.audio_open {
+            focus
+        } else if view.hovered == Some(BottomHitTarget::Volume) {
             hover
         } else if view.volume == VOLUME_UNAVAILABLE_LABEL {
             disabled
@@ -138,8 +143,22 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     {
         let w = p.measure(text, 0);
         if edge.saturating_add(w) <= right_x {
-            p.cell(edge, 0, text, chip);
-            left_end = edge.saturating_add(w);
+            let metrics_colors = if view.metrics_open {
+                focus
+            } else if view.hovered == Some(BottomHitTarget::Metrics) {
+                hover
+            } else {
+                chip
+            };
+            let drawn_w = p.cell(edge, 0, text, metrics_colors);
+            layout.regions.push(BottomHitRegion {
+                x: edge,
+                y: 0,
+                w: u32::try_from(drawn_w).unwrap_or(0),
+                h: bar_h,
+                target: BottomHitTarget::Metrics,
+            });
+            left_end = edge.saturating_add(drawn_w);
         }
     }
 
@@ -233,6 +252,8 @@ mod tests {
                 hovered: None,
                 launcher_open: false,
                 media_open: false,
+                audio_open: false,
+                metrics_open: false,
             };
             let mut painter = Painter::new(&mut pm, &mut text, &palette, scale);
             draw(&mut painter, &view);
@@ -259,6 +280,8 @@ mod tests {
             hovered: None,
             launcher_open: false,
             media_open: false,
+            audio_open: false,
+            metrics_open: false,
         };
         let mut painter = Painter::new(&mut pm, &mut text, &palette, ScaleFactor::default());
         draw(&mut painter, &view);
@@ -288,6 +311,8 @@ mod tests {
                 hovered: None,
                 launcher_open: false,
                 media_open: false,
+                audio_open: false,
+                metrics_open: false,
             },
         );
 
@@ -306,6 +331,8 @@ mod tests {
                 hovered: None,
                 launcher_open: false,
                 media_open: false,
+                audio_open: false,
+                metrics_open: false,
             },
         );
 
@@ -337,9 +364,11 @@ mod tests {
                 hovered: None,
                 launcher_open: false,
                 media_open: false,
+                audio_open: false,
+                metrics_open: false,
             },
         );
-        assert_eq!(layout.regions.len(), 2);
+        assert_eq!(layout.regions.len(), 3);
         let vol = layout
             .regions
             .iter()
@@ -350,8 +379,13 @@ mod tests {
             .iter()
             .find(|r| r.target == BottomHitTarget::Launcher)
             .copied();
-        assert!(vol.is_some() && apps.is_some());
-        if let (Some(vol), Some(apps)) = (vol, apps) {
+        let metrics = layout
+            .regions
+            .iter()
+            .find(|r| r.target == BottomHitTarget::Metrics)
+            .copied();
+        assert!(vol.is_some() && apps.is_some() && metrics.is_some());
+        if let (Some(vol), Some(apps), Some(metrics)) = (vol, apps, metrics) {
             assert_eq!(
                 layout.hit_test(vol.x + 2, 10),
                 Some(BottomHitTarget::Volume)
@@ -360,7 +394,10 @@ mod tests {
                 layout.hit_test(apps.x + 2, 10),
                 Some(BottomHitTarget::Launcher)
             );
-            assert_eq!(layout.hit_test(10, 10), None);
+            assert_eq!(
+                layout.hit_test(metrics.x + 2, 10),
+                Some(BottomHitTarget::Metrics)
+            );
         }
 
         let Ok(mut pm_hover) = new_opaque_pixmap(480, 28, palette.surface) else {
@@ -378,6 +415,8 @@ mod tests {
                 hovered: Some(BottomHitTarget::Launcher),
                 launcher_open: false,
                 media_open: false,
+                audio_open: false,
+                metrics_open: false,
             },
         );
         assert_opaque(&pm_hover);
@@ -399,6 +438,8 @@ mod tests {
                 hovered: None,
                 launcher_open: false,
                 media_open: true,
+                audio_open: false,
+                metrics_open: false,
             },
         );
         assert_opaque(&pm_media);

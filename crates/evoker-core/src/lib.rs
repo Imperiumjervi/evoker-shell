@@ -3,6 +3,7 @@
 //! This crate intentionally has no Wayland or GUI dependencies so all logic
 //! remains testable in headless environments.
 
+pub mod calendar;
 pub mod config;
 pub mod ipc;
 pub mod lrc;

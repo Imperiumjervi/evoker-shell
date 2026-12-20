@@ -25,6 +25,8 @@ const TRAY_CELL_MARGIN_Y: f32 = 3.0;
 pub enum TopHitTarget {
     Workspace(u64),
     App(u64),
+    /// Clock (plus optional cached weather) opening `evoker:calendar`.
+    Clock,
     /// Visible tray item index (`0..TRAY_MAX_VISIBLE`).
     TrayItem(usize),
     /// `+N` overflow chip opening `[ TRAY · +N OCULTOS ]`.
@@ -85,6 +87,10 @@ pub struct TopView<'a> {
     pub workspaces: &'a [WorkspaceView],
     pub apps: &'a [AppView],
     pub clock: &'a str,
+    /// Last cached weather temperature (no network requests from the bar).
+    pub weather: Option<&'a str>,
+    /// `true` while `evoker:calendar` is open (focus style on clock).
+    pub calendar_open: bool,
     /// Battery text; `None` when no battery is present (omitted without reserving space).
     pub battery: Option<&'a str>,
     /// Visible tray items (at most [`TRAY_MAX_VISIBLE`]); empty omits the module with zero width.
@@ -213,9 +219,24 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     for module in view.modules {
         match module {
             BarModule::Clock if !view.clock.is_empty() => {
+                let target = TopHitTarget::Clock;
+                let text = match view.weather {
+                    Some(w) if !w.is_empty() => format!("{} · {w}", view.clock),
+                    _ => view.clock.to_owned(),
+                };
                 right.push((
-                    RightCell::Text(view.clock.to_owned(), 0, CellColors::chip(&palette)),
-                    None,
+                    RightCell::Text(
+                        text,
+                        0,
+                        interactive_cell_colors(
+                            &palette,
+                            view.calendar_open,
+                            false,
+                            false,
+                            view.hovered == Some(target),
+                        ),
+                    ),
+                    Some(target),
                 ));
             }
             BarModule::Battery => {
@@ -484,6 +505,8 @@ mod tests {
             workspaces,
             apps,
             clock: "07/03 09:05",
+            weather: None,
+            calendar_open: false,
             battery,
             tray_items: &[],
             tray_hidden_count: 0,
@@ -603,10 +626,11 @@ mod tests {
         else {
             return;
         };
-        // 2 workspaces + 1 app + `PANEL` + `OFF`.
-        assert_eq!(layout.regions.len(), 5);
-        assert_eq!(layout.regions[3].target, TopHitTarget::QuickPanel);
-        assert_eq!(layout.regions[4].target, TopHitTarget::Power);
+        // 2 workspaces + 1 app + `Clock` + `PANEL` + `OFF`.
+        assert_eq!(layout.regions.len(), 6);
+        assert_eq!(layout.regions[3].target, TopHitTarget::Clock);
+        assert_eq!(layout.regions[4].target, TopHitTarget::QuickPanel);
+        assert_eq!(layout.regions[5].target, TopHitTarget::Power);
         let r0 = layout.regions[0];
         let r1 = layout.regions[1];
         let r2 = layout.regions[2];
@@ -621,11 +645,13 @@ mod tests {
         assert_eq!(layout.hit_test(r2.x + 2, 10), Some(TopHitTarget::App(99)));
         let r3 = layout.regions[3];
         let r4 = layout.regions[4];
+        let r5 = layout.regions[5];
+        assert_eq!(layout.hit_test(r3.x + 2, 10), Some(TopHitTarget::Clock));
         assert_eq!(
-            layout.hit_test(r3.x + 2, 10),
+            layout.hit_test(r4.x + 2, 10),
             Some(TopHitTarget::QuickPanel)
         );
-        assert_eq!(layout.hit_test(r4.x + 2, 10), Some(TopHitTarget::Power));
+        assert_eq!(layout.hit_test(r5.x + 2, 10), Some(TopHitTarget::Power));
         assert_eq!(layout.hit_test(0, 10), None);
         assert_eq!(layout.hit_test(240, 10), None);
 
@@ -657,6 +683,8 @@ mod tests {
             workspaces: &[],
             apps: &[],
             clock: "07/03 09:05",
+            weather: None,
+            calendar_open: false,
             battery: None,
             tray_items: &[],
             tray_hidden_count: 0,
@@ -685,11 +713,12 @@ mod tests {
         };
         assert_opaque(&without);
         assert_opaque(&with);
-        // Hidden module reserves no space and registers no hit region (`PANEL` + `OFF` remain).
-        assert_eq!(layout_without.regions.len(), 2);
-        assert_eq!(layout_without.regions[0].target, TopHitTarget::QuickPanel);
-        assert_eq!(layout_without.regions[1].target, TopHitTarget::Power);
-        assert_eq!(layout_with.regions.len(), 3);
+        // Hidden module reserves no space and registers no hit region (`Clock` + `PANEL` + `OFF` remain).
+        assert_eq!(layout_without.regions.len(), 3);
+        assert_eq!(layout_without.regions[0].target, TopHitTarget::Clock);
+        assert_eq!(layout_without.regions[1].target, TopHitTarget::QuickPanel);
+        assert_eq!(layout_without.regions[2].target, TopHitTarget::Power);
+        assert_eq!(layout_with.regions.len(), 4);
         let profile = layout_with
             .regions
             .iter()
@@ -741,6 +770,8 @@ mod tests {
                     workspaces: &[],
                     apps: &[],
                     clock: "07/03 09:05",
+                    weather: None,
+                    calendar_open: false,
                     battery: None,
                     tray_items: &[],
                     tray_hidden_count: 0,
@@ -757,10 +788,11 @@ mod tests {
             )
         };
         assert_opaque(&empty_pm);
-        // Only `PANEL` and `OFF` are interactive when tray is empty.
-        assert_eq!(empty_layout.regions.len(), 2);
-        assert_eq!(empty_layout.regions[0].target, TopHitTarget::QuickPanel);
-        assert_eq!(empty_layout.regions[1].target, TopHitTarget::Power);
+        // Only `Clock`, `PANEL`, and `OFF` are interactive when tray is empty.
+        assert_eq!(empty_layout.regions.len(), 3);
+        assert_eq!(empty_layout.regions[0].target, TopHitTarget::Clock);
+        assert_eq!(empty_layout.regions[1].target, TopHitTarget::QuickPanel);
+        assert_eq!(empty_layout.regions[2].target, TopHitTarget::Power);
 
         let items = [
             TrayItem {
@@ -801,6 +833,8 @@ mod tests {
                     workspaces: &[],
                     apps: &[],
                     clock: "07/03 09:05",
+                    weather: None,
+                    calendar_open: false,
                     battery: None,
                     tray_items: &items,
                     tray_hidden_count: 3,
@@ -818,14 +852,15 @@ mod tests {
         };
         assert_opaque(&with_tray_pm);
         assert_ne!(empty_pm.data(), with_tray_pm.data());
-        // 2 tray items + "+3" overflow chip + `PANEL` + `OFF`.
-        assert_eq!(tray_layout.regions.len(), 5);
-        assert_eq!(tray_layout.regions[0].target, TopHitTarget::TrayItem(0));
-        assert_eq!(tray_layout.regions[1].target, TopHitTarget::TrayItem(1));
-        assert_eq!(tray_layout.regions[2].target, TopHitTarget::TrayOverflow);
-        assert_eq!(tray_layout.regions[3].target, TopHitTarget::QuickPanel);
-        assert_eq!(tray_layout.regions[4].target, TopHitTarget::Power);
-        let overflow = tray_layout.regions[2];
+        // `Clock` + 2 tray items + "+3" overflow chip + `PANEL` + `OFF`.
+        assert_eq!(tray_layout.regions.len(), 6);
+        assert_eq!(tray_layout.regions[0].target, TopHitTarget::Clock);
+        assert_eq!(tray_layout.regions[1].target, TopHitTarget::TrayItem(0));
+        assert_eq!(tray_layout.regions[2].target, TopHitTarget::TrayItem(1));
+        assert_eq!(tray_layout.regions[3].target, TopHitTarget::TrayOverflow);
+        assert_eq!(tray_layout.regions[4].target, TopHitTarget::QuickPanel);
+        assert_eq!(tray_layout.regions[5].target, TopHitTarget::Power);
+        let overflow = tray_layout.regions[3];
         assert_eq!(
             tray_layout.hit_test(overflow.x + 2, 10),
             Some(TopHitTarget::TrayOverflow)

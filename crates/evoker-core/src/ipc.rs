@@ -139,6 +139,34 @@ pub enum QuickAction {
     Toggle,
 }
 
+/// Action for the `calendar` IPC command (`evoker:calendar` popup).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CalendarAction {
+    Toggle,
+}
+
+/// Action for the `weather` IPC command (Open-Meteo manual refresh).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeatherAction {
+    Refresh,
+}
+
+/// Action for the `audio` IPC command (`evoker:audio` popup).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioAction {
+    Toggle,
+}
+
+/// Action for the `metrics` IPC command (`evoker:metrics` popup).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MetricsAction {
+    Toggle,
+}
+
 /// Action for boolean toggle/status IPC commands (`dnd`, `caffeine`, `wifi`, `bluetooth`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -215,6 +243,18 @@ pub enum IpcRequest {
     },
     Bluetooth {
         action: ToggleAction,
+    },
+    Calendar {
+        action: CalendarAction,
+    },
+    Weather {
+        action: WeatherAction,
+    },
+    Audio {
+        action: AudioAction,
+    },
+    Metrics {
+        action: MetricsAction,
     },
     Lock,
 }
@@ -907,6 +947,30 @@ mod tests {
                     action: ToggleAction::Status,
                 },
                 r#"{"cmd":"bluetooth","action":"status"}"#,
+            ),
+            (
+                IpcRequest::Calendar {
+                    action: super::CalendarAction::Toggle,
+                },
+                r#"{"cmd":"calendar","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::Weather {
+                    action: super::WeatherAction::Refresh,
+                },
+                r#"{"cmd":"weather","action":"refresh"}"#,
+            ),
+            (
+                IpcRequest::Audio {
+                    action: super::AudioAction::Toggle,
+                },
+                r#"{"cmd":"audio","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::Metrics {
+                    action: super::MetricsAction::Toggle,
+                },
+                r#"{"cmd":"metrics","action":"toggle"}"#,
             ),
         ];
 

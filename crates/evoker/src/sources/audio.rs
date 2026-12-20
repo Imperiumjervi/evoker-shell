@@ -13,12 +13,35 @@ pub const VOLUME_SCROLL_STEP_PERCENT: i8 = 5;
 pub const MAX_SCROLL_VOLUME_PERCENT: u8 = 100;
 
 /// Control command sent to the active [`AudioSource`] backend.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioCommand {
     /// Adjusts default sink volume by `delta_percent` (e.g. `+5` or `-5`).
     AdjustVolume(i8),
+    /// Sets default sink volume directly to an absolute percentage (`0..=100`).
+    SetVolume(u8),
     /// Toggles mute on the default sink.
     ToggleMute,
+    /// Switches the PulseAudio/PipeWire default output sink by internal sink name.
+    SetDefaultSink(String),
+    /// Re-queries the list of available output sinks.
+    RefreshSinks,
+}
+
+/// Output sink reported by PulseAudio / `pipewire-pulse`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioSink {
+    pub name: String,
+    pub description: String,
+    pub is_default: bool,
+}
+
+/// Event delivered from an [`AudioSource`] to the main `calloop` loop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AudioEvent {
+    /// Updated default sink volume / mute state.
+    Volume(VolumeState),
+    /// Updated list of available output sinks.
+    Sinks(Vec<AudioSink>),
 }
 
 /// Applies a signed percentage delta to `current_percent`, clamping to `[0, max(100, current)]`.
@@ -58,11 +81,12 @@ impl VolumeState {
     }
 }
 
-/// Deduplicated volume state cached for `bar_bottom`.
+/// Deduplicated volume and sink state cached for `bar_bottom` and `evoker:audio`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioState {
     state: VolumeState,
     label: String,
+    sinks: Vec<AudioSink>,
 }
 
 impl Default for AudioState {
@@ -70,6 +94,7 @@ impl Default for AudioState {
         Self {
             state: VolumeState::unavailable(),
             label: VOLUME_UNAVAILABLE_LABEL.to_owned(),
+            sinks: Vec::new(),
         }
     }
 }
@@ -87,6 +112,27 @@ impl AudioState {
         }
         self.label = next_label;
         true
+    }
+
+    /// Replaces the cached sink list; returns `true` when the list changed.
+    pub fn update_sinks(&mut self, next: Vec<AudioSink>) -> bool {
+        if self.sinks == next {
+            return false;
+        }
+        self.sinks = next;
+        true
+    }
+
+    /// Current normalized default sink volume state.
+    #[must_use]
+    pub const fn volume(&self) -> VolumeState {
+        self.state
+    }
+
+    /// Available output sinks reported by the audio server.
+    #[must_use]
+    pub fn sinks(&self) -> &[AudioSink] {
+        &self.sinks
     }
 
     /// Current formatted volume label.
@@ -137,9 +183,24 @@ impl AudioHandle {
         self.send(AudioCommand::AdjustVolume(delta_percent));
     }
 
+    /// Sets default sink volume directly to `percent` (`0..=100`).
+    pub fn set_volume(&self, percent: u8) {
+        self.send(AudioCommand::SetVolume(percent.min(100)));
+    }
+
     /// Toggles mute on the default sink.
     pub fn toggle_mute(&self) {
         self.send(AudioCommand::ToggleMute);
+    }
+
+    /// Switches the default output sink to `name`.
+    pub fn set_default_sink(&self, name: impl Into<String>) {
+        self.send(AudioCommand::SetDefaultSink(name.into()));
+    }
+
+    /// Requests a fresh sink list from the audio server.
+    pub fn refresh_sinks(&self) {
+        self.send(AudioCommand::RefreshSinks);
     }
 
     /// Stops the audio backend thread (idempotent).
@@ -159,13 +220,13 @@ impl Drop for AudioHandle {
 
 /// Pluggable audio source interface (event-driven PulseAudio in production, mockable in tests).
 pub trait AudioSource: Send {
-    /// Starts delivering volume updates into `tx` and returns a shutdown handle.
-    fn start(self: Box<Self>, tx: Sender<VolumeState>) -> AudioHandle;
+    /// Starts delivering audio updates into `tx` and returns a shutdown handle.
+    fn start(self: Box<Self>, tx: Sender<AudioEvent>) -> AudioHandle;
 }
 
 /// Creates a `calloop` channel and starts the provided [`AudioSource`].
 #[must_use]
-pub fn spawn_with(source: Box<dyn AudioSource>) -> (Channel<VolumeState>, AudioHandle) {
+pub fn spawn_with(source: Box<dyn AudioSource>) -> (Channel<AudioEvent>, AudioHandle) {
     let (tx, rx) = channel::channel();
     let handle = source.start(tx);
     (rx, handle)
@@ -187,7 +248,7 @@ pub fn default_source() -> Box<dyn AudioSource> {
 
 /// Spawns the default compiled audio source bridged to `calloop`.
 #[must_use]
-pub fn spawn() -> (Channel<VolumeState>, AudioHandle) {
+pub fn spawn() -> (Channel<AudioEvent>, AudioHandle) {
     spawn_with(default_source())
 }
 
@@ -197,8 +258,9 @@ pub struct NullAudioSource;
 
 #[cfg(not(feature = "audio"))]
 impl AudioSource for NullAudioSource {
-    fn start(self: Box<Self>, tx: Sender<VolumeState>) -> AudioHandle {
-        let _ = tx.send(VolumeState::unavailable());
+    fn start(self: Box<Self>, tx: Sender<AudioEvent>) -> AudioHandle {
+        let _ = tx.send(AudioEvent::Volume(VolumeState::unavailable()));
+        let _ = tx.send(AudioEvent::Sinks(Vec::new()));
         AudioHandle::noop()
     }
 }
@@ -209,7 +271,7 @@ pub struct PulseAudioSource;
 
 #[cfg(feature = "audio")]
 impl AudioSource for PulseAudioSource {
-    fn start(self: Box<Self>, tx: Sender<VolumeState>) -> AudioHandle {
+    fn start(self: Box<Self>, tx: Sender<AudioEvent>) -> AudioHandle {
         pulse::spawn_pulse_thread(tx)
     }
 }
@@ -229,12 +291,15 @@ mod pulse {
     use libpulse_binding::mainloop::threaded::Mainloop;
     use libpulse_binding::volume::Volume;
 
-    use super::{AudioCommand, AudioHandle, VolumeState, apply_volume_delta};
+    use super::{
+        AudioCommand, AudioEvent, AudioHandle, AudioSink, MAX_SCROLL_VOLUME_PERCENT, VolumeState,
+        apply_volume_delta,
+    };
 
     const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
     const BACKOFF_MAX: Duration = Duration::from_secs(30);
 
-    #[derive(Debug, Clone, Copy)]
+    #[derive(Debug, Clone)]
     enum ControlMsg {
         StateChanged,
         Resync,
@@ -242,7 +307,7 @@ mod pulse {
         Shutdown,
     }
 
-    pub(super) fn spawn_pulse_thread(tx: Sender<VolumeState>) -> AudioHandle {
+    pub(super) fn spawn_pulse_thread(tx: Sender<AudioEvent>) -> AudioHandle {
         let stopped = Arc::new(AtomicBool::new(false));
         let (ctrl_tx, ctrl_rx) = mpsc::channel::<ControlMsg>();
 
@@ -261,7 +326,8 @@ mod pulse {
                     "{}: warning: failed to spawn audio thread ({err}); volume unavailable",
                     evoker_core::APP_ID
                 );
-                let _ = tx.send(VolumeState::unavailable());
+                let _ = tx.send(AudioEvent::Volume(VolumeState::unavailable()));
+                let _ = tx.send(AudioEvent::Sinks(Vec::new()));
                 return AudioHandle::noop();
             }
         };
@@ -282,17 +348,27 @@ mod pulse {
     }
 
     fn run_supervisor(
-        tx: Sender<VolumeState>,
+        tx: Sender<AudioEvent>,
         ctrl_tx: mpsc::Sender<ControlMsg>,
         ctrl_rx: mpsc::Receiver<ControlMsg>,
         stopped: Arc<AtomicBool>,
     ) {
         let last_sent = Arc::new(Mutex::new(None::<VolumeState>));
+        let last_sinks = Arc::new(Mutex::new(None::<Vec<AudioSink>>));
+        let default_sink_name = Arc::new(Mutex::new(None::<String>));
         let mut backoff = BACKOFF_INITIAL;
         let mut warned = false;
 
         while !stopped.load(Ordering::Acquire) {
-            let outcome = run_single_session(&tx, &ctrl_tx, &ctrl_rx, &stopped, &last_sent);
+            let outcome = run_single_session(
+                &tx,
+                &ctrl_tx,
+                &ctrl_rx,
+                &stopped,
+                &last_sent,
+                &last_sinks,
+                &default_sink_name,
+            );
             if outcome.shutdown || stopped.load(Ordering::Acquire) {
                 break;
             }
@@ -301,6 +377,7 @@ mod pulse {
                 warned = false;
             }
             send_dedup(&tx, &last_sent, VolumeState::unavailable());
+            send_sinks_dedup(&tx, &last_sinks, Vec::new());
             if !warned {
                 warned = true;
                 let _ = writeln!(
@@ -324,11 +401,13 @@ mod pulse {
     }
 
     fn run_single_session(
-        tx: &Sender<VolumeState>,
+        tx: &Sender<AudioEvent>,
         ctrl_tx: &mpsc::Sender<ControlMsg>,
         ctrl_rx: &mpsc::Receiver<ControlMsg>,
         stopped: &Arc<AtomicBool>,
         last_sent: &Arc<Mutex<Option<VolumeState>>>,
+        last_sinks: &Arc<Mutex<Option<Vec<AudioSink>>>>,
+        default_sink_name: &Arc<Mutex<Option<String>>>,
     ) -> SessionOutcome {
         let Some(mut mainloop) = Mainloop::new() else {
             return SessionOutcome {
@@ -403,7 +482,8 @@ mod pulse {
                                     InterestMaskSet::SINK | InterestMaskSet::SERVER,
                                     |_| {},
                                 );
-                                query_default_sink(&context, tx, last_sent);
+                                query_default_sink(&context, tx, last_sent, default_sink_name);
+                                query_sinks(&context, tx, last_sinks, default_sink_name);
                             }
                             mainloop.unlock();
                         }
@@ -419,14 +499,25 @@ mod pulse {
                 ControlMsg::Resync => {
                     mainloop.lock();
                     if context.get_state() == ContextState::Ready {
-                        query_default_sink(&context, tx, last_sent);
+                        query_default_sink(&context, tx, last_sent, default_sink_name);
+                        query_sinks(&context, tx, last_sinks, default_sink_name);
                     }
                     mainloop.unlock();
                 }
                 ControlMsg::Command(cmd) => {
                     mainloop.lock();
                     if context.get_state() == ContextState::Ready {
-                        apply_sink_command(&context, cmd);
+                        match cmd {
+                            AudioCommand::RefreshSinks => {
+                                query_default_sink(&context, tx, last_sent, default_sink_name);
+                                query_sinks(&context, tx, last_sinks, default_sink_name);
+                            }
+                            AudioCommand::SetDefaultSink(ref sink_name) => {
+                                let _ = context.set_default_sink(sink_name, |_| {});
+                                let _ = ctrl_tx.send(ControlMsg::Resync);
+                            }
+                            other => apply_sink_command(&context, other),
+                        }
                     }
                     mainloop.unlock();
                 }
@@ -448,14 +539,19 @@ mod pulse {
 
     fn query_default_sink(
         context: &Context,
-        tx: &Sender<VolumeState>,
+        tx: &Sender<AudioEvent>,
         last_sent: &Arc<Mutex<Option<VolumeState>>>,
+        default_sink_name: &Arc<Mutex<Option<String>>>,
     ) {
         let tx_cb = tx.clone();
         let last_cb = Arc::clone(last_sent);
+        let def_cb = Arc::clone(default_sink_name);
         let introspector = context.introspect();
         let _ = introspector.get_sink_info_by_name("@DEFAULT_SINK@", move |result| match result {
             ListResult::Item(info) => {
+                if let Ok(mut guard) = def_cb.lock() {
+                    *guard = info.name.as_deref().map(str::to_owned);
+                }
                 let avg = info.volume.avg();
                 let percent = volume_to_percent(avg);
                 let next = VolumeState {
@@ -465,9 +561,58 @@ mod pulse {
                 send_dedup(&tx_cb, &last_cb, next);
             }
             ListResult::Error => {
+                if let Ok(mut guard) = def_cb.lock() {
+                    *guard = None;
+                }
                 send_dedup(&tx_cb, &last_cb, VolumeState::unavailable());
             }
             ListResult::End => {}
+        });
+    }
+
+    fn query_sinks(
+        context: &Context,
+        tx: &Sender<AudioEvent>,
+        last_sinks: &Arc<Mutex<Option<Vec<AudioSink>>>>,
+        default_sink_name: &Arc<Mutex<Option<String>>>,
+    ) {
+        let tx_cb = tx.clone();
+        let last_cb = Arc::clone(last_sinks);
+        let def_cb = Arc::clone(default_sink_name);
+        let collected: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let introspector = context.introspect();
+        let _ = introspector.get_sink_info_list(move |result| match result {
+            ListResult::Item(info) => {
+                let Some(name) = info.name.as_deref().filter(|s| !s.is_empty()) else {
+                    return;
+                };
+                let description = info
+                    .description
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(name)
+                    .trim()
+                    .to_owned();
+                if let Ok(mut guard) = collected.lock() {
+                    guard.push((name.to_owned(), description));
+                }
+            }
+            ListResult::End => {
+                let default_name = def_cb.lock().ok().and_then(|g| g.clone());
+                let raw = collected.lock().map(|g| g.clone()).unwrap_or_default();
+                let sinks: Vec<AudioSink> = raw
+                    .into_iter()
+                    .map(|(name, description)| AudioSink {
+                        is_default: default_name.as_deref() == Some(name.as_str()),
+                        name,
+                        description,
+                    })
+                    .collect();
+                send_sinks_dedup(&tx_cb, &last_cb, sinks);
+            }
+            ListResult::Error => {
+                send_sinks_dedup(&tx_cb, &last_cb, Vec::new());
+            }
         });
     }
 
@@ -489,6 +634,13 @@ mod pulse {
                     next_vol.set(next_vol.len(), percent_to_volume(next_pct));
                     let _ = setter.set_sink_volume_by_index(info.index, &next_vol, None);
                 }
+                AudioCommand::SetVolume(pct) => {
+                    let clamped = pct.min(MAX_SCROLL_VOLUME_PERCENT);
+                    let mut next_vol = info.volume;
+                    next_vol.set(next_vol.len(), percent_to_volume(clamped));
+                    let _ = setter.set_sink_volume_by_index(info.index, &next_vol, None);
+                }
+                AudioCommand::SetDefaultSink(_) | AudioCommand::RefreshSinks => {}
             }
         });
     }
@@ -515,7 +667,7 @@ mod pulse {
     }
 
     fn send_dedup(
-        tx: &Sender<VolumeState>,
+        tx: &Sender<AudioEvent>,
         last_sent: &Arc<Mutex<Option<VolumeState>>>,
         next: VolumeState,
     ) {
@@ -525,7 +677,21 @@ mod pulse {
             }
             *guard = Some(next);
         }
-        let _ = tx.send(next);
+        let _ = tx.send(AudioEvent::Volume(next));
+    }
+
+    fn send_sinks_dedup(
+        tx: &Sender<AudioEvent>,
+        last_sinks: &Arc<Mutex<Option<Vec<AudioSink>>>>,
+        next: Vec<AudioSink>,
+    ) {
+        if let Ok(mut guard) = last_sinks.lock() {
+            if guard.as_ref() == Some(&next) {
+                return;
+            }
+            *guard = Some(next.clone());
+        }
+        let _ = tx.send(AudioEvent::Sinks(next));
     }
 
     fn wait_backoff(
@@ -557,14 +723,16 @@ mod tests {
     use calloop::EventLoop;
     use calloop::channel::{Event, Sender};
 
-    use super::{AudioHandle, AudioSource, AudioState, VolumeState, spawn_with};
+    use super::{
+        AudioEvent, AudioHandle, AudioSink, AudioSource, AudioState, VolumeState, spawn_with,
+    };
 
     struct MockAudioSource {
-        events: Vec<VolumeState>,
+        events: Vec<AudioEvent>,
     }
 
     impl AudioSource for MockAudioSource {
-        fn start(self: Box<Self>, tx: Sender<VolumeState>) -> AudioHandle {
+        fn start(self: Box<Self>, tx: Sender<AudioEvent>) -> AudioHandle {
             for ev in self.events {
                 let _ = tx.send(ev);
             }
@@ -605,27 +773,32 @@ mod tests {
     fn mock_audio_source_delivers_events_and_deduplicates_redraws() {
         let source = Box::new(MockAudioSource {
             events: vec![
-                VolumeState::unavailable(),
-                VolumeState {
+                AudioEvent::Volume(VolumeState::unavailable()),
+                AudioEvent::Volume(VolumeState {
                     percent: Some(50),
                     muted: false,
-                },
-                VolumeState {
+                }),
+                AudioEvent::Volume(VolumeState {
                     percent: Some(50),
                     muted: false,
-                },
-                VolumeState {
+                }),
+                AudioEvent::Volume(VolumeState {
                     percent: Some(50),
                     muted: true,
-                },
-                VolumeState {
+                }),
+                AudioEvent::Volume(VolumeState {
                     percent: Some(75),
                     muted: true,
-                },
-                VolumeState {
+                }),
+                AudioEvent::Volume(VolumeState {
                     percent: Some(75),
                     muted: false,
-                },
+                }),
+                AudioEvent::Sinks(vec![AudioSink {
+                    name: "alsa_output.hdmi".to_owned(),
+                    description: "HDMI Audio".to_owned(),
+                    is_default: true,
+                }]),
             ],
         });
 
@@ -634,10 +807,17 @@ mod tests {
             return;
         };
         let insert_res = event_loop.handle().insert_source(rx, |ev, (), state| {
-            if let Event::Msg(vol) = ev
-                && state.0.update(vol)
-            {
-                state.1 += 1;
+            if let Event::Msg(audio_ev) = ev {
+                match audio_ev {
+                    AudioEvent::Volume(vol) => {
+                        if state.0.update(vol) {
+                            state.1 += 1;
+                        }
+                    }
+                    AudioEvent::Sinks(sinks) => {
+                        let _ = state.0.update_sinks(sinks);
+                    }
+                }
             }
         });
         assert!(insert_res.is_ok());
@@ -651,6 +831,8 @@ mod tests {
         // -> "MUTE" (2) -> "MUTE" (muted pct change, same label) -> "VOL 75%" (3).
         assert_eq!(data.1, 3);
         assert_eq!(data.0.label(), "VOL 75%");
+        assert_eq!(data.0.sinks().len(), 1);
+        assert_eq!(data.0.sinks()[0].description, "HDMI Audio");
     }
 
     #[test]
@@ -677,7 +859,10 @@ mod tests {
         );
         handle.adjust_volume(5);
         handle.adjust_volume(-5);
+        handle.set_volume(80);
         handle.toggle_mute();
+        handle.set_default_sink("sink.1");
+        handle.refresh_sinks();
         handle.shutdown();
         handle.toggle_mute();
 
@@ -687,7 +872,10 @@ mod tests {
             vec![
                 AudioCommand::AdjustVolume(5),
                 AudioCommand::AdjustVolume(-5),
+                AudioCommand::SetVolume(80),
                 AudioCommand::ToggleMute,
+                AudioCommand::SetDefaultSink("sink.1".to_owned()),
+                AudioCommand::RefreshSinks,
             ]
         );
     }

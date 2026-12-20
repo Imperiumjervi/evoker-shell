@@ -23,3 +23,4 @@ pub mod session_bus;
 pub mod system_bus;
 pub mod thumbs;
 pub mod tray;
+pub mod weather;
