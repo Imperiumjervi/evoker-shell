@@ -61,6 +61,34 @@ pub const CLIPBOARD_MAX_ENTRY_BYTES_MAX: usize = 4 * 1024 * 1024;
 /// Default clipboard entry payload size in bytes (`256 KiB`).
 pub const CLIPBOARD_MAX_ENTRY_BYTES_DEFAULT: usize = 256 * 1024;
 
+/// Minimum allowed weather cache TTL in minutes.
+pub const WEATHER_CACHE_TTL_MIN: u32 = 15;
+/// Maximum allowed weather cache TTL in minutes.
+pub const WEATHER_CACHE_TTL_MAX: u32 = 240;
+/// Default weather cache TTL in minutes.
+pub const WEATHER_CACHE_TTL_DEFAULT: u32 = 30;
+
+/// Minimum allowed media cover dimension in pixels.
+pub const MEDIA_COVER_MAX_PX_MIN: u32 = 48;
+/// Maximum allowed media cover dimension in pixels.
+pub const MEDIA_COVER_MAX_PX_MAX: u32 = 160;
+/// Default media cover dimension in pixels.
+pub const MEDIA_COVER_MAX_PX_DEFAULT: u32 = 96;
+
+/// Minimum allowed lyrics cache entry count.
+pub const LYRICS_CACHE_MAX_ENTRIES_MIN: usize = 10;
+/// Maximum allowed lyrics cache entry count.
+pub const LYRICS_CACHE_MAX_ENTRIES_MAX: usize = 2000;
+/// Default lyrics cache entry count.
+pub const LYRICS_CACHE_MAX_ENTRIES_DEFAULT: usize = 200;
+
+/// Minimum allowed popup detailed metrics polling interval in milliseconds.
+pub const POPUPS_METRICS_INTERVAL_MIN_MS: u64 = 500;
+/// Maximum allowed popup detailed metrics polling interval in milliseconds.
+pub const POPUPS_METRICS_INTERVAL_MAX_MS: u64 = 5000;
+/// Default popup detailed metrics polling interval in milliseconds.
+pub const POPUPS_METRICS_INTERVAL_DEFAULT_MS: u64 = 1000;
+
 /// Errors returned while loading, validating, or resolving Evoker configuration and paths.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -277,8 +305,141 @@ impl Default for ClipboardConfig {
     }
 }
 
+/// Temperature unit for `[weather]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TemperatureUnits {
+    #[default]
+    Celsius,
+    Fahrenheit,
+}
+
+/// First day of the week for `[calendar]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstWeekday {
+    #[default]
+    Monday,
+    Sunday,
+}
+
+/// `[weather]` configuration section (Etapa 3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WeatherConfig {
+    pub enabled: bool,
+    pub latitude: f64,
+    pub longitude: f64,
+    pub units: TemperatureUnits,
+    pub cache_ttl_min: u32,
+}
+
+impl Default for WeatherConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            latitude: 0.0,
+            longitude: 0.0,
+            units: TemperatureUnits::Celsius,
+            cache_ttl_min: WEATHER_CACHE_TTL_DEFAULT,
+        }
+    }
+}
+
+/// `[calendar]` configuration section (Etapa 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CalendarConfig {
+    pub first_weekday: FirstWeekday,
+}
+
+/// `[media]` configuration section (Etapa 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MediaConfig {
+    pub player_priority: Vec<String>,
+    pub cover_max_px: u32,
+}
+
+impl Default for MediaConfig {
+    fn default() -> Self {
+        Self {
+            player_priority: Vec::new(),
+            cover_max_px: MEDIA_COVER_MAX_PX_DEFAULT,
+        }
+    }
+}
+
+/// `[lyrics]` configuration section (Etapa 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LyricsConfig {
+    pub enabled: bool,
+    pub local_dirs: Vec<String>,
+    pub lrclib: bool,
+    pub cache_max_entries: usize,
+}
+
+impl Default for LyricsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            local_dirs: vec!["~/Music".to_owned()],
+            lrclib: true,
+            cache_max_entries: LYRICS_CACHE_MAX_ENTRIES_DEFAULT,
+        }
+    }
+}
+
+/// `[quick]` configuration section (Etapa 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct QuickConfig {
+    pub dnd_show_critical: bool,
+}
+
+impl Default for QuickConfig {
+    fn default() -> Self {
+        Self {
+            dnd_show_critical: true,
+        }
+    }
+}
+
+/// `[capture]` configuration section (Etapa 3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CaptureConfig {
+    pub rec_dir: String,
+    pub rec_args: Vec<String>,
+}
+
+impl Default for CaptureConfig {
+    fn default() -> Self {
+        Self {
+            rec_dir: "~/Videos".to_owned(),
+            rec_args: Vec::new(),
+        }
+    }
+}
+
+/// `[popups]` configuration section (Etapa 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PopupsConfig {
+    pub metrics_interval_ms: u64,
+}
+
+impl Default for PopupsConfig {
+    fn default() -> Self {
+        Self {
+            metrics_interval_ms: POPUPS_METRICS_INTERVAL_DEFAULT_MS,
+        }
+    }
+}
+
 /// Root Evoker Shell configuration (`$XDG_CONFIG_HOME/evoker/config.toml`).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub general: GeneralConfig,
@@ -287,6 +448,13 @@ pub struct Config {
     pub bars: BarsConfig,
     pub modules: ModulesConfig,
     pub clipboard: ClipboardConfig,
+    pub weather: WeatherConfig,
+    pub calendar: CalendarConfig,
+    pub media: MediaConfig,
+    pub lyrics: LyricsConfig,
+    pub quick: QuickConfig,
+    pub capture: CaptureConfig,
+    pub popups: PopupsConfig,
 }
 
 impl Config {
@@ -375,6 +543,79 @@ impl Config {
             validate_tilde_syntax("wallpaper.current", &self.wallpaper.current)?;
         }
 
+        // Etapa 3 sections validation
+        if !self.weather.latitude.is_finite() || !(-90.0..=90.0).contains(&self.weather.latitude) {
+            return Err(ConfigError::InvalidField {
+                field: "weather.latitude",
+                reason: "must be finite and within -90.0..=90.0",
+            });
+        }
+        if !self.weather.longitude.is_finite()
+            || !(-180.0..=180.0).contains(&self.weather.longitude)
+        {
+            return Err(ConfigError::InvalidField {
+                field: "weather.longitude",
+                reason: "must be finite and within -180.0..=180.0",
+            });
+        }
+        if !(WEATHER_CACHE_TTL_MIN..=WEATHER_CACHE_TTL_MAX).contains(&self.weather.cache_ttl_min) {
+            return Err(ConfigError::OutOfRange {
+                field: "weather.cache_ttl_min",
+                value: u64::from(self.weather.cache_ttl_min),
+                min: u64::from(WEATHER_CACHE_TTL_MIN),
+                max: u64::from(WEATHER_CACHE_TTL_MAX),
+            });
+        }
+
+        if !(MEDIA_COVER_MAX_PX_MIN..=MEDIA_COVER_MAX_PX_MAX).contains(&self.media.cover_max_px) {
+            return Err(ConfigError::OutOfRange {
+                field: "media.cover_max_px",
+                value: u64::from(self.media.cover_max_px),
+                min: u64::from(MEDIA_COVER_MAX_PX_MIN),
+                max: u64::from(MEDIA_COVER_MAX_PX_MAX),
+            });
+        }
+        for player in &self.media.player_priority {
+            validate_non_empty_field("media.player_priority", player)?;
+        }
+
+        if !(LYRICS_CACHE_MAX_ENTRIES_MIN..=LYRICS_CACHE_MAX_ENTRIES_MAX)
+            .contains(&self.lyrics.cache_max_entries)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "lyrics.cache_max_entries",
+                value: u64::try_from(self.lyrics.cache_max_entries).unwrap_or(u64::MAX),
+                min: u64::try_from(LYRICS_CACHE_MAX_ENTRIES_MIN).unwrap_or(u64::MAX),
+                max: u64::try_from(LYRICS_CACHE_MAX_ENTRIES_MAX).unwrap_or(u64::MAX),
+            });
+        }
+        for dir in &self.lyrics.local_dirs {
+            validate_non_empty_field("lyrics.local_dirs", dir)?;
+            validate_tilde_syntax("lyrics.local_dirs", dir)?;
+        }
+
+        validate_non_empty_field("capture.rec_dir", &self.capture.rec_dir)?;
+        validate_tilde_syntax("capture.rec_dir", &self.capture.rec_dir)?;
+        for arg in &self.capture.rec_args {
+            if arg.contains('\0') {
+                return Err(ConfigError::InvalidField {
+                    field: "capture.rec_args",
+                    reason: "must not contain NUL bytes",
+                });
+            }
+        }
+
+        if !(POPUPS_METRICS_INTERVAL_MIN_MS..=POPUPS_METRICS_INTERVAL_MAX_MS)
+            .contains(&self.popups.metrics_interval_ms)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "popups.metrics_interval_ms",
+                value: self.popups.metrics_interval_ms,
+                min: POPUPS_METRICS_INTERVAL_MIN_MS,
+                max: POPUPS_METRICS_INTERVAL_MAX_MS,
+            });
+        }
+
         Ok(())
     }
 }
@@ -425,6 +666,12 @@ impl EvokerPaths {
     #[must_use]
     pub fn thumbs_dir(&self) -> PathBuf {
         self.cache_dir.join("thumbs")
+    }
+
+    /// `$XDG_CACHE_HOME/evoker/http`
+    #[must_use]
+    pub fn http_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("http")
     }
 
     /// `$XDG_STATE_HOME/evoker/crash.log`
@@ -580,8 +827,13 @@ mod tests {
         CLIPBOARD_MAX_ENTRIES_MAX, CLIPBOARD_MAX_ENTRIES_MIN, CLIPBOARD_MAX_ENTRY_BYTES_DEFAULT,
         CLIPBOARD_MAX_ENTRY_BYTES_MAX, CLIPBOARD_MAX_ENTRY_BYTES_MIN, Config, ConfigError,
         EvokerPaths, FIXED_FONT_PATHS, FONT_FALLBACK_NERD_PATH, FONT_FALLBACK_NL_PATH,
-        FONT_PRIMARY_PATH, FONT_SIZE_MAX, FONT_SIZE_MIN, METRICS_INTERVAL_MAX_MS,
-        METRICS_INTERVAL_MIN_MS, MetricsMode, PaletteMode, XdgEnv, expand_tilde, resolve_cache_dir,
+        FONT_PRIMARY_PATH, FONT_SIZE_MAX, FONT_SIZE_MIN, FirstWeekday,
+        LYRICS_CACHE_MAX_ENTRIES_DEFAULT, LYRICS_CACHE_MAX_ENTRIES_MAX,
+        LYRICS_CACHE_MAX_ENTRIES_MIN, MEDIA_COVER_MAX_PX_DEFAULT, MEDIA_COVER_MAX_PX_MAX,
+        MEDIA_COVER_MAX_PX_MIN, METRICS_INTERVAL_MAX_MS, METRICS_INTERVAL_MIN_MS, MetricsMode,
+        POPUPS_METRICS_INTERVAL_DEFAULT_MS, POPUPS_METRICS_INTERVAL_MAX_MS,
+        POPUPS_METRICS_INTERVAL_MIN_MS, PaletteMode, TemperatureUnits, WEATHER_CACHE_TTL_DEFAULT,
+        WEATHER_CACHE_TTL_MAX, WEATHER_CACHE_TTL_MIN, XdgEnv, expand_tilde, resolve_cache_dir,
         resolve_config_dir, resolve_data_dir, resolve_runtime_dir, resolve_state_dir,
     };
 
@@ -957,6 +1209,218 @@ max_entry_bytes = 65536
         assert!(matches!(
             expand_tilde("   ", Some(home)),
             Err(ConfigError::InvalidField { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn etapa1_etapa2_minimal_config_is_100_percent_retrocompatible() -> Result<(), ConfigError> {
+        let minimal_etapa12 = r#"
+[general]
+font_size = 11
+terminal = "alacritty"
+
+[wallpaper]
+dir = "~/Pictures/Wallpapers"
+
+[bars]
+height = 28
+top = ["workspaces", "apps", "clock", "battery"]
+bottom = ["launcher", "metrics", "volume"]
+"#;
+        let parsed = Config::from_toml_str(minimal_etapa12)?;
+        let defaults = Config::default();
+
+        // All 7 new Etapa 3 sections fall back to their exact defaults.
+        assert_eq!(parsed.weather, defaults.weather);
+        assert_eq!(parsed.calendar, defaults.calendar);
+        assert_eq!(parsed.media, defaults.media);
+        assert_eq!(parsed.lyrics, defaults.lyrics);
+        assert_eq!(parsed.quick, defaults.quick);
+        assert_eq!(parsed.capture, defaults.capture);
+        assert_eq!(parsed.popups, defaults.popups);
+
+        assert!(parsed.weather.enabled);
+        assert_eq!(parsed.weather.latitude, 0.0);
+        assert_eq!(parsed.weather.longitude, 0.0);
+        assert_eq!(parsed.weather.units, TemperatureUnits::Celsius);
+        assert_eq!(parsed.weather.cache_ttl_min, WEATHER_CACHE_TTL_DEFAULT);
+        assert_eq!(parsed.calendar.first_weekday, FirstWeekday::Monday);
+        assert!(parsed.media.player_priority.is_empty());
+        assert_eq!(parsed.media.cover_max_px, MEDIA_COVER_MAX_PX_DEFAULT);
+        assert!(parsed.lyrics.enabled);
+        assert_eq!(parsed.lyrics.local_dirs, vec!["~/Music".to_owned()]);
+        assert!(parsed.lyrics.lrclib);
+        assert_eq!(
+            parsed.lyrics.cache_max_entries,
+            LYRICS_CACHE_MAX_ENTRIES_DEFAULT
+        );
+        assert!(parsed.quick.dnd_show_critical);
+        assert_eq!(parsed.capture.rec_dir, "~/Videos");
+        assert!(parsed.capture.rec_args.is_empty());
+        assert_eq!(
+            parsed.popups.metrics_interval_ms,
+            POPUPS_METRICS_INTERVAL_DEFAULT_MS
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn etapa3_sections_parse_custom_values_and_validate_ranges() -> Result<(), ConfigError> {
+        let custom = Config::from_toml_str(
+            r#"
+[weather]
+enabled = false
+latitude = 4.711
+longitude = -74.0721
+units = "fahrenheit"
+cache_ttl_min = 60
+
+[calendar]
+first_weekday = "sunday"
+
+[media]
+player_priority = ["mpd", "spotify"]
+cover_max_px = 128
+
+[lyrics]
+enabled = true
+local_dirs = ["~/Music", "/mnt/audio"]
+lrclib = false
+cache_max_entries = 500
+
+[quick]
+dnd_show_critical = false
+
+[capture]
+rec_dir = "~/Videos/evoker"
+rec_args = ["-c", "h264_vaapi"]
+
+[popups]
+metrics_interval_ms = 2000
+"#,
+        )?;
+        assert!(!custom.weather.enabled);
+        assert_eq!(custom.weather.units, TemperatureUnits::Fahrenheit);
+        assert_eq!(custom.weather.cache_ttl_min, 60);
+        assert_eq!(custom.calendar.first_weekday, FirstWeekday::Sunday);
+        assert_eq!(custom.media.player_priority, vec!["mpd", "spotify"]);
+        assert_eq!(custom.media.cover_max_px, 128);
+        assert!(!custom.lyrics.lrclib);
+        assert_eq!(custom.lyrics.cache_max_entries, 500);
+        assert!(!custom.quick.dnd_show_critical);
+        assert_eq!(custom.capture.rec_dir, "~/Videos/evoker");
+        assert_eq!(custom.capture.rec_args, vec!["-c", "h264_vaapi"]);
+        assert_eq!(custom.popups.metrics_interval_ms, 2000);
+
+        // Range & invariant rejections
+        assert!(matches!(
+            Config::from_toml_str("[weather]\nlatitude = 91.0\n"),
+            Err(ConfigError::InvalidField {
+                field: "weather.latitude",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[weather]\nlongitude = -181.0\n"),
+            Err(ConfigError::InvalidField {
+                field: "weather.longitude",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str(&format!(
+                "[weather]\ncache_ttl_min = {}\n",
+                WEATHER_CACHE_TTL_MIN - 1
+            )),
+            Err(ConfigError::OutOfRange {
+                field: "weather.cache_ttl_min",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str(&format!(
+                "[weather]\ncache_ttl_min = {}\n",
+                WEATHER_CACHE_TTL_MAX + 1
+            )),
+            Err(ConfigError::OutOfRange {
+                field: "weather.cache_ttl_min",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str(&format!(
+                "[media]\ncover_max_px = {}\n",
+                MEDIA_COVER_MAX_PX_MIN - 1
+            )),
+            Err(ConfigError::OutOfRange {
+                field: "media.cover_max_px",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str(&format!(
+                "[media]\ncover_max_px = {}\n",
+                MEDIA_COVER_MAX_PX_MAX + 1
+            )),
+            Err(ConfigError::OutOfRange {
+                field: "media.cover_max_px",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str(&format!(
+                "[lyrics]\ncache_max_entries = {}\n",
+                LYRICS_CACHE_MAX_ENTRIES_MIN - 1
+            )),
+            Err(ConfigError::OutOfRange {
+                field: "lyrics.cache_max_entries",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str(&format!(
+                "[lyrics]\ncache_max_entries = {}\n",
+                LYRICS_CACHE_MAX_ENTRIES_MAX + 1
+            )),
+            Err(ConfigError::OutOfRange {
+                field: "lyrics.cache_max_entries",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[lyrics]\nlocal_dirs = [\"~other/Music\"]\n"),
+            Err(ConfigError::InvalidField {
+                field: "lyrics.local_dirs",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[capture]\nrec_dir = \"   \"\n"),
+            Err(ConfigError::InvalidField {
+                field: "capture.rec_dir",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str(&format!(
+                "[popups]\nmetrics_interval_ms = {}\n",
+                POPUPS_METRICS_INTERVAL_MIN_MS - 1
+            )),
+            Err(ConfigError::OutOfRange {
+                field: "popups.metrics_interval_ms",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str(&format!(
+                "[popups]\nmetrics_interval_ms = {}\n",
+                POPUPS_METRICS_INTERVAL_MAX_MS + 1
+            )),
+            Err(ConfigError::OutOfRange {
+                field: "popups.metrics_interval_ms",
+                ..
+            })
         ));
         Ok(())
     }

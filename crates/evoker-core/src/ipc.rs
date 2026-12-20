@@ -226,6 +226,16 @@ impl IpcRequest {
     }
 }
 
+/// Sizes (in bytes) of Evoker's internal caches reported by `evoker ctl status`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CacheSizesBytes {
+    pub tray_icons: u64,
+    pub wallpaper_buffers: u64,
+    pub thumbs_cache: u64,
+    pub http_cache: u64,
+}
+
 /// Typed IPC responses matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -239,6 +249,8 @@ pub struct IpcResponse {
     pub wallpaper: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<PaletteMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caches: Option<CacheSizesBytes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -257,6 +269,7 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            caches: None,
             visible: None,
             palette_updated: None,
             error: None,
@@ -272,6 +285,7 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            caches: None,
             visible: None,
             palette_updated: None,
             error: None,
@@ -289,6 +303,13 @@ impl IpcResponse {
         }
     }
 
+    /// Attaches internal cache sizes in bytes to a `status` response.
+    #[must_use]
+    pub const fn with_caches(mut self, caches: CacheSizesBytes) -> Self {
+        self.caches = Some(caches);
+        self
+    }
+
     /// Visibility toggle/close response (`{"ok":true,"visible":true|false}`).
     #[must_use]
     pub const fn visible(visible: bool) -> Self {
@@ -298,6 +319,7 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            caches: None,
             visible: Some(visible),
             palette_updated: None,
             error: None,
@@ -313,6 +335,7 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            caches: None,
             visible: None,
             palette_updated: Some(palette_updated),
             error: None,
@@ -378,10 +401,10 @@ pub fn decode_response(line: &str) -> Result<IpcResponse, IpcError> {
 #[cfg(test)]
 mod tests {
     use super::{
-        BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
-        LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction,
-        PowerProfileKind, decode_line, decode_request, decode_response, encode_line,
-        encode_request, encode_response,
+        BarTarget, CacheSizesBytes, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse,
+        LauncherAction, LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerAction,
+        PowerProfileAction, PowerProfileKind, decode_line, decode_request, decode_response,
+        encode_line, encode_request, encode_response,
     };
     use crate::config::PaletteMode;
 
@@ -668,5 +691,25 @@ mod tests {
             decode_response(r#"{"ok":true,"unexpected":1}"#),
             Err(IpcError::Json(_))
         ));
+    }
+
+    #[test]
+    fn status_response_with_cache_sizes_roundtrips_cleanly() -> Result<(), IpcError> {
+        let caches = CacheSizesBytes {
+            tray_icons: 1024,
+            wallpaper_buffers: 0,
+            thumbs_cache: 4096,
+            http_cache: 8192,
+        };
+        let resp = IpcResponse::status(1, "/tmp/w.png", PaletteMode::Auto).with_caches(caches);
+        let encoded = encode_response(&resp)?;
+        assert_eq!(
+            encoded,
+            "{\"ok\":true,\"outputs\":1,\"wallpaper\":\"/tmp/w.png\",\"palette\":\"auto\",\"caches\":{\"tray_icons\":1024,\"wallpaper_buffers\":0,\"thumbs_cache\":4096,\"http_cache\":8192}}\n"
+        );
+        let decoded = decode_response(&encoded)?;
+        assert_eq!(decoded, resp);
+        assert_eq!(decoded.caches, Some(caches));
+        Ok(())
     }
 }

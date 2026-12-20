@@ -23,8 +23,9 @@ use evoker_core::{
     ShellState,
     config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
     ipc::{
-        BarTarget, ClipAction, GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab,
-        NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction, PowerProfileKind,
+        BarTarget, CacheSizesBytes, ClipAction, GalleryAction, IpcRequest, IpcResponse,
+        LauncherAction, LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerAction,
+        PowerProfileAction, PowerProfileKind,
     },
     palette::{Palette, Rgb},
 };
@@ -1167,7 +1168,20 @@ impl WaylandState {
                     .current_path()
                     .map(|p| p.to_string_lossy().into_owned())
                     .unwrap_or_default();
+                let caches = CacheSizesBytes {
+                    tray_icons: self.tray.icon_cache_bytes(),
+                    wallpaper_buffers: self.wallpaper.heap_buffer_bytes(),
+                    thumbs_cache: self
+                        .paths
+                        .as_ref()
+                        .map_or(0, |paths| dir_files_size_bytes(&paths.thumbs_dir())),
+                    http_cache: self
+                        .paths
+                        .as_ref()
+                        .map_or(0, |paths| dir_files_size_bytes(&paths.http_cache_dir())),
+                };
                 IpcResponse::status(outputs, current_wp, self.config.palette.mode)
+                    .with_caches(caches)
             }
             IpcRequest::Quit => {
                 self.request_exit();
@@ -5510,6 +5524,21 @@ fn audio_change_to_osd(prev: Option<VolumeState>, next: VolumeState) -> Option<O
             subtitle: None,
         })
     }
+}
+
+fn dir_files_size_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total: u64 = 0;
+    for entry in entries.flatten() {
+        if let Ok(meta) = entry.metadata()
+            && meta.is_file()
+        {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
 }
 
 #[cfg(test)]

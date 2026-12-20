@@ -1,4 +1,4 @@
-# Evoker Shell — Configuracion de ejemplo (Etapa 2)
+# Evoker Shell — Configuracion de ejemplo (Etapa 3)
 # Copiar a: $XDG_CONFIG_HOME/evoker/config.toml (por defecto ~/.config/evoker/config.toml)
 
 [general]
@@ -28,3 +28,33 @@ bottom = ["launcher", "metrics", "volume"]
 [modules]
 metrics_mode = "bar_timer"      # "bar_timer" | "off"
 metrics_interval_ms = 2500      # u64, rango 2500..10000; pausa al bloquear sesion
+
+[weather]
+enabled = true
+latitude = 0.0                  # ajustar a tu ciudad; (0.0, 0.0) = SIN UBICACION
+longitude = 0.0
+units = "celsius"               # "celsius" | "fahrenheit"
+cache_ttl_min = 30              # rango 15..240
+
+[calendar]
+first_weekday = "monday"        # "monday" | "sunday"
+
+[media]
+player_priority = []            # nombres MPRIS preferidos, por ejemplo ["mpd", "spotify"]
+cover_max_px = 96               # rango 48..160
+
+[lyrics]
+enabled = true
+local_dirs = ["~/Music"]        # ademas del .lrc junto al audio
+lrclib = true
+cache_max_entries = 200         # rango 10..2000
+
+[quick]
+dnd_show_critical = true
+
+[capture]
+rec_dir = "~/Videos"            # debe quedar dentro de $HOME
+rec_args = []                   # argumentos extra pasados directos a wf-recorder (sin shell)
+
+[popups]
+metrics_interval_ms = 1000      # solo con el popup abierto, rango 500..5000

@@ -1,0 +1,561 @@
+//! On-demand blocking HTTPS worker (`ureq` 3 + `rustls`/`ring` + `webpki-roots`, no `tokio`).
+//!
+//! Spawns a single worker thread only when a request arrives, delivers responses back to the
+//! `calloop` event loop over `calloop::channel`, and terminates automatically after 60 s of
+//! inactivity (`0` background threads at rest).
+
+#![allow(dead_code)]
+
+use std::io::Read;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use calloop::channel as calloop_channel;
+use thiserror::Error;
+use ureq::Agent;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+
+/// Identifiable `User-Agent` sent on every outbound Evoker HTTPS request.
+pub const USER_AGENT: &str = "evoker-shell/0.1";
+
+/// Maximum accepted response body size for JSON endpoints (`512 KiB`).
+pub const MAX_JSON_BODY_BYTES: usize = 512 * 1024;
+
+/// Maximum accepted response body size for image downloads (`2 MiB`).
+pub const MAX_IMAGE_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+/// Default per-request global timeout.
+pub const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Worker inactivity timeout after which the thread exits (`0` threads at rest).
+pub const IDLE_WORKER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Expected payload category, governing the strict body-size cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResponseKind {
+    Json,
+    Image,
+}
+
+impl ResponseKind {
+    /// Maximum response body size in bytes permitted for this kind.
+    #[must_use]
+    pub const fn max_bytes(self) -> usize {
+        match self {
+            Self::Json => MAX_JSON_BODY_BYTES,
+            Self::Image => MAX_IMAGE_BODY_BYTES,
+        }
+    }
+}
+
+/// Typed outbound HTTPS GET request submitted to [`HttpClient`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub id: u64,
+    pub url: String,
+    pub kind: ResponseKind,
+    pub timeout: Duration,
+}
+
+impl HttpRequest {
+    /// Constructs a JSON GET request with [`DEFAULT_HTTP_TIMEOUT`].
+    #[must_use]
+    pub fn json(id: u64, url: impl Into<String>) -> Self {
+        Self {
+            id,
+            url: url.into(),
+            kind: ResponseKind::Json,
+            timeout: DEFAULT_HTTP_TIMEOUT,
+        }
+    }
+
+    /// Constructs an image GET request with [`DEFAULT_HTTP_TIMEOUT`].
+    #[must_use]
+    pub fn image(id: u64, url: impl Into<String>) -> Self {
+        Self {
+            id,
+            url: url.into(),
+            kind: ResponseKind::Image,
+            timeout: DEFAULT_HTTP_TIMEOUT,
+        }
+    }
+}
+
+/// Successful bounded HTTP response payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub id: u64,
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// Errors returned by HTTP validation, transport, or body-limit checks.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum HttpError {
+    /// Non-HTTPS URL scheme rejected before touching the network.
+    #[error("only https:// URLs are allowed (got `{0}`)")]
+    UnsupportedScheme(String),
+
+    /// Empty URL, missing host, or control/whitespace characters.
+    #[error("invalid URL")]
+    InvalidUrl,
+
+    /// Request exceeded its configured timeout.
+    #[error("HTTP request timed out after {0:?}")]
+    Timeout(Duration),
+
+    /// Response body exceeded the configured cap (`512 KiB` JSON / `2 MiB` image).
+    #[error("HTTP response body exceeded limit of {limit} bytes")]
+    BodyTooLarge { limit: usize },
+
+    /// Server returned a non-2xx HTTP status code.
+    #[error("HTTP status error: {0}")]
+    HttpStatus(u16),
+
+    /// Transport, DNS, TLS, or I/O failure.
+    #[error("HTTP transport error: {0}")]
+    Transport(String),
+
+    /// Worker thread could not be spawned or reached.
+    #[error("HTTP worker unavailable: {0}")]
+    WorkerUnavailable(String),
+}
+
+/// Event delivered back to the `calloop` main loop when an HTTP request completes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpEvent {
+    pub id: u64,
+    pub result: Result<HttpResponse, HttpError>,
+}
+
+/// Validates that `url` is strictly `https://` with a non-empty host and no control/whitespace chars.
+pub fn validate_https_url(url: &str) -> Result<(), HttpError> {
+    if url.is_empty() || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(HttpError::InvalidUrl);
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        let scheme = url
+            .split_once("://")
+            .map_or_else(|| "<missing>".to_owned(), |(prefix, _)| prefix.to_owned());
+        return Err(HttpError::UnsupportedScheme(scheme));
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() {
+        return Err(HttpError::InvalidUrl);
+    }
+    Ok(())
+}
+
+/// Reads at most `max_bytes` from `reader`, returning [`HttpError::BodyTooLarge`] if more bytes exist.
+pub fn read_bounded_body<R: Read>(reader: R, max_bytes: usize) -> Result<Vec<u8>, HttpError> {
+    let cap_plus_one = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX - 1)
+        .saturating_add(1);
+    let mut buf = Vec::new();
+    reader
+        .take(cap_plus_one)
+        .read_to_end(&mut buf)
+        .map_err(|err| HttpError::Transport(err.to_string()))?;
+    if buf.len() > max_bytes {
+        return Err(HttpError::BodyTooLarge { limit: max_bytes });
+    }
+    Ok(buf)
+}
+
+/// Abstract synchronous HTTPS transport for unit testing without network access.
+pub trait HttpTransport: Send + Sync + 'static {
+    fn get(&self, req: &HttpRequest) -> Result<HttpResponse, HttpError>;
+}
+
+/// Production [`HttpTransport`] backed by `ureq` 3 with `rustls` + `ring` + `webpki-roots`.
+#[derive(Debug, Default)]
+pub struct UreqTransport;
+
+impl HttpTransport for UreqTransport {
+    fn get(&self, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
+        validate_https_url(&req.url)?;
+
+        #[allow(deprecated)] // Spec T19 selects `ring` explicitly to avoid `aws-lc-rs`/`cmake`.
+        let crypto = Arc::new(rustls::crypto::ring::default_provider());
+        let tls = TlsConfig::builder()
+            .provider(TlsProvider::Rustls)
+            .root_certs(RootCerts::WebPki)
+            .unversioned_rustls_crypto_provider(crypto)
+            .build();
+
+        let agent: Agent = Agent::config_builder()
+            .timeout_global(Some(req.timeout))
+            .user_agent(USER_AGENT)
+            .https_only(true)
+            .http_status_as_error(false)
+            .tls_config(tls)
+            .build()
+            .into();
+
+        let response = agent.get(&req.url).call().map_err(|err| match err {
+            ureq::Error::Timeout(_) => HttpError::Timeout(req.timeout),
+            other => HttpError::Transport(other.to_string()),
+        })?;
+
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(HttpError::HttpStatus(status));
+        }
+
+        let body = read_bounded_body(response.into_body().into_reader(), req.kind.max_bytes())?;
+        Ok(HttpResponse {
+            id: req.id,
+            status,
+            body,
+        })
+    }
+}
+
+fn execute_request(
+    transport: &dyn HttpTransport,
+    req: &HttpRequest,
+) -> Result<HttpResponse, HttpError> {
+    validate_https_url(&req.url)?;
+    let response = transport.get(req)?;
+    let max_bytes = req.kind.max_bytes();
+    if response.body.len() > max_bytes {
+        return Err(HttpError::BodyTooLarge { limit: max_bytes });
+    }
+    Ok(response)
+}
+
+struct WorkerHandle {
+    req_tx: mpsc::Sender<HttpRequest>,
+    alive: Arc<AtomicBool>,
+    join: JoinHandle<()>,
+}
+
+/// On-demand HTTPS client owning at most one background worker thread (0 threads at rest).
+pub struct HttpClient {
+    transport: Arc<dyn HttpTransport>,
+    idle_timeout: Duration,
+    event_tx: calloop_channel::Sender<HttpEvent>,
+    worker: Option<WorkerHandle>,
+}
+
+impl HttpClient {
+    /// Creates an [`HttpClient`] using [`UreqTransport`] and the 60 s idle timeout.
+    #[must_use]
+    pub fn new(event_tx: calloop_channel::Sender<HttpEvent>) -> Self {
+        Self::with_transport(event_tx, Arc::new(UreqTransport), IDLE_WORKER_TIMEOUT)
+    }
+
+    /// Creates an [`HttpClient`] with an injected [`HttpTransport`] and custom idle timeout.
+    #[must_use]
+    pub fn with_transport(
+        event_tx: calloop_channel::Sender<HttpEvent>,
+        transport: Arc<dyn HttpTransport>,
+        idle_timeout: Duration,
+    ) -> Self {
+        Self {
+            transport,
+            idle_timeout,
+            event_tx,
+            worker: None,
+        }
+    }
+
+    /// Returns `true` when the background worker thread is currently active.
+    #[must_use]
+    pub fn is_worker_alive(&self) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|w| w.alive.load(Ordering::Acquire))
+    }
+
+    /// Submits an [`HttpRequest`], spawning the worker thread on demand if idle/absent.
+    pub fn request(&mut self, req: HttpRequest) -> Result<(), HttpError> {
+        if let Some(worker) = self.worker.as_ref()
+            && worker.alive.load(Ordering::Acquire)
+            && worker.req_tx.send(req.clone()).is_ok()
+        {
+            return Ok(());
+        }
+
+        // Clean up any previous finished worker before spawning a fresh one.
+        if let Some(old) = self.worker.take() {
+            drop(old.req_tx);
+            if old.join.is_finished() {
+                let _ = old.join.join();
+            }
+        }
+
+        let (req_tx, req_rx) = mpsc::channel::<HttpRequest>();
+        let alive = Arc::new(AtomicBool::new(true));
+        let worker_alive = Arc::clone(&alive);
+        let transport = Arc::clone(&self.transport);
+        let event_tx = self.event_tx.clone();
+        let idle_timeout = self.idle_timeout;
+
+        let join = thread::Builder::new()
+            .name("evoker-http".to_owned())
+            .spawn(move || {
+                while let Ok(next_req) = req_rx.recv_timeout(idle_timeout) {
+                    let id = next_req.id;
+                    let result = execute_request(transport.as_ref(), &next_req);
+                    if event_tx.send(HttpEvent { id, result }).is_err() {
+                        break;
+                    }
+                }
+                worker_alive.store(false, Ordering::Release);
+            })
+            .map_err(|err| HttpError::WorkerUnavailable(err.to_string()))?;
+
+        req_tx
+            .send(req)
+            .map_err(|err| HttpError::WorkerUnavailable(err.to_string()))?;
+
+        self.worker = Some(WorkerHandle {
+            req_tx,
+            alive,
+            join,
+        });
+        Ok(())
+    }
+}
+
+impl Drop for HttpClient {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            drop(worker.req_tx);
+            if worker.join.is_finished() {
+                let _ = worker.join.join();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use calloop::channel as calloop_channel;
+
+    use super::{
+        HttpClient, HttpError, HttpEvent, HttpRequest, HttpResponse, HttpTransport,
+        MAX_IMAGE_BODY_BYTES, MAX_JSON_BODY_BYTES, ResponseKind, read_bounded_body,
+        validate_https_url,
+    };
+
+    #[derive(Clone)]
+    enum MockOutcome {
+        Ok(Vec<u8>),
+        Timeout,
+        Status(u16),
+    }
+
+    struct MockTransport {
+        outcome: MockOutcome,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl HttpTransport for MockTransport {
+        fn get(&self, req: &HttpRequest) -> Result<HttpResponse, HttpError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            match &self.outcome {
+                MockOutcome::Ok(body) => Ok(HttpResponse {
+                    id: req.id,
+                    status: 200,
+                    body: body.clone(),
+                }),
+                MockOutcome::Timeout => Err(HttpError::Timeout(req.timeout)),
+                MockOutcome::Status(code) => Err(HttpError::HttpStatus(*code)),
+            }
+        }
+    }
+
+    fn recv_event(
+        rx: &calloop_channel::Channel<HttpEvent>,
+        timeout: Duration,
+    ) -> Option<HttpEvent> {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if let Ok(ev) = rx.try_recv() {
+                return Some(ev);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        None
+    }
+
+    #[test]
+    fn url_validation_enforces_https_only() {
+        assert!(validate_https_url("https://api.open-meteo.com/v1/forecast").is_ok());
+        assert!(matches!(
+            validate_https_url("http://example.com/a"),
+            Err(HttpError::UnsupportedScheme(s)) if s == "http"
+        ));
+        assert!(matches!(
+            validate_https_url("file:///etc/passwd"),
+            Err(HttpError::UnsupportedScheme(s)) if s == "file"
+        ));
+        assert!(matches!(validate_https_url(""), Err(HttpError::InvalidUrl)));
+        assert!(matches!(
+            validate_https_url("https://"),
+            Err(HttpError::InvalidUrl)
+        ));
+        assert!(matches!(
+            validate_https_url("https://example.com/a\nb"),
+            Err(HttpError::InvalidUrl)
+        ));
+    }
+
+    #[test]
+    fn bounded_body_reader_enforces_exact_cap() -> Result<(), HttpError> {
+        let exact = read_bounded_body(Cursor::new(vec![b'a'; 16]), 16)?;
+        assert_eq!(exact.len(), 16);
+
+        let too_big = read_bounded_body(Cursor::new(vec![b'a'; 17]), 16);
+        assert_eq!(too_big, Err(HttpError::BodyTooLarge { limit: 16 }));
+        assert_eq!(ResponseKind::Json.max_bytes(), MAX_JSON_BODY_BYTES);
+        assert_eq!(ResponseKind::Image.max_bytes(), MAX_IMAGE_BODY_BYTES);
+        Ok(())
+    }
+
+    #[test]
+    fn client_rejects_http_propagates_timeout_and_body_too_large() -> Result<(), HttpError> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (tx, rx) = calloop_channel::channel();
+        let transport = Arc::new(MockTransport {
+            outcome: MockOutcome::Ok(vec![b'x'; MAX_JSON_BODY_BYTES + 1]),
+            calls: Arc::clone(&calls),
+        });
+        let mut client = HttpClient::with_transport(tx, transport, Duration::from_secs(2));
+
+        // 1) Non-HTTPS URL rejected before touching transport.
+        client.request(HttpRequest::json(1, "http://insecure.example/test"))?;
+        let ev1 = recv_event(&rx, Duration::from_secs(1));
+        assert!(matches!(
+            ev1,
+            Some(HttpEvent {
+                id: 1,
+                result: Err(HttpError::UnsupportedScheme(_))
+            })
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        // 2) Body exceeding JSON 512 KiB cap rejected.
+        client.request(HttpRequest::json(2, "https://api.example/big.json"))?;
+        let ev2 = recv_event(&rx, Duration::from_secs(1));
+        assert_eq!(
+            ev2,
+            Some(HttpEvent {
+                id: 2,
+                result: Err(HttpError::BodyTooLarge {
+                    limit: MAX_JSON_BODY_BYTES
+                })
+            })
+        );
+
+        // 3) Timeout propagated cleanly.
+        let (tx_to, rx_to) = calloop_channel::channel();
+        let timeout_transport = Arc::new(MockTransport {
+            outcome: MockOutcome::Timeout,
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+        let mut timeout_client =
+            HttpClient::with_transport(tx_to, timeout_transport, Duration::from_secs(2));
+        timeout_client.request(HttpRequest {
+            id: 3,
+            url: "https://api.example/slow".to_owned(),
+            kind: ResponseKind::Json,
+            timeout: Duration::from_millis(250),
+        })?;
+        let ev3 = recv_event(&rx_to, Duration::from_secs(1));
+        assert_eq!(
+            ev3,
+            Some(HttpEvent {
+                id: 3,
+                result: Err(HttpError::Timeout(Duration::from_millis(250)))
+            })
+        );
+
+        // 4) Non-2xx status error propagated cleanly.
+        let (tx_st, rx_st) = calloop_channel::channel();
+        let status_transport = Arc::new(MockTransport {
+            outcome: MockOutcome::Status(404),
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+        let mut status_client =
+            HttpClient::with_transport(tx_st, status_transport, Duration::from_secs(2));
+        status_client.request(HttpRequest::json(4, "https://api.example/missing"))?;
+        let ev4 = recv_event(&rx_st, Duration::from_secs(1));
+        assert_eq!(
+            ev4,
+            Some(HttpEvent {
+                id: 4,
+                result: Err(HttpError::HttpStatus(404))
+            })
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn worker_spawns_on_demand_exits_after_idle_and_respawns_cleanly() -> Result<(), HttpError> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (tx, rx) = calloop_channel::channel();
+        let transport = Arc::new(MockTransport {
+            outcome: MockOutcome::Ok(br#"{"ok":true}"#.to_vec()),
+            calls: Arc::clone(&calls),
+        });
+        let mut client = HttpClient::with_transport(tx, transport, Duration::from_millis(60));
+
+        // Zero worker threads before first request.
+        assert!(!client.is_worker_alive());
+
+        // First request spawns worker and returns valid response.
+        client.request(HttpRequest::json(10, "https://api.example/first"))?;
+        let ev1 = recv_event(&rx, Duration::from_secs(1));
+        assert_eq!(
+            ev1,
+            Some(HttpEvent {
+                id: 10,
+                result: Ok(HttpResponse {
+                    id: 10,
+                    status: 200,
+                    body: br#"{"ok":true}"#.to_vec(),
+                })
+            })
+        );
+
+        // Wait past idle timeout; worker must exit cleanly.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while client.is_worker_alive() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            !client.is_worker_alive(),
+            "worker thread should exit after idle timeout"
+        );
+
+        // Subsequent request transparently respawns a fresh worker.
+        client.request(HttpRequest::json(11, "https://api.example/second"))?;
+        let ev2 = recv_event(&rx, Duration::from_secs(1));
+        assert_eq!(
+            ev2,
+            Some(HttpEvent {
+                id: 11,
+                result: Ok(HttpResponse {
+                    id: 11,
+                    status: 200,
+                    body: br#"{"ok":true}"#.to_vec(),
+                })
+            })
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        Ok(())
+    }
+}

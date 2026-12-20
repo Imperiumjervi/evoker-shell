@@ -236,6 +236,53 @@ impl ShmCanvas {
         Ok(())
     }
 
+    /// Copies a pre-scaled opaque `BGRA` buffer into `wl_shm`, dimming RGB channels to 45 %
+    /// in-place without allocating an intermediate full-screen buffer.
+    pub fn paint_dimmed_bgra(
+        &mut self,
+        surface: &WlSurface,
+        width: u32,
+        height: u32,
+        src_bgra: &[u8],
+    ) -> Result<(), ShmError> {
+        let layout = buffer_layout(width, height)?;
+        let src = src_bgra
+            .get(..layout.len)
+            .ok_or(RenderError::DestinationTooSmall {
+                expected_bytes: layout.len,
+                actual_bytes: src_bgra.len(),
+            })?;
+        let layout = self.prepare_pool(width, height)?;
+        let (buffer, canvas) = self
+            .pool
+            .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
+            .map_err(|e: CreateBufferError| ShmError::Pool(e.to_string()))?;
+        let canvas_len = canvas.len();
+        let dst = canvas
+            .get_mut(..layout.len)
+            .ok_or(RenderError::DestinationTooSmall {
+                expected_bytes: layout.len,
+                actual_bytes: canvas_len,
+            })?;
+        for (src_px, dst_px) in src
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<4>().0)
+        {
+            dst_px[0] = u8::try_from((u16::from(src_px[0]) * 45) / 100).unwrap_or(0);
+            dst_px[1] = u8::try_from((u16::from(src_px[1]) * 45) / 100).unwrap_or(0);
+            dst_px[2] = u8::try_from((u16::from(src_px[2]) * 45) / 100).unwrap_or(0);
+            dst_px[3] = 0xFF;
+        }
+        buffer
+            .attach_to(surface)
+            .map_err(|e| ShmError::Pool(e.to_string()))?;
+        surface.damage_buffer(0, 0, layout.width, layout.height);
+        surface.commit();
+        Ok(())
+    }
+
     /// Linearly blends `from_bgra` and `to_bgra` at `t` directly into a `wl_shm` slot and commits it.
     pub fn paint_blended_bgra(
         &mut self,

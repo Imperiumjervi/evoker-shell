@@ -237,6 +237,21 @@ impl WallpaperBuffers {
     pub fn release_previous(&mut self) {
         self.previous_bgra = None;
     }
+
+    /// Releases all full-screen BGRA heap copies once both `evoker:wallpaper` and `evoker:backdrop`
+    /// have been committed at rest (buffers can be recomputed from `current_path` on resize or
+    /// crossfade).
+    pub fn release_rest_buffers(&mut self) {
+        self.previous_bgra = None;
+        self.current_bgra = None;
+    }
+
+    /// Current heap bytes occupied by full-screen BGRA buffers (`0` at rest).
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.current_bgra.as_ref().map_or(0, Vec::len)
+            + self.previous_bgra.as_ref().map_or(0, Vec::len)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -356,6 +371,23 @@ impl WallpaperController {
     #[must_use]
     pub fn current_path(&self) -> Option<&Path> {
         self.current_path.as_deref()
+    }
+
+    /// Total heap bytes currently held by wallpaper pixel buffers (`0` at rest).
+    #[must_use]
+    pub fn heap_buffer_bytes(&self) -> u64 {
+        let outputs_bytes: usize = self
+            .outputs
+            .values()
+            .map(|entry| entry.buffers.heap_bytes())
+            .sum();
+        let startup_bytes = self.startup_decoded.as_ref().map_or(0, |img| {
+            usize::try_from(img.width())
+                .unwrap_or(0)
+                .saturating_mul(usize::try_from(img.height()).unwrap_or(0))
+                .saturating_mul(3)
+        });
+        u64::try_from(outputs_bytes.saturating_add(startup_bytes)).unwrap_or(u64::MAX)
     }
 
     /// Allocates and commits `evoker:backdrop` before `evoker:wallpaper` (`Layer::Background`)
@@ -528,6 +560,26 @@ impl WallpaperController {
             }
         }
 
+        // If `current_bgra` was freed at rest and we are crossfading from a previous image,
+        // re-decode the outgoing wallpaper once so the 200 ms crossfade remains seamless.
+        if animate
+            && let Some(ref old_path) = self.current_path
+            && self.outputs.values().any(|entry| {
+                entry.buffers.current_bgra.is_none() && entry.effective_physical_size().is_some()
+            })
+            && let Ok(old_decoded) = decode_image(old_path)
+        {
+            for entry in self.outputs.values_mut() {
+                if entry.buffers.current_bgra.is_none()
+                    && let Some((pw, ph)) = entry.effective_physical_size()
+                    && let Ok(old_bgra) = cover_resize_bgra(&old_decoded, pw, ph)
+                {
+                    entry.buffers.current_bgra = Some(old_bgra);
+                    entry.buffers.loaded_physical_size = Some((pw, ph));
+                }
+            }
+        }
+
         let mut any_crossfade = false;
         for (id, pw, ph, bgra) in prepared {
             if let Some(entry) = self.outputs.get_mut(&id) {
@@ -664,7 +716,9 @@ impl WallpaperController {
 
                         // Ensure `current_bgra` is populated at `(physical_w, physical_h)` if a wallpaper path is active.
                         if let Some(ref path) = self.current_path
-                            && entry.buffers.loaded_physical_size != Some((physical_w, physical_h))
+                            && (entry.buffers.current_bgra.is_none()
+                                || entry.buffers.loaded_physical_size
+                                    != Some((physical_w, physical_h)))
                         {
                             entry.buffers.release_previous();
                             let resize_res = if let Some(ref cached) = self.startup_decoded {
@@ -768,10 +822,23 @@ impl WallpaperController {
                         .as_deref()
                         .filter(|c| c.len() == b_layout.len)
                     {
-                        let dimmed = dim_bgra(curr);
                         entry
                             .backdrop_canvas
-                            .paint_bgra(backdrop_wl, bpw, bph, &dimmed)?;
+                            .paint_dimmed_bgra(backdrop_wl, bpw, bph, curr)?;
+                    } else if let Some(ref path) = self.current_path
+                        && let Ok(temp_bgra) = if let Some(ref cached) = self.startup_decoded {
+                            cover_resize_bgra(cached, bpw, bph)
+                        } else {
+                            decode_image(path).and_then(|img| cover_resize_bgra(&img, bpw, bph))
+                        }
+                        && temp_bgra.len() == b_layout.len
+                    {
+                        entry.backdrop_canvas.paint_dimmed_bgra(
+                            backdrop_wl,
+                            bpw,
+                            bph,
+                            &temp_bgra,
+                        )?;
                     } else {
                         entry.backdrop_canvas.paint_solid(
                             backdrop_wl,
@@ -781,6 +848,16 @@ impl WallpaperController {
                         )?;
                     }
                 }
+            }
+
+            // At rest (no active crossfade and both wallpaper + backdrop painted), drop heap
+            // BGRA buffers; the compositor retains the committed `wl_shm` buffers.
+            if active_t.is_none()
+                && !entry.dirty
+                && !entry.backdrop_dirty
+                && (entry.backdrop_layer.is_none() || entry.backdrop_logical_size.is_some())
+            {
+                entry.buffers.release_rest_buffers();
             }
         }
 
@@ -799,6 +876,7 @@ impl WallpaperController {
     }
 }
 
+#[cfg(test)]
 fn dim_bgra(src: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(src.len());
     for px in src.as_chunks::<4>().0 {
@@ -928,6 +1006,14 @@ mod tests {
         bufs.release_previous();
         assert!(bufs.previous_bgra.is_none());
         assert!(bufs.current_bgra.is_some());
+        assert_eq!(bufs.heap_bytes(), 4 * 4 * 4);
+
+        // Once committed at rest, release_rest_buffers frees all full-screen heap copies.
+        bufs.release_rest_buffers();
+        assert!(bufs.previous_bgra.is_none());
+        assert!(bufs.current_bgra.is_none());
+        assert_eq!(bufs.heap_bytes(), 0);
+        assert_eq!(bufs.loaded_physical_size, Some((4, 4)));
     }
 
     #[test]

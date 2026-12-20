@@ -311,6 +311,14 @@ impl TrayState {
         self.items.len().saturating_sub(TRAY_MAX_VISIBLE)
     }
 
+    /// Approximate heap bytes occupied by cached `16×16` monochrome tray icon masks.
+    #[must_use]
+    pub fn icon_cache_bytes(&self) -> u64 {
+        let mask_bytes = TRAY_ICON_SIZE * TRAY_ICON_SIZE;
+        let count = self.items.iter().filter(|item| item.icon.is_some()).count();
+        u64::try_from(count.saturating_mul(mask_bytes)).unwrap_or(u64::MAX)
+    }
+
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&TrayItem> {
         self.items.iter().find(|item| item.key == key)
