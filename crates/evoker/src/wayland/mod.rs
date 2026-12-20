@@ -378,6 +378,7 @@ struct MediaPopupOverlay {
     cover: Option<CoverImage>,
     cover_art_url: Option<String>,
     progress_timer: Option<RegistrationToken>,
+    last_end_refresh: Option<Instant>,
 }
 
 /// Ephemeral `evoker:lyrics` popup; owns its `SlotPool` and a single one-shot timer scheduled
@@ -2940,7 +2941,11 @@ impl WaylandState {
             cover: None,
             cover_art_url: None,
             progress_timer: None,
+            last_end_refresh: None,
         });
+        if let Some(bus_name) = self.mpris.active_player().map(|p| p.bus_name.clone()) {
+            let _ = self.send_mpris_command(MprisCommand::Refresh { bus_name });
+        }
         self.refresh_media_popup_cover();
         self.sync_media_progress_timer();
         self.mark_all_bars_dirty();
@@ -2979,14 +2984,33 @@ impl WaylandState {
         };
         let token = handle
             .insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, st| {
-                let keep = st.media_popup.is_some()
-                    && st
-                        .mpris
+                let now = Instant::now();
+                let active_playing =
+                    st.mpris
                         .active_player()
-                        .is_some_and(|p| p.status == PlaybackStatus::Playing);
+                        .filter(|p| p.status == PlaybackStatus::Playing)
+                        .map(|p| {
+                            let reached_end = p.metadata.length_us.is_some_and(|len| {
+                                len > 0 && p.extrapolated_position_us(now) >= len
+                            });
+                            (p.bus_name.clone(), reached_end)
+                        });
+                let keep = st.media_popup.is_some() && active_playing.is_some();
                 if keep {
+                    let mut should_refresh_bus: Option<String> = None;
                     if let Some(ref mut popup) = st.media_popup {
                         popup.surface.redraw.mark_dirty();
+                        if let Some((bus_name, true)) = active_playing
+                            && popup.last_end_refresh.is_none_or(|prev| {
+                                now.saturating_duration_since(prev) >= Duration::from_secs(2)
+                            })
+                        {
+                            popup.last_end_refresh = Some(now);
+                            should_refresh_bus = Some(bus_name);
+                        }
+                    }
+                    if let Some(bus_name) = should_refresh_bus {
+                        let _ = st.send_mpris_command(MprisCommand::Refresh { bus_name });
                     }
                     TimeoutAction::ToDuration(Duration::from_secs(1))
                 } else {
@@ -3261,12 +3285,18 @@ impl WaylandState {
             );
             if let Some(ref mut popup) = self.media_popup {
                 popup.state.sync_mask(mask);
+                if change.track_changed || change.seeked || change.active_changed {
+                    popup.last_end_refresh = None;
+                }
+                if change.track_changed {
+                    popup.cover_art_url = None;
+                }
                 popup.surface.redraw.mark_dirty();
             }
-            if change.art_changed {
+            if change.art_changed || change.track_changed {
                 self.refresh_media_popup_cover();
             }
-            if change.status_changed || change.active_changed {
+            if change.status_changed || change.active_changed || change.track_changed {
                 self.sync_media_progress_timer();
             }
         }
@@ -5165,9 +5195,17 @@ impl WaylandState {
                 Keysym::l | Keysym::L => {
                     if mask.lyrics {
                         let _ = self.open_lyrics_popup();
+                    } else if event.keysym == Keysym::l
+                        && let Some(ref mut popup) = self.media_popup
+                        && popup.state.move_right(mask)
+                    {
+                        popup.surface.redraw.mark_dirty();
                     }
                 }
-                Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                Keysym::space => {
+                    let _ = self.dispatch_media_control(MediaControl::PlayPause);
+                }
+                Keysym::Return | Keysym::KP_Enter => {
                     let chosen = self
                         .media_popup
                         .as_ref()
@@ -6037,13 +6075,36 @@ impl WaylandState {
                     }
                 }
                 PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
-                    let chosen = self.media_popup.as_ref().and_then(|p| {
-                        let (px, py) =
-                            logical_to_physical_point(p.surface.render_scale(), event.position);
-                        p.layout.hit_test(px, py)
+                    let point = self.media_popup.as_ref().map(|p| {
+                        logical_to_physical_point(p.surface.render_scale(), event.position)
                     });
-                    if let Some(control) = chosen {
-                        let _ = self.dispatch_media_control(control);
+                    if let Some((px, py)) = point {
+                        let chosen = self
+                            .media_popup
+                            .as_ref()
+                            .and_then(|p| p.layout.hit_test(px, py));
+                        if let Some(control) = chosen {
+                            if let Some(ref mut popup) = self.media_popup
+                                && popup.state.set_focused(control, mask)
+                            {
+                                popup.surface.redraw.mark_dirty();
+                            }
+                            let _ = self.dispatch_media_control(control);
+                        } else if let Some(player) = self.mpris.active_player()
+                            && let Some(length_us) = player.metadata.length_us.filter(|&l| l > 0)
+                            && let Some(target_us) = self
+                                .media_popup
+                                .as_ref()
+                                .and_then(|p| p.layout.hit_test_seek_us(px, py, length_us))
+                        {
+                            let cmd = MprisCommand::SeekTo {
+                                bus_name: player.bus_name.clone(),
+                                track_id: player.metadata.track_id.clone(),
+                                target_us,
+                                current_us: player.extrapolated_position_us(Instant::now()),
+                            };
+                            let _ = self.send_mpris_command(cmd);
+                        }
                     }
                 }
                 _ => {}

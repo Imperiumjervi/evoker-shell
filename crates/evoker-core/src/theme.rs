@@ -34,6 +34,14 @@ pub struct StateColors {
     pub focus_bar: Option<Rgb>,
 }
 
+/// Semantic status colors guaranteed to meet WCAG AA contrast against the opaque palette.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SemanticColors {
+    pub ok: Rgb,
+    pub warn: Rgb,
+    pub danger: Rgb,
+}
+
 /// Resolved TUI theme backed by a [`Palette`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Theme {
@@ -57,6 +65,59 @@ impl Theme {
     #[must_use]
     pub fn state_colors(&self, state: ComponentState) -> StateColors {
         resolve_state_colors(&self.palette, state)
+    }
+
+    /// Resolves WCAG AA semantic accent colors (green, amber, red/coral) for indicators.
+    #[must_use]
+    pub fn semantic_colors(&self) -> SemanticColors {
+        resolve_semantic_colors(&self.palette)
+    }
+}
+
+/// Picks the highest-contrast readable foreground color on top of `bg`.
+#[must_use]
+pub fn contrast_fg_on(bg: Rgb, palette: &Palette) -> Rgb {
+    let candidates = [
+        palette.bg,
+        palette.fg,
+        Rgb::new(0x00, 0x00, 0x00),
+        Rgb::new(0xFF, 0xFF, 0xFF),
+    ];
+    let mut best = palette.fg;
+    let mut best_ratio = 0.0_f64;
+    for candidate in candidates {
+        let ratio = candidate.contrast_ratio(bg);
+        if ratio > best_ratio {
+            best_ratio = ratio;
+            best = candidate;
+        }
+    }
+    best
+}
+
+/// Resolves WCAG AA semantic colors (green, warm amber, coral/red) against `palette`.
+#[must_use]
+pub fn resolve_semantic_colors(palette: &Palette) -> SemanticColors {
+    let prefer_lighter = !palette.is_light();
+    let bgs = [palette.bg, palette.surface, palette.chip_bg];
+    let target = WCAG_AA_TEXT_RATIO + 0.1;
+    let (ok_seed, warn_seed, danger_seed) = if prefer_lighter {
+        (
+            Rgb::new(0x5C, 0xC9, 0x8A),
+            Rgb::new(0xE8, 0xA8, 0x48),
+            Rgb::new(0xE5, 0x53, 0x4B),
+        )
+    } else {
+        (
+            Rgb::new(0x1F, 0x7A, 0x4C),
+            Rgb::new(0x9A, 0x62, 0x00),
+            Rgb::new(0xB4, 0x23, 0x18),
+        )
+    };
+    SemanticColors {
+        ok: ensure_contrast_against(ok_seed, &bgs, target, prefer_lighter),
+        warn: ensure_contrast_against(warn_seed, &bgs, target, prefer_lighter),
+        danger: ensure_contrast_against(danger_seed, &bgs, target, prefer_lighter),
     }
 }
 

@@ -3,7 +3,7 @@
 //! progress bar, capability-aware playback controls, and shortcut to `evoker:lyrics`.
 
 use evoker_core::palette::Palette;
-use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
+use evoker_core::theme::{ComponentState, Theme};
 use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
@@ -60,9 +60,9 @@ impl MediaControlMask {
             return Self::default();
         };
         Self {
-            prev: p.capabilities.can_control && p.capabilities.can_go_previous,
+            prev: p.capabilities.can_go_previous,
             play_pause: p.capabilities.can_play_pause(p.status),
-            next: p.capabilities.can_control && p.capabilities.can_go_next,
+            next: p.capabilities.can_go_next,
             lyrics: lyrics_enabled && p.metadata.has_title(),
         }
     }
@@ -171,6 +171,15 @@ impl MediaPopupState {
         }
     }
 
+    /// Updates keyboard focus explicitly (e.g. on pointer click); disabled buttons are ignored.
+    pub fn set_focused(&mut self, control: MediaControl, mask: MediaControlMask) -> bool {
+        if !mask.is_enabled(control) || self.focused == Some(control) {
+            return false;
+        }
+        self.focused = Some(control);
+        true
+    }
+
     /// Updates pointer hover; disabled buttons are ignored.
     pub fn set_hovered(&mut self, target: Option<MediaControl>, mask: MediaControlMask) -> bool {
         let target = target.filter(|&c| mask.is_enabled(c));
@@ -210,10 +219,46 @@ impl MediaHitRegion {
     }
 }
 
+/// Physical-pixel clickable progress bar region recorded during [`draw_media_popup`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaProgressBarRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl MediaProgressBarRect {
+    #[must_use]
+    pub fn contains(self, px: i32, py: i32) -> bool {
+        self.w > 0
+            && self.h > 0
+            && px >= self.x
+            && py >= self.y
+            && i64::from(px) < i64::from(self.x) + i64::from(self.w)
+            && i64::from(py) < i64::from(self.y) + i64::from(self.h)
+    }
+
+    /// Computes a seek target in microseconds from a physical X coordinate inside the bar.
+    #[must_use]
+    pub fn seek_us_at(self, px: i32, length_us: u64) -> Option<u64> {
+        if self.w == 0 || length_us == 0 {
+            return None;
+        }
+        let rel = i64::from(px).saturating_sub(i64::from(self.x));
+        let clamped = u64::try_from(rel.clamp(0, i64::from(self.w))).unwrap_or(0);
+        let target =
+            u64::try_from((u128::from(clamped) * u128::from(length_us)) / u128::from(self.w))
+                .unwrap_or(length_us);
+        Some(target.min(length_us))
+    }
+}
+
 /// Clickable layout emitted by [`draw_media_popup`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MediaPopupLayout {
     pub regions: Vec<MediaHitRegion>,
+    pub progress_bar: Option<MediaProgressBarRect>,
 }
 
 impl MediaPopupLayout {
@@ -223,6 +268,16 @@ impl MediaPopupLayout {
             .iter()
             .find(|r| r.contains(px, py))
             .map(|r| r.control)
+    }
+
+    /// Hit-tests the progress bar and returns the target seek position in microseconds.
+    #[must_use]
+    pub fn hit_test_seek_us(&self, px: i32, py: i32, length_us: u64) -> Option<u64> {
+        let bar = self.progress_bar?;
+        if !bar.contains(px, py) {
+            return None;
+        }
+        bar.seek_us_at(px, length_us)
     }
 }
 
@@ -266,9 +321,9 @@ pub fn draw_media_popup(
     let header_h = px_u32(scale, HEADER_H, 16);
     let footer_h = px_u32(scale, FOOTER_H, 14);
 
-    // 100 % opaque TUI background + 1 px crisp border (r = 0).
+    // 100 % opaque TUI background + 1 px crisp accent1 border (r = 0).
     fill_rect(pixmap, 0, 0, width, height, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.border);
+    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.accent1);
 
     // Header strip.
     fill_rect(
@@ -372,7 +427,8 @@ pub fn draw_media_popup(
     if let Some(cover) = view.cover {
         blit_cover_centered(pixmap, content_x, content_top, cover_box, cover);
     } else {
-        let note_w = i32::try_from(text_engine.shape_line("[ ♪ ]").width_px).unwrap_or(0);
+        let note_label = "[ NO ART ]";
+        let note_w = i32::try_from(text_engine.shape_line(note_label).width_px).unwrap_or(0);
         let note_x = content_x
             .saturating_add((i32::try_from(cover_box).unwrap_or(0).saturating_sub(note_w)) / 2);
         let _ = draw_text_in_band(
@@ -381,7 +437,7 @@ pub fn draw_media_popup(
             note_x,
             content_top,
             cover_box,
-            "[ ♪ ]",
+            note_label,
             palette.muted,
         );
     }
@@ -431,7 +487,7 @@ pub fn draw_media_popup(
         content_top.saturating_add(i32::try_from(line_h).unwrap_or(20)),
         line_h,
         &artist,
-        palette.muted,
+        palette.accent1,
     );
     let _ = draw_text_in_band(
         pixmap,
@@ -478,7 +534,7 @@ pub fn draw_media_popup(
         prog_y,
         time_h,
         &pos_text,
-        palette.muted,
+        palette.accent1,
     );
     let len_x = content_x
         .saturating_add(i32::try_from(content_w).unwrap_or(0))
@@ -490,7 +546,7 @@ pub fn draw_media_popup(
         prog_y,
         time_h,
         &len_text,
-        palette.muted,
+        palette.accent1,
     );
 
     let gap = scale.snap_px(6.0).max(3);
@@ -523,6 +579,26 @@ pub fn draw_media_popup(
                     palette.accent1,
                 );
             }
+            if inner_bar_w > 0 && inner_bar_h > 0 {
+                let marker_w = px_u32(scale, 2.0, 2).min(inner_bar_w);
+                let marker_off = fill_w.min(inner_bar_w.saturating_sub(marker_w));
+                fill_rect(
+                    pixmap,
+                    bar_x
+                        .saturating_add(border_i)
+                        .saturating_add(i32::try_from(marker_off).unwrap_or(0)),
+                    bar_y.saturating_add(border_i),
+                    marker_w,
+                    inner_bar_h,
+                    palette.fg,
+                );
+            }
+            layout.progress_bar = Some(MediaProgressBarRect {
+                x: bar_x,
+                y: prog_y,
+                w: bar_w,
+                h: time_h.max(bar_h),
+            });
         }
         stroke_rect_border(
             pixmap,
@@ -535,7 +611,7 @@ pub fn draw_media_popup(
         );
     }
 
-    // Controls row: Prev | Play/Pause | Next | Lyrics.
+    // Controls row: << PREV | || PAUSA / > PLAY | NEXT >> | LETRAS.
     let mask = MediaControlMask::from_player(Some(player), view.lyrics_enabled);
     let btn_y = prog_y
         .saturating_add(i32::try_from(time_h).unwrap_or(16))
@@ -544,18 +620,18 @@ pub fn draw_media_popup(
     let btn_gap = px_u32(scale, 6.0, 3);
     let total_gaps = btn_gap.saturating_mul(3);
     let btn_w = content_w.saturating_sub(total_gaps) / 4;
-    let focus_bar_w = px_u32(scale, f32::from(LIST_FOCUS_BAR_PX), 2);
+    let underline_h = px_u32(scale, 2.0, 2).min(btn_h);
 
     let play_label = if player.status == PlaybackStatus::Playing {
-        "⏸ PAUSA"
+        "|| PAUSA"
     } else {
-        "▶ PLAY"
+        "> PLAY"
     };
     let buttons = [
-        (MediaControl::Prev, "⏮ PREV"),
+        (MediaControl::Prev, "<< PREV"),
         (MediaControl::PlayPause, play_label),
-        (MediaControl::Next, "⏭ NEXT"),
-        (MediaControl::Lyrics, "♪ LETRAS"),
+        (MediaControl::Next, "NEXT >>"),
+        (MediaControl::Lyrics, "LETRAS"),
     ];
 
     let mut cur_x = content_x;
@@ -576,8 +652,10 @@ pub fn draw_media_popup(
 
         fill_rect(pixmap, cur_x, btn_y, btn_w, btn_h, bg);
         stroke_rect_border(pixmap, cur_x, btn_y, btn_w, btn_h, border_px, border);
-        if is_focused && let Some(bar) = focus.focus_bar {
-            fill_rect(pixmap, cur_x, btn_y, focus_bar_w, btn_h, bar);
+        if is_focused || is_hovered {
+            let under_y =
+                btn_y.saturating_add(i32::try_from(btn_h.saturating_sub(underline_h)).unwrap_or(0));
+            fill_rect(pixmap, cur_x, under_y, btn_w, underline_h, palette.accent1);
         }
 
         let lbl_w = i32::try_from(text_engine.shape_line(label).width_px).unwrap_or(0);
@@ -608,7 +686,7 @@ pub fn draw_media_popup(
         height,
         border_px,
         footer_h,
-        "←/→ MOVER  ENTER ACT.  L LETRAS  ESC CERRAR",
+        "←/→ MOVER  ENTER ACT.  SPACE PLAY  L LETRAS  ESC",
         palette,
     );
 
@@ -824,5 +902,73 @@ mod tests {
                 Some(MediaControl::PlayPause)
             );
         }
+    }
+
+    #[test]
+    fn hit_tests_all_four_buttons_and_progress_bar_seek() {
+        let Some(mut text) = engine() else {
+            return;
+        };
+        let palette = Palette::default();
+        let player = sample_player(true);
+        let mask = MediaControlMask::from_player(Some(&player), true);
+        let state = MediaPopupState::new(mask);
+        let Ok(mut pm) = new_opaque_pixmap(MEDIA_POPUP_WIDTH, MEDIA_POPUP_HEIGHT, palette.bg)
+        else {
+            return;
+        };
+        let layout = draw_media_popup(
+            &mut pm,
+            &mut text,
+            &MediaPopupView {
+                player: Some(&player),
+                position_us: 100_000_000,
+                cover: None,
+                lyrics_enabled: true,
+                state: &state,
+            },
+            &palette,
+            ScaleFactor::default(),
+        );
+        assert_opaque(&pm);
+
+        // Outer 1 px border is tinted with `palette.accent1`.
+        let corner = pm.pixels()[0];
+        assert_eq!(
+            [corner.red(), corner.green(), corner.blue(), corner.alpha()],
+            [palette.accent1.r, palette.accent1.g, palette.accent1.b, 255]
+        );
+
+        // All four buttons (`Prev`, `PlayPause`, `Next`, `Lyrics`) are clickable.
+        assert_eq!(layout.regions.len(), 4);
+        for expected in [
+            MediaControl::Prev,
+            MediaControl::PlayPause,
+            MediaControl::Next,
+            MediaControl::Lyrics,
+        ] {
+            let Some(region) = layout.regions.iter().find(|r| r.control == expected) else {
+                panic!("missing hit region for {expected:?}");
+            };
+            let cx = region.x + i32::try_from(region.w / 2).unwrap_or(1);
+            let cy = region.y + i32::try_from(region.h / 2).unwrap_or(1);
+            assert_eq!(layout.hit_test(cx, cy), Some(expected));
+        }
+
+        // Progress bar click-to-seek resolves start, midpoint, and outside safely.
+        let Some(bar) = layout.progress_bar else {
+            panic!("missing progress bar hit region");
+        };
+        let len = 200_000_000u64;
+        let mid_y = bar.y + i32::try_from(bar.h / 2).unwrap_or(1);
+        assert_eq!(layout.hit_test_seek_us(bar.x, mid_y, len), Some(0));
+        let mid_x = bar.x + i32::try_from(bar.w / 2).unwrap_or(1);
+        let mid_seek = layout.hit_test_seek_us(mid_x, mid_y, len).unwrap_or(0);
+        assert!(
+            (95_000_000..=105_000_000).contains(&mid_seek),
+            "expected midpoint seek near 100s, got {mid_seek}"
+        );
+        assert_eq!(layout.hit_test_seek_us(bar.x, 0, len), None);
+        assert_eq!(layout.hit_test_seek_us(mid_x, mid_y, 0), None);
     }
 }

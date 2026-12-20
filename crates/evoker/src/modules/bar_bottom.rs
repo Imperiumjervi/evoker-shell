@@ -2,7 +2,8 @@
 
 use evoker_core::{
     config::BarModule,
-    theme::{ComponentState, Theme},
+    palette::{Palette, Rgb},
+    theme::{ComponentState, SemanticColors, Theme},
 };
 
 use super::bar_common::{CELL_GAP, CellColors, EDGE_PAD, Painter};
@@ -88,6 +89,56 @@ pub struct BottomView<'a> {
     pub metrics_open: bool,
 }
 
+fn split_media_indicator(text: &str) -> Option<(&str, &str)> {
+    for prefix in ["> ", "|| ", "[] ", "▶ "] {
+        if let Some(rest) = text.strip_prefix(prefix) {
+            return Some((prefix, rest));
+        }
+    }
+    None
+}
+
+fn volume_segments<'a>(
+    text: &'a str,
+    default_fg: Rgb,
+    palette: &Palette,
+    semantic: SemanticColors,
+) -> Vec<(&'a str, Rgb)> {
+    if let Some(rest) = text.strip_prefix("VOL ") {
+        let val_fg = if rest.eq_ignore_ascii_case("MUTE") {
+            semantic.danger
+        } else {
+            default_fg
+        };
+        return vec![("VOL ", palette.accent1), (rest, val_fg)];
+    }
+    if let Some(rest) = text.strip_prefix("BRI ") {
+        return vec![("BRI ", palette.accent2), (rest, default_fg)];
+    }
+    vec![(text, default_fg)]
+}
+
+fn metrics_segments<'a>(text: &'a str, default_fg: Rgb, palette: &Palette) -> Vec<(&'a str, Rgb)> {
+    let mut segs = Vec::new();
+    let mut first = true;
+    for token in text.split(' ') {
+        if !first {
+            segs.push((" ", default_fg));
+        }
+        first = false;
+        let color = match token {
+            "CPU" | "GPU" => palette.accent1,
+            "RAM" | "TMP" | "BRI" => palette.accent2,
+            _ => default_fg,
+        };
+        segs.push((token, color));
+    }
+    if segs.is_empty() {
+        segs.push((text, default_fg));
+    }
+    segs
+}
+
 /// Paints the bottom bar onto `p.pixmap` and returns its clickable regions.
 pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     p.paint_frame();
@@ -95,6 +146,7 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     let edge = p.px(EDGE_PAD);
     let palette = *p.palette;
     let theme = Theme::from_palette(palette);
+    let semantic = theme.semantic_colors();
     let chip = CellColors::chip(&palette);
     let hover = {
         let c = theme.state_colors(ComponentState::Hover);
@@ -130,8 +182,13 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     };
     let rec_active = CellColors {
         fill: focus.fill,
+        border: semantic.danger,
+        fg: semantic.danger,
+    };
+    let launcher_normal = CellColors {
+        fill: palette.chip_bg,
         border: palette.accent1,
-        fg: palette.accent1,
+        fg: palette.fg,
     };
     let width = p.width();
     let bar_h = p.pixmap.height();
@@ -142,8 +199,6 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     let mut right_x = width.saturating_sub(edge);
     let mut right_has_item = false;
     if has(BarModule::Volume) && !view.volume.is_empty() {
-        let w = p.measure(view.volume, 0);
-        right_x = width.saturating_sub(edge).saturating_sub(w).max(edge);
         let vol_colors = if view.audio_open {
             focus
         } else if view.hovered == Some(BottomHitTarget::Volume) {
@@ -153,7 +208,14 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
         } else {
             chip
         };
-        let drawn_w = p.cell(right_x, 0, view.volume, vol_colors);
+        let vol_segs = if view.volume == VOLUME_UNAVAILABLE_LABEL {
+            vec![(view.volume, vol_colors.fg)]
+        } else {
+            volume_segments(view.volume, vol_colors.fg, &palette, semantic)
+        };
+        let w = p.measure_segments(&vol_segs, 0);
+        right_x = width.saturating_sub(edge).saturating_sub(w).max(edge);
+        let drawn_w = p.cell_segments(right_x, 0, &vol_segs, vol_colors);
         layout.regions.push(BottomHitRegion {
             x: right_x,
             y: 0,
@@ -169,7 +231,24 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     } else {
         view.rec_label
     };
-    let rec_w = p.measure(rec_text, 0);
+    let rec_colors = if view.recording {
+        rec_active
+    } else if !view.rec_available {
+        disabled
+    } else if view.rec_error {
+        error
+    } else if view.hovered == Some(BottomHitTarget::Rec) {
+        hover
+    } else {
+        chip
+    };
+    let rec_dot = if view.rec_available || view.recording || view.rec_error {
+        semantic.danger
+    } else {
+        palette.muted
+    };
+    let rec_segs = [("• ", rec_dot), (rec_text, rec_colors.fg)];
+    let rec_w = p.measure_segments(&rec_segs, 0);
     let rec_max_right = if right_has_item {
         right_x.saturating_sub(gap)
     } else {
@@ -177,18 +256,7 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     };
     let rec_x = rec_max_right.saturating_sub(rec_w);
     if rec_w > 0 && rec_x >= edge && rec_x.saturating_add(rec_w) <= rec_max_right {
-        let rec_colors = if view.recording {
-            rec_active
-        } else if !view.rec_available {
-            disabled
-        } else if view.rec_error {
-            error
-        } else if view.hovered == Some(BottomHitTarget::Rec) {
-            hover
-        } else {
-            chip
-        };
-        let drawn_w = p.cell(rec_x, 0, rec_text, rec_colors);
+        let drawn_w = p.cell_segments(rec_x, 0, &rec_segs, rec_colors);
         layout.regions.push(BottomHitRegion {
             x: rec_x,
             y: 0,
@@ -231,16 +299,17 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
         && view.metrics_enabled
         && let Some(text) = view.metrics
     {
-        let w = p.measure(text, 0);
+        let metrics_colors = if view.metrics_open {
+            focus
+        } else if view.hovered == Some(BottomHitTarget::Metrics) {
+            hover
+        } else {
+            chip
+        };
+        let segs = metrics_segments(text, metrics_colors.fg, &palette);
+        let w = p.measure_segments(&segs, 0);
         if edge.saturating_add(w) <= right_x {
-            let metrics_colors = if view.metrics_open {
-                focus
-            } else if view.hovered == Some(BottomHitTarget::Metrics) {
-                hover
-            } else {
-                chip
-            };
-            let drawn_w = p.cell(edge, 0, text, metrics_colors);
+            let drawn_w = p.cell_segments(edge, 0, &segs, metrics_colors);
             layout.regions.push(BottomHitRegion {
                 x: edge,
                 y: 0,
@@ -260,9 +329,13 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
             let launcher_colors = if view.launcher_open {
                 focus
             } else if view.hovered == Some(BottomHitTarget::Launcher) {
-                hover
+                CellColors {
+                    fill: hover.fill,
+                    border: palette.accent1,
+                    fg: palette.accent1,
+                }
             } else {
-                chip
+                launcher_normal
             };
             let drawn_w = p.cell(x, 0, LAUNCHER_LABEL, launcher_colors);
             layout.regions.push(BottomHitRegion {
@@ -279,18 +352,22 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     if let Some(media_text) = view.media
         && !media_text.is_empty()
     {
-        let w = p.measure(media_text, 0);
+        let media_colors = if view.media_open {
+            focus
+        } else if view.hovered == Some(BottomHitTarget::Media) {
+            hover
+        } else {
+            chip
+        };
+        let media_segs = match split_media_indicator(media_text) {
+            Some((ind, rest)) => vec![(ind, palette.accent1), (rest, media_colors.fg)],
+            None => vec![(media_text, media_colors.fg)],
+        };
+        let w = p.measure_segments(&media_segs, 0);
         let max_right = right_x.saturating_sub(gap);
         let x = max_right.saturating_sub(w);
         if x >= launcher_right.saturating_add(gap) && x.saturating_add(w) <= max_right {
-            let media_colors = if view.media_open {
-                focus
-            } else if view.hovered == Some(BottomHitTarget::Media) {
-                hover
-            } else {
-                chip
-            };
-            let drawn_w = p.cell(x, 0, media_text, media_colors);
+            let drawn_w = p.cell_segments(x, 0, &media_segs, media_colors);
             layout.regions.push(BottomHitRegion {
                 x,
                 y: 0,
@@ -552,7 +629,7 @@ mod tests {
                 modules: &modules,
                 metrics_enabled: true,
                 metrics: Some("CPU 10%"),
-                media: Some("▶ Canción"),
+                media: Some("> Canción"),
                 volume: "VOL 55%",
                 cap_available: true,
                 rec_available: true,

@@ -26,7 +26,8 @@ use zbus::{
 use super::mpris::{
     DBUS_PROPERTIES_IFACE, MPRIS_BUS_PREFIX, MPRIS_OBJECT_PATH, MPRIS_PLAYER_IFACE,
     MPRIS_ROOT_IFACE, MprisCommand, MprisEvent, PlaybackStatus, PlayerCapabilities, PlayerSnapshot,
-    parse_metadata_map, parse_player_properties_patch, sanitize_media_text,
+    parse_metadata_map, parse_player_properties_patch, properties_changed_needs_refresh,
+    sanitize_media_text,
 };
 use super::notifications::{
     NOTIFICATIONS_BUS_NAME, NOTIFICATIONS_OBJECT_PATH, NotificationCommand, NotificationEvent,
@@ -482,7 +483,9 @@ async fn run_session_bus(tx: Sender<SessionBusEvent>, queue: Arc<CommandQueue>) 
                 }
             }
             SessionItem::Command(SessionBusCommand::Mpris(mpris_cmd)) => {
-                mpris.dispatch_command(&conn, mpris_cmd).await;
+                mpris
+                    .dispatch_command(&conn, dbus_proxy.as_ref(), mpris_cmd)
+                    .await;
             }
             SessionItem::Message(item) => {
                 let Ok(msg) = item else {
@@ -686,11 +689,13 @@ async fn handle_session_signal(
         && let Some(sender) = header.sender().map(|s| s.as_str())
     {
         if iface == DBUS_PROPERTIES_IFACE && member == "PropertiesChanged" {
-            mpris.handle_properties_changed(sender, msg);
+            mpris
+                .handle_properties_changed(conn, dbus, sender, msg)
+                .await;
             return;
         }
         if iface == MPRIS_PLAYER_IFACE && member == "Seeked" {
-            mpris.handle_seeked(sender, msg);
+            mpris.handle_seeked(dbus, sender, msg).await;
             return;
         }
     }
@@ -1027,9 +1032,7 @@ impl MprisRuntime {
         dbus: Option<&DBusProxy<'_>>,
         bus_name: &str,
     ) {
-        if !self.bus_to_unique.contains_key(bus_name)
-            && let Some(owner) = resolve_unique_owner(dbus, bus_name).await
-        {
+        if let Some(owner) = resolve_unique_owner(dbus, bus_name).await {
             self.bus_to_unique.insert(bus_name.to_owned(), owner);
         }
 
@@ -1127,8 +1130,40 @@ impl MprisRuntime {
             .collect()
     }
 
-    fn handle_properties_changed(&self, sender: &str, msg: &zbus::Message) {
-        let Ok((iface_name, changed, _invalidated)) =
+    async fn resolve_bus_names_for_sender(
+        &mut self,
+        dbus: Option<&DBusProxy<'_>>,
+        sender: &str,
+    ) -> Vec<String> {
+        let existing = self.bus_names_for_sender(sender);
+        if !existing.is_empty() {
+            return existing;
+        }
+        let Some(dbus_proxy) = dbus else {
+            return Vec::new();
+        };
+        let Ok(names) = dbus_proxy.list_names().await else {
+            return Vec::new();
+        };
+        for name in names {
+            let bus = name.as_str();
+            if bus.starts_with(MPRIS_BUS_PREFIX)
+                && let Some(owner) = resolve_unique_owner(Some(dbus_proxy), bus).await
+            {
+                self.bus_to_unique.insert(bus.to_owned(), owner);
+            }
+        }
+        self.bus_names_for_sender(sender)
+    }
+
+    async fn handle_properties_changed(
+        &mut self,
+        conn: &Connection,
+        dbus: Option<&DBusProxy<'_>>,
+        sender: &str,
+        msg: &zbus::Message,
+    ) {
+        let Ok((iface_name, changed, invalidated)) =
             msg.body()
                 .deserialize::<(String, HashMap<String, OwnedVariant>, Vec<String>)>()
         else {
@@ -1137,26 +1172,40 @@ impl MprisRuntime {
         if iface_name != MPRIS_PLAYER_IFACE {
             return;
         }
-        let patch = parse_player_properties_patch(&changed);
-        if patch.is_empty() {
+        let bus_names = self.resolve_bus_names_for_sender(dbus, sender).await;
+        if bus_names.is_empty() {
             return;
         }
-        for bus_name in self.bus_names_for_sender(sender) {
-            let _ = self
-                .tx
-                .send(SessionBusEvent::Mpris(MprisEvent::PropertiesChanged {
-                    bus_name,
-                    patch: Box::new(patch.clone()),
-                }));
+        let metadata_key_present = changed.contains_key("Metadata");
+        let patch = parse_player_properties_patch(&changed);
+        if !patch.is_empty() {
+            for bus_name in &bus_names {
+                let _ = self
+                    .tx
+                    .send(SessionBusEvent::Mpris(MprisEvent::PropertiesChanged {
+                        bus_name: bus_name.clone(),
+                        patch: Box::new(patch.clone()),
+                    }));
+            }
+        }
+        if properties_changed_needs_refresh(&patch, &invalidated, metadata_key_present) {
+            for bus_name in &bus_names {
+                self.refresh_player(conn, dbus, bus_name).await;
+            }
         }
     }
 
-    fn handle_seeked(&self, sender: &str, msg: &zbus::Message) {
+    async fn handle_seeked(
+        &mut self,
+        dbus: Option<&DBusProxy<'_>>,
+        sender: &str,
+        msg: &zbus::Message,
+    ) {
         let Ok(raw_pos) = msg.body().deserialize::<i64>() else {
             return;
         };
         let position_us = u64::try_from(raw_pos).unwrap_or(0);
-        for bus_name in self.bus_names_for_sender(sender) {
+        for bus_name in self.resolve_bus_names_for_sender(dbus, sender).await {
             let _ = self.tx.send(SessionBusEvent::Mpris(MprisEvent::Seeked {
                 bus_name,
                 position_us,
@@ -1164,16 +1213,72 @@ impl MprisRuntime {
         }
     }
 
-    async fn dispatch_command(&self, conn: &Connection, cmd: MprisCommand) {
-        let (bus_name, method) = match cmd {
-            MprisCommand::PlayPause { bus_name } => (bus_name, "PlayPause"),
-            MprisCommand::Next { bus_name } => (bus_name, "Next"),
-            MprisCommand::Previous { bus_name } => (bus_name, "Previous"),
-        };
-        if let Some(proxy) =
-            build_dynamic_proxy(conn, &bus_name, MPRIS_OBJECT_PATH, MPRIS_PLAYER_IFACE).await
-        {
-            let _ = proxy.call_noreply(method, &()).await;
+    async fn dispatch_command(
+        &mut self,
+        conn: &Connection,
+        dbus: Option<&DBusProxy<'_>>,
+        cmd: MprisCommand,
+    ) {
+        match cmd {
+            MprisCommand::PlayPause { bus_name } => {
+                if let Some(proxy) =
+                    build_dynamic_proxy(conn, &bus_name, MPRIS_OBJECT_PATH, MPRIS_PLAYER_IFACE)
+                        .await
+                {
+                    let _: zbus::Result<()> = proxy.call("PlayPause", &()).await;
+                }
+                self.refresh_player(conn, dbus, &bus_name).await;
+            }
+            MprisCommand::Next { bus_name } => {
+                if let Some(proxy) =
+                    build_dynamic_proxy(conn, &bus_name, MPRIS_OBJECT_PATH, MPRIS_PLAYER_IFACE)
+                        .await
+                {
+                    let _: zbus::Result<()> = proxy.call("Next", &()).await;
+                }
+                self.refresh_player(conn, dbus, &bus_name).await;
+            }
+            MprisCommand::Previous { bus_name } => {
+                if let Some(proxy) =
+                    build_dynamic_proxy(conn, &bus_name, MPRIS_OBJECT_PATH, MPRIS_PLAYER_IFACE)
+                        .await
+                {
+                    let _: zbus::Result<()> = proxy.call("Previous", &()).await;
+                }
+                self.refresh_player(conn, dbus, &bus_name).await;
+            }
+            MprisCommand::Refresh { bus_name } => {
+                self.refresh_player(conn, dbus, &bus_name).await;
+            }
+            MprisCommand::SeekTo {
+                bus_name,
+                track_id,
+                target_us,
+                current_us,
+            } => {
+                if let Some(proxy) =
+                    build_dynamic_proxy(conn, &bus_name, MPRIS_OBJECT_PATH, MPRIS_PLAYER_IFACE)
+                        .await
+                {
+                    let mut sought = false;
+                    if let Some(tid) = track_id.as_deref()
+                        && let Ok(obj_path) = ObjectPath::try_from(tid)
+                        && let Ok(pos_i64) = i64::try_from(target_us)
+                    {
+                        let res: zbus::Result<()> =
+                            proxy.call("SetPosition", &(obj_path, pos_i64)).await;
+                        sought = res.is_ok();
+                    }
+                    if !sought {
+                        let delta = i128::from(target_us) - i128::from(current_us);
+                        let delta_i64 =
+                            i64::try_from(delta.clamp(i128::from(i64::MIN), i128::from(i64::MAX)))
+                                .unwrap_or(0);
+                        let _: zbus::Result<()> = proxy.call("Seek", &(delta_i64,)).await;
+                    }
+                }
+                self.refresh_player(conn, dbus, &bus_name).await;
+            }
         }
     }
 }

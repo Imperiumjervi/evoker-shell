@@ -228,6 +228,74 @@ impl<'a> Painter<'a> {
         w
     }
 
+    /// Width a multi-segment colored cell would occupy.
+    pub fn measure_segments(&mut self, segments: &[(&str, Rgb)], min_w_px: i32) -> i32 {
+        let pad = self.px(CELL_PAD_X).max(1);
+        let mut text_w = 0i32;
+        for (seg, _) in segments {
+            if seg.is_empty() {
+                continue;
+            }
+            let shaped = self.text.shape_line(seg);
+            text_w = text_w.saturating_add(i32::try_from(shaped.width_px).unwrap_or(i32::MAX / 4));
+        }
+        text_w.saturating_add(pad.saturating_mul(2)).max(min_w_px)
+    }
+
+    /// Draws a bordered cell with multi-colored inline text segments; returns its width in pixels.
+    pub fn cell_segments(
+        &mut self,
+        x: i32,
+        min_w_px: i32,
+        segments: &[(&str, Rgb)],
+        colors: CellColors,
+    ) -> i32 {
+        let pad = self.px(CELL_PAD_X).max(1);
+        let mut shaped_segs = Vec::with_capacity(segments.len());
+        let mut text_w = 0i32;
+        for &(seg, fg) in segments {
+            if seg.is_empty() {
+                continue;
+            }
+            let shaped = self.text.shape_line(seg);
+            text_w = text_w.saturating_add(i32::try_from(shaped.width_px).unwrap_or(i32::MAX / 4));
+            shaped_segs.push((shaped, fg));
+        }
+        let w = text_w.saturating_add(pad.saturating_mul(2)).max(min_w_px);
+        let bar_h = self.pixmap.height();
+        let my = u32::try_from(self.px(CELL_MARGIN_Y)).unwrap_or(0);
+        let margin = if bar_h > my.saturating_mul(2).saturating_add(2) {
+            my
+        } else {
+            0
+        };
+        let cell_h = bar_h.saturating_sub(margin.saturating_mul(2)).max(1);
+        let y = i32::try_from(margin).unwrap_or(0);
+        let wu = u32::try_from(w).unwrap_or(0);
+        fill_rect(self.pixmap, x, y, wu, cell_h, colors.fill);
+        stroke_rect_border(
+            self.pixmap,
+            x,
+            y,
+            wu,
+            cell_h,
+            self.scale.border_width_px(),
+            colors.border,
+        );
+        let mut tx = x.saturating_add((w - text_w) / 2);
+        let pixmap = &mut *self.pixmap;
+        for (mut shaped, fg) in shaped_segs {
+            let seg_w = i32::try_from(shaped.width_px).unwrap_or(0);
+            let ty = center_y_in_band(y, cell_h, shaped.height_px);
+            self.text
+                .rasterize_shaped(&mut shaped, tx, ty, fg, |px, py, alpha| {
+                    composite_opaque_pixel(pixmap, px, py, fg, alpha);
+                });
+            tx = tx.saturating_add(seg_w);
+        }
+        w
+    }
+
     /// Draws `items` left-to-right starting at `x`, never exceeding `limit_x`.
     /// Returns the x position after the last drawn item.
     #[allow(dead_code)]

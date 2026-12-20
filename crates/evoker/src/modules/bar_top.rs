@@ -3,8 +3,8 @@
 
 use evoker_core::{
     config::BarModule,
-    palette::Palette,
-    theme::{ComponentState, Theme},
+    palette::{Palette, Rgb},
+    theme::{ComponentState, SemanticColors, Theme, contrast_fg_on},
 };
 
 use super::bar_common::{CELL_GAP, CellColors, EDGE_PAD, Painter};
@@ -118,10 +118,71 @@ pub struct TopView<'a> {
 
 enum RightCell<'a> {
     Text(String, i32, CellColors),
+    Segments(Vec<(String, Rgb)>, i32, CellColors),
     Icon(&'a IconMask, CellColors),
 }
 
 type RightItem<'a> = (RightCell<'a>, Option<TopHitTarget>);
+
+fn parse_battery_percent(raw: &str) -> Option<u8> {
+    let pct_idx = raw.find('%')?;
+    let prefix = &raw[..pct_idx];
+    let digits: String = prefix
+        .chars()
+        .rev()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    digits.parse::<u8>().ok()
+}
+
+fn battery_indicator_color(raw: &str, semantic: SemanticColors) -> Rgb {
+    match parse_battery_percent(raw) {
+        Some(pct) if pct < 15 => semantic.danger,
+        Some(pct) if pct < 30 => semantic.warn,
+        _ => semantic.ok,
+    }
+}
+
+fn workspace_cell_colors(
+    palette: &Palette,
+    focused: bool,
+    active: bool,
+    urgent: bool,
+    hovered: bool,
+) -> CellColors {
+    if urgent {
+        return CellColors::for_flags(palette, false, false, true);
+    }
+    if focused || active {
+        return CellColors {
+            fill: palette.accent1,
+            border: palette.accent1,
+            fg: contrast_fg_on(palette.accent1, palette),
+        };
+    }
+    interactive_cell_colors(palette, false, false, false, hovered)
+}
+
+fn accent_button_colors(palette: &Palette, open: bool, hovered: bool, accent: Rgb) -> CellColors {
+    if open {
+        return CellColors {
+            fill: palette.surface,
+            border: accent,
+            fg: accent,
+        };
+    }
+    if hovered {
+        return CellColors {
+            fill: palette.surface,
+            border: palette.border.lerp(accent, 0.6),
+            fg: accent,
+        };
+    }
+    CellColors::chip(palette)
+}
 
 fn tray_cell_colors(palette: &Palette, focused: bool, urgent: bool, hovered: bool) -> CellColors {
     let theme = Theme::from_palette(*palette);
@@ -155,6 +216,10 @@ fn tray_cell_colors(palette: &Palette, focused: bool, urgent: bool, hovered: boo
 fn measure_right_cell(p: &mut Painter<'_>, cell: &RightCell<'_>) -> i32 {
     match cell {
         RightCell::Text(text, min_w, _) => p.measure(text, *min_w),
+        RightCell::Segments(segs, min_w, _) => {
+            let refs: Vec<(&str, Rgb)> = segs.iter().map(|(s, c)| (s.as_str(), *c)).collect();
+            p.measure_segments(&refs, *min_w)
+        }
         RightCell::Icon(_, _) => p
             .px(TRAY_CELL_W)
             .max(p.px(TRAY_ICON_LOGICAL_PX).saturating_add(4)),
@@ -213,6 +278,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     let gap = p.px(CELL_GAP);
     let bar_h = p.pixmap.height();
     let palette = *p.palette;
+    let semantic = Theme::from_palette(palette).semantic_colors();
 
     let mut right: Vec<RightItem<'_>> = Vec::new();
     let tray_min_w = p.px(TRAY_CELL_W);
@@ -220,29 +286,37 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         match module {
             BarModule::Clock if !view.clock.is_empty() => {
                 let target = TopHitTarget::Clock;
-                let text = match view.weather {
-                    Some(w) if !w.is_empty() => format!("{} · {w}", view.clock),
-                    _ => view.clock.to_owned(),
-                };
-                right.push((
-                    RightCell::Text(
-                        text,
+                let colors = interactive_cell_colors(
+                    &palette,
+                    view.calendar_open,
+                    false,
+                    false,
+                    view.hovered == Some(target),
+                );
+                let cell = match view.weather {
+                    Some(w) if !w.is_empty() => RightCell::Segments(
+                        vec![
+                            (format!("{} · ", view.clock), colors.fg),
+                            ("• ".to_owned(), semantic.warn),
+                            (w.to_owned(), colors.fg),
+                        ],
                         0,
-                        interactive_cell_colors(
-                            &palette,
-                            view.calendar_open,
-                            false,
-                            false,
-                            view.hovered == Some(target),
-                        ),
+                        colors,
                     ),
-                    Some(target),
-                ));
+                    _ => RightCell::Text(view.clock.to_owned(), 0, colors),
+                };
+                right.push((cell, Some(target)));
             }
             BarModule::Battery => {
                 if let Some(text) = view.battery {
+                    let colors = CellColors::chip(&palette);
+                    let dot_color = battery_indicator_color(text, semantic);
                     right.push((
-                        RightCell::Text(text.to_owned(), 0, CellColors::chip(&palette)),
+                        RightCell::Segments(
+                            vec![("• ".to_owned(), dot_color), (text.to_owned(), colors.fg)],
+                            0,
+                            colors,
+                        ),
                         None,
                     ));
                 }
@@ -324,12 +398,11 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     RightCell::Text(
                         PANEL_BUTTON_LABEL.to_owned(),
                         0,
-                        interactive_cell_colors(
+                        accent_button_colors(
                             &palette,
                             view.quick_panel_open,
-                            false,
-                            false,
                             view.hovered == Some(panel_target),
+                            palette.accent1,
                         ),
                     ),
                     Some(panel_target),
@@ -340,12 +413,11 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     RightCell::Text(
                         POWER_BUTTON_LABEL.to_owned(),
                         0,
-                        interactive_cell_colors(
+                        accent_button_colors(
                             &palette,
                             view.power_open,
-                            false,
-                            false,
                             view.hovered == Some(target),
+                            semantic.danger,
                         ),
                     ),
                     Some(target),
@@ -379,7 +451,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         break;
                     }
                     let target = TopHitTarget::Workspace(w.id);
-                    let colors = interactive_cell_colors(
+                    let colors = workspace_cell_colors(
                         &palette,
                         w.focused,
                         w.active,
@@ -400,10 +472,6 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
             BarModule::Apps => {
                 let min_w = p.px(APP_MIN_W);
                 for a in view.apps {
-                    let cell_w = p.measure(&a.label, min_w);
-                    if x.saturating_add(cell_w) > limit {
-                        break;
-                    }
                     let target = TopHitTarget::App(a.id);
                     let colors = interactive_cell_colors(
                         &palette,
@@ -412,7 +480,19 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         a.urgent,
                         view.hovered == Some(target),
                     );
-                    let drawn_w = p.cell(x, min_w, &a.label, colors);
+                    let dot_color = if a.urgent {
+                        semantic.danger
+                    } else if a.focused {
+                        palette.accent1
+                    } else {
+                        palette.accent2
+                    };
+                    let segs = [("• ", dot_color), (a.label.as_str(), colors.fg)];
+                    let cell_w = p.measure_segments(&segs, min_w);
+                    if x.saturating_add(cell_w) > limit {
+                        break;
+                    }
+                    let drawn_w = p.cell_segments(x, min_w, &segs, colors);
                     layout.regions.push(TopHitRegion {
                         x,
                         y: 0,
@@ -437,6 +517,10 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         }
         let drawn_w = match cell {
             RightCell::Text(text, min_w, colors) => p.cell(rx, *min_w, text, *colors),
+            RightCell::Segments(segs, min_w, colors) => {
+                let refs: Vec<(&str, Rgb)> = segs.iter().map(|(s, c)| (s.as_str(), *c)).collect();
+                p.cell_segments(rx, *min_w, &refs, *colors)
+            }
             RightCell::Icon(mask, colors) => draw_tray_icon_cell(p, rx, mask, *colors),
         };
         if let Some(target) = *target {

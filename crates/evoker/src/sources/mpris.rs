@@ -54,13 +54,13 @@ impl PlaybackStatus {
         }
     }
 
-    /// Compact ASCII/Unicode glyph for bars and popups.
+    /// Compact ASCII indicator for bars and popups (guaranteed present in JetBrains Mono).
     #[must_use]
     pub const fn icon(self) -> &'static str {
         match self {
-            Self::Playing => "▶",
-            Self::Paused => "⏸",
-            Self::Stopped => "■",
+            Self::Playing => ">",
+            Self::Paused => "||",
+            Self::Stopped => "[]",
         }
     }
 
@@ -93,11 +93,12 @@ impl TrackMetadata {
     pub fn track_key(&self) -> String {
         let len = self.length_us.unwrap_or(0) / 1_000_000;
         format!(
-            "{}|{}|{}|{}|{len}",
+            "{}|{}|{}|{}|{}|{len}",
             self.track_id.as_deref().unwrap_or(""),
             self.artist,
             self.title,
-            self.album
+            self.album,
+            self.url.as_deref().unwrap_or("")
         )
     }
 
@@ -119,16 +120,13 @@ pub struct PlayerCapabilities {
 }
 
 impl PlayerCapabilities {
-    /// Whether toggling play/pause is supported in the given playback state.
+    /// Whether toggling play/pause is supported.
+    ///
+    /// Allows `PlayPause` whenever any of `CanControl`, `CanPlay`, or `CanPause` is advertised,
+    /// avoiding false lockouts on players with partial capability flags (e.g. `mpd-mpris`).
     #[must_use]
-    pub const fn can_play_pause(self, status: PlaybackStatus) -> bool {
-        if !self.can_control {
-            return false;
-        }
-        match status {
-            PlaybackStatus::Playing => self.can_pause,
-            PlaybackStatus::Paused | PlaybackStatus::Stopped => self.can_play,
-        }
+    pub const fn can_play_pause(self, _status: PlaybackStatus) -> bool {
+        self.can_control || self.can_play || self.can_pause
     }
 }
 
@@ -258,9 +256,50 @@ pub enum MprisEvent {
 /// Playback commands dispatched from `calloop` to the session D-Bus worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MprisCommand {
-    PlayPause { bus_name: String },
-    Next { bus_name: String },
-    Previous { bus_name: String },
+    PlayPause {
+        bus_name: String,
+    },
+    Next {
+        bus_name: String,
+    },
+    Previous {
+        bus_name: String,
+    },
+    Refresh {
+        bus_name: String,
+    },
+    SeekTo {
+        bus_name: String,
+        track_id: Option<String>,
+        target_us: u64,
+        current_us: u64,
+    },
+}
+
+/// Returns `true` when a `PropertiesChanged` signal should trigger an immediate asynchronous
+/// `refresh_player` to fetch authoritative `Metadata`, `PlaybackStatus`, `Capabilities`, and
+/// `Position`.
+#[must_use]
+pub fn properties_changed_needs_refresh(
+    patch: &MprisPropertiesPatch,
+    invalidated: &[String],
+    metadata_key_present: bool,
+) -> bool {
+    if invalidated.iter().any(|prop| {
+        matches!(
+            prop.as_str(),
+            "Metadata"
+                | "PlaybackStatus"
+                | "CanGoNext"
+                | "CanGoPrevious"
+                | "CanPlay"
+                | "CanPause"
+                | "CanControl"
+        )
+    }) {
+        return true;
+    }
+    metadata_key_present || patch.metadata.is_some()
 }
 
 /// Summary of what changed on the active player after applying an [`MprisEvent`].
@@ -823,7 +862,8 @@ mod tests {
     use super::{
         MprisEvent, MprisPropertiesPatch, MprisState, PartialCapabilities, PlaybackStatus,
         PlayerCapabilities, PlayerSnapshot, TrackMetadata, format_bar_label, format_duration_mmss,
-        parse_metadata_map, percent_decode_file_url, truncate_utf8_chars,
+        parse_metadata_map, percent_decode_file_url, properties_changed_needs_refresh,
+        truncate_utf8_chars,
     };
 
     fn make_player(bus: &str, status: PlaybackStatus, title: &str, now: Instant) -> PlayerSnapshot {
@@ -1008,7 +1048,7 @@ mod tests {
 
         let now = Instant::now();
         let snap = make_player("mpd", PlaybackStatus::Playing, "Canción 日本語", now);
-        assert!(format_bar_label(&snap, 16).starts_with("▶ "));
+        assert!(format_bar_label(&snap, 16).starts_with("> "));
 
         assert_eq!(
             percent_decode_file_url("file:///home/user/M%C3%BAsica/01%20Song.flac"),
@@ -1017,5 +1057,95 @@ mod tests {
         assert_eq!(percent_decode_file_url("https://example.com/a.jpg"), None);
         assert_eq!(percent_decode_file_url("file:///bad%00path"), None);
         assert_eq!(percent_decode_file_url("file:///broken%2"), None);
+    }
+
+    #[test]
+    fn track_change_resets_position_anchor_art_and_invalidated_triggers_refresh() {
+        let t0 = Instant::now();
+        let mut state = MprisState::new(Vec::new());
+        let mut initial = make_player("mpd", PlaybackStatus::Playing, "Track A", t0);
+        initial.metadata.length_us = Some(353_000_000);
+        initial.metadata.art_url = Some("file:///tmp/cover-a.jpg".to_owned());
+        initial.position_us = 353_000_000;
+        state.apply_event(MprisEvent::PlayerUpsert(Box::new(initial)), t0);
+
+        let t1 = t0 + Duration::from_secs(10);
+        let new_meta = TrackMetadata {
+            track_id: Some("/track/Track B".to_owned()),
+            title: "Track B".to_owned(),
+            artist: "New Artist".to_owned(),
+            album: "New Album".to_owned(),
+            art_url: Some("file:///tmp/cover-b.jpg".to_owned()),
+            url: Some("file:///music/b.flac".to_owned()),
+            length_us: Some(175_000_000),
+        };
+        let change = state.apply_event(
+            MprisEvent::PropertiesChanged {
+                bus_name: "org.mpris.MediaPlayer2.mpd".to_owned(),
+                patch: Box::new(MprisPropertiesPatch {
+                    status: None,
+                    metadata: Some(new_meta),
+                    capabilities: PartialCapabilities::default(),
+                    position_us: None,
+                    rate: None,
+                }),
+            },
+            t1,
+        );
+        assert!(change.track_changed);
+        assert!(change.art_changed);
+        assert!(change.ui_dirty);
+
+        let Some(active) = state.active_player() else {
+            panic!("expected active player after track change");
+        };
+        assert_eq!(active.metadata.title, "Track B");
+        assert_eq!(
+            active.metadata.art_url.as_deref(),
+            Some("file:///tmp/cover-b.jpg")
+        );
+        assert_eq!(active.position_us, 0);
+        assert_eq!(active.position_anchor, t1);
+        assert_eq!(
+            active.extrapolated_position_us(t1 + Duration::from_secs(4)),
+            4_000_000
+        );
+
+        let empty_patch = MprisPropertiesPatch {
+            status: None,
+            metadata: None,
+            capabilities: PartialCapabilities::default(),
+            position_us: None,
+            rate: None,
+        };
+        assert!(properties_changed_needs_refresh(
+            &empty_patch,
+            &["Metadata".to_owned()],
+            false,
+        ));
+        assert!(properties_changed_needs_refresh(
+            &empty_patch,
+            &["PlaybackStatus".to_owned()],
+            false,
+        ));
+        assert!(properties_changed_needs_refresh(&empty_patch, &[], true));
+        assert!(!properties_changed_needs_refresh(
+            &empty_patch,
+            &["Volume".to_owned()],
+            false,
+        ));
+
+        // Partial capabilities still allow PlayPause when any control/play/pause flag is set.
+        let partial = PlayerCapabilities {
+            can_go_next: true,
+            can_go_previous: true,
+            can_play: true,
+            can_pause: false,
+            can_control: false,
+        };
+        assert!(partial.can_play_pause(PlaybackStatus::Playing));
+        assert!(partial.can_play_pause(PlaybackStatus::Paused));
+        let none = PlayerCapabilities::default();
+        assert!(!none.can_play_pause(PlaybackStatus::Playing));
     }
 }
