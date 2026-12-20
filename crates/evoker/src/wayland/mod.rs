@@ -24,10 +24,10 @@ use evoker_core::{
     calendar::CalendarDate,
     config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
     ipc::{
-        AudioAction, BarTarget, CacheSizesBytes, CalendarAction, ClipAction, GalleryAction,
-        IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction, MediaAction,
-        MetricsAction, NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction,
-        PowerProfileKind, QuickAction, ToggleAction, WeatherAction,
+        AudioAction, BarTarget, CacheSizesBytes, CalendarAction, CapAction, ClipAction,
+        GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction,
+        MediaAction, MetricsAction, NotificationsAction, OsdAction, OsdKind, PowerAction,
+        PowerProfileAction, PowerProfileKind, QuickAction, RecAction, ToggleAction, WeatherAction,
     },
     lrc::synced_line_at,
     palette::{Palette, Rgb},
@@ -183,6 +183,7 @@ use crate::sources::{
     bluez::BluetoothState,
     brightness,
     cache::HttpCache,
+    capture::{CaptureController, CaptureError, PollOutcome, rec_pid_path},
     clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
     clock::{self, ClockState},
     desktop_entries::{build_launch_argv, scan_desktop_entries, spawn_detached},
@@ -559,6 +560,8 @@ pub struct WaylandState {
     metrics_popup: Option<MetricsOverlay>,
     metrics_popup_timer: Option<RegistrationToken>,
     metrics_sampler: DetailedMetricsSampler,
+    capture: CaptureController,
+    rec_timer: Option<RegistrationToken>,
     weather: WeatherState,
     http_client: Option<HttpClient>,
     http_token: Option<RegistrationToken>,
@@ -655,6 +658,13 @@ impl WaylandState {
             weather.sync_config(&ctx.config.weather, cache);
         }
 
+        #[allow(unsafe_code)]
+        let uid = unsafe { libc::geteuid() };
+        let capture = CaptureController::new(rec_pid_path(
+            ctx.paths.as_ref().and_then(|p| p.runtime_dir.as_deref()),
+            uid,
+        ));
+
         let mut state = Self {
             registry_state: RegistryState::new(globals),
             output_state: OutputState::new(globals, qh),
@@ -705,6 +715,8 @@ impl WaylandState {
             metrics_popup: None,
             metrics_popup_timer: None,
             metrics_sampler: DetailedMetricsSampler::default(),
+            capture,
+            rec_timer: None,
             weather,
             http_client: None,
             http_token: None,
@@ -773,6 +785,7 @@ impl WaylandState {
         self.start_session_bus();
         self.start_audio();
         self.sync_metrics_timer();
+        self.sync_rec_timer();
     }
 
     pub fn should_exit(&self) -> bool {
@@ -800,6 +813,8 @@ impl WaylandState {
         self.close_gallery();
         remove_caffeine_marker(&self.caffeine_marker_path());
         self.caffeine = false;
+        self.cancel_rec_timer();
+        self.capture.shutdown();
         self.cancel_clipboard_read();
         self.clipboard.shutdown();
         for (_, kb) in self.keyboards.drain() {
@@ -830,6 +845,7 @@ impl WaylandState {
                 self.audio_token.take(),
                 self.http_token.take(),
                 self.metrics_timer.take(),
+                self.rec_timer.take(),
             ]
             .into_iter()
             .flatten()
@@ -968,6 +984,7 @@ impl WaylandState {
                     BarKind::Bottom => {
                         let hovered = self.bar_bottom_hover.get(&id).copied();
                         let media_label = self.mpris.bar_label(30);
+                        let rec_label = self.capture.rec_bar_label(Instant::now());
                         let layout = bar_bottom::draw(
                             &mut painter,
                             &bar_bottom::BottomView {
@@ -977,6 +994,11 @@ impl WaylandState {
                                 metrics: self.metrics.label(),
                                 media: media_label.as_deref(),
                                 volume: self.audio.label(),
+                                cap_available: self.capture.cap_available(),
+                                rec_available: self.capture.rec_available(),
+                                rec_label: &rec_label,
+                                recording: self.capture.is_recording(),
+                                rec_error: self.capture.has_error(),
                                 hovered,
                                 launcher_open: self.launcher.is_some(),
                                 media_open: self.media_popup.is_some(),
@@ -1522,6 +1544,9 @@ impl WaylandState {
         match request {
             IpcRequest::Ping => IpcResponse::pong(),
             IpcRequest::Status => {
+                if self.capture.is_recording() {
+                    self.poll_capture_and_sync(stderr);
+                }
                 let outputs = self.tracker.len();
                 let current_wp = self
                     .wallpaper
@@ -1542,6 +1567,7 @@ impl WaylandState {
                 };
                 IpcResponse::status(outputs, current_wp, self.config.palette.mode)
                     .with_caches(caches)
+                    .with_recording(self.capture.is_recording())
             }
             IpcRequest::Quit => {
                 self.request_exit();
@@ -1576,6 +1602,8 @@ impl WaylandState {
             IpcRequest::Weather { action } => self.handle_weather_ipc(action),
             IpcRequest::Audio { action } => self.handle_audio_ipc(action),
             IpcRequest::Metrics { action } => self.handle_metrics_ipc(action),
+            IpcRequest::Cap { action } => self.handle_cap_ipc(action, stderr),
+            IpcRequest::Rec { action } => self.handle_rec_ipc(action, stderr),
             IpcRequest::Lock => match self.start_session_lock(stderr) {
                 Ok(()) => IpcResponse::ok(),
                 Err(err) => IpcResponse::error(err),
@@ -1859,6 +1887,150 @@ impl WaylandState {
         }
 
         IpcResponse::ok()
+    }
+
+    fn mark_bottom_bars_dirty(&mut self) {
+        for (&(_, kind), entry) in &mut self.surfaces {
+            if kind == BarKind::Bottom {
+                entry.redraw.mark_dirty();
+            }
+        }
+    }
+
+    fn cancel_rec_timer(&mut self) {
+        if let Some(token) = self.rec_timer.take()
+            && let Some(ref handle) = self.loop_handle
+        {
+            handle.remove(token);
+        }
+    }
+
+    fn sync_rec_timer(&mut self) {
+        if !self.capture.is_recording() {
+            self.cancel_rec_timer();
+            return;
+        }
+        if self.rec_timer.is_some() {
+            return;
+        }
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Ok(token) = handle.insert_source(
+            Timer::from_duration(Duration::from_secs(1)),
+            |_, _, state| match state.capture.poll_recording() {
+                PollOutcome::StillRecording => {
+                    state.mark_bottom_bars_dirty();
+                    TimeoutAction::ToDuration(Duration::from_secs(1))
+                }
+                PollOutcome::ExitedCleanly => {
+                    state.rec_timer = None;
+                    state.mark_bottom_bars_dirty();
+                    TimeoutAction::Drop
+                }
+                PollOutcome::ExitedWithError(err) => {
+                    state.rec_timer = None;
+                    let _ = writeln!(io::stderr(), "{}: warning: {err}", evoker_core::APP_ID);
+                    state.mark_bottom_bars_dirty();
+                    TimeoutAction::Drop
+                }
+                PollOutcome::Idle => {
+                    state.rec_timer = None;
+                    TimeoutAction::Drop
+                }
+            },
+        ) {
+            self.rec_timer = Some(token);
+        }
+    }
+
+    fn poll_capture_and_sync(&mut self, stderr: &mut dyn io::Write) {
+        match self.capture.poll_recording() {
+            PollOutcome::StillRecording | PollOutcome::Idle => {}
+            PollOutcome::ExitedCleanly => {
+                self.cancel_rec_timer();
+                self.mark_bottom_bars_dirty();
+            }
+            PollOutcome::ExitedWithError(err) => {
+                self.cancel_rec_timer();
+                let _ = writeln!(stderr, "{}: warning: {err}", evoker_core::APP_ID);
+                self.mark_bottom_bars_dirty();
+            }
+        }
+    }
+
+    fn handle_cap_ipc(&mut self, action: CapAction, stderr: &mut dyn io::Write) -> IpcResponse {
+        match self.capture.trigger_capture(action) {
+            Ok(()) => {
+                self.mark_bottom_bars_dirty();
+                IpcResponse::ok()
+            }
+            Err(CaptureError::Unavailable) => {
+                self.mark_bottom_bars_dirty();
+                IpcResponse::error("unavailable")
+            }
+            Err(err) => {
+                let _ = writeln!(
+                    stderr,
+                    "{}: warning: capture failed: {err}",
+                    evoker_core::APP_ID
+                );
+                self.mark_bottom_bars_dirty();
+                IpcResponse::error(err.to_string())
+            }
+        }
+    }
+
+    fn handle_rec_ipc(&mut self, action: RecAction, stderr: &mut dyn io::Write) -> IpcResponse {
+        if self.capture.is_recording() {
+            self.poll_capture_and_sync(stderr);
+        }
+
+        let start = |this: &mut Self, stderr: &mut dyn io::Write| -> IpcResponse {
+            match this
+                .capture
+                .start_recording(&this.config.capture, this.home_dir.as_deref())
+            {
+                Ok(_) => {
+                    this.sync_rec_timer();
+                    this.mark_bottom_bars_dirty();
+                    IpcResponse::recording(true)
+                }
+                Err(CaptureError::Unavailable) => {
+                    this.mark_bottom_bars_dirty();
+                    IpcResponse::error("unavailable")
+                }
+                Err(err) => {
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: recording failed: {err}",
+                        evoker_core::APP_ID
+                    );
+                    this.mark_bottom_bars_dirty();
+                    IpcResponse::error(err.to_string())
+                }
+            }
+        };
+
+        let stop = |this: &mut Self| -> IpcResponse {
+            let _ = this.capture.stop_recording();
+            this.cancel_rec_timer();
+            this.mark_bottom_bars_dirty();
+            IpcResponse::recording(false)
+        };
+
+        match action {
+            RecAction::Status => IpcResponse::recording(self.capture.is_recording()),
+            RecAction::Start => start(self, stderr),
+            RecAction::Stop => stop(self),
+            RecAction::Toggle => {
+                if self.capture.is_recording() {
+                    stop(self)
+                } else {
+                    start(self, stderr)
+                }
+            }
+        }
     }
 
     fn mark_all_bars_dirty(&mut self) {
@@ -6259,6 +6431,14 @@ impl WaylandState {
                         }
                         (BTN_LEFT, Some(BottomHitTarget::Metrics)) => {
                             let _ = self.handle_metrics_ipc(MetricsAction::Toggle);
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Cap)) => {
+                            let mut stderr = io::stderr();
+                            let _ = self.handle_cap_ipc(CapAction::Ui, &mut stderr);
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Rec)) => {
+                            let mut stderr = io::stderr();
+                            let _ = self.handle_rec_ipc(RecAction::Toggle, &mut stderr);
                         }
                         (BTN_LEFT, Some(BottomHitTarget::Volume)) => {
                             let _ = self.handle_audio_ipc(AudioAction::Toggle);

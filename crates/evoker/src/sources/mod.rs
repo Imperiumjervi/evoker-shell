@@ -7,6 +7,7 @@ pub mod battery;
 pub mod bluez;
 pub mod brightness;
 pub mod cache;
+pub mod capture;
 pub mod clipboard_history;
 pub mod clock;
 pub mod desktop_entries;

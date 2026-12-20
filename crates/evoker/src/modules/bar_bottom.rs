@@ -13,6 +13,10 @@ use crate::sources::audio::VOLUME_UNAVAILABLE_LABEL;
 pub const VOLUME_PLACEHOLDER: &str = "VOL --";
 /// Launcher chip label.
 pub const LAUNCHER_LABEL: &str = "[ APPS ]";
+/// Screenshot trigger chip label.
+pub const CAP_LABEL: &str = "CAP";
+/// Idle screen-recorder chip label.
+pub const REC_LABEL: &str = "REC";
 
 /// Interactive target inside `evoker:bar-bottom`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +24,8 @@ pub enum BottomHitTarget {
     Launcher,
     Media,
     Metrics,
+    Cap,
+    Rec,
     Volume,
 }
 
@@ -69,6 +75,12 @@ pub struct BottomView<'a> {
     /// Compact event-driven Now Playing label; `None` when no MPRIS player is present.
     pub media: Option<&'a str>,
     pub volume: &'a str,
+    pub cap_available: bool,
+    pub rec_available: bool,
+    /// `"REC"` in idle/error or `"REC MM:SS"` while recording.
+    pub rec_label: &'a str,
+    pub recording: bool,
+    pub rec_error: bool,
     pub hovered: Option<BottomHitTarget>,
     pub launcher_open: bool,
     pub media_open: bool,
@@ -108,12 +120,27 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
             fg: c.fg,
         }
     };
+    let error = {
+        let c = theme.state_colors(ComponentState::Error);
+        CellColors {
+            fill: c.bg,
+            border: c.border,
+            fg: c.fg,
+        }
+    };
+    let rec_active = CellColors {
+        fill: focus.fill,
+        border: palette.accent1,
+        fg: palette.accent1,
+    };
     let width = p.width();
     let bar_h = p.pixmap.height();
+    let gap = p.px(CELL_GAP);
 
     let has = |m: BarModule| view.modules.contains(&m);
 
     let mut right_x = width.saturating_sub(edge);
+    let mut right_has_item = false;
     if has(BarModule::Volume) && !view.volume.is_empty() {
         let w = p.measure(view.volume, 0);
         right_x = width.saturating_sub(edge).saturating_sub(w).max(edge);
@@ -134,6 +161,69 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
             h: bar_h,
             target: BottomHitTarget::Volume,
         });
+        right_has_item = true;
+    }
+
+    let rec_text = if view.rec_label.is_empty() {
+        REC_LABEL
+    } else {
+        view.rec_label
+    };
+    let rec_w = p.measure(rec_text, 0);
+    let rec_max_right = if right_has_item {
+        right_x.saturating_sub(gap)
+    } else {
+        right_x
+    };
+    let rec_x = rec_max_right.saturating_sub(rec_w);
+    if rec_w > 0 && rec_x >= edge && rec_x.saturating_add(rec_w) <= rec_max_right {
+        let rec_colors = if view.recording {
+            rec_active
+        } else if !view.rec_available {
+            disabled
+        } else if view.rec_error {
+            error
+        } else if view.hovered == Some(BottomHitTarget::Rec) {
+            hover
+        } else {
+            chip
+        };
+        let drawn_w = p.cell(rec_x, 0, rec_text, rec_colors);
+        layout.regions.push(BottomHitRegion {
+            x: rec_x,
+            y: 0,
+            w: u32::try_from(drawn_w).unwrap_or(0),
+            h: bar_h,
+            target: BottomHitTarget::Rec,
+        });
+        right_x = rec_x;
+        right_has_item = true;
+    }
+
+    let cap_w = p.measure(CAP_LABEL, 0);
+    let cap_max_right = if right_has_item {
+        right_x.saturating_sub(gap)
+    } else {
+        right_x
+    };
+    let cap_x = cap_max_right.saturating_sub(cap_w);
+    if cap_w > 0 && cap_x >= edge && cap_x.saturating_add(cap_w) <= cap_max_right {
+        let cap_colors = if !view.cap_available {
+            disabled
+        } else if view.hovered == Some(BottomHitTarget::Cap) {
+            hover
+        } else {
+            chip
+        };
+        let drawn_w = p.cell(cap_x, 0, CAP_LABEL, cap_colors);
+        layout.regions.push(BottomHitRegion {
+            x: cap_x,
+            y: 0,
+            w: u32::try_from(drawn_w).unwrap_or(0),
+            h: bar_h,
+            target: BottomHitTarget::Cap,
+        });
+        right_x = cap_x;
     }
 
     let mut left_end = edge;
@@ -162,7 +252,6 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
         }
     }
 
-    let gap = p.px(CELL_GAP);
     let mut launcher_right = left_end;
     if has(BarModule::Launcher) {
         let w = p.measure(LAUNCHER_LABEL, 0);
@@ -219,7 +308,7 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
 mod tests {
     use evoker_core::{config::BarModule, palette::Palette};
 
-    use super::{BottomHitTarget, BottomView, VOLUME_PLACEHOLDER, draw};
+    use super::{BottomHitTarget, BottomView, REC_LABEL, VOLUME_PLACEHOLDER, draw};
     use crate::modules::bar_common::{
         Painter,
         test_support::{assert_opaque, engine},
@@ -249,6 +338,11 @@ mod tests {
                 metrics: Some("CPU 3% RAM 41%"),
                 media: None,
                 volume: VOLUME_PLACEHOLDER,
+                cap_available: true,
+                rec_available: true,
+                rec_label: REC_LABEL,
+                recording: false,
+                rec_error: false,
                 hovered: None,
                 launcher_open: false,
                 media_open: false,
@@ -277,6 +371,11 @@ mod tests {
             metrics: Some("x"),
             media: None,
             volume: VOLUME_PLACEHOLDER,
+            cap_available: false,
+            rec_available: false,
+            rec_label: REC_LABEL,
+            recording: false,
+            rec_error: false,
             hovered: None,
             launcher_open: false,
             media_open: false,
@@ -308,6 +407,11 @@ mod tests {
                 metrics: None,
                 media: None,
                 volume: "VOL 60%",
+                cap_available: true,
+                rec_available: true,
+                rec_label: REC_LABEL,
+                recording: false,
+                rec_error: false,
                 hovered: None,
                 launcher_open: false,
                 media_open: false,
@@ -328,6 +432,11 @@ mod tests {
                 metrics: Some("CPU 12% RAM 41%"),
                 media: None,
                 volume: "VOL 60%",
+                cap_available: true,
+                rec_available: true,
+                rec_label: REC_LABEL,
+                recording: false,
+                rec_error: false,
                 hovered: None,
                 launcher_open: false,
                 media_open: false,
@@ -361,6 +470,11 @@ mod tests {
                 metrics: Some("CPU 10%"),
                 media: None,
                 volume: "VOL 55%",
+                cap_available: true,
+                rec_available: true,
+                rec_label: REC_LABEL,
+                recording: false,
+                rec_error: false,
                 hovered: None,
                 launcher_open: false,
                 media_open: false,
@@ -368,7 +482,7 @@ mod tests {
                 metrics_open: false,
             },
         );
-        assert_eq!(layout.regions.len(), 3);
+        assert_eq!(layout.regions.len(), 5);
         let vol = layout
             .regions
             .iter()
@@ -412,6 +526,11 @@ mod tests {
                 metrics: Some("CPU 10%"),
                 media: None,
                 volume: "VOL 55%",
+                cap_available: true,
+                rec_available: true,
+                rec_label: REC_LABEL,
+                recording: false,
+                rec_error: false,
                 hovered: Some(BottomHitTarget::Launcher),
                 launcher_open: false,
                 media_open: false,
@@ -435,6 +554,11 @@ mod tests {
                 metrics: Some("CPU 10%"),
                 media: Some("▶ Canción"),
                 volume: "VOL 55%",
+                cap_available: true,
+                rec_available: true,
+                rec_label: REC_LABEL,
+                recording: false,
+                rec_error: false,
                 hovered: None,
                 launcher_open: false,
                 media_open: true,
@@ -453,6 +577,104 @@ mod tests {
             assert_eq!(
                 media_layout.hit_test(m.x + 2, 10),
                 Some(BottomHitTarget::Media)
+            );
+        }
+    }
+
+    #[test]
+    fn cap_and_rec_hit_test_and_render_opaque_idle_vs_recording() {
+        let Some(mut text) = engine() else {
+            return;
+        };
+        let palette = Palette::default();
+        let modules = [BarModule::Launcher, BarModule::Metrics, BarModule::Volume];
+
+        let Ok(mut pm_idle) = new_opaque_pixmap(640, 28, palette.surface) else {
+            return;
+        };
+        let mut p_idle = Painter::new(&mut pm_idle, &mut text, &palette, ScaleFactor::default());
+        let idle_layout = draw(
+            &mut p_idle,
+            &BottomView {
+                modules: &modules,
+                metrics_enabled: true,
+                metrics: Some("CPU 8%"),
+                media: None,
+                volume: "VOL 50%",
+                cap_available: true,
+                rec_available: true,
+                rec_label: REC_LABEL,
+                recording: false,
+                rec_error: false,
+                hovered: None,
+                launcher_open: false,
+                media_open: false,
+                audio_open: false,
+                metrics_open: false,
+            },
+        );
+        assert_opaque(&pm_idle);
+
+        let cap = idle_layout
+            .regions
+            .iter()
+            .find(|r| r.target == BottomHitTarget::Cap)
+            .copied();
+        let rec = idle_layout
+            .regions
+            .iter()
+            .find(|r| r.target == BottomHitTarget::Rec)
+            .copied();
+        assert!(cap.is_some() && rec.is_some());
+        if let (Some(cap), Some(rec)) = (cap, rec) {
+            assert_eq!(
+                idle_layout.hit_test(cap.x + 2, 10),
+                Some(BottomHitTarget::Cap)
+            );
+            assert_eq!(
+                idle_layout.hit_test(rec.x + 2, 10),
+                Some(BottomHitTarget::Rec)
+            );
+        }
+
+        let Ok(mut pm_rec) = new_opaque_pixmap(640, 28, palette.surface) else {
+            return;
+        };
+        let mut p_rec = Painter::new(&mut pm_rec, &mut text, &palette, ScaleFactor::default());
+        let rec_layout = draw(
+            &mut p_rec,
+            &BottomView {
+                modules: &modules,
+                metrics_enabled: true,
+                metrics: Some("CPU 8%"),
+                media: None,
+                volume: "VOL 50%",
+                cap_available: false,
+                rec_available: true,
+                rec_label: "REC 00:12",
+                recording: true,
+                rec_error: false,
+                hovered: None,
+                launcher_open: false,
+                media_open: false,
+                audio_open: false,
+                metrics_open: false,
+            },
+        );
+        assert_opaque(&pm_rec);
+        assert_ne!(pm_idle.data(), pm_rec.data());
+
+        let rec_active = rec_layout
+            .regions
+            .iter()
+            .find(|r| r.target == BottomHitTarget::Rec)
+            .copied();
+        assert!(rec_active.is_some());
+        if let (Some(idle_r), Some(active_r)) = (rec, rec_active) {
+            assert!(active_r.w > idle_r.w);
+            assert_eq!(
+                rec_layout.hit_test(active_r.x + 2, 10),
+                Some(BottomHitTarget::Rec)
             );
         }
     }

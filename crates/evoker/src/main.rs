@@ -80,6 +80,8 @@ SUBCOMMANDS:
     weather refresh
     audio toggle
     metrics toggle
+    cap [ui|screen|window]
+    rec [start|stop|toggle|status]
     lock
 ";
 
@@ -639,6 +641,62 @@ mod tests {
                 action: evoker_core::ipc::MetricsAction::Toggle,
             }))
         );
+        assert_eq!(
+            parse_args(["ctl", "cap"]),
+            Ok(Command::Ctl(IpcRequest::Cap {
+                action: evoker_core::ipc::CapAction::Ui,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "cap", "ui"]),
+            Ok(Command::Ctl(IpcRequest::Cap {
+                action: evoker_core::ipc::CapAction::Ui,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "cap", "screen"]),
+            Ok(Command::Ctl(IpcRequest::Cap {
+                action: evoker_core::ipc::CapAction::Screen,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "cap", "window"]),
+            Ok(Command::Ctl(IpcRequest::Cap {
+                action: evoker_core::ipc::CapAction::Window,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "rec"]),
+            Ok(Command::Ctl(IpcRequest::Rec {
+                action: evoker_core::ipc::RecAction::Toggle,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "rec", "start"]),
+            Ok(Command::Ctl(IpcRequest::Rec {
+                action: evoker_core::ipc::RecAction::Start,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "rec", "stop"]),
+            Ok(Command::Ctl(IpcRequest::Rec {
+                action: evoker_core::ipc::RecAction::Stop,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "rec", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Rec {
+                action: evoker_core::ipc::RecAction::Toggle,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "rec", "status"]),
+            Ok(Command::Ctl(IpcRequest::Rec {
+                action: evoker_core::ipc::RecAction::Status,
+            }))
+        );
+        assert!(parse_args(["ctl", "cap", "region"]).is_err());
+        assert!(parse_args(["ctl", "rec", "pause"]).is_err());
         assert!(parse_args(["ctl", "weather", "invalid"]).is_err());
         assert!(parse_args(["ctl", "dnd", "invalid"]).is_err());
         assert!(parse_args(["ctl", "wifi", "scan"]).is_err());

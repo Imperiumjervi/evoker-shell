@@ -9,10 +9,11 @@ use std::time::Duration;
 use evoker_core::{
     config::{ConfigError, resolve_runtime_dir},
     ipc::{
-        AudioAction, BarTarget, CalendarAction, ClipAction, GalleryAction, IpcError, IpcRequest,
-        IpcResponse, LauncherAction, LauncherTab, LyricsAction, MediaAction, MetricsAction,
-        NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction, PowerProfileKind,
-        QuickAction, ToggleAction, WeatherAction, decode_response, encode_request, encode_response,
+        AudioAction, BarTarget, CalendarAction, CapAction, ClipAction, GalleryAction, IpcError,
+        IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction, MediaAction,
+        MetricsAction, NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction,
+        PowerProfileKind, QuickAction, RecAction, ToggleAction, WeatherAction, decode_response,
+        encode_request, encode_response,
     },
 };
 use thiserror::Error;
@@ -207,13 +208,34 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["metrics"] | ["metrics", "toggle"] => IpcRequest::Metrics {
             action: MetricsAction::Toggle,
         },
+        ["cap"] | ["cap", "ui"] => IpcRequest::Cap {
+            action: CapAction::Ui,
+        },
+        ["cap", "screen"] => IpcRequest::Cap {
+            action: CapAction::Screen,
+        },
+        ["cap", "window"] => IpcRequest::Cap {
+            action: CapAction::Window,
+        },
+        ["rec"] | ["rec", "toggle"] => IpcRequest::Rec {
+            action: RecAction::Toggle,
+        },
+        ["rec", "start"] => IpcRequest::Rec {
+            action: RecAction::Start,
+        },
+        ["rec", "stop"] => IpcRequest::Rec {
+            action: RecAction::Stop,
+        },
+        ["rec", "status"] => IpcRequest::Rec {
+            action: RecAction::Status,
+        },
         ["lock"] => IpcRequest::Lock,
         [] => {
-            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, lock (try `evoker ctl --help`)".to_owned());
+            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, lock (try `evoker ctl --help`)".to_owned());
         }
         other => {
             return Err(format!(
-                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, lock (try `evoker ctl --help`)",
+                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, lock (try `evoker ctl --help`)",
                 other.join(" ")
             ));
         }

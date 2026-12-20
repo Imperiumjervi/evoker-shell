@@ -167,6 +167,25 @@ pub enum MetricsAction {
     Toggle,
 }
 
+/// Action for the `cap` IPC command (`niri msg action screenshot*`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapAction {
+    Ui,
+    Screen,
+    Window,
+}
+
+/// Action for the `rec` IPC command (`wf-recorder` screen recording).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecAction {
+    Start,
+    Stop,
+    Toggle,
+    Status,
+}
+
 /// Action for boolean toggle/status IPC commands (`dnd`, `caffeine`, `wifi`, `bluetooth`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -255,6 +274,12 @@ pub enum IpcRequest {
     },
     Metrics {
         action: MetricsAction,
+    },
+    Cap {
+        action: CapAction,
+    },
+    Rec {
+        action: RecAction,
     },
     Lock,
 }
@@ -351,6 +376,8 @@ pub struct IpcResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_updated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -369,6 +396,7 @@ impl IpcResponse {
             caches: None,
             visible: None,
             enabled: None,
+            recording: None,
             palette_updated: None,
             error: None,
         }
@@ -386,6 +414,7 @@ impl IpcResponse {
             caches: None,
             visible: None,
             enabled: None,
+            recording: None,
             palette_updated: None,
             error: None,
         }
@@ -409,6 +438,13 @@ impl IpcResponse {
         self
     }
 
+    /// Attaches active screen-recording status to a `status` response.
+    #[must_use]
+    pub const fn with_recording(mut self, recording: bool) -> Self {
+        self.recording = Some(recording);
+        self
+    }
+
     /// Visibility toggle/close response (`{"ok":true,"visible":true|false}`).
     #[must_use]
     pub const fn visible(visible: bool) -> Self {
@@ -421,6 +457,7 @@ impl IpcResponse {
             caches: None,
             visible: Some(visible),
             enabled: None,
+            recording: None,
             palette_updated: None,
             error: None,
         }
@@ -438,6 +475,25 @@ impl IpcResponse {
             caches: None,
             visible: None,
             enabled: Some(enabled),
+            recording: None,
+            palette_updated: None,
+            error: None,
+        }
+    }
+
+    /// Screen-recording state response (`{"ok":true,"recording":true|false}`).
+    #[must_use]
+    pub const fn recording(recording: bool) -> Self {
+        Self {
+            ok: true,
+            pong: None,
+            outputs: None,
+            wallpaper: None,
+            palette: None,
+            caches: None,
+            visible: None,
+            enabled: None,
+            recording: Some(recording),
             palette_updated: None,
             error: None,
         }
@@ -455,6 +511,7 @@ impl IpcResponse {
             caches: None,
             visible: None,
             enabled: None,
+            recording: None,
             palette_updated: Some(palette_updated),
             error: None,
         }
@@ -972,6 +1029,48 @@ mod tests {
                 },
                 r#"{"cmd":"metrics","action":"toggle"}"#,
             ),
+            (
+                IpcRequest::Cap {
+                    action: super::CapAction::Ui,
+                },
+                r#"{"cmd":"cap","action":"ui"}"#,
+            ),
+            (
+                IpcRequest::Cap {
+                    action: super::CapAction::Screen,
+                },
+                r#"{"cmd":"cap","action":"screen"}"#,
+            ),
+            (
+                IpcRequest::Cap {
+                    action: super::CapAction::Window,
+                },
+                r#"{"cmd":"cap","action":"window"}"#,
+            ),
+            (
+                IpcRequest::Rec {
+                    action: super::RecAction::Start,
+                },
+                r#"{"cmd":"rec","action":"start"}"#,
+            ),
+            (
+                IpcRequest::Rec {
+                    action: super::RecAction::Stop,
+                },
+                r#"{"cmd":"rec","action":"stop"}"#,
+            ),
+            (
+                IpcRequest::Rec {
+                    action: super::RecAction::Toggle,
+                },
+                r#"{"cmd":"rec","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::Rec {
+                    action: super::RecAction::Status,
+                },
+                r#"{"cmd":"rec","action":"status"}"#,
+            ),
         ];
 
         for (request, expected_json) in cases {
@@ -990,6 +1089,22 @@ mod tests {
         assert_eq!(
             decode_response(&enabled_false)?,
             IpcResponse::enabled(false)
+        );
+
+        let rec_true = encode_response(&IpcResponse::recording(true))?;
+        assert_eq!(rec_true, "{\"ok\":true,\"recording\":true}\n");
+        assert_eq!(decode_response(&rec_true)?, IpcResponse::recording(true));
+
+        let status_rec = encode_response(
+            &IpcResponse::status(1, "/tmp/w.png", PaletteMode::Auto).with_recording(true),
+        )?;
+        assert_eq!(
+            status_rec,
+            "{\"ok\":true,\"outputs\":1,\"wallpaper\":\"/tmp/w.png\",\"palette\":\"auto\",\"recording\":true}\n"
+        );
+        assert_eq!(
+            decode_response(&status_rec)?,
+            IpcResponse::status(1, "/tmp/w.png", PaletteMode::Auto).with_recording(true)
         );
         Ok(())
     }
