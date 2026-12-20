@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -141,6 +142,10 @@ pub enum ConfigError {
     /// Failed parsing TOML syntax or types.
     #[error("failed to parse config TOML: {0}")]
     Toml(#[from] toml::de::Error),
+
+    /// Failed serializing configuration to TOML.
+    #[error("failed to serialize config TOML: {0}")]
+    TomlSerialize(#[from] toml::ser::Error),
 
     /// Numeric configuration value was outside the Etapa 1 allowed range.
     #[error("config field `{field}` out of range: got {value}, expected {min}..={max}")]
@@ -593,6 +598,56 @@ impl Config {
             source,
         })?;
         Self::from_toml_str(&content)
+    }
+
+    /// Validates, serializes to pretty TOML, and atomically writes `self` to `path`.
+    ///
+    /// Creates missing parent directories, writes into a unique temporary file in the
+    /// same directory, and replaces `path` via `fs::rename`. Invalid configurations are
+    /// rejected before touching the filesystem.
+    pub fn save_atomic(&self, path: &Path) -> Result<(), ConfigError> {
+        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+        self.validate()?;
+        let serialized = toml::to_string_pretty(self)?;
+
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|source| ConfigError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let base_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("config.toml");
+        let tmp_name = format!(".{base_name}.{}.{seq}.tmp", std::process::id());
+        let tmp_path = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+            _ => PathBuf::from(tmp_name),
+        };
+
+        if let Err(source) = fs::write(&tmp_path, serialized.as_bytes()) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(ConfigError::Io {
+                path: tmp_path,
+                source,
+            });
+        }
+
+        if let Err(source) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(ConfigError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+
+        Ok(())
     }
 
     /// Validates all Etapa 1 ranges and path/string invariants.
@@ -1793,5 +1848,65 @@ margin_y = 20
             Config::from_toml_str("[widgets]\nunknown_key = true\n"),
             Err(ConfigError::Toml(_))
         ));
+    }
+
+    #[test]
+    fn save_atomic_round_trip_and_rejects_invalid_without_modifying_file() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "evoker-config-save-atomic-{}-{nanos}",
+            std::process::id()
+        ));
+        let cfg_path = root.join("nested").join("config.toml");
+
+        // Rejecting invalid config before file exists must not create file or directory.
+        let mut invalid = Config::default();
+        invalid.general.font_size = 0;
+        assert!(matches!(
+            invalid.save_atomic(&cfg_path),
+            Err(ConfigError::OutOfRange {
+                field: "general.font_size",
+                ..
+            })
+        ));
+        assert!(!cfg_path.exists());
+        assert!(!root.exists());
+
+        // Valid config round-trips cleanly and creates missing parent directories.
+        let mut custom = Config::default();
+        custom.general.font_size = 13;
+        custom.general.animations = AnimationsMode::Off;
+        custom.general.terminal = "kitty".to_owned();
+        custom.palette.mode = PaletteMode::Fixed;
+        custom.bars.height = 30;
+        custom.bars.always_visible = false;
+        custom.widgets.enabled = vec![super::WidgetKind::Pomodoro, super::WidgetKind::Ping];
+        custom.widgets.ping_interval_ms = 7000;
+        custom.capture.rec_audio = super::RecAudioMode::System;
+        custom.capture.rec_remux_mp4 = true;
+
+        custom.save_atomic(&cfg_path).expect("save_atomic");
+        let reloaded = Config::from_file(&cfg_path).expect("from_file");
+        assert_eq!(reloaded, custom);
+
+        // Rejecting invalid config when file already exists must leave it untouched.
+        let original_bytes = std::fs::read(&cfg_path).expect("read original");
+        let mut invalid2 = custom.clone();
+        invalid2.widgets.ping_host = "-bad".to_owned();
+        assert!(matches!(
+            invalid2.save_atomic(&cfg_path),
+            Err(ConfigError::InvalidField {
+                field: "widgets.ping_host",
+                ..
+            })
+        ));
+        assert_eq!(
+            std::fs::read(&cfg_path).expect("read after"),
+            original_bytes
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -440,7 +440,7 @@ function adapter_action
         case "reload"
             "$bin" ctl reload
         case "settings"
-            "$bin" ctl quick toggle
+            "$bin" ctl settings toggle
         case "close-window"
             niri msg action close-window
         case "brightness"

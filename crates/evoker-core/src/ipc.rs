@@ -115,6 +115,16 @@ pub enum PowerAction {
     Close,
 }
 
+/// Action for the `settings` IPC command (`evoker:settings` GUI modal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsAction {
+    Open,
+    Close,
+    Toggle,
+    Status,
+}
+
 /// Action for the `media` IPC command (`evoker:media` popup and MPRIS playback control).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -331,6 +341,9 @@ pub enum IpcRequest {
     },
     Widget {
         action: WidgetAction,
+    },
+    Settings {
+        action: SettingsAction,
     },
     Lock,
 }
@@ -1300,6 +1313,28 @@ mod tests {
         let resp = IpcResponse::widgets_status(status);
         let encoded = encode_response(&resp)?;
         assert_eq!(decode_response(&encoded)?, resp);
+        Ok(())
+    }
+
+    #[test]
+    fn settings_request_round_trip() -> Result<(), IpcError> {
+        for action in [
+            super::SettingsAction::Open,
+            super::SettingsAction::Close,
+            super::SettingsAction::Toggle,
+            super::SettingsAction::Status,
+        ] {
+            let req = IpcRequest::Settings { action };
+            let encoded = encode_request(&req)?;
+            assert!(encoded.contains("\"cmd\":\"settings\""));
+            let decoded = decode_request(&encoded)?;
+            assert_eq!(decoded, req);
+        }
+        for visible in [true, false] {
+            let resp = IpcResponse::visible(visible);
+            let encoded = encode_response(&resp)?;
+            assert_eq!(decode_response(&encoded)?, resp);
+        }
         Ok(())
     }
 }

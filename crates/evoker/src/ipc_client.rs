@@ -12,9 +12,9 @@ use evoker_core::{
         AudioAction, BarTarget, CalendarAction, CapAction, ClipAction, GalleryAction, IpcError,
         IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction, MediaAction,
         MetricsAction, NotesAction, NotificationsAction, OsdAction, OsdKind, PomodoroAction,
-        PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, RecAction, ToggleAction,
-        WeatherAction, WidgetAction, WidgetKind, WidgetTarget, decode_response, encode_request,
-        encode_response,
+        PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, RecAction, SettingsAction,
+        ToggleAction, WeatherAction, WidgetAction, WidgetKind, WidgetTarget, decode_response,
+        encode_request, encode_response,
     },
 };
 use thiserror::Error;
@@ -290,13 +290,25 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["widget", "ping", "now"] => IpcRequest::Widget {
             action: WidgetAction::PingNow,
         },
+        ["settings"] | ["settings", "toggle"] => IpcRequest::Settings {
+            action: SettingsAction::Toggle,
+        },
+        ["settings", "open"] => IpcRequest::Settings {
+            action: SettingsAction::Open,
+        },
+        ["settings", "close"] => IpcRequest::Settings {
+            action: SettingsAction::Close,
+        },
+        ["settings", "status"] => IpcRequest::Settings {
+            action: SettingsAction::Status,
+        },
         ["lock"] => IpcRequest::Lock,
         [] => {
-            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, widget, lock (try `evoker ctl --help`)".to_owned());
+            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, widget, settings, lock (try `evoker ctl --help`)".to_owned());
         }
         other => {
             return Err(format!(
-                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, widget, lock (try `evoker ctl --help`)",
+                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, widget, settings, lock (try `evoker ctl --help`)",
                 other.join(" ")
             ));
         }
@@ -590,6 +602,44 @@ mod tests {
         assert!(parse_ctl_subcommand(&["widget", "toggle", "all"]).is_err());
         assert!(parse_ctl_subcommand(&["widget", "notes", "add"]).is_err());
         assert!(parse_ctl_subcommand(&["widget", "notes", "toggle", "abc"]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn parses_settings_commands() -> Result<(), String> {
+        use super::SettingsAction;
+
+        assert_eq!(
+            parse_ctl_subcommand(&["settings"])?,
+            IpcRequest::Settings {
+                action: SettingsAction::Toggle,
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["settings", "toggle"])?,
+            IpcRequest::Settings {
+                action: SettingsAction::Toggle,
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["settings", "open"])?,
+            IpcRequest::Settings {
+                action: SettingsAction::Open,
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["settings", "close"])?,
+            IpcRequest::Settings {
+                action: SettingsAction::Close,
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["settings", "status"])?,
+            IpcRequest::Settings {
+                action: SettingsAction::Status,
+            }
+        );
+        assert!(parse_ctl_subcommand(&["settings", "invalid"]).is_err());
         Ok(())
     }
 }

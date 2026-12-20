@@ -28,7 +28,8 @@ use evoker_core::{
         GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction,
         MediaAction, MetricsAction, NotesAction, NotificationsAction, OsdAction, OsdKind,
         PomodoroAction, PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, RecAction,
-        ToggleAction, WeatherAction, WidgetAction, WidgetKind, WidgetTarget, WidgetsStatus,
+        SettingsAction, ToggleAction, WeatherAction, WidgetAction, WidgetKind, WidgetTarget,
+        WidgetsStatus,
     },
     lrc::synced_line_at,
     palette::{Palette, Rgb},
@@ -160,6 +161,10 @@ use crate::modules::quick_panel::{
     QUICK_PANEL_RIGHT_MARGIN, QUICK_PANEL_TOP_GAP, QUICK_PANEL_WIDTH, QuickActionKind,
     QuickPanelData, QuickPanelLayout, QuickPanelState, caffeine_marker_path, draw_quick_panel,
     is_caffeine_active, remove_caffeine_marker, set_caffeine_marker, terminal_tool_argv,
+};
+use crate::modules::settings::{
+    SETTINGS_HEIGHT, SETTINGS_WIDTH, SettingsHit, SettingsLayout, SettingsOutcome, SettingsState,
+    SettingsTab, draw_settings,
 };
 use crate::modules::tray_popup::{
     TRAY_POPUP_RIGHT_MARGIN, TRAY_POPUP_TOP_GAP, TRAY_POPUP_WIDTH, TrayPopupAction,
@@ -375,6 +380,16 @@ struct PowerMenuOverlay {
     layout: PowerMenuLayout,
 }
 
+/// Ephemeral centered `evoker:settings` modal (`Ajustes de Evoker Shell`); owns a dedicated
+/// `wl_shm` `SlotPool` created on open and destroyed immediately on close.
+struct SettingsOverlay {
+    output_id: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    state: SettingsState,
+    layout: SettingsLayout,
+}
+
 /// Ephemeral `evoker:media` popup (Now Playing via MPRIS); owns its `SlotPool`, a single
 /// resized cover image (freed on close), and an optional 1 s progress timer active ONLY while open.
 struct MediaPopupOverlay {
@@ -562,6 +577,7 @@ pub struct WaylandState {
     power_profiles: PowerProfilesState,
     power_popup: Option<PowerPopupOverlay>,
     power_menu: Option<PowerMenuOverlay>,
+    settings: Option<SettingsOverlay>,
     dnd: bool,
     caffeine: bool,
     wifi: WifiState,
@@ -743,6 +759,7 @@ impl WaylandState {
             power_profiles: PowerProfilesState::default(),
             power_popup: None,
             power_menu: None,
+            settings: None,
             dnd: ctx.initial_dnd,
             caffeine: false,
             wifi: WifiState::default(),
@@ -865,6 +882,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_quick_panel();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -1082,6 +1100,7 @@ impl WaylandState {
         self.draw_quick_panel_if_dirty()?;
         self.draw_tray_popup_if_dirty()?;
         self.draw_power_menu_if_dirty()?;
+        self.draw_settings_if_dirty()?;
         self.draw_media_popup_if_dirty()?;
         self.draw_lyrics_popup_if_dirty()?;
         self.draw_calendar_popup_if_dirty()?;
@@ -1440,6 +1459,26 @@ impl WaylandState {
         )
     }
 
+    fn draw_settings_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut settings) = self.settings else {
+            return Ok(());
+        };
+        Self::paint_overlay_surface(
+            &self.compositor,
+            &mut settings.surface,
+            self.palette.bg,
+            |pixmap, scale| {
+                settings.layout = draw_settings(
+                    pixmap,
+                    &mut self.text_engine,
+                    &settings.state,
+                    &self.palette,
+                    scale,
+                );
+            },
+        )
+    }
+
     fn draw_notifications_if_dirty(&mut self) -> Result<(), WaylandError> {
         let Some(ref mut notif) = self.notifications else {
             return Ok(());
@@ -1741,6 +1780,7 @@ impl WaylandState {
             IpcRequest::Cap { action } => self.handle_cap_ipc(action, stderr),
             IpcRequest::Rec { action } => self.handle_rec_ipc(action, stderr),
             IpcRequest::Widget { action } => self.handle_widget_ipc(action),
+            IpcRequest::Settings { action } => self.handle_settings_ipc(action),
             IpcRequest::Lock => match self.start_session_lock(stderr) {
                 Ok(()) => IpcResponse::ok(),
                 Err(err) => IpcResponse::error(err),
@@ -2193,6 +2233,9 @@ impl WaylandState {
         if let Some(ref mut menu) = self.power_menu {
             menu.surface.redraw.mark_dirty();
         }
+        if let Some(ref mut settings) = self.settings {
+            settings.surface.redraw.mark_dirty();
+        }
         if let Some(ref mut popup) = self.media_popup {
             popup.surface.redraw.mark_dirty();
         }
@@ -2346,6 +2389,36 @@ impl WaylandState {
         }
     }
 
+    fn handle_settings_ipc(&mut self, action: SettingsAction) -> IpcResponse {
+        match action {
+            SettingsAction::Open => {
+                if let Some(ref mut settings) = self.settings {
+                    settings.surface.redraw.mark_dirty();
+                    return IpcResponse::visible(true);
+                }
+                match self.open_settings() {
+                    Ok(()) => IpcResponse::visible(true),
+                    Err(err) => IpcResponse::error(err),
+                }
+            }
+            SettingsAction::Close => {
+                self.close_settings();
+                IpcResponse::visible(false)
+            }
+            SettingsAction::Toggle => {
+                if self.settings.is_some() {
+                    self.close_settings();
+                    return IpcResponse::visible(false);
+                }
+                match self.open_settings() {
+                    Ok(()) => IpcResponse::visible(true),
+                    Err(err) => IpcResponse::error(err),
+                }
+            }
+            SettingsAction::Status => IpcResponse::visible(self.settings.is_some()),
+        }
+    }
+
     fn send_system_command(&self, cmd: SystemBusCommand) -> bool {
         self.system_bus_handle
             .as_ref()
@@ -2361,6 +2434,7 @@ impl WaylandState {
         self.close_gallery();
         self.close_tray_popup();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -2549,6 +2623,7 @@ impl WaylandState {
         self.close_tray_popup();
         self.close_power_popup();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -2731,6 +2806,7 @@ impl WaylandState {
         self.close_gallery();
         self.close_power_popup();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -2932,6 +3008,7 @@ impl WaylandState {
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
         self.close_quick_panel();
+        self.close_settings();
         self.close_power_menu();
 
         let output_id = self
@@ -2963,6 +3040,124 @@ impl WaylandState {
     fn close_power_menu(&mut self) {
         if self.power_menu.take().is_some() {
             self.mark_all_bars_dirty();
+        }
+    }
+
+    fn open_settings(&mut self) -> Result<(), String> {
+        // Mutual exclusion with launcher, gallery, popups, and the power modal.
+        self.close_launcher();
+        self.close_gallery();
+        self.close_tray_popup();
+        self.close_power_popup();
+        self.close_power_menu();
+        self.close_media_popup();
+        self.close_lyrics_popup();
+        self.close_t20_t25_popups();
+        self.close_quick_panel();
+        self.close_settings();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for settings".to_owned())?;
+        let requested_size = (SETTINGS_WIDTH, SETTINGS_HEIGHT);
+        let surface = self.create_overlay_surface(
+            output_id,
+            "settings",
+            Anchor::empty(),
+            (0, 0, 0, 0),
+            requested_size,
+        )?;
+        self.settings = Some(SettingsOverlay {
+            output_id,
+            requested_size,
+            surface,
+            state: SettingsState::new(self.config.clone()),
+            layout: SettingsLayout::default(),
+        });
+        Ok(())
+    }
+
+    /// Destroys `evoker:settings` and its dedicated `SlotPool`.
+    fn close_settings(&mut self) {
+        let _ = self.settings.take();
+    }
+
+    fn apply_settings_outcome(&mut self, outcome: SettingsOutcome) {
+        match outcome {
+            SettingsOutcome::None => {}
+            SettingsOutcome::Redraw => {
+                if let Some(ref mut settings) = self.settings {
+                    settings.surface.redraw.mark_dirty();
+                }
+            }
+            SettingsOutcome::Close => self.close_settings(),
+            SettingsOutcome::RefreshPalette => {
+                let resp = self.handle_palette_refresh();
+                if let Some(ref mut settings) = self.settings {
+                    if resp.ok {
+                        settings.state.set_status("Paleta refrescada");
+                    } else {
+                        settings.state.set_error(
+                            resp.error
+                                .unwrap_or_else(|| "error al refrescar paleta".to_owned()),
+                        );
+                    }
+                    settings.surface.redraw.mark_dirty();
+                }
+            }
+            SettingsOutcome::SaveAndApply => {
+                let Some(draft) = self.settings.as_ref().map(|s| s.state.draft().clone()) else {
+                    return;
+                };
+                if let Err(err) = draft.validate() {
+                    if let Some(ref mut settings) = self.settings {
+                        settings.state.set_error(err.to_string());
+                        settings.surface.redraw.mark_dirty();
+                    }
+                    return;
+                }
+                let Some(config_path) = self.paths.as_ref().map(EvokerPaths::config_file) else {
+                    if let Some(ref mut settings) = self.settings {
+                        settings
+                            .state
+                            .set_error("ruta de config.toml no disponible");
+                        settings.surface.redraw.mark_dirty();
+                    }
+                    return;
+                };
+                if let Err(err) = draft.save_atomic(&config_path) {
+                    if let Some(ref mut settings) = self.settings {
+                        settings.state.set_error(err.to_string());
+                        settings.surface.redraw.mark_dirty();
+                    }
+                    return;
+                }
+                let mut stderr = io::stderr();
+                let resp = self.handle_reload(&mut stderr);
+                if !resp.ok {
+                    if let Some(ref mut settings) = self.settings {
+                        settings.state.set_error(
+                            resp.error
+                                .unwrap_or_else(|| "error al recargar configuración".to_owned()),
+                        );
+                        settings.surface.redraw.mark_dirty();
+                    }
+                    return;
+                }
+                for kind in WidgetKind::ALL {
+                    if self.config.widgets.enabled.contains(&kind) {
+                        let _ = self.show_widget(kind);
+                    } else {
+                        self.hide_widget(kind);
+                    }
+                }
+                let applied = self.config.clone();
+                if let Some(ref mut settings) = self.settings {
+                    settings.state.mark_saved(applied);
+                    settings.surface.redraw.mark_dirty();
+                }
+            }
         }
     }
 
@@ -3251,6 +3446,7 @@ impl WaylandState {
         self.close_tray_popup();
         self.close_power_popup();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_quick_panel();
         self.close_t20_t25_popups();
@@ -3653,6 +3849,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_quick_panel();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -3718,6 +3915,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_quick_panel();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -3806,6 +4004,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_quick_panel();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -5327,6 +5526,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_quick_panel();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -5537,6 +5737,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_quick_panel();
         self.close_power_menu();
+        self.close_settings();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -5716,6 +5917,51 @@ impl WaylandState {
 
         if self.session_lock.is_some() {
             self.handle_lock_key_press(event);
+            return;
+        }
+
+        if self.settings.is_some() {
+            let ctrl = self.keyboard_modifiers.ctrl;
+            let alt = self.keyboard_modifiers.alt;
+            let logo = self.keyboard_modifiers.logo;
+            let plain = !ctrl && !alt && !logo;
+            let outcome = self.settings.as_mut().map_or(SettingsOutcome::None, |s| {
+                if ctrl && !alt && !logo && matches!(event.keysym, Keysym::s | Keysym::S) {
+                    return s.state.press_save();
+                }
+                if s.state.is_editing_text() {
+                    match event.keysym {
+                        Keysym::Escape => s.state.press_escape(),
+                        Keysym::Return | Keysym::KP_Enter => s.state.press_activate(),
+                        Keysym::BackSpace => s.state.backspace(),
+                        _ if plain => event
+                            .utf8
+                            .as_deref()
+                            .map_or(SettingsOutcome::None, |u| s.state.push_text(u)),
+                        _ => SettingsOutcome::None,
+                    }
+                } else {
+                    match event.keysym {
+                        Keysym::Escape => s.state.press_escape(),
+                        Keysym::Up => s.state.move_up(),
+                        Keysym::Down => s.state.move_down(),
+                        Keysym::Left => s.state.press_left(),
+                        Keysym::Right => s.state.press_right(),
+                        Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                            s.state.press_activate()
+                        }
+                        _ if plain => match event.utf8.as_deref() {
+                            Some("1") => s.state.select_tab(SettingsTab::General),
+                            Some("2") => s.state.select_tab(SettingsTab::Bars),
+                            Some("3") => s.state.select_tab(SettingsTab::Widgets),
+                            Some("4") => s.state.select_tab(SettingsTab::Capture),
+                            _ => SettingsOutcome::None,
+                        },
+                        _ => SettingsOutcome::None,
+                    }
+                }
+            });
+            self.apply_settings_outcome(outcome);
             return;
         }
 
@@ -7028,6 +7274,47 @@ impl WaylandState {
         }
 
         if self
+            .settings
+            .as_ref()
+            .is_some_and(|s| s.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(ref mut settings) = self.settings {
+                        let (px, py) = logical_to_physical_point(
+                            settings.surface.render_scale(),
+                            event.position,
+                        );
+                        let target = settings.layout.hit_test(px, py);
+                        if settings.state.set_hovered(target) {
+                            settings.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if let Some(ref mut settings) = self.settings
+                        && settings.state.set_hovered(None)
+                    {
+                        settings.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let outcome = self.settings.as_mut().and_then(|s| {
+                        let (px, py) =
+                            logical_to_physical_point(s.surface.render_scale(), event.position);
+                        let hit: Option<SettingsHit> = s.layout.hit_test(px, py);
+                        hit.map(|h| s.state.click(h))
+                    });
+                    if let Some(outcome) = outcome {
+                        self.apply_settings_outcome(outcome);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
             .power_menu
             .as_ref()
             .is_some_and(|m| m.surface.matches_wl_surface(surface))
@@ -8058,6 +8345,12 @@ impl WaylandState {
                     menu.surface.scale = scale;
                     menu.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut settings) = self.settings
+                    && settings.output_id == id
+                {
+                    settings.surface.scale = scale;
+                    settings.surface.redraw.mark_dirty();
+                }
                 if let Some(ref mut popup) = self.media_popup
                     && popup.output_id == id
                 {
@@ -8153,6 +8446,9 @@ impl WaylandState {
                 }
                 if self.power_menu.as_ref().is_some_and(|m| m.output_id == id) {
                     self.close_power_menu();
+                }
+                if self.settings.as_ref().is_some_and(|s| s.output_id == id) {
+                    self.close_settings();
                 }
                 if self.media_popup.as_ref().is_some_and(|p| p.output_id == id) {
                     self.close_media_popup();
@@ -8284,6 +8580,12 @@ impl WaylandState {
                     .as_ref()
                     .filter(|m| m.surface.matches_wl_surface(surface))
                     .map(|m| m.output_id)
+            })
+            .or_else(|| {
+                self.settings
+                    .as_ref()
+                    .filter(|s| s.surface.matches_wl_surface(surface))
+                    .map(|s| s.output_id)
             })
             .or_else(|| {
                 self.media_popup
@@ -8477,6 +8779,12 @@ impl LayerShellHandler for WaylandState {
             .is_some_and(|m| m.surface.matches_wl_surface(wl_surface))
         {
             self.close_power_menu();
+        } else if self
+            .settings
+            .as_ref()
+            .is_some_and(|s| s.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_settings();
         } else if self
             .media_popup
             .as_ref()
@@ -8808,6 +9116,24 @@ impl LayerShellHandler for WaylandState {
             };
             if w > 0 && h > 0 {
                 menu.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut settings) = self.settings
+            && settings.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                settings.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                settings.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                settings.surface.redraw.configure(w, h);
             }
             return;
         }
