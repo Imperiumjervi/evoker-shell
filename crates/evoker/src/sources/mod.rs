@@ -11,6 +11,7 @@ pub mod desktop_entries;
 pub mod metrics;
 pub mod niri;
 pub mod notifications;
+pub mod pam_auth;
 pub mod power_profiles;
 pub mod session_bus;
 pub mod system_bus;

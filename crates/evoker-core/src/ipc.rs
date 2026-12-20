@@ -161,6 +161,7 @@ pub enum IpcRequest {
     Power {
         action: PowerAction,
     },
+    Lock,
 }
 
 impl IpcRequest {
@@ -556,6 +557,7 @@ mod tests {
                 },
                 r#"{"cmd":"power","action":"close"}"#,
             ),
+            (IpcRequest::Lock, r#"{"cmd":"lock"}"#),
         ];
 
         for (request, expected_json) in cases {

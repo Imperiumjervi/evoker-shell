@@ -69,6 +69,7 @@ SUBCOMMANDS:
     power-profile set <power-saver|balanced|performance>
     power toggle
     power close
+    lock
 ";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -581,6 +582,10 @@ mod tests {
                 action: PowerAction::Close,
             }))
         );
+        assert_eq!(
+            parse_args(["ctl", "lock"]),
+            Ok(Command::Ctl(IpcRequest::Lock))
+        );
     }
 
     #[test]
@@ -617,6 +622,7 @@ mod tests {
         assert!(parse_args(["ctl", "power"]).is_err());
         assert!(parse_args(["ctl", "power", "open"]).is_err());
         assert!(parse_args(["ctl", "power", "close", "extra"]).is_err());
+        assert!(parse_args(["ctl", "lock", "extra"]).is_err());
         assert!(parse_args(["daemon", "extra"]).is_err());
     }
 

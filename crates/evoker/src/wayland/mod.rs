@@ -75,10 +75,17 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::Pixmap;
 use wayland_protocols::{
-    ext::data_control::v1::client::{
-        ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
-        ext_data_control_manager_v1::{self, ExtDataControlManagerV1},
-        ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
+    ext::{
+        data_control::v1::client::{
+            ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+            ext_data_control_manager_v1::{self, ExtDataControlManagerV1},
+            ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
+        },
+        session_lock::v1::client::{
+            ext_session_lock_manager_v1::{self, ExtSessionLockManagerV1},
+            ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
+            ext_session_lock_v1::{self, ExtSessionLockV1},
+        },
     },
     wp::{
         fractional_scale::v1::client::{
@@ -102,6 +109,9 @@ use crate::modules::gallery::{
 use crate::modules::launcher::{
     LAUNCHER_HEIGHT, LAUNCHER_WIDTH, LauncherHitTarget, LauncherLayout, LauncherSelection,
     LauncherState, draw_launcher,
+};
+use crate::modules::lock::{
+    LockAuthOutcome, LockState, LockSubmitOutcome, draw_lock_screen, sample_lock_clock,
 };
 use crate::modules::notifications::{
     NOTIF_RIGHT_MARGIN, NOTIF_TOP_MARGIN_GAP, NotificationHitTarget, NotificationLayout,
@@ -146,6 +156,7 @@ use crate::sources::{
     metrics::MetricsState,
     niri::{self, NiriAction, NiriLink},
     notifications::{CloseReason, NotificationCommand, NotificationEvent},
+    pam_auth::{PamAuthEvent, PamAuthWorker, current_hostname, current_username},
     power_profiles::{PowerProfilesState, PowerProfilesStatus, profile_change_to_osd},
     session_bus::{self, SessionBusCommand, SessionBusEvent, SessionBusHandle},
     system_bus::{self, SystemBusCommand, SystemBusEvent, SystemBusHandle},
@@ -321,6 +332,53 @@ struct NotificationsOverlay {
     layout: NotificationLayout,
 }
 
+/// Per-`wl_output` `ext_session_lock_surface_v1` resources; `Drop` destroys in strict protocol order.
+struct LockSurfaceEntry {
+    fractional_scale: Option<WpFractionalScaleV1>,
+    viewport: Option<WpViewport>,
+    lock_surface: Option<ExtSessionLockSurfaceV1>,
+    wl_surface: Option<wl_surface::WlSurface>,
+    canvas: ShmCanvas,
+    pixmap: Option<Pixmap>,
+    scale: ScaleFactor,
+    redraw: Redraw,
+}
+
+impl LockSurfaceEntry {
+    fn matches_wl_surface(&self, surface: &wl_surface::WlSurface) -> bool {
+        self.wl_surface.as_ref().is_some_and(|s| s == surface)
+    }
+}
+
+impl Drop for LockSurfaceEntry {
+    fn drop(&mut self) {
+        if let Some(frac) = self.fractional_scale.take() {
+            frac.destroy();
+        }
+        if let Some(vp) = self.viewport.take() {
+            vp.destroy();
+        }
+        if let Some(lock_surface) = self.lock_surface.take() {
+            lock_surface.destroy();
+        }
+        if let Some(wl_surface) = self.wl_surface.take() {
+            wl_surface.destroy();
+        }
+    }
+}
+
+/// Active multi-monitor `ext-session-lock-v1` session and PAM worker handle.
+struct SessionLockSession {
+    lock: Option<ExtSessionLockV1>,
+    locked: bool,
+    primary_output_id: u64,
+    surfaces: BTreeMap<u64, LockSurfaceEntry>,
+    state: LockState,
+    pam_worker: Option<PamAuthWorker>,
+    pam_token: Option<RegistrationToken>,
+    lockout_timer: Option<RegistrationToken>,
+}
+
 /// Initial runtime configuration and preloaded resources passed into [`WaylandState::new`].
 pub struct StartupContext {
     pub text_engine: TextEngine,
@@ -338,6 +396,7 @@ pub struct WaylandState {
     shm: Shm,
     compositor: CompositorState,
     layer_shell: LayerShell,
+    session_lock_manager: Option<ExtSessionLockManagerV1>,
     fractional_scaling: Option<(WpFractionalScaleManagerV1, WpViewporter)>,
     tracker: OutputTracker,
     output_ids: HashMap<ObjectId, u64>,
@@ -370,6 +429,7 @@ pub struct WaylandState {
     notifications: Option<NotificationsOverlay>,
     notification_stack: NotificationStack,
     notification_timer: Option<RegistrationToken>,
+    session_lock: Option<SessionLockSession>,
     qh: QueueHandle<Self>,
     bar_visibility: BarVisibility,
     niri: NiriLink,
@@ -410,6 +470,9 @@ impl WaylandState {
         let compositor = CompositorState::bind(globals, qh).map_err(|e| global_err(&e))?;
         let shm = Shm::bind(globals, qh).map_err(|e| global_err(&e))?;
         let layer_shell = LayerShell::bind(globals, qh).map_err(|e| global_err(&e))?;
+        let session_lock_manager = globals
+            .bind::<ExtSessionLockManagerV1, _, _>(qh, 1..=1, ())
+            .ok();
 
         // Bind fractional scaling + viewporter only as a pair; otherwise degrade cleanly to
         // integer `wl_surface.set_buffer_scale`.
@@ -443,6 +506,7 @@ impl WaylandState {
             shm,
             compositor,
             layer_shell,
+            session_lock_manager,
             fractional_scaling,
             tracker: OutputTracker::new(),
             output_ids: HashMap::new(),
@@ -475,6 +539,7 @@ impl WaylandState {
             notifications: None,
             notification_stack: NotificationStack::new(),
             notification_timer: None,
+            session_lock: None,
             qh: qh.clone(),
             bar_visibility: BarVisibility::new(ctx.config.bars.always_visible),
             niri: NiriLink::default(),
@@ -544,6 +609,7 @@ impl WaylandState {
 
     /// Explicitly destroys active timers, per-output surfaces, extension proxies, and `wl_shm` pools.
     pub fn shutdown(&mut self) {
+        self.teardown_session_lock(false);
         self.close_notifications_surface();
         self.close_osd();
         self.close_tray_popup();
@@ -614,6 +680,9 @@ impl WaylandState {
         if let Some((frac_mgr, viewporter)) = self.fractional_scaling.take() {
             frac_mgr.destroy();
             viewporter.destroy();
+        }
+        if let Some(lock_mgr) = self.session_lock_manager.take() {
+            lock_mgr.destroy();
         }
     }
 
@@ -732,6 +801,7 @@ impl WaylandState {
         self.draw_power_menu_if_dirty()?;
         self.draw_osd_if_dirty()?;
         self.draw_notifications_if_dirty()?;
+        self.draw_session_lock_if_dirty()?;
         Ok(())
     }
 
@@ -1121,6 +1191,10 @@ impl WaylandState {
                 self.handle_power_profile_ipc(action, profile)
             }
             IpcRequest::Power { action } => self.handle_power_ipc(action),
+            IpcRequest::Lock => match self.start_session_lock(stderr) {
+                Ok(()) => IpcResponse::ok(),
+                Err(err) => IpcResponse::error(err),
+            },
         }
     }
 
@@ -1825,12 +1899,13 @@ impl WaylandState {
         let mut stderr = io::stderr();
         match action {
             PowerMenuAction::Lock => {
-                // Clean hook for T16 (`evoker-lock`); until it exists, warn once and move on.
-                let _ = writeln!(
-                    stderr,
-                    "{}: warning: native lockscreen (evoker-lock) is not available yet; lock request ignored",
-                    evoker_core::APP_ID
-                );
+                if let Err(err) = self.start_session_lock(&mut stderr) {
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: failed activating lockscreen: {err}",
+                        evoker_core::APP_ID
+                    );
+                }
             }
             PowerMenuAction::Logout => {
                 if let Err(err) = niri::send_action(NiriAction::Quit) {
@@ -1870,6 +1945,361 @@ impl WaylandState {
                 "{}: warning: failed launching btop: {err}",
                 evoker_core::APP_ID
             );
+        }
+    }
+
+    // ---- native ext-session-lock-v1 lockscreen (T16) -------------------------------------
+
+    /// Activates the multi-monitor `ext-session-lock-v1` lockscreen and dedicated PAM worker.
+    fn start_session_lock(&mut self, stderr: &mut dyn io::Write) -> Result<(), String> {
+        if self.session_lock.is_some() {
+            return Ok(());
+        }
+
+        // Close every open overlay before acquiring the session lock.
+        self.close_launcher();
+        self.close_gallery();
+        self.close_power_menu();
+        self.close_power_popup();
+        self.close_tray_popup();
+        self.close_osd();
+        self.close_notifications_surface();
+
+        let Some(ref manager) = self.session_lock_manager else {
+            let msg = "ext-session-lock-v1 protocol unavailable in compositor";
+            let _ = writeln!(stderr, "{}: warning: {msg}", evoker_core::APP_ID);
+            return Err(msg.to_owned());
+        };
+
+        let lock = manager.lock(&self.qh, ());
+        let (pam_rx, pam_worker) = PamAuthWorker::spawn();
+        let pam_token = self.loop_handle.as_ref().and_then(|handle| {
+            handle
+                .insert_source(pam_rx, |event, (), state| {
+                    if let ChannelEvent::Msg(pam_event) = event {
+                        state.on_pam_event(pam_event);
+                    }
+                })
+                .ok()
+        });
+
+        let primary_output_id = self
+            .tracker
+            .active_overlay_output()
+            .or_else(|| self.wl_outputs.keys().copied().min())
+            .unwrap_or(0);
+        let (clock_time, clock_date) = sample_lock_clock();
+        let lock_state = LockState::new(
+            current_username(),
+            current_hostname(),
+            clock_time,
+            clock_date,
+            self.keyboard_modifiers.caps_lock,
+        );
+
+        self.session_lock = Some(SessionLockSession {
+            lock: Some(lock),
+            locked: false,
+            primary_output_id,
+            surfaces: BTreeMap::new(),
+            state: lock_state,
+            pam_worker: Some(pam_worker),
+            pam_token,
+            lockout_timer: None,
+        });
+
+        let outputs_snapshot: Vec<(u64, ScaleFactor, wl_output::WlOutput)> = self
+            .wl_outputs
+            .iter()
+            .map(|(&id, output)| {
+                let scale = self
+                    .tracker
+                    .get(id)
+                    .map_or_else(ScaleFactor::default, |info| info.scale);
+                (id, scale, output.clone())
+            })
+            .collect();
+
+        for (id, scale, output) in outputs_snapshot {
+            if let Err(err) = self.create_lock_surface_for_output(id, scale, &output) {
+                self.teardown_session_lock(false);
+                let msg = format!("failed creating lock surface for output {id}: {err}");
+                let _ = writeln!(stderr, "{}: warning: {msg}", evoker_core::APP_ID);
+                return Err(msg);
+            }
+        }
+
+        Ok(())
+    }
+
+    fn create_lock_surface_for_output(
+        &mut self,
+        id: u64,
+        scale: ScaleFactor,
+        output: &wl_output::WlOutput,
+    ) -> Result<(), ShmError> {
+        let Some(ref mut session) = self.session_lock else {
+            return Ok(());
+        };
+        if session.surfaces.contains_key(&id) {
+            return Ok(());
+        }
+        let Some(ref lock) = session.lock else {
+            return Ok(());
+        };
+
+        let canvas = ShmCanvas::new(&self.shm)?;
+        let wl_surface = self.compositor.create_surface(&self.qh);
+        let (fractional_scale, viewport) =
+            if let Some((frac_mgr, viewporter)) = self.fractional_scaling.as_ref() {
+                let frac = frac_mgr.get_fractional_scale(&wl_surface, &self.qh, id);
+                let vp = viewporter.get_viewport(&wl_surface, &self.qh, ());
+                (Some(frac), Some(vp))
+            } else {
+                (None, None)
+            };
+        let lock_surface = lock.get_lock_surface(&wl_surface, output, &self.qh, id);
+        if session.primary_output_id == 0 {
+            session.primary_output_id = id;
+        }
+        session.surfaces.insert(
+            id,
+            LockSurfaceEntry {
+                fractional_scale,
+                viewport,
+                lock_surface: Some(lock_surface),
+                wl_surface: Some(wl_surface),
+                canvas,
+                pixmap: None,
+                scale,
+                redraw: Redraw::default(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Releases all lock surfaces, `SlotPool`s, timers, PAM worker, and the `ext_session_lock_v1`.
+    ///
+    /// Calls `unlock_and_destroy()` only when `unlock == true` and the compositor confirmed `Locked`;
+    /// otherwise calls `destroy()` to comply with `ext-session-lock-v1`.
+    fn teardown_session_lock(&mut self, unlock: bool) {
+        let Some(mut session) = self.session_lock.take() else {
+            return;
+        };
+        if let Some(ref handle) = self.loop_handle {
+            if let Some(token) = session.pam_token.take() {
+                handle.remove(token);
+            }
+            if let Some(token) = session.lockout_timer.take() {
+                handle.remove(token);
+            }
+        }
+        let _ = session.pam_worker.take();
+        session.surfaces.clear();
+        if let Some(lock) = session.lock.take() {
+            if unlock && session.locked {
+                lock.unlock_and_destroy();
+            } else {
+                lock.destroy();
+            }
+        }
+        self.mark_all_bars_dirty();
+    }
+
+    fn draw_session_lock_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut session) = self.session_lock else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let primary_id = session.primary_output_id;
+        for (&id, entry) in &mut session.surfaces {
+            let Some((logical_w, logical_h)) = entry.redraw.take() else {
+                continue;
+            };
+            if logical_w == 0 || logical_h == 0 {
+                continue;
+            }
+            let Some(ref wl_surface) = entry.wl_surface else {
+                continue;
+            };
+
+            if let Ok(region) = Region::new(&self.compositor) {
+                if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                    region.add(0, 0, lw, lh);
+                }
+                wl_surface.set_opaque_region(Some(region.wl_region()));
+            }
+
+            let render_scale = if let Some(ref viewport) = entry.viewport {
+                wl_surface.set_buffer_scale(1);
+                if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                    viewport.set_destination(lw, lh);
+                }
+                entry.scale
+            } else {
+                let buf_scale = entry.scale.fallback_buffer_scale();
+                wl_surface.set_buffer_scale(buf_scale);
+                ScaleFactor::from_integer(buf_scale)
+            };
+
+            let (physical_w, physical_h) = render_scale.physical_size(logical_w, logical_h);
+            let needs_alloc = entry
+                .pixmap
+                .as_ref()
+                .is_none_or(|p| p.width() != physical_w || p.height() != physical_h);
+            if needs_alloc {
+                entry.pixmap = Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
+            }
+            if let Some(ref mut pixmap) = entry.pixmap {
+                draw_lock_screen(
+                    pixmap,
+                    &mut self.text_engine,
+                    &session.state,
+                    &self.palette,
+                    render_scale,
+                    id == primary_id,
+                    now,
+                );
+                entry.canvas.paint_pixmap(wl_surface, pixmap)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn handle_lock_key_press(&mut self, event: &KeyEvent) {
+        let now = Instant::now();
+        let ctrl = self.keyboard_modifiers.ctrl;
+        let alt = self.keyboard_modifiers.alt;
+        let logo = self.keyboard_modifiers.logo;
+        let mut submit_job = None;
+        let mut redraw_primary = false;
+
+        if let Some(ref mut session) = self.session_lock {
+            match event.keysym {
+                Keysym::Return | Keysym::KP_Enter => {
+                    if let LockSubmitOutcome::Authenticate {
+                        request_id,
+                        password,
+                    } = session.state.submit(now)
+                    {
+                        redraw_primary = true;
+                        let username = session.state.username().to_owned();
+                        submit_job = Some((request_id, username, password));
+                    }
+                }
+                Keysym::BackSpace => {
+                    redraw_primary = session.state.backspace(now);
+                }
+                Keysym::Escape => {
+                    redraw_primary = session.state.clear_password();
+                }
+                Keysym::u | Keysym::U if ctrl => {
+                    redraw_primary = session.state.clear_password();
+                }
+                _ if !ctrl && !alt && !logo => {
+                    if let Some(ref utf8) = event.utf8 {
+                        redraw_primary = session.state.push_text(utf8, now);
+                    }
+                }
+                _ => {}
+            }
+
+            if redraw_primary {
+                let primary = session.primary_output_id;
+                if let Some(entry) = session.surfaces.get_mut(&primary) {
+                    entry.redraw.mark_dirty();
+                }
+            }
+        }
+
+        if let Some((request_id, username, password)) = submit_job {
+            let sent = self
+                .session_lock
+                .as_ref()
+                .and_then(|s| s.pam_worker.as_ref())
+                .is_some_and(|w| w.verify(request_id, username, password));
+            if !sent {
+                self.on_pam_event(PamAuthEvent {
+                    request_id,
+                    result: crate::sources::pam_auth::PamAuthResult::Error(
+                        "hilo PAM no disponible".to_owned(),
+                    ),
+                });
+            }
+        }
+    }
+
+    fn on_pam_event(&mut self, event: PamAuthEvent) {
+        let now = Instant::now();
+        let outcome = self
+            .session_lock
+            .as_mut()
+            .map_or(LockAuthOutcome::Ignored, |session| {
+                session
+                    .state
+                    .on_auth_result(event.request_id, event.result, now)
+            });
+        match outcome {
+            LockAuthOutcome::Ignored => {}
+            LockAuthOutcome::Unlock => {
+                self.teardown_session_lock(true);
+            }
+            LockAuthOutcome::Failed => {
+                self.mark_primary_lock_surface_dirty();
+            }
+            LockAuthOutcome::LockoutStarted => {
+                self.mark_primary_lock_surface_dirty();
+                self.schedule_lockout_timer();
+            }
+        }
+    }
+
+    fn mark_primary_lock_surface_dirty(&mut self) {
+        if let Some(ref mut session) = self.session_lock {
+            let primary = session.primary_output_id;
+            if let Some(entry) = session.surfaces.get_mut(&primary) {
+                entry.redraw.mark_dirty();
+            }
+        }
+    }
+
+    fn schedule_lockout_timer(&mut self) {
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Some(ref mut session) = self.session_lock
+            && let Some(token) = session.lockout_timer.take()
+        {
+            handle.remove(token);
+        }
+        if let Ok(token) = handle.insert_source(
+            Timer::from_duration(Duration::from_secs(1)),
+            |_, _, state| {
+                let now = Instant::now();
+                let keep_going = if let Some(ref mut session) = state.session_lock {
+                    let changed = session.state.tick_lockout(now);
+                    if changed {
+                        let primary = session.primary_output_id;
+                        if let Some(entry) = session.surfaces.get_mut(&primary) {
+                            entry.redraw.mark_dirty();
+                        }
+                    }
+                    session.state.is_locked_out(now)
+                } else {
+                    false
+                };
+                if keep_going {
+                    TimeoutAction::ToDuration(Duration::from_secs(1))
+                } else {
+                    if let Some(ref mut session) = state.session_lock {
+                        session.lockout_timer = None;
+                    }
+                    TimeoutAction::Drop
+                }
+            },
+        ) && let Some(ref mut session) = self.session_lock
+        {
+            session.lockout_timer = Some(token);
         }
     }
 
@@ -2719,6 +3149,11 @@ impl WaylandState {
     ) {
         self.last_key_serial = serial;
 
+        if self.session_lock.is_some() {
+            self.handle_lock_key_press(event);
+            return;
+        }
+
         if self.power_menu.is_some() {
             let plain = !self.keyboard_modifiers.ctrl
                 && !self.keyboard_modifiers.alt
@@ -3023,6 +3458,9 @@ impl WaylandState {
 
     #[allow(clippy::too_many_lines)]
     fn handle_pointer_event(&mut self, pointer: &wl_pointer::WlPointer, event: &PointerEvent) {
+        if self.session_lock.is_some() {
+            return;
+        }
         let surface = &event.surface;
 
         if self
@@ -3704,6 +4142,14 @@ impl WaylandState {
             if state.clock.update(text) {
                 state.mark_all_bars_dirty();
             }
+            if let Some(ref mut lock_session) = state.session_lock {
+                let (lock_time, lock_date) = sample_lock_clock();
+                if lock_session.state.update_clock(lock_time, lock_date) {
+                    for entry in lock_session.surfaces.values_mut() {
+                        entry.redraw.mark_dirty();
+                    }
+                }
+            }
             TimeoutAction::ToDuration(next)
         }) {
             self.clock_timer = Some(token);
@@ -4034,6 +4480,10 @@ impl WaylandState {
                         return;
                     }
                 }
+
+                if self.session_lock.is_some() {
+                    let _ = self.create_lock_surface_for_output(id, scale, output);
+                }
             }
             other => self.apply_action(other),
         }
@@ -4093,6 +4543,12 @@ impl WaylandState {
                     notif.surface.scale = scale;
                     notif.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut lock_session) = self.session_lock
+                    && let Some(entry) = lock_session.surfaces.get_mut(&id)
+                {
+                    entry.scale = scale;
+                    entry.redraw.mark_dirty();
+                }
             }
             OutputAction::DestroyResources { id } => {
                 if self
@@ -4119,6 +4575,17 @@ impl WaylandState {
                 }
                 if self.gallery.as_ref().is_some_and(|g| g.output_id == id) {
                     self.close_gallery();
+                }
+                if let Some(ref mut lock_session) = self.session_lock {
+                    let _ = lock_session.surfaces.remove(&id);
+                    if lock_session.primary_output_id == id
+                        && let Some(&next_primary) = lock_session.surfaces.keys().next()
+                    {
+                        lock_session.primary_output_id = next_primary;
+                        if let Some(entry) = lock_session.surfaces.get_mut(&next_primary) {
+                            entry.redraw.mark_dirty();
+                        }
+                    }
                 }
                 for kind in BarKind::ALL {
                     let _ = self.surfaces.remove(&(id, kind));
@@ -4591,6 +5058,19 @@ impl KeyboardHandler for WaylandState {
         _: &[Keysym],
     ) {
         self.keyboard_focus_surface = Some(surface.id());
+        if let Some(ref mut lock_session) = self.session_lock
+            && let Some(&focused_id) = lock_session
+                .surfaces
+                .iter()
+                .find(|(_, entry)| entry.matches_wl_surface(surface))
+                .map(|(id, _)| id)
+            && lock_session.primary_output_id != focused_id
+        {
+            lock_session.primary_output_id = focused_id;
+            for entry in lock_session.surfaces.values_mut() {
+                entry.redraw.mark_dirty();
+            }
+        }
     }
 
     fn leave(
@@ -4649,6 +5129,14 @@ impl KeyboardHandler for WaylandState {
         _: u32,
     ) {
         self.keyboard_modifiers = modifiers;
+        if let Some(ref mut lock_session) = self.session_lock
+            && lock_session.state.set_caps_lock(modifiers.caps_lock)
+        {
+            let primary = lock_session.primary_output_id;
+            if let Some(entry) = lock_session.surfaces.get_mut(&primary) {
+                entry.redraw.mark_dirty();
+            }
+        }
     }
 }
 
@@ -4929,6 +5417,74 @@ impl Dispatch<ZwlrDataControlOfferV1, ()> for WaylandState {
     ) {
         if let zwlr_data_control_offer_v1::Event::Offer { mime_type } = event {
             state.clipboard.record_offer_mime(proxy.id(), mime_type);
+        }
+    }
+}
+
+impl Dispatch<ExtSessionLockManagerV1, ()> for WaylandState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ExtSessionLockManagerV1,
+        _event: ext_session_lock_manager_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtSessionLockV1, ()> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _proxy: &ExtSessionLockV1,
+        event: ext_session_lock_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_session_lock_v1::Event::Locked => {
+                if let Some(ref mut session) = state.session_lock {
+                    session.locked = true;
+                    for entry in session.surfaces.values_mut() {
+                        entry.redraw.mark_dirty();
+                    }
+                }
+            }
+            ext_session_lock_v1::Event::Finished => {
+                let _ = writeln!(
+                    io::stderr(),
+                    "{}: warning: compositor finished ext-session-lock-v1 (another locker may already be active)",
+                    evoker_core::APP_ID
+                );
+                state.teardown_session_lock(false);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<ExtSessionLockSurfaceV1, u64> for WaylandState {
+    fn event(
+        state: &mut Self,
+        proxy: &ExtSessionLockSurfaceV1,
+        event: ext_session_lock_surface_v1::Event,
+        output_id: &u64,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let ext_session_lock_surface_v1::Event::Configure {
+            serial,
+            width,
+            height,
+        } = event
+        {
+            proxy.ack_configure(serial);
+            if let Some(ref mut session) = state.session_lock
+                && let Some(entry) = session.surfaces.get_mut(output_id)
+            {
+                entry.redraw.configure(width, height);
+            }
         }
     }
 }

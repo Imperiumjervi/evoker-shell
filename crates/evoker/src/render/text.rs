@@ -217,7 +217,23 @@ impl TextEngine {
 
     /// Shapes a single unwrapped line of text with ligatures disabled (`calt=0`, `liga=0`).
     pub fn shape_line(&mut self, text: &str) -> ShapedLine {
-        let mut buffer = Buffer::new_empty(Metrics::new(self.font_size_px, self.line_height_px));
+        self.shape_line_sized(text, self.font_size_px)
+    }
+
+    /// Shapes a single unwrapped line of text at an explicit `font_size_px` (clamped to `>= 1.0`).
+    pub fn shape_line_sized(&mut self, text: &str, font_size_px: f32) -> ShapedLine {
+        let size_px = if font_size_px.is_finite() && font_size_px >= 1.0 {
+            font_size_px
+        } else {
+            self.font_size_px
+        };
+        let line_height_px = if (size_px - self.font_size_px).abs() < f32::EPSILON {
+            self.line_height_px
+        } else {
+            (size_px * 1.25).ceil()
+        };
+
+        let mut buffer = Buffer::new_empty(Metrics::new(size_px, line_height_px));
         buffer.set_wrap(Wrap::None);
         buffer.set_size(None, None);
 
@@ -232,7 +248,7 @@ impl TextEngine {
             .map(|run| run.line_w)
             .fold(0.0_f32, f32::max);
         let width_px = float_to_u32_ceil(max_run_w);
-        let height_px = float_to_u32_ceil(self.line_height_px);
+        let height_px = float_to_u32_ceil(line_height_px);
 
         ShapedLine {
             buffer,

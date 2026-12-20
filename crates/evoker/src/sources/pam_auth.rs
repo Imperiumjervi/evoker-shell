@@ -1,0 +1,569 @@
+//! Dedicated-thread Linux-PAM authentication worker with volatile zeroization of password buffers.
+//!
+//! Communicates results back to the `calloop` event loop via `calloop::channel` so PAM delays
+//! never block Wayland rendering or the minute-aligned lockscreen clock.
+
+use std::env;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::fmt;
+use std::fs;
+use std::mem::size_of;
+use std::path::Path;
+use std::ptr;
+use std::sync::atomic::{Ordering, compiler_fence};
+use std::sync::mpsc;
+use std::thread;
+
+use calloop::channel::{self, Channel};
+
+/// PAM status codes from `/usr/include/security/_pam_types.h`.
+const PAM_SUCCESS: c_int = 0;
+const PAM_BUF_ERR: c_int = 5;
+const PAM_AUTH_ERR: c_int = 7;
+const PAM_CRED_INSUFFICIENT: c_int = 8;
+const PAM_USER_UNKNOWN: c_int = 10;
+const PAM_MAXTRIES: c_int = 11;
+const PAM_NEW_AUTHTOK_REQD: c_int = 12;
+const PAM_ACCT_EXPIRED: c_int = 13;
+const PAM_CONV_ERR: c_int = 19;
+
+/// PAM flags & conversation message styles.
+const PAM_SILENT: c_int = 0x8000;
+const PAM_PROMPT_ECHO_OFF: c_int = 1;
+const PAM_PROMPT_ECHO_ON: c_int = 2;
+const PAM_ERROR_MSG: c_int = 3;
+const PAM_TEXT_INFO: c_int = 4;
+const PAM_MAX_NUM_MSG: c_int = 32;
+
+const PAM_DIR: &str = "/etc/pam.d";
+const PAM_SERVICE_EVOKER: &str = "evoker";
+const PAM_SERVICE_FALLBACK: &str = "login";
+
+#[repr(C)]
+struct PamHandle {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct PamMessage {
+    msg_style: c_int,
+    msg: *const c_char,
+}
+
+#[repr(C)]
+struct PamResponse {
+    resp: *mut c_char,
+    resp_retcode: c_int,
+}
+
+type PamConvFn = unsafe extern "C" fn(
+    num_msg: c_int,
+    msg: *const *const PamMessage,
+    resp: *mut *mut PamResponse,
+    appdata_ptr: *mut c_void,
+) -> c_int;
+
+#[repr(C)]
+struct PamConv {
+    conv: Option<PamConvFn>,
+    appdata_ptr: *mut c_void,
+}
+
+#[link(name = "pam")]
+unsafe extern "C" {
+    fn pam_start(
+        service_name: *const c_char,
+        user: *const c_char,
+        pam_conversation: *const PamConv,
+        pamh: *mut *mut PamHandle,
+    ) -> c_int;
+    fn pam_authenticate(pamh: *mut PamHandle, flags: c_int) -> c_int;
+    fn pam_acct_mgmt(pamh: *mut PamHandle, flags: c_int) -> c_int;
+    fn pam_end(pamh: *mut PamHandle, pam_status: c_int) -> c_int;
+}
+
+/// Overwrites every byte of `buf` with `0` using volatile writes so the compiler cannot elide it.
+pub fn zeroize_bytes(buf: &mut [u8]) {
+    for byte in buf.iter_mut() {
+        // SAFETY: `byte` is a valid, aligned, exclusively borrowed `&mut u8`.
+        unsafe {
+            ptr::write_volatile(byte, 0);
+        }
+    }
+    compiler_fence(Ordering::SeqCst);
+}
+
+/// Zeroizes all allocated bytes of `secret` and clears its length to `0`.
+pub fn zeroize_string(secret: &mut String) {
+    // SAFETY: We immediately clear the string after overwriting its backing bytes with zeroes
+    // (which are also valid UTF-8).
+    unsafe {
+        let bytes = secret.as_bytes_mut();
+        zeroize_bytes(bytes);
+    }
+    secret.clear();
+}
+
+/// Owned password buffer that automatically zeroizes its memory on `Drop` and redacts `Debug`.
+pub struct SecretBuffer {
+    bytes: Vec<u8>,
+}
+
+impl SecretBuffer {
+    /// Wraps `secret` bytes (taking ownership without copying when possible).
+    #[must_use]
+    pub fn from_string(secret: String) -> Self {
+        Self {
+            bytes: secret.into_bytes(),
+        }
+    }
+
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl fmt::Debug for SecretBuffer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SecretBuffer([REDACTED])")
+    }
+}
+
+impl Drop for SecretBuffer {
+    fn drop(&mut self) {
+        zeroize_bytes(&mut self.bytes);
+        self.bytes.clear();
+    }
+}
+
+/// Outcome of a single PAM verification attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PamAuthResult {
+    Authenticated,
+    InvalidCredentials,
+    MaxTries,
+    Error(String),
+}
+
+/// Event delivered from the PAM worker thread back to `calloop`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PamAuthEvent {
+    pub request_id: u64,
+    pub result: PamAuthResult,
+}
+
+/// Selects `"evoker"` when `<pam_dir>/evoker` exists, otherwise falls back to `"login"`.
+#[must_use]
+pub fn resolve_pam_service_in(pam_dir: &Path) -> &'static str {
+    if pam_dir.join(PAM_SERVICE_EVOKER).is_file() {
+        PAM_SERVICE_EVOKER
+    } else {
+        PAM_SERVICE_FALLBACK
+    }
+}
+
+/// Selects `"evoker"` if `/etc/pam.d/evoker` exists, otherwise `"login"`.
+#[must_use]
+pub fn resolve_pam_service() -> &'static str {
+    resolve_pam_service_in(Path::new(PAM_DIR))
+}
+
+/// Resolves the current effective user name via `getpwuid_r` with env fallback (never panics).
+#[must_use]
+pub fn current_username() -> String {
+    if let Some(name) = username_from_passwd() {
+        return name;
+    }
+    for key in ["USER", "LOGNAME"] {
+        if let Ok(val) = env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    "user".to_owned()
+}
+
+fn username_from_passwd() -> Option<String> {
+    // SAFETY: `geteuid` has no preconditions and always succeeds.
+    let uid = unsafe { libc::geteuid() };
+    let mut pwd = std::mem::MaybeUninit::<libc::passwd>::zeroed();
+    let mut buf = vec![0_u8; 4096];
+    let mut result: *mut libc::passwd = ptr::null_mut();
+
+    // SAFETY: `pwd`, `buf`, and `result` are valid pointers with matching buffer length.
+    let rc = unsafe {
+        libc::getpwuid_r(
+            uid,
+            pwd.as_mut_ptr(),
+            buf.as_mut_ptr().cast::<c_char>(),
+            buf.len(),
+            &raw mut result,
+        )
+    };
+    if rc != 0 || result.is_null() {
+        return None;
+    }
+    // SAFETY: `result` is non-null and `getpwuid_r` succeeded, so `pwd` is initialized.
+    let pwd = unsafe { pwd.assume_init() };
+    if pwd.pw_name.is_null() {
+        return None;
+    }
+    // SAFETY: `pw_name` is a NUL-terminated C string inside `buf`.
+    let cstr = unsafe { CStr::from_ptr(pwd.pw_name) };
+    let name = cstr.to_string_lossy().trim().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Resolves the local hostname via `gethostname` with `/etc/hostname` fallback (never panics).
+#[must_use]
+pub fn current_hostname() -> String {
+    let mut buf = [0_u8; 256];
+    // SAFETY: `buf` is a writable buffer of length `buf.len() - 1` so trailing NUL is guaranteed.
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast::<c_char>(), buf.len() - 1) };
+    if rc == 0
+        && let Ok(cstr) = CStr::from_bytes_until_nul(&buf)
+    {
+        let host = cstr.to_string_lossy().trim().to_owned();
+        if !host.is_empty() {
+            return host;
+        }
+    }
+    if let Ok(raw) = fs::read_to_string("/etc/hostname") {
+        let host = raw.trim();
+        if !host.is_empty() {
+            return host.to_owned();
+        }
+    }
+    "localhost".to_owned()
+}
+
+/// Maps a Linux-PAM return code to [`PamAuthResult`].
+#[must_use]
+pub fn map_pam_status(status: c_int) -> PamAuthResult {
+    match status {
+        PAM_SUCCESS | PAM_NEW_AUTHTOK_REQD => PamAuthResult::Authenticated,
+        PAM_MAXTRIES => PamAuthResult::MaxTries,
+        PAM_AUTH_ERR | PAM_CRED_INSUFFICIENT | PAM_USER_UNKNOWN | PAM_ACCT_EXPIRED => {
+            PamAuthResult::InvalidCredentials
+        }
+        other => PamAuthResult::Error(format!("PAM error ({other})")),
+    }
+}
+
+unsafe extern "C" fn pam_conversation(
+    num_msg: c_int,
+    msg: *const *const PamMessage,
+    resp: *mut *mut PamResponse,
+    appdata_ptr: *mut c_void,
+) -> c_int {
+    if num_msg <= 0
+        || num_msg > PAM_MAX_NUM_MSG
+        || msg.is_null()
+        || resp.is_null()
+        || appdata_ptr.is_null()
+    {
+        return PAM_CONV_ERR;
+    }
+
+    let Ok(count) = usize::try_from(num_msg) else {
+        return PAM_CONV_ERR;
+    };
+
+    // SAFETY: `appdata_ptr` points to a live `&SecretBuffer` for the duration of `pam_authenticate`.
+    let secret = unsafe { &*appdata_ptr.cast::<SecretBuffer>() };
+    let secret_bytes = secret.as_bytes();
+
+    // SAFETY: Linux-PAM frees the returned `pam_response` array via `free()`.
+    let responses = unsafe { libc::calloc(count, size_of::<PamResponse>()).cast::<PamResponse>() };
+    if responses.is_null() {
+        return PAM_BUF_ERR;
+    }
+
+    for i in 0..count {
+        // SAFETY: `msg` has `count` elements per the PAM conversation contract.
+        let message_ptr = unsafe { *msg.add(i) };
+        if message_ptr.is_null() {
+            unsafe { free_responses(responses, i) };
+            return PAM_CONV_ERR;
+        }
+        // SAFETY: `message_ptr` is non-null.
+        let style = unsafe { (*message_ptr).msg_style };
+        match style {
+            PAM_PROMPT_ECHO_OFF | PAM_PROMPT_ECHO_ON => {
+                let Some(alloc_len) = secret_bytes.len().checked_add(1) else {
+                    unsafe { free_responses(responses, i) };
+                    return PAM_BUF_ERR;
+                };
+                // SAFETY: Linux-PAM frees each `resp` string via `free()`.
+                let buf = unsafe { libc::malloc(alloc_len).cast::<u8>() };
+                if buf.is_null() {
+                    unsafe { free_responses(responses, i) };
+                    return PAM_BUF_ERR;
+                }
+                // SAFETY: `buf` is freshly allocated with `secret_bytes.len() + 1` bytes.
+                unsafe {
+                    if !secret_bytes.is_empty() {
+                        ptr::copy_nonoverlapping(secret_bytes.as_ptr(), buf, secret_bytes.len());
+                    }
+                    *buf.add(secret_bytes.len()) = 0;
+                    (*responses.add(i)).resp = buf.cast::<c_char>();
+                    (*responses.add(i)).resp_retcode = 0;
+                }
+            }
+            PAM_TEXT_INFO | PAM_ERROR_MSG => {
+                // SAFETY: `responses` was zero-initialized by `calloc`.
+                unsafe {
+                    (*responses.add(i)).resp = ptr::null_mut();
+                    (*responses.add(i)).resp_retcode = 0;
+                }
+            }
+            _ => {
+                unsafe { free_responses(responses, i) };
+                return PAM_CONV_ERR;
+            }
+        }
+    }
+
+    // SAFETY: `resp` was verified non-null above.
+    unsafe {
+        *resp = responses;
+    }
+    PAM_SUCCESS
+}
+
+unsafe fn free_responses(responses: *mut PamResponse, initialized: usize) {
+    for j in 0..initialized {
+        // SAFETY: `responses` has at least `initialized` entries allocated by `calloc`.
+        let r = unsafe { (*responses.add(j)).resp };
+        if !r.is_null() {
+            // SAFETY: `r` is a NUL-terminated C string allocated with `malloc`.
+            unsafe {
+                let len = libc::strlen(r);
+                let slice = std::slice::from_raw_parts_mut(r.cast::<u8>(), len);
+                zeroize_bytes(slice);
+                libc::free(r.cast::<c_void>());
+            }
+        }
+    }
+    // SAFETY: `responses` was allocated by `calloc`.
+    unsafe {
+        libc::free(responses.cast::<c_void>());
+    }
+}
+
+/// Performs synchronous PAM authentication for `(service, username, password)`.
+///
+/// Consumes and zeroizes `password` before returning (even on error).
+#[must_use]
+pub fn authenticate_pam(service: &str, username: &str, password: SecretBuffer) -> PamAuthResult {
+    if password.as_bytes().contains(&0) {
+        drop(password);
+        return PamAuthResult::InvalidCredentials;
+    }
+
+    let Ok(c_service) = CString::new(service) else {
+        drop(password);
+        return PamAuthResult::Error("invalid PAM service name".to_owned());
+    };
+    let Ok(c_user) = CString::new(username) else {
+        drop(password);
+        return PamAuthResult::Error("invalid PAM username".to_owned());
+    };
+
+    let conv = PamConv {
+        conv: Some(pam_conversation),
+        appdata_ptr: (&raw const password).cast::<c_void>().cast_mut(),
+    };
+
+    let mut pamh: *mut PamHandle = ptr::null_mut();
+    // SAFETY: `c_service`, `c_user`, `conv`, and `pamh` are valid pointers.
+    let start_rc = unsafe {
+        pam_start(
+            c_service.as_ptr(),
+            c_user.as_ptr(),
+            &raw const conv,
+            &raw mut pamh,
+        )
+    };
+    if start_rc != PAM_SUCCESS || pamh.is_null() {
+        drop(password);
+        return PamAuthResult::Error(format!("pam_start failed ({start_rc})"));
+    }
+
+    // SAFETY: `pamh` is valid and `password` remains alive for the entire `pam_authenticate` call.
+    let auth_rc = unsafe { pam_authenticate(pamh, PAM_SILENT) };
+
+    // Drop and zeroize the password buffer immediately once `pam_authenticate` finishes.
+    drop(password);
+
+    let final_rc = if auth_rc == PAM_SUCCESS {
+        // SAFETY: `pamh` is still valid until `pam_end`.
+        unsafe { pam_acct_mgmt(pamh, PAM_SILENT) }
+    } else {
+        auth_rc
+    };
+
+    // SAFETY: `pamh` was created by `pam_start` and is closed exactly once here.
+    unsafe {
+        let _ = pam_end(pamh, final_rc);
+    }
+
+    map_pam_status(final_rc)
+}
+
+struct PamJob {
+    request_id: u64,
+    service: &'static str,
+    username: String,
+    password: SecretBuffer,
+}
+
+/// Handle to the dedicated PAM authentication thread; dropping closes the job channel cleanly.
+pub struct PamAuthWorker {
+    tx: Option<mpsc::Sender<PamJob>>,
+}
+
+impl PamAuthWorker {
+    /// Spawns a dedicated PAM worker thread wired to a `calloop` channel.
+    #[must_use]
+    pub fn spawn() -> (Channel<PamAuthEvent>, Self) {
+        let (event_tx, event_rx) = channel::channel::<PamAuthEvent>();
+        let (job_tx, job_rx) = mpsc::channel::<PamJob>();
+
+        let spawned = thread::Builder::new()
+            .name("evoker-pam".to_owned())
+            .spawn(move || {
+                while let Ok(job) = job_rx.recv() {
+                    let result = authenticate_pam(job.service, &job.username, job.password);
+                    if event_tx
+                        .send(PamAuthEvent {
+                            request_id: job.request_id,
+                            result,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+
+        let tx = if spawned.is_ok() { Some(job_tx) } else { None };
+        (event_rx, Self { tx })
+    }
+
+    /// Submits a verification job to the PAM thread; returns `false` if the worker is unavailable.
+    pub fn verify(&self, request_id: u64, username: String, password: SecretBuffer) -> bool {
+        let Some(ref tx) = self.tx else {
+            drop(password);
+            return false;
+        };
+        let service = resolve_pam_service();
+        tx.send(PamJob {
+            request_id,
+            service,
+            username,
+            password,
+        })
+        .is_ok()
+    }
+}
+
+impl Drop for PamAuthWorker {
+    fn drop(&mut self) {
+        let _ = self.tx.take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{
+        PAM_ACCT_EXPIRED, PAM_AUTH_ERR, PAM_MAXTRIES, PAM_NEW_AUTHTOK_REQD, PAM_SUCCESS,
+        PamAuthResult, SecretBuffer, current_hostname, current_username, map_pam_status,
+        resolve_pam_service_in, zeroize_bytes, zeroize_string,
+    };
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        PathBuf::from(format!(
+            "/tmp/evoker-pam-test-{tag}-{}-{nanos}-{seq}",
+            process::id()
+        ))
+    }
+
+    #[test]
+    fn zeroize_overwrites_bytes_and_string_contents() {
+        let mut raw = b"super-secret-pass".to_vec();
+        zeroize_bytes(&mut raw);
+        assert!(raw.iter().all(|&b| b == 0));
+
+        let mut text = String::from("clave-secreta-utf8-ñ");
+        let ptr = text.as_ptr();
+        let len = text.len();
+        zeroize_string(&mut text);
+        assert!(text.is_empty());
+        // SAFETY: `text` still owns its allocation of at least `len` bytes.
+        let backing = unsafe { std::slice::from_raw_parts(ptr, len) };
+        assert!(backing.iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn secret_buffer_redacts_debug_output() {
+        let secret = SecretBuffer::from_string("my-password".to_owned());
+        assert!(!secret.as_bytes().is_empty());
+        let formatted = format!("{secret:?}");
+        assert!(!formatted.contains("my-password"));
+        assert!(formatted.contains("REDACTED"));
+    }
+
+    #[test]
+    fn resolves_evoker_service_when_present_else_login() -> std::io::Result<()> {
+        let dir = temp_dir("svc");
+        fs::create_dir_all(&dir)?;
+        assert_eq!(resolve_pam_service_in(&dir), "login");
+
+        fs::write(dir.join("evoker"), b"auth include system-local-login\n")?;
+        assert_eq!(resolve_pam_service_in(&dir), "evoker");
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn maps_pam_status_codes_cleanly() {
+        assert_eq!(map_pam_status(PAM_SUCCESS), PamAuthResult::Authenticated);
+        assert_eq!(
+            map_pam_status(PAM_NEW_AUTHTOK_REQD),
+            PamAuthResult::Authenticated
+        );
+        assert_eq!(
+            map_pam_status(PAM_AUTH_ERR),
+            PamAuthResult::InvalidCredentials
+        );
+        assert_eq!(
+            map_pam_status(PAM_ACCT_EXPIRED),
+            PamAuthResult::InvalidCredentials
+        );
+        assert_eq!(map_pam_status(PAM_MAXTRIES), PamAuthResult::MaxTries);
+        assert!(matches!(map_pam_status(99), PamAuthResult::Error(_)));
+    }
+
+    #[test]
+    fn resolves_non_empty_username_and_hostname() {
+        assert!(!current_username().is_empty());
+        assert!(!current_hostname().is_empty());
+    }
+}

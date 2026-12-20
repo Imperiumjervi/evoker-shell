@@ -152,6 +152,7 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["power", "close"] => IpcRequest::Power {
             action: PowerAction::Close,
         },
+        ["lock"] => IpcRequest::Lock,
         [] => {
             return Err("missing subcommand for `ctl` (try `evoker ctl --help`)".to_owned());
         }

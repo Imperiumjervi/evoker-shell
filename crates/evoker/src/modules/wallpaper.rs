@@ -358,7 +358,9 @@ impl WallpaperController {
         self.current_path.as_deref()
     }
 
-    /// Allocates and commits a `Layer::Background` `evoker:wallpaper` surface for `output`.
+    /// Allocates and commits `evoker:backdrop` before `evoker:wallpaper` (`Layer::Background`)
+    /// so `evoker:wallpaper` always stacks above `evoker:backdrop` at 100 % brightness when the
+    /// compositor does not move `evoker:backdrop` into its overview backdrop layer.
     pub fn create_output_surface(
         &mut self,
         id: u64,
@@ -366,6 +368,24 @@ impl WallpaperController {
         output: &wl_output::WlOutput,
         ctx: &WallpaperSurfaceContext<'_>,
     ) -> Result<(), ShmError> {
+        let backdrop_canvas = ShmCanvas::new(ctx.shm)?;
+        let backdrop_wl = ctx.compositor.create_surface(ctx.qh);
+        let backdrop_viewport = ctx
+            .fractional_scaling
+            .map(|(_, viewporter)| viewporter.get_viewport(&backdrop_wl, ctx.qh, ()));
+        let backdrop_layer = ctx.layer_shell.create_layer_surface(
+            ctx.qh,
+            backdrop_wl,
+            Layer::Background,
+            Some(evoker_core::namespace(BACKDROP_SURFACE_NAME)),
+            Some(output),
+        );
+        backdrop_layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        backdrop_layer.set_size(0, 0);
+        backdrop_layer.set_exclusive_zone(-1);
+        backdrop_layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        backdrop_layer.commit();
+
         let canvas = ShmCanvas::new(ctx.shm)?;
         let wl_surface = ctx.compositor.create_surface(ctx.qh);
         let (fractional_scale, viewport) =
@@ -389,24 +409,6 @@ impl WallpaperController {
         layer.set_exclusive_zone(-1);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.commit();
-
-        let backdrop_canvas = ShmCanvas::new(ctx.shm)?;
-        let backdrop_wl = ctx.compositor.create_surface(ctx.qh);
-        let backdrop_viewport = ctx
-            .fractional_scaling
-            .map(|(_, viewporter)| viewporter.get_viewport(&backdrop_wl, ctx.qh, ()));
-        let backdrop_layer = ctx.layer_shell.create_layer_surface(
-            ctx.qh,
-            backdrop_wl,
-            Layer::Background,
-            Some(evoker_core::namespace(BACKDROP_SURFACE_NAME)),
-            Some(output),
-        );
-        backdrop_layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-        backdrop_layer.set_size(0, 0);
-        backdrop_layer.set_exclusive_zone(-1);
-        backdrop_layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        backdrop_layer.commit();
 
         self.outputs.insert(
             id,
@@ -540,7 +542,9 @@ impl WallpaperController {
                     any_crossfade = true;
                 }
                 entry.dirty = true;
-                entry.backdrop_dirty = true;
+                if !animate {
+                    entry.backdrop_dirty = true;
+                }
             }
         }
 
@@ -825,7 +829,7 @@ mod tests {
     use evoker_core::{ShellState, config::Config, palette::Rgb as CoreRgb};
     use image::{ImageFormat, Rgb, RgbImage};
 
-    use super::{WallpaperBuffers, resolve_initial_wallpaper};
+    use super::{WallpaperBuffers, dim_bgra, dim_rgb, resolve_initial_wallpaper};
 
     static WP_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -924,5 +928,22 @@ mod tests {
         bufs.release_previous();
         assert!(bufs.previous_bgra.is_none());
         assert!(bufs.current_bgra.is_some());
+    }
+
+    #[test]
+    fn dim_rgb_and_dim_bgra_scale_channels_to_45_percent_with_opaque_alpha() {
+        assert_eq!(dim_rgb(CoreRgb::new(0, 0, 0)), CoreRgb::new(0, 0, 0));
+        assert_eq!(
+            dim_rgb(CoreRgb::new(200, 100, 255)),
+            CoreRgb::new(90, 45, 114)
+        );
+
+        // Two BGRA pixels (with varying input alpha) must produce 45 % dimmed RGB and 0xFF alpha.
+        let src = [200_u8, 100, 255, 0x00, 0, 10, 20, 0x80];
+        let dimmed = dim_bgra(&src);
+        assert_eq!(dimmed, vec![90, 45, 114, 0xFF, 0, 4, 9, 0xFF]);
+        // Original wallpaper buffer remains unmodified at 100 % brightness.
+        assert_eq!(src[0], 200);
+        assert!(dim_bgra(&[]).is_empty());
     }
 }

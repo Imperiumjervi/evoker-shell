@@ -244,6 +244,30 @@ pub fn draw_text_in_band(
     shaped.width_px
 }
 
+/// Shapes and alpha-composites a single line of `text` at `font_size_px` vertically centered inside
+/// `[band_y, band_y + band_height)`, preserving 100 % destination opacity (`alpha = 0xFF`).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_text_in_band_sized(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    origin_x: i32,
+    band_y: i32,
+    band_height: u32,
+    font_size_px: f32,
+    text: &str,
+    fg: Rgb,
+) -> u32 {
+    if band_height == 0 || text.is_empty() {
+        return 0;
+    }
+    let mut shaped = text_engine.shape_line_sized(text, font_size_px);
+    let text_y = center_y_in_band(band_y, band_height, shaped.height_px);
+    text_engine.rasterize_shaped(&mut shaped, origin_x, text_y, fg, |px, py, alpha| {
+        composite_opaque_pixel(pixmap, px, py, fg, alpha);
+    });
+    shaped.width_px
+}
+
 /// Renders the `T03b` opaque TUI verification bar at `1.0` scale.
 #[allow(dead_code)]
 pub fn draw_verification_bar(pixmap: &mut Pixmap, text_engine: &mut TextEngine, palette: &Palette) {
