@@ -196,6 +196,54 @@ pub enum ToggleAction {
     Status,
 }
 
+pub use crate::config::WidgetKind;
+
+/// Target for `widget show` / `widget hide` IPC commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetTarget {
+    Pomodoro,
+    Notes,
+    Command,
+    Ping,
+    All,
+}
+
+/// Sub-action for `evoker ctl widget pomodoro <start|pause|toggle|reset|skip>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PomodoroAction {
+    Start,
+    Pause,
+    Toggle,
+    Reset,
+    Skip,
+}
+
+/// Sub-action for `evoker ctl widget notes <add|toggle|remove|clear-done>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum NotesAction {
+    Add { text: String },
+    Toggle { index: usize },
+    Remove { index: usize },
+    ClearDone,
+}
+
+/// Action payload for `IpcRequest::Widget` (Etapa 4A).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum WidgetAction {
+    Show { target: WidgetTarget },
+    Hide { target: WidgetTarget },
+    Toggle { kind: WidgetKind },
+    Status,
+    Pomodoro { action: PomodoroAction },
+    Notes { action: NotesAction },
+    CommandRun,
+    PingNow,
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -281,6 +329,9 @@ pub enum IpcRequest {
     Rec {
         action: RecAction,
     },
+    Widget {
+        action: WidgetAction,
+    },
     Lock,
 }
 
@@ -293,6 +344,22 @@ impl IpcRequest {
             )),
             Self::WallpaperSet { path } if path.contains('\0') => Err(IpcError::InvalidRequest(
                 "wallpaper_set path must not contain NUL bytes".to_owned(),
+            )),
+            Self::Widget {
+                action:
+                    WidgetAction::Notes {
+                        action: NotesAction::Add { text },
+                    },
+            } if text.trim().is_empty() => Err(IpcError::InvalidRequest(
+                "widget notes add text must not be empty".to_owned(),
+            )),
+            Self::Widget {
+                action:
+                    WidgetAction::Notes {
+                        action: NotesAction::Add { text },
+                    },
+            } if text.contains('\0') => Err(IpcError::InvalidRequest(
+                "widget notes add text must not contain NUL bytes".to_owned(),
             )),
             Self::Launcher {
                 action: LauncherAction::Close,
@@ -356,6 +423,23 @@ pub struct CacheSizesBytes {
     pub http_cache: u64,
 }
 
+/// Snapshot returned by `evoker ctl widget status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WidgetsStatus {
+    pub visible: Vec<WidgetKind>,
+    pub pomodoro_running: bool,
+    pub pomodoro_phase: String,
+    pub pomodoro_remaining_secs: u32,
+    pub pomodoro_cycles: u32,
+    pub notes_total: usize,
+    pub notes_done: usize,
+    pub command_running: bool,
+    pub command_exit_code: Option<i32>,
+    pub ping_host: String,
+    pub ping_last_ms: Option<u32>,
+}
+
 /// Typed IPC responses matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -380,6 +464,8 @@ pub struct IpcResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_updated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widgets: Option<WidgetsStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -398,6 +484,7 @@ impl IpcResponse {
             enabled: None,
             recording: None,
             palette_updated: None,
+            widgets: None,
             error: None,
         }
     }
@@ -416,6 +503,7 @@ impl IpcResponse {
             enabled: None,
             recording: None,
             palette_updated: None,
+            widgets: None,
             error: None,
         }
     }
@@ -459,6 +547,7 @@ impl IpcResponse {
             enabled: None,
             recording: None,
             palette_updated: None,
+            widgets: None,
             error: None,
         }
     }
@@ -477,6 +566,7 @@ impl IpcResponse {
             enabled: Some(enabled),
             recording: None,
             palette_updated: None,
+            widgets: None,
             error: None,
         }
     }
@@ -495,6 +585,7 @@ impl IpcResponse {
             enabled: None,
             recording: Some(recording),
             palette_updated: None,
+            widgets: None,
             error: None,
         }
     }
@@ -513,7 +604,17 @@ impl IpcResponse {
             enabled: None,
             recording: None,
             palette_updated: Some(palette_updated),
+            widgets: None,
             error: None,
+        }
+    }
+
+    /// Desktop widgets status response (`{"ok":true,"widgets":{...}}`).
+    #[must_use]
+    pub fn widgets_status(widgets: WidgetsStatus) -> Self {
+        Self {
+            widgets: Some(widgets),
+            ..Self::ok()
         }
     }
 
@@ -1106,6 +1207,99 @@ mod tests {
             decode_response(&status_rec)?,
             IpcResponse::status(1, "/tmp/w.png", PaletteMode::Auto).with_recording(true)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn widget_requests_and_status_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+        let requests = [
+            IpcRequest::Widget {
+                action: super::WidgetAction::Show {
+                    target: super::WidgetTarget::All,
+                },
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::Hide {
+                    target: super::WidgetTarget::Pomodoro,
+                },
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::Toggle {
+                    kind: super::WidgetKind::Notes,
+                },
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::Status,
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::Pomodoro {
+                    action: super::PomodoroAction::Skip,
+                },
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::Notes {
+                    action: super::NotesAction::Add {
+                        text: "revisar CI".to_owned(),
+                    },
+                },
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::Notes {
+                    action: super::NotesAction::Toggle { index: 0 },
+                },
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::Notes {
+                    action: super::NotesAction::Remove { index: 1 },
+                },
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::Notes {
+                    action: super::NotesAction::ClearDone,
+                },
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::CommandRun,
+            },
+            IpcRequest::Widget {
+                action: super::WidgetAction::PingNow,
+            },
+        ];
+
+        for req in requests {
+            let encoded = encode_request(&req)?;
+            let decoded = decode_request(&encoded)?;
+            assert_eq!(decoded, req);
+        }
+
+        let invalid_empty = IpcRequest::Widget {
+            action: super::WidgetAction::Notes {
+                action: super::NotesAction::Add {
+                    text: "   ".to_owned(),
+                },
+            },
+        };
+        assert!(matches!(
+            invalid_empty.validate(),
+            Err(IpcError::InvalidRequest(_))
+        ));
+
+        let status = super::WidgetsStatus {
+            visible: vec![super::WidgetKind::Pomodoro, super::WidgetKind::Ping],
+            pomodoro_running: true,
+            pomodoro_phase: "focus".to_owned(),
+            pomodoro_remaining_secs: 1200,
+            pomodoro_cycles: 2,
+            notes_total: 3,
+            notes_done: 1,
+            command_running: false,
+            command_exit_code: Some(0),
+            ping_host: "1.1.1.1".to_owned(),
+            ping_last_ms: Some(18),
+        };
+        let resp = IpcResponse::widgets_status(status);
+        let encoded = encode_response(&resp)?;
+        assert_eq!(decode_response(&encoded)?, resp);
         Ok(())
     }
 }

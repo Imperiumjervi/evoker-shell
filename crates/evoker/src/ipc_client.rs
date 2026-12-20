@@ -11,9 +11,10 @@ use evoker_core::{
     ipc::{
         AudioAction, BarTarget, CalendarAction, CapAction, ClipAction, GalleryAction, IpcError,
         IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction, MediaAction,
-        MetricsAction, NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction,
-        PowerProfileKind, QuickAction, RecAction, ToggleAction, WeatherAction, decode_response,
-        encode_request, encode_response,
+        MetricsAction, NotesAction, NotificationsAction, OsdAction, OsdKind, PomodoroAction,
+        PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, RecAction, ToggleAction,
+        WeatherAction, WidgetAction, WidgetKind, WidgetTarget, decode_response, encode_request,
+        encode_response,
     },
 };
 use thiserror::Error;
@@ -229,13 +230,73 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["rec", "status"] => IpcRequest::Rec {
             action: RecAction::Status,
         },
+        ["widget", "status"] => IpcRequest::Widget {
+            action: WidgetAction::Status,
+        },
+        ["widget", "show", target] => IpcRequest::Widget {
+            action: WidgetAction::Show {
+                target: parse_widget_target(target)?,
+            },
+        },
+        ["widget", "hide", target] => IpcRequest::Widget {
+            action: WidgetAction::Hide {
+                target: parse_widget_target(target)?,
+            },
+        },
+        ["widget", "toggle", kind] => IpcRequest::Widget {
+            action: WidgetAction::Toggle {
+                kind: parse_widget_kind(kind)?,
+            },
+        },
+        ["widget", "pomodoro", op] => IpcRequest::Widget {
+            action: WidgetAction::Pomodoro {
+                action: parse_pomodoro_action(op)?,
+            },
+        },
+        ["widget", "notes", "add", rest @ ..] => {
+            if rest.is_empty() {
+                return Err("missing note text for `widget notes add <text>`".to_owned());
+            }
+            IpcRequest::Widget {
+                action: WidgetAction::Notes {
+                    action: NotesAction::Add {
+                        text: rest.join(" "),
+                    },
+                },
+            }
+        }
+        ["widget", "notes", "toggle", raw_idx] => IpcRequest::Widget {
+            action: WidgetAction::Notes {
+                action: NotesAction::Toggle {
+                    index: parse_widget_note_index(raw_idx)?,
+                },
+            },
+        },
+        ["widget", "notes", "remove", raw_idx] => IpcRequest::Widget {
+            action: WidgetAction::Notes {
+                action: NotesAction::Remove {
+                    index: parse_widget_note_index(raw_idx)?,
+                },
+            },
+        },
+        ["widget", "notes", "clear-done"] => IpcRequest::Widget {
+            action: WidgetAction::Notes {
+                action: NotesAction::ClearDone,
+            },
+        },
+        ["widget", "command", "run"] => IpcRequest::Widget {
+            action: WidgetAction::CommandRun,
+        },
+        ["widget", "ping", "now"] => IpcRequest::Widget {
+            action: WidgetAction::PingNow,
+        },
         ["lock"] => IpcRequest::Lock,
         [] => {
-            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, lock (try `evoker ctl --help`)".to_owned());
+            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, widget, lock (try `evoker ctl --help`)".to_owned());
         }
         other => {
             return Err(format!(
-                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, lock (try `evoker ctl --help`)",
+                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, widget, lock (try `evoker ctl --help`)",
                 other.join(" ")
             ));
         }
@@ -273,6 +334,50 @@ fn parse_osd_percent(raw: &str) -> Result<u8, String> {
     trimmed
         .parse::<u8>()
         .map_err(|_| format!("invalid OSD numeric value `{raw}`"))
+}
+
+fn parse_widget_kind(raw: &str) -> Result<WidgetKind, String> {
+    match raw {
+        "pomodoro" => Ok(WidgetKind::Pomodoro),
+        "notes" => Ok(WidgetKind::Notes),
+        "command" => Ok(WidgetKind::Command),
+        "ping" => Ok(WidgetKind::Ping),
+        other => Err(format!(
+            "invalid widget `{other}`: expected `pomodoro`, `notes`, `command`, or `ping`"
+        )),
+    }
+}
+
+fn parse_widget_target(raw: &str) -> Result<WidgetTarget, String> {
+    match raw {
+        "pomodoro" => Ok(WidgetTarget::Pomodoro),
+        "notes" => Ok(WidgetTarget::Notes),
+        "command" => Ok(WidgetTarget::Command),
+        "ping" => Ok(WidgetTarget::Ping),
+        "all" => Ok(WidgetTarget::All),
+        other => Err(format!(
+            "invalid widget target `{other}`: expected `pomodoro`, `notes`, `command`, `ping`, or `all`"
+        )),
+    }
+}
+
+fn parse_pomodoro_action(raw: &str) -> Result<PomodoroAction, String> {
+    match raw {
+        "start" => Ok(PomodoroAction::Start),
+        "pause" => Ok(PomodoroAction::Pause),
+        "toggle" => Ok(PomodoroAction::Toggle),
+        "reset" => Ok(PomodoroAction::Reset),
+        "skip" => Ok(PomodoroAction::Skip),
+        other => Err(format!(
+            "invalid pomodoro action `{other}`: expected `start`, `pause`, `toggle`, `reset`, or `skip`"
+        )),
+    }
+}
+
+fn parse_widget_note_index(raw: &str) -> Result<usize, String> {
+    raw.trim()
+        .parse::<usize>()
+        .map_err(|_| format!("invalid note index `{raw}`: expected a non-negative integer"))
 }
 
 /// Sends a single [`IpcRequest`] line to `socket_path` with `timeout` and decodes [`IpcResponse`].
@@ -385,5 +490,106 @@ fn write_json_response(response: &IpcResponse, stdout: &mut dyn io::Write) {
     if let Ok(encoded) = encode_response(response) {
         let single_line = encoded.trim_end_matches('\n');
         let _ = writeln!(stdout, "{single_line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use evoker_core::ipc::{
+        IpcRequest, NotesAction, PomodoroAction, WidgetAction, WidgetKind, WidgetTarget,
+    };
+
+    use super::parse_ctl_subcommand;
+
+    #[test]
+    fn parses_widget_ctl_subcommands() -> Result<(), String> {
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "status"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::Status,
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "show", "all"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::Show {
+                    target: WidgetTarget::All,
+                },
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "hide", "ping"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::Hide {
+                    target: WidgetTarget::Ping,
+                },
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "toggle", "pomodoro"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::Toggle {
+                    kind: WidgetKind::Pomodoro,
+                },
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "pomodoro", "start"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::Pomodoro {
+                    action: PomodoroAction::Start,
+                },
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "notes", "add", "hacer", "deploy"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::Notes {
+                    action: NotesAction::Add {
+                        text: "hacer deploy".to_owned(),
+                    },
+                },
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "notes", "toggle", "2"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::Notes {
+                    action: NotesAction::Toggle { index: 2 },
+                },
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "notes", "remove", "0"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::Notes {
+                    action: NotesAction::Remove { index: 0 },
+                },
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "notes", "clear-done"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::Notes {
+                    action: NotesAction::ClearDone,
+                },
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "command", "run"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::CommandRun,
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["widget", "ping", "now"])?,
+            IpcRequest::Widget {
+                action: WidgetAction::PingNow,
+            }
+        );
+        assert!(parse_ctl_subcommand(&["widget", "toggle", "all"]).is_err());
+        assert!(parse_ctl_subcommand(&["widget", "notes", "add"]).is_err());
+        assert!(parse_ctl_subcommand(&["widget", "notes", "toggle", "abc"]).is_err());
+        Ok(())
     }
 }

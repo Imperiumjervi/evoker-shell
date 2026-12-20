@@ -18,3 +18,4 @@ pub mod power_popup;
 pub mod quick_panel;
 pub mod tray_popup;
 pub mod wallpaper;
+pub mod widgets;

@@ -89,6 +89,44 @@ pub const POPUPS_METRICS_INTERVAL_MAX_MS: u64 = 5000;
 /// Default popup detailed metrics polling interval in milliseconds.
 pub const POPUPS_METRICS_INTERVAL_DEFAULT_MS: u64 = 1000;
 
+/// Minimum allowed Pomodoro work duration in minutes.
+pub const WIDGET_POMODORO_WORK_MIN: u16 = 1;
+/// Maximum allowed Pomodoro work duration in minutes.
+pub const WIDGET_POMODORO_WORK_MAX: u16 = 180;
+/// Default Pomodoro work duration in minutes.
+pub const WIDGET_POMODORO_WORK_DEFAULT: u16 = 25;
+
+/// Minimum allowed Pomodoro break duration in minutes.
+pub const WIDGET_POMODORO_BREAK_MIN: u16 = 1;
+/// Maximum allowed Pomodoro break duration in minutes.
+pub const WIDGET_POMODORO_BREAK_MAX: u16 = 60;
+/// Default Pomodoro break duration in minutes.
+pub const WIDGET_POMODORO_BREAK_DEFAULT: u16 = 5;
+
+/// Minimum allowed command widget execution timeout in seconds.
+pub const WIDGET_COMMAND_TIMEOUT_MIN_SECS: u64 = 1;
+/// Maximum allowed command widget execution timeout in seconds.
+pub const WIDGET_COMMAND_TIMEOUT_MAX_SECS: u64 = 120;
+/// Default command widget execution timeout in seconds.
+pub const WIDGET_COMMAND_TIMEOUT_DEFAULT_SECS: u64 = 15;
+
+/// Minimum allowed ping widget interval in milliseconds.
+pub const WIDGET_PING_INTERVAL_MIN_MS: u64 = 1000;
+/// Maximum allowed ping widget interval in milliseconds.
+pub const WIDGET_PING_INTERVAL_MAX_MS: u64 = 60_000;
+/// Default ping widget interval in milliseconds.
+pub const WIDGET_PING_INTERVAL_DEFAULT_MS: u64 = 5000;
+
+/// Default ping widget target host.
+pub const WIDGET_PING_HOST_DEFAULT: &str = "1.1.1.1";
+
+/// Minimum allowed desktop widget screen edge margin in logical pixels.
+pub const WIDGET_MARGIN_MIN_PX: i32 = 0;
+/// Maximum allowed desktop widget screen edge margin in logical pixels.
+pub const WIDGET_MARGIN_MAX_PX: i32 = 256;
+/// Default desktop widget screen edge margin in logical pixels.
+pub const WIDGET_MARGIN_DEFAULT_PX: i32 = 12;
+
 /// Errors returned while loading, validating, or resolving Evoker configuration and paths.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -452,6 +490,74 @@ impl Default for PopupsConfig {
     }
 }
 
+/// Identifier of each Stage 4A desktop TUI widget (`Layer::Bottom`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetKind {
+    Pomodoro,
+    Notes,
+    Command,
+    Ping,
+}
+
+impl WidgetKind {
+    /// All four built-in desktop widgets in deterministic order.
+    pub const ALL: [Self; 4] = [Self::Pomodoro, Self::Notes, Self::Command, Self::Ping];
+
+    /// Canonical lowercase identifier (`"pomodoro"`, `"notes"`, `"command"`, `"ping"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pomodoro => "pomodoro",
+            Self::Notes => "notes",
+            Self::Command => "command",
+            Self::Ping => "ping",
+        }
+    }
+
+    /// Layer-shell namespace suffix (`evoker:widget-*`).
+    #[must_use]
+    pub const fn surface_name(self) -> &'static str {
+        match self {
+            Self::Pomodoro => "widget-pomodoro",
+            Self::Notes => "widget-notes",
+            Self::Command => "widget-command",
+            Self::Ping => "widget-ping",
+        }
+    }
+}
+
+/// `[widgets]` configuration section (Etapa 4A).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WidgetsConfig {
+    pub enabled: Vec<WidgetKind>,
+    pub pomodoro_work_mins: u16,
+    pub pomodoro_break_mins: u16,
+    pub command_argv: Vec<String>,
+    pub command_timeout_secs: u64,
+    pub ping_host: String,
+    pub ping_interval_ms: u64,
+    pub margin_x: i32,
+    pub margin_y: i32,
+}
+
+impl Default for WidgetsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: Vec::new(),
+            pomodoro_work_mins: WIDGET_POMODORO_WORK_DEFAULT,
+            pomodoro_break_mins: WIDGET_POMODORO_BREAK_DEFAULT,
+            command_argv: vec!["uname".to_owned(), "-sr".to_owned()],
+            command_timeout_secs: WIDGET_COMMAND_TIMEOUT_DEFAULT_SECS,
+            ping_host: WIDGET_PING_HOST_DEFAULT.to_owned(),
+            ping_interval_ms: WIDGET_PING_INTERVAL_DEFAULT_MS,
+            margin_x: WIDGET_MARGIN_DEFAULT_PX,
+            margin_y: WIDGET_MARGIN_DEFAULT_PX,
+        }
+    }
+}
+
 /// Root Evoker Shell configuration (`$XDG_CONFIG_HOME/evoker/config.toml`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -469,6 +575,7 @@ pub struct Config {
     pub quick: QuickConfig,
     pub capture: CaptureConfig,
     pub popups: PopupsConfig,
+    pub widgets: WidgetsConfig,
 }
 
 impl Config {
@@ -630,6 +737,91 @@ impl Config {
             });
         }
 
+        // Etapa 4A `[widgets]` validation
+        if !(WIDGET_POMODORO_WORK_MIN..=WIDGET_POMODORO_WORK_MAX)
+            .contains(&self.widgets.pomodoro_work_mins)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.pomodoro_work_mins",
+                value: u64::from(self.widgets.pomodoro_work_mins),
+                min: u64::from(WIDGET_POMODORO_WORK_MIN),
+                max: u64::from(WIDGET_POMODORO_WORK_MAX),
+            });
+        }
+        if !(WIDGET_POMODORO_BREAK_MIN..=WIDGET_POMODORO_BREAK_MAX)
+            .contains(&self.widgets.pomodoro_break_mins)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.pomodoro_break_mins",
+                value: u64::from(self.widgets.pomodoro_break_mins),
+                min: u64::from(WIDGET_POMODORO_BREAK_MIN),
+                max: u64::from(WIDGET_POMODORO_BREAK_MAX),
+            });
+        }
+        if self.widgets.command_argv.is_empty() {
+            return Err(ConfigError::InvalidField {
+                field: "widgets.command_argv",
+                reason: "must contain at least an executable name",
+            });
+        }
+        for arg in &self.widgets.command_argv {
+            validate_non_empty_field("widgets.command_argv", arg)?;
+        }
+        if !(WIDGET_COMMAND_TIMEOUT_MIN_SECS..=WIDGET_COMMAND_TIMEOUT_MAX_SECS)
+            .contains(&self.widgets.command_timeout_secs)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.command_timeout_secs",
+                value: self.widgets.command_timeout_secs,
+                min: WIDGET_COMMAND_TIMEOUT_MIN_SECS,
+                max: WIDGET_COMMAND_TIMEOUT_MAX_SECS,
+            });
+        }
+        validate_non_empty_field("widgets.ping_host", &self.widgets.ping_host)?;
+        if self
+            .widgets
+            .ping_host
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(ConfigError::InvalidField {
+                field: "widgets.ping_host",
+                reason: "must not contain whitespace or control characters",
+            });
+        }
+        if self.widgets.ping_host.starts_with('-') {
+            return Err(ConfigError::InvalidField {
+                field: "widgets.ping_host",
+                reason: "must not start with `-`",
+            });
+        }
+        if !(WIDGET_PING_INTERVAL_MIN_MS..=WIDGET_PING_INTERVAL_MAX_MS)
+            .contains(&self.widgets.ping_interval_ms)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.ping_interval_ms",
+                value: self.widgets.ping_interval_ms,
+                min: WIDGET_PING_INTERVAL_MIN_MS,
+                max: WIDGET_PING_INTERVAL_MAX_MS,
+            });
+        }
+        if !(WIDGET_MARGIN_MIN_PX..=WIDGET_MARGIN_MAX_PX).contains(&self.widgets.margin_x) {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.margin_x",
+                value: u64::try_from(self.widgets.margin_x).unwrap_or(u64::MAX),
+                min: u64::try_from(WIDGET_MARGIN_MIN_PX).unwrap_or(0),
+                max: u64::try_from(WIDGET_MARGIN_MAX_PX).unwrap_or(u64::MAX),
+            });
+        }
+        if !(WIDGET_MARGIN_MIN_PX..=WIDGET_MARGIN_MAX_PX).contains(&self.widgets.margin_y) {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.margin_y",
+                value: u64::try_from(self.widgets.margin_y).unwrap_or(u64::MAX),
+                min: u64::try_from(WIDGET_MARGIN_MIN_PX).unwrap_or(0),
+                max: u64::try_from(WIDGET_MARGIN_MAX_PX).unwrap_or(u64::MAX),
+            });
+        }
+
         Ok(())
     }
 }
@@ -698,6 +890,12 @@ impl EvokerPaths {
     #[must_use]
     pub fn state_file(&self) -> PathBuf {
         self.state_dir.join("state.toml")
+    }
+
+    /// `$XDG_STATE_HOME/evoker/widgets-notes.json`
+    #[must_use]
+    pub fn widgets_notes_file(&self) -> PathBuf {
+        self.state_dir.join("widgets-notes.json")
     }
 
     /// `$XDG_RUNTIME_DIR/evoker/ipc.sock`, when runtime dir is available.
@@ -1454,5 +1652,146 @@ metrics_interval_ms = 2000
     fn from_file_reports_typed_io_error_for_missing_path() {
         let result = Config::from_file(Path::new("/tmp/evoker-nonexistent-config-file.toml"));
         assert!(matches!(result, Err(ConfigError::Io { .. })));
+    }
+
+    #[test]
+    fn widgets_section_defaults_and_custom_toml() -> Result<(), Box<dyn std::error::Error>> {
+        let default_cfg = Config::from_toml_str("")?;
+        assert!(default_cfg.widgets.enabled.is_empty());
+        assert_eq!(default_cfg.widgets.pomodoro_work_mins, 25);
+        assert_eq!(default_cfg.widgets.pomodoro_break_mins, 5);
+        assert_eq!(default_cfg.widgets.command_argv, vec!["uname", "-sr"]);
+        assert_eq!(default_cfg.widgets.command_timeout_secs, 15);
+        assert_eq!(default_cfg.widgets.ping_host, "1.1.1.1");
+        assert_eq!(default_cfg.widgets.ping_interval_ms, 5000);
+        assert_eq!(default_cfg.widgets.margin_x, 12);
+        assert_eq!(default_cfg.widgets.margin_y, 12);
+
+        let custom = Config::from_toml_str(
+            r#"
+[widgets]
+enabled = ["pomodoro", "notes", "ping"]
+pomodoro_work_mins = 50
+pomodoro_break_mins = 10
+command_argv = ["cargo", "check", "--release"]
+command_timeout_secs = 45
+ping_host = "9.9.9.9"
+ping_interval_ms = 2000
+margin_x = 16
+margin_y = 20
+"#,
+        )?;
+        assert_eq!(
+            custom.widgets.enabled,
+            vec![
+                super::WidgetKind::Pomodoro,
+                super::WidgetKind::Notes,
+                super::WidgetKind::Ping
+            ]
+        );
+        assert_eq!(custom.widgets.pomodoro_work_mins, 50);
+        assert_eq!(custom.widgets.pomodoro_break_mins, 10);
+        assert_eq!(
+            custom.widgets.command_argv,
+            vec!["cargo", "check", "--release"]
+        );
+        assert_eq!(custom.widgets.command_timeout_secs, 45);
+        assert_eq!(custom.widgets.ping_host, "9.9.9.9");
+        assert_eq!(custom.widgets.ping_interval_ms, 2000);
+        assert_eq!(custom.widgets.margin_x, 16);
+        assert_eq!(custom.widgets.margin_y, 20);
+        Ok(())
+    }
+
+    #[test]
+    fn widgets_section_rejects_invalid_values() {
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\npomodoro_work_mins = 0\n"),
+            Err(ConfigError::OutOfRange {
+                field: "widgets.pomodoro_work_mins",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\npomodoro_work_mins = 181\n"),
+            Err(ConfigError::OutOfRange {
+                field: "widgets.pomodoro_work_mins",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\npomodoro_break_mins = 0\n"),
+            Err(ConfigError::OutOfRange {
+                field: "widgets.pomodoro_break_mins",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\npomodoro_break_mins = 61\n"),
+            Err(ConfigError::OutOfRange {
+                field: "widgets.pomodoro_break_mins",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\ncommand_argv = []\n"),
+            Err(ConfigError::InvalidField {
+                field: "widgets.command_argv",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\ncommand_argv = [\"uname\", \"   \"]\n"),
+            Err(ConfigError::InvalidField {
+                field: "widgets.command_argv",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\ncommand_timeout_secs = 0\n"),
+            Err(ConfigError::OutOfRange {
+                field: "widgets.command_timeout_secs",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\ncommand_timeout_secs = 121\n"),
+            Err(ConfigError::OutOfRange {
+                field: "widgets.command_timeout_secs",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\nping_host = \"1.1.1.1 bad\"\n"),
+            Err(ConfigError::InvalidField {
+                field: "widgets.ping_host",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\nping_host = \"-c\"\n"),
+            Err(ConfigError::InvalidField {
+                field: "widgets.ping_host",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\nping_interval_ms = 999\n"),
+            Err(ConfigError::OutOfRange {
+                field: "widgets.ping_interval_ms",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\nping_interval_ms = 60001\n"),
+            Err(ConfigError::OutOfRange {
+                field: "widgets.ping_interval_ms",
+                ..
+            })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[widgets]\nunknown_key = true\n"),
+            Err(ConfigError::Toml(_))
+        ));
     }
 }

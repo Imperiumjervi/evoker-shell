@@ -26,8 +26,9 @@ use evoker_core::{
     ipc::{
         AudioAction, BarTarget, CacheSizesBytes, CalendarAction, CapAction, ClipAction,
         GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction,
-        MediaAction, MetricsAction, NotificationsAction, OsdAction, OsdKind, PowerAction,
-        PowerProfileAction, PowerProfileKind, QuickAction, RecAction, ToggleAction, WeatherAction,
+        MediaAction, MetricsAction, NotesAction, NotificationsAction, OsdAction, OsdKind,
+        PomodoroAction, PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, RecAction,
+        ToggleAction, WeatherAction, WidgetAction, WidgetKind, WidgetTarget, WidgetsStatus,
     },
     lrc::synced_line_at,
     palette::{Palette, Rgb},
@@ -167,6 +168,13 @@ use crate::modules::tray_popup::{
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
     WallpaperSurfaceContext, extract_palette_from_decoded,
+};
+use crate::modules::widgets::{
+    COMMAND_HEIGHT, CommandHitTarget, CommandWidgetState, NOTES_HEIGHT, NotesHitTarget,
+    NotesWidgetState, PING_HEIGHT, POMODORO_HEIGHT, PingHitTarget, PingWidgetState,
+    PomodoroHitTarget, PomodoroWidgetState, WIDGET_WIDTH, WidgetBgEvent, WidgetLayout,
+    draw_command_widget, draw_notes_widget, draw_ping_widget, draw_pomodoro_widget,
+    spawn_command_run, spawn_ping_probe,
 };
 use crate::modules::{
     bar_bottom::{self, BottomHitTarget, BottomLayout},
@@ -421,6 +429,14 @@ struct MetricsOverlay {
     layout: MetricsPopupLayout,
 }
 
+/// Desktop TUI widget surface (`Layer::Bottom`, `exclusive_zone = 0`); owns its `SlotPool`.
+struct WidgetSurface<T> {
+    output_id: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    layout: WidgetLayout<T>,
+}
+
 /// Correlates an in-flight [`HttpClient`] request ID with its consumer.
 #[derive(Debug, Clone)]
 enum PendingHttpKind {
@@ -561,6 +577,19 @@ pub struct WaylandState {
     metrics_popup: Option<MetricsOverlay>,
     metrics_popup_timer: Option<RegistrationToken>,
     metrics_sampler: DetailedMetricsSampler,
+    pomodoro_widget: Option<WidgetSurface<PomodoroHitTarget>>,
+    notes_widget: Option<WidgetSurface<NotesHitTarget>>,
+    command_widget: Option<WidgetSurface<CommandHitTarget>>,
+    ping_widget: Option<WidgetSurface<PingHitTarget>>,
+    pomodoro_state: PomodoroWidgetState,
+    notes_state: NotesWidgetState,
+    command_state: CommandWidgetState,
+    ping_state: PingWidgetState,
+    pomodoro_timer: Option<RegistrationToken>,
+    ping_timer: Option<RegistrationToken>,
+    widget_bg_tx: Option<calloop::channel::Sender<WidgetBgEvent>>,
+    widget_bg_token: Option<RegistrationToken>,
+    widgets_initial_opened: bool,
     capture: CaptureController,
     rec_timer: Option<RegistrationToken>,
     weather: WeatherState,
@@ -667,6 +696,18 @@ impl WaylandState {
             uid,
         ));
 
+        let pomodoro_state = PomodoroWidgetState::new(
+            ctx.config.widgets.pomodoro_work_mins,
+            ctx.config.widgets.pomodoro_break_mins,
+        );
+        let notes_state = ctx
+            .paths
+            .as_ref()
+            .and_then(|p| NotesWidgetState::load_from_file(&p.widgets_notes_file()).ok())
+            .unwrap_or_default();
+        let command_state = CommandWidgetState::from_config(&ctx.config.widgets);
+        let ping_state = PingWidgetState::from_config(&ctx.config.widgets);
+
         let mut state = Self {
             registry_state: RegistryState::new(globals),
             output_state: OutputState::new(globals, qh),
@@ -717,6 +758,19 @@ impl WaylandState {
             metrics_popup: None,
             metrics_popup_timer: None,
             metrics_sampler: DetailedMetricsSampler::default(),
+            pomodoro_widget: None,
+            notes_widget: None,
+            command_widget: None,
+            ping_widget: None,
+            pomodoro_state,
+            notes_state,
+            command_state,
+            ping_state,
+            pomodoro_timer: None,
+            ping_timer: None,
+            widget_bg_tx: None,
+            widget_bg_token: None,
+            widgets_initial_opened: false,
             capture,
             rec_timer: None,
             weather,
@@ -814,6 +868,7 @@ impl WaylandState {
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
+        self.close_all_widgets();
         self.close_launcher();
         self.close_gallery();
         remove_caffeine_marker(&self.caffeine_marker_path());
@@ -851,6 +906,9 @@ impl WaylandState {
                 self.http_token.take(),
                 self.metrics_timer.take(),
                 self.rec_timer.take(),
+                self.pomodoro_timer.take(),
+                self.ping_timer.take(),
+                self.widget_bg_token.take(),
             ]
             .into_iter()
             .flatten()
@@ -1029,6 +1087,7 @@ impl WaylandState {
         self.draw_calendar_popup_if_dirty()?;
         self.draw_audio_popup_if_dirty()?;
         self.draw_metrics_popup_if_dirty()?;
+        self.draw_widgets_if_dirty()?;
         self.draw_osd_if_dirty()?;
         self.draw_notifications_if_dirty()?;
         self.draw_session_lock_if_dirty()?;
@@ -1267,6 +1326,78 @@ impl WaylandState {
                     draw_metrics_popup(pixmap, &mut self.text_engine, &self.palette, scale, state);
             },
         )
+    }
+
+    fn draw_widgets_if_dirty(&mut self) -> Result<(), WaylandError> {
+        if let Some(ref mut w) = self.pomodoro_widget {
+            let state = &self.pomodoro_state;
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                |pixmap, scale| {
+                    w.layout = draw_pomodoro_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        state,
+                    );
+                },
+            )?;
+        }
+        if let Some(ref mut w) = self.notes_widget {
+            let state = &self.notes_state;
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                |pixmap, scale| {
+                    w.layout = draw_notes_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        state,
+                    );
+                },
+            )?;
+        }
+        if let Some(ref mut w) = self.command_widget {
+            let state = &self.command_state;
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                |pixmap, scale| {
+                    w.layout = draw_command_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        state,
+                    );
+                },
+            )?;
+        }
+        if let Some(ref mut w) = self.ping_widget {
+            let state = &self.ping_state;
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                |pixmap, scale| {
+                    w.layout = draw_ping_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        state,
+                    );
+                },
+            )?;
+        }
+        Ok(())
     }
 
     fn draw_tray_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
@@ -1609,6 +1740,7 @@ impl WaylandState {
             IpcRequest::Metrics { action } => self.handle_metrics_ipc(action),
             IpcRequest::Cap { action } => self.handle_cap_ipc(action, stderr),
             IpcRequest::Rec { action } => self.handle_rec_ipc(action, stderr),
+            IpcRequest::Widget { action } => self.handle_widget_ipc(action),
             IpcRequest::Lock => match self.start_session_lock(stderr) {
                 Ok(()) => IpcResponse::ok(),
                 Err(err) => IpcResponse::error(err),
@@ -1829,6 +1961,7 @@ impl WaylandState {
             }
             popup.surface.redraw.mark_dirty();
         }
+        self.reconfigure_widgets();
         if let Some(ref cache) = self.http_cache {
             self.weather.sync_config(&self.config.weather, cache);
         }
@@ -2074,6 +2207,18 @@ impl WaylandState {
         }
         if let Some(ref mut popup) = self.metrics_popup {
             popup.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.pomodoro_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.notes_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.command_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.ping_widget {
+            w.surface.redraw.mark_dirty();
         }
         if let Some(ref mut osd) = self.osd {
             osd.surface.redraw.mark_dirty();
@@ -3748,6 +3893,506 @@ impl WaylandState {
         }
     }
 
+    // ---- Stage 4A Desktop TUI Widgets (`Layer::Bottom`, `evoker:widget-*`) ----------------
+
+    fn widget_top_margin(&self) -> i32 {
+        let base = if self.bar_visibility.is_visible(BarKind::Top) {
+            i32::from(self.config.bars.height)
+        } else {
+            0
+        };
+        base.saturating_add(self.config.widgets.margin_y)
+    }
+
+    fn widget_bottom_margin(&self) -> i32 {
+        let base = if self.bar_visibility.is_visible(BarKind::Bottom) {
+            i32::from(self.config.bars.height)
+        } else {
+            0
+        };
+        base.saturating_add(self.config.widgets.margin_y)
+    }
+
+    fn widget_placement(&self, kind: WidgetKind) -> (Anchor, (i32, i32, i32, i32), (u32, u32)) {
+        let mx = self.config.widgets.margin_x;
+        let top = self.widget_top_margin();
+        let bottom = self.widget_bottom_margin();
+        match kind {
+            WidgetKind::Pomodoro => (
+                Anchor::TOP | Anchor::LEFT,
+                (top, 0, 0, mx),
+                (WIDGET_WIDTH, POMODORO_HEIGHT),
+            ),
+            WidgetKind::Notes => (
+                Anchor::TOP | Anchor::RIGHT,
+                (top, mx, 0, 0),
+                (WIDGET_WIDTH, NOTES_HEIGHT),
+            ),
+            WidgetKind::Command => (
+                Anchor::BOTTOM | Anchor::LEFT,
+                (0, 0, bottom, mx),
+                (WIDGET_WIDTH, COMMAND_HEIGHT),
+            ),
+            WidgetKind::Ping => (
+                Anchor::BOTTOM | Anchor::RIGHT,
+                (0, mx, bottom, 0),
+                (WIDGET_WIDTH, PING_HEIGHT),
+            ),
+        }
+    }
+
+    fn create_widget_surface(
+        &mut self,
+        output_id: u64,
+        kind: WidgetKind,
+    ) -> Result<(OutputSurface, (u32, u32)), String> {
+        let output = self
+            .wl_outputs
+            .get(&output_id)
+            .cloned()
+            .ok_or_else(|| "active Wayland output proxy unavailable".to_owned())?;
+        let scale = self
+            .tracker
+            .get(output_id)
+            .map(|o| o.scale)
+            .unwrap_or_default();
+        let (anchor, margin, size) = self.widget_placement(kind);
+        let qh = self.qh.clone();
+        let canvas = ShmCanvas::new(&self.shm).map_err(|err| err.to_string())?;
+        let wl_surface = self.compositor.create_surface(&qh);
+        let (fractional_scale, viewport) =
+            if let Some((ref frac_mgr, ref viewporter)) = self.fractional_scaling {
+                let frac = frac_mgr.get_fractional_scale(&wl_surface, &qh, output_id);
+                let vp = viewporter.get_viewport(&wl_surface, &qh, ());
+                (Some(frac), Some(vp))
+            } else {
+                (None, None)
+            };
+        let layer = self.layer_shell.create_layer_surface(
+            &qh,
+            wl_surface,
+            Layer::Bottom,
+            Some(evoker_core::namespace(kind.surface_name())),
+            Some(&output),
+        );
+        layer.set_anchor(anchor);
+        layer.set_margin(margin.0, margin.1, margin.2, margin.3);
+        layer.set_size(size.0, size.1);
+        layer.set_exclusive_zone(0);
+        let kb_mode = if kind == WidgetKind::Notes {
+            KeyboardInteractivity::OnDemand
+        } else {
+            KeyboardInteractivity::None
+        };
+        layer.set_keyboard_interactivity(kb_mode);
+        layer.commit();
+        Ok((
+            OutputSurface {
+                fractional_scale,
+                viewport,
+                layer: Some(layer),
+                canvas,
+                pixmap: None,
+                scale,
+                redraw: Redraw::default(),
+            },
+            size,
+        ))
+    }
+
+    fn ensure_widget_bg_channel(&mut self) -> Option<calloop::channel::Sender<WidgetBgEvent>> {
+        if let Some(ref tx) = self.widget_bg_tx {
+            return Some(tx.clone());
+        }
+        let handle = self.loop_handle.clone()?;
+        let (tx, rx) = calloop::channel::channel::<WidgetBgEvent>();
+        if let Ok(token) = handle.insert_source(rx, |event, (), st| {
+            if let calloop::channel::Event::Msg(msg) = event {
+                st.handle_widget_bg_event(msg);
+            }
+        }) {
+            self.widget_bg_tx = Some(tx.clone());
+            self.widget_bg_token = Some(token);
+            Some(tx)
+        } else {
+            None
+        }
+    }
+
+    fn handle_widget_bg_event(&mut self, event: WidgetBgEvent) {
+        match event {
+            WidgetBgEvent::CommandDone {
+                exit_code,
+                timed_out,
+                duration_ms,
+                output_lines,
+                error,
+            } => {
+                self.command_state.apply_result(
+                    exit_code,
+                    timed_out,
+                    duration_ms,
+                    output_lines,
+                    error,
+                );
+                if let Some(ref mut w) = self.command_widget {
+                    w.surface.redraw.mark_dirty();
+                }
+            }
+            WidgetBgEvent::PingDone { sample } => {
+                self.ping_state.push_sample(sample);
+                if let Some(ref mut w) = self.ping_widget {
+                    w.surface.redraw.mark_dirty();
+                }
+            }
+        }
+    }
+
+    fn is_widget_visible(&self, kind: WidgetKind) -> bool {
+        match kind {
+            WidgetKind::Pomodoro => self.pomodoro_widget.is_some(),
+            WidgetKind::Notes => self.notes_widget.is_some(),
+            WidgetKind::Command => self.command_widget.is_some(),
+            WidgetKind::Ping => self.ping_widget.is_some(),
+        }
+    }
+
+    fn show_widget(&mut self, kind: WidgetKind) -> Result<(), String> {
+        if self.is_widget_visible(kind) {
+            return Ok(());
+        }
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for widget".to_owned())?;
+        let (surface, requested_size) = self.create_widget_surface(output_id, kind)?;
+        match kind {
+            WidgetKind::Pomodoro => {
+                self.pomodoro_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+                self.sync_pomodoro_timer();
+            }
+            WidgetKind::Notes => {
+                self.notes_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+            }
+            WidgetKind::Command => {
+                self.command_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+            }
+            WidgetKind::Ping => {
+                self.ping_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+                self.trigger_ping_probe();
+                self.arm_ping_timer();
+            }
+        }
+        Ok(())
+    }
+
+    fn hide_widget(&mut self, kind: WidgetKind) {
+        match kind {
+            WidgetKind::Pomodoro => {
+                self.pomodoro_widget = None;
+                self.pomodoro_state.set_hovered(None);
+            }
+            WidgetKind::Notes => {
+                self.notes_widget = None;
+                self.notes_state.focused = false;
+                self.notes_state.set_hovered(None);
+            }
+            WidgetKind::Command => {
+                self.command_widget = None;
+                self.command_state.set_hovered(None);
+            }
+            WidgetKind::Ping => {
+                self.cancel_ping_timer();
+                self.ping_widget = None;
+                self.ping_state.set_hovered(None);
+            }
+        }
+    }
+
+    fn close_all_widgets(&mut self) {
+        for kind in WidgetKind::ALL {
+            self.hide_widget(kind);
+        }
+        self.cancel_pomodoro_timer();
+    }
+
+    fn reconfigure_widgets(&mut self) {
+        self.pomodoro_state.reconfigure(
+            self.config.widgets.pomodoro_work_mins,
+            self.config.widgets.pomodoro_break_mins,
+        );
+        self.command_state.reconfigure(&self.config.widgets);
+        self.ping_state.reconfigure(&self.config.widgets);
+
+        let (_, pomo_m, _) = self.widget_placement(WidgetKind::Pomodoro);
+        if let Some(ref mut w) = self.pomodoro_widget {
+            if let Some(ref layer) = w.surface.layer {
+                layer.set_margin(pomo_m.0, pomo_m.1, pomo_m.2, pomo_m.3);
+                layer.commit();
+            }
+            w.surface.redraw.mark_dirty();
+        }
+        let (_, notes_m, _) = self.widget_placement(WidgetKind::Notes);
+        if let Some(ref mut w) = self.notes_widget {
+            if let Some(ref layer) = w.surface.layer {
+                layer.set_margin(notes_m.0, notes_m.1, notes_m.2, notes_m.3);
+                layer.commit();
+            }
+            w.surface.redraw.mark_dirty();
+        }
+        let (_, cmd_m, _) = self.widget_placement(WidgetKind::Command);
+        if let Some(ref mut w) = self.command_widget {
+            if let Some(ref layer) = w.surface.layer {
+                layer.set_margin(cmd_m.0, cmd_m.1, cmd_m.2, cmd_m.3);
+                layer.commit();
+            }
+            w.surface.redraw.mark_dirty();
+        }
+        let (_, ping_m, _) = self.widget_placement(WidgetKind::Ping);
+        if let Some(ref mut w) = self.ping_widget {
+            if let Some(ref layer) = w.surface.layer {
+                layer.set_margin(ping_m.0, ping_m.1, ping_m.2, ping_m.3);
+                layer.commit();
+            }
+            w.surface.redraw.mark_dirty();
+            self.arm_ping_timer();
+        }
+    }
+
+    fn cancel_pomodoro_timer(&mut self) {
+        if let (Some(handle), Some(token)) = (&self.loop_handle, self.pomodoro_timer.take()) {
+            handle.remove(token);
+        }
+    }
+
+    fn sync_pomodoro_timer(&mut self) {
+        if !self.pomodoro_state.running {
+            self.cancel_pomodoro_timer();
+            return;
+        }
+        if self.pomodoro_timer.is_some() {
+            return;
+        }
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Ok(token) =
+            handle.insert_source(Timer::from_duration(Duration::from_secs(1)), |_, (), st| {
+                if !st.pomodoro_state.running {
+                    st.pomodoro_timer = None;
+                    return TimeoutAction::Drop;
+                }
+                let _transitioned = st.pomodoro_state.tick_one_sec();
+                if let Some(ref mut w) = st.pomodoro_widget {
+                    w.surface.redraw.mark_dirty();
+                }
+                if st.pomodoro_state.running {
+                    TimeoutAction::ToDuration(Duration::from_secs(1))
+                } else {
+                    st.pomodoro_timer = None;
+                    TimeoutAction::Drop
+                }
+            })
+        {
+            self.pomodoro_timer = Some(token);
+        }
+    }
+
+    fn cancel_ping_timer(&mut self) {
+        if let (Some(handle), Some(token)) = (&self.loop_handle, self.ping_timer.take()) {
+            handle.remove(token);
+        }
+    }
+
+    fn arm_ping_timer(&mut self) {
+        self.cancel_ping_timer();
+        if self.ping_widget.is_none() {
+            return;
+        }
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let interval = Duration::from_millis(self.config.widgets.ping_interval_ms);
+        if let Ok(token) = handle.insert_source(Timer::from_duration(interval), |_, (), st| {
+            if st.ping_widget.is_none() {
+                st.ping_timer = None;
+                return TimeoutAction::Drop;
+            }
+            st.trigger_ping_probe();
+            TimeoutAction::ToDuration(Duration::from_millis(st.config.widgets.ping_interval_ms))
+        }) {
+            self.ping_timer = Some(token);
+        }
+    }
+
+    fn trigger_command_run(&mut self) {
+        if self.command_state.is_running() {
+            return;
+        }
+        let Some(tx) = self.ensure_widget_bg_channel() else {
+            return;
+        };
+        self.command_state.mark_running();
+        if let Some(ref mut w) = self.command_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        spawn_command_run(
+            self.command_state.argv.clone(),
+            Duration::from_secs(self.command_state.timeout_secs),
+            tx,
+        );
+    }
+
+    fn trigger_ping_probe(&mut self) {
+        if self.ping_state.in_flight {
+            return;
+        }
+        let Some(tx) = self.ensure_widget_bg_channel() else {
+            return;
+        };
+        self.ping_state.in_flight = true;
+        if let Some(ref mut w) = self.ping_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        spawn_ping_probe(self.ping_state.host.clone(), tx);
+    }
+
+    fn save_notes_state(&self) {
+        if let Some(ref paths) = self.paths {
+            let _ = self.notes_state.save_to_file(&paths.widgets_notes_file());
+        }
+    }
+
+    fn handle_widget_ipc(&mut self, action: WidgetAction) -> IpcResponse {
+        match action {
+            WidgetAction::Show { target } => {
+                let targets: &[WidgetKind] = match target {
+                    WidgetTarget::Pomodoro => &[WidgetKind::Pomodoro],
+                    WidgetTarget::Notes => &[WidgetKind::Notes],
+                    WidgetTarget::Command => &[WidgetKind::Command],
+                    WidgetTarget::Ping => &[WidgetKind::Ping],
+                    WidgetTarget::All => &WidgetKind::ALL,
+                };
+                for &kind in targets {
+                    if let Err(err) = self.show_widget(kind) {
+                        return IpcResponse::error(err);
+                    }
+                }
+                IpcResponse::visible(true)
+            }
+            WidgetAction::Hide { target } => {
+                let targets: &[WidgetKind] = match target {
+                    WidgetTarget::Pomodoro => &[WidgetKind::Pomodoro],
+                    WidgetTarget::Notes => &[WidgetKind::Notes],
+                    WidgetTarget::Command => &[WidgetKind::Command],
+                    WidgetTarget::Ping => &[WidgetKind::Ping],
+                    WidgetTarget::All => &WidgetKind::ALL,
+                };
+                for &kind in targets {
+                    self.hide_widget(kind);
+                }
+                IpcResponse::visible(false)
+            }
+            WidgetAction::Toggle { kind } => {
+                if self.is_widget_visible(kind) {
+                    self.hide_widget(kind);
+                    IpcResponse::visible(false)
+                } else {
+                    match self.show_widget(kind) {
+                        Ok(()) => IpcResponse::visible(true),
+                        Err(err) => IpcResponse::error(err),
+                    }
+                }
+            }
+            WidgetAction::Status => {
+                let visible = WidgetKind::ALL
+                    .into_iter()
+                    .filter(|&k| self.is_widget_visible(k))
+                    .collect();
+                IpcResponse::widgets_status(WidgetsStatus {
+                    visible,
+                    pomodoro_running: self.pomodoro_state.running,
+                    pomodoro_phase: self.pomodoro_state.phase.as_str().to_owned(),
+                    pomodoro_remaining_secs: self.pomodoro_state.remaining_secs,
+                    pomodoro_cycles: self.pomodoro_state.cycles,
+                    notes_total: self.notes_state.items.len(),
+                    notes_done: self.notes_state.done_count(),
+                    command_running: self.command_state.is_running(),
+                    command_exit_code: self.command_state.last_exit_code,
+                    ping_host: self.ping_state.host.clone(),
+                    ping_last_ms: self.ping_state.last_ms(),
+                })
+            }
+            WidgetAction::Pomodoro { action } => {
+                match action {
+                    PomodoroAction::Start => self.pomodoro_state.start(),
+                    PomodoroAction::Pause => self.pomodoro_state.pause(),
+                    PomodoroAction::Toggle => self.pomodoro_state.toggle(),
+                    PomodoroAction::Reset => self.pomodoro_state.reset(),
+                    PomodoroAction::Skip => self.pomodoro_state.skip(),
+                }
+                self.sync_pomodoro_timer();
+                if let Some(ref mut w) = self.pomodoro_widget {
+                    w.surface.redraw.mark_dirty();
+                }
+                IpcResponse::ok()
+            }
+            WidgetAction::Notes { action } => {
+                let changed = match action {
+                    NotesAction::Add { text } => self.notes_state.add(text),
+                    NotesAction::Toggle { index } => {
+                        if !self.notes_state.toggle(index) {
+                            return IpcResponse::error(format!("note index {index} out of range"));
+                        }
+                        true
+                    }
+                    NotesAction::Remove { index } => {
+                        if !self.notes_state.remove(index) {
+                            return IpcResponse::error(format!("note index {index} out of range"));
+                        }
+                        true
+                    }
+                    NotesAction::ClearDone => self.notes_state.clear_done() > 0,
+                };
+                if changed {
+                    self.save_notes_state();
+                    if let Some(ref mut w) = self.notes_widget {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                IpcResponse::ok()
+            }
+            WidgetAction::CommandRun => {
+                self.trigger_command_run();
+                IpcResponse::ok()
+            }
+            WidgetAction::PingNow => {
+                self.trigger_ping_probe();
+                IpcResponse::ok()
+            }
+        }
+    }
+
     fn on_power_profiles_event(&mut self, status: PowerProfilesStatus) {
         let prev = self.power_profiles.status();
         if !self.power_profiles.update(status) {
@@ -4685,6 +5330,7 @@ impl WaylandState {
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
+        self.close_all_widgets();
         self.close_launcher();
 
         let output_id = self
@@ -4894,6 +5540,7 @@ impl WaylandState {
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
+        self.close_all_widgets();
         self.close_launcher();
         self.close_gallery();
 
@@ -5526,6 +6173,49 @@ impl WaylandState {
                 }
                 _ => {}
             }
+            return;
+        }
+
+        if self.notes_widget.is_some() && self.notes_state.focused {
+            let ctrl = self.keyboard_modifiers.ctrl;
+            let alt = self.keyboard_modifiers.alt;
+            let logo = self.keyboard_modifiers.logo;
+            match keysym {
+                Keysym::BackSpace => {
+                    if self.notes_state.pop_draft_char()
+                        && let Some(ref mut w) = self.notes_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Return | Keysym::KP_Enter => {
+                    if self.notes_state.commit_draft() {
+                        self.save_notes_state();
+                    }
+                    if let Some(ref mut w) = self.notes_widget {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Escape => {
+                    if !self.notes_state.draft.is_empty() {
+                        self.notes_state.draft.clear();
+                        if let Some(ref mut w) = self.notes_widget {
+                            w.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                _ => {
+                    if !ctrl
+                        && !alt
+                        && !logo
+                        && let Some(ref utf8) = event.utf8
+                        && self.notes_state.push_draft_text(utf8)
+                        && let Some(ref mut w) = self.notes_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+            }
         }
     }
 
@@ -5968,6 +6658,183 @@ impl WaylandState {
                             let _ = spawn_detached(&argv, None);
                         }
                         self.close_metrics_popup();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
+            .pomodoro_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    let target = self.pomodoro_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    if self.pomodoro_state.set_hovered(target)
+                        && let Some(ref mut w) = self.pomodoro_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.pomodoro_state.set_hovered(None)
+                        && let Some(ref mut w) = self.pomodoro_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let hit = self.pomodoro_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    if let Some(target) = hit {
+                        match target {
+                            PomodoroHitTarget::Toggle => self.pomodoro_state.toggle(),
+                            PomodoroHitTarget::Reset => self.pomodoro_state.reset(),
+                            PomodoroHitTarget::Skip => self.pomodoro_state.skip(),
+                        }
+                        self.sync_pomodoro_timer();
+                        if let Some(ref mut w) = self.pomodoro_widget {
+                            w.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
+            .notes_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    let target = self.notes_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    if self.notes_state.set_hovered(target)
+                        && let Some(ref mut w) = self.notes_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.notes_state.set_hovered(None)
+                        && let Some(ref mut w) = self.notes_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let hit = self.notes_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    let changed = match hit {
+                        Some(NotesHitTarget::ToggleItem(idx)) => self.notes_state.toggle(idx),
+                        Some(NotesHitTarget::RemoveItem(idx)) => self.notes_state.remove(idx),
+                        Some(NotesHitTarget::ClearDone) => self.notes_state.clear_done() > 0,
+                        Some(NotesHitTarget::InputArea) | None => false,
+                    };
+                    if changed {
+                        self.save_notes_state();
+                        if let Some(ref mut w) = self.notes_widget {
+                            w.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
+            .command_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    let target = self.command_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    if self.command_state.set_hovered(target)
+                        && let Some(ref mut w) = self.command_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.command_state.set_hovered(None)
+                        && let Some(ref mut w) = self.command_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let hit = self.command_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    if hit == Some(CommandHitTarget::Run) {
+                        self.trigger_command_run();
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
+            .ping_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    let target = self.ping_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    if self.ping_state.set_hovered(target)
+                        && let Some(ref mut w) = self.ping_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.ping_state.set_hovered(None)
+                        && let Some(ref mut w) = self.ping_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let hit = self.ping_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    if hit == Some(PingHitTarget::ProbeNow) {
+                        self.trigger_ping_probe();
                     }
                 }
                 _ => {}
@@ -6540,7 +7407,10 @@ impl WaylandState {
     fn handle_bar_toggle(&mut self, target: Option<BarTarget>) -> IpcResponse {
         let visible = self.bar_visibility.toggle(target);
         match self.sync_bar_surfaces() {
-            Ok(()) => IpcResponse::visible(visible),
+            Ok(()) => {
+                self.reconfigure_widgets();
+                IpcResponse::visible(visible)
+            }
             Err(err) => IpcResponse::error(err.to_string()),
         }
     }
@@ -7127,6 +7997,14 @@ impl WaylandState {
                 if self.session_lock.is_some() {
                     let _ = self.create_lock_surface_for_output(id, scale, output);
                 }
+
+                if !self.widgets_initial_opened {
+                    self.widgets_initial_opened = true;
+                    let enabled = self.config.widgets.enabled.clone();
+                    for kind in enabled {
+                        let _ = self.show_widget(kind);
+                    }
+                }
             }
             other => self.apply_action(other),
         }
@@ -7210,6 +8088,30 @@ impl WaylandState {
                     popup.surface.scale = scale;
                     popup.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut w) = self.pomodoro_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut w) = self.notes_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut w) = self.command_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut w) = self.ping_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
                 if let Some(ref mut osd) = self.osd
                     && osd.output_id == id
                 {
@@ -7278,6 +8180,30 @@ impl WaylandState {
                     .is_some_and(|p| p.output_id == id)
                 {
                     self.close_metrics_popup();
+                }
+                if self
+                    .pomodoro_widget
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::Pomodoro);
+                }
+                if self
+                    .notes_widget
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::Notes);
+                }
+                if self
+                    .command_widget
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::Command);
+                }
+                if self.ping_widget.as_ref().is_some_and(|w| w.output_id == id) {
+                    self.hide_widget(WidgetKind::Ping);
                 }
                 if self.launcher.as_ref().is_some_and(|l| l.output_id == id) {
                     self.close_launcher();
@@ -7388,6 +8314,30 @@ impl WaylandState {
                     .as_ref()
                     .filter(|p| p.surface.matches_wl_surface(surface))
                     .map(|p| p.output_id)
+            })
+            .or_else(|| {
+                self.pomodoro_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.notes_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.command_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.ping_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
             })
             .or_else(|| {
                 self.osd
@@ -7558,6 +8508,30 @@ impl LayerShellHandler for WaylandState {
         {
             self.close_metrics_popup();
         } else if self
+            .pomodoro_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(wl_surface))
+        {
+            self.hide_widget(WidgetKind::Pomodoro);
+        } else if self
+            .notes_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(wl_surface))
+        {
+            self.hide_widget(WidgetKind::Notes);
+        } else if self
+            .command_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(wl_surface))
+        {
+            self.hide_widget(WidgetKind::Command);
+        } else if self
+            .ping_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(wl_surface))
+        {
+            self.hide_widget(WidgetKind::Ping);
+        } else if self
             .launcher
             .as_ref()
             .is_some_and(|l| l.surface.matches_wl_surface(wl_surface))
@@ -7726,6 +8700,78 @@ impl LayerShellHandler for WaylandState {
             };
             if w > 0 && h > 0 {
                 popup.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut widget) = self.pomodoro_widget
+            && widget.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                widget.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                widget.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                widget.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut widget) = self.notes_widget
+            && widget.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                widget.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                widget.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                widget.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut widget) = self.command_widget
+            && widget.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                widget.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                widget.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                widget.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut widget) = self.ping_widget
+            && widget.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                widget.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                widget.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                widget.surface.redraw.configure(w, h);
             }
             return;
         }
@@ -7947,6 +8993,12 @@ impl KeyboardHandler for WaylandState {
         _: &[Keysym],
     ) {
         self.keyboard_focus_surface = Some(surface.id());
+        if let Some(ref mut w) = self.notes_widget
+            && w.surface.matches_wl_surface(surface)
+        {
+            self.notes_state.focused = true;
+            w.surface.redraw.mark_dirty();
+        }
         if let Some(ref mut lock_session) = self.session_lock
             && let Some(&focused_id) = lock_session
                 .surfaces
@@ -7972,6 +9024,12 @@ impl KeyboardHandler for WaylandState {
     ) {
         if self.keyboard_focus_surface.as_ref() == Some(&surface.id()) {
             self.keyboard_focus_surface = None;
+        }
+        if let Some(ref mut w) = self.notes_widget
+            && w.surface.matches_wl_surface(surface)
+        {
+            self.notes_state.focused = false;
+            w.surface.redraw.mark_dirty();
         }
     }
 

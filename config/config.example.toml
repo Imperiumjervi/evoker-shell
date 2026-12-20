@@ -60,3 +60,15 @@ rec_remux_mp4 = false           # remux automatico .mkv -> .mp4 (ffmpeg -c copy 
 
 [popups]
 metrics_interval_ms = 1000      # solo con el popup abierto, rango 500..5000
+
+[widgets]
+# Widgets TUI de escritorio (Layer::Bottom, debajo de las ventanas de Niri)
+enabled = []                    # ["pomodoro", "notes", "command", "ping"]
+pomodoro_work_mins = 25         # rango 1..180
+pomodoro_break_mins = 5         # rango 1..60
+command_argv = ["uname", "-sr"] # ejecutable + argumentos directos (sin shell)
+command_timeout_secs = 15       # rango 1..120
+ping_host = "1.1.1.1"           # host o IP a sondear (solo activo mientras el widget es visible)
+ping_interval_ms = 5000         # rango 1000..60000
+margin_x = 12                   # margen horizontal desde bordes de pantalla (0..256)
+margin_y = 12                   # margen vertical fuera de las barras (0..256)
