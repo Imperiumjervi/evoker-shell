@@ -78,6 +78,81 @@ function _evoker_backdrop_disable
     rm -f "$bak" 2>/dev/null
 end
 
+
+set -g EVOKER_STYLE_START "// >>> evoker:style start"
+set -g EVOKER_STYLE_END "// <<< evoker:style end"
+
+function _evoker_style_enable
+    set -l extra "$HOME/.config/niri/config.d/90-user-extra.kdl"
+    if not test -f "$extra"
+        return 0
+    end
+    if not grep -qF "$EVOKER_STYLE_START" "$extra" 2>/dev/null
+        printf "%s
+" "$EVOKER_STYLE_START" "window-rule {" "    geometry-corner-radius 0" "    clip-to-geometry true" "}" "$EVOKER_STYLE_END" >> "$extra"
+        niri msg action load-config-file >/dev/null 2>&1; or true
+    end
+end
+
+function _evoker_style_disable
+    set -l extra "$HOME/.config/niri/config.d/90-user-extra.kdl"
+    if test -f "$extra"; and grep -qF "$EVOKER_STYLE_START" "$extra" 2>/dev/null
+        set -l tmp "$extra.evoker.tmp"
+        awk -v s="$EVOKER_STYLE_START" -v e="$EVOKER_STYLE_END" '$0==s{skip=1;next} $0==e{skip=0;next} !skip{print}' "$extra" > "$tmp"
+        and mv "$tmp" "$extra"
+        niri msg action load-config-file >/dev/null 2>&1; or true
+    end
+end
+
+function _evoker_theme_enable
+    set -l sdir (_evoker_state_dir)
+    mkdir -p "$sdir" 2>/dev/null
+    touch "$sdir/theme-active"
+
+    if test -x "$HOME/.config/evoker/hooks/render-themes.py"
+        python3 "$HOME/.config/evoker/hooks/render-themes.py" --enable --from-wallpaper >/dev/null 2>&1
+    end
+
+    if command -q spicetify; and test -f "$HOME/.config/spicetify/config-xpui.ini"
+        set -l bak "$sdir/spicetify-prev.txt"
+        set -l cur_t (awk -F= '/^current_theme/{gsub(/[[:space:]]/,"",$2); print $2; exit}' "$HOME/.config/spicetify/config-xpui.ini")
+        set -l cur_c (awk -F= '/^color_scheme/{gsub(/[[:space:]]/,"",$2); print $2; exit}' "$HOME/.config/spicetify/config-xpui.ini")
+        if not test -f "$bak"; and test "$cur_t" != "EvokerTUI"
+            printf "%s
+%s
+" "$cur_t" "$cur_c" > "$bak"
+        end
+        spicetify config current_theme EvokerTUI color_scheme evoker >/dev/null 2>&1
+        nohup spicetify apply -n >/dev/null 2>&1 &
+        disown
+    end
+end
+
+function _evoker_theme_disable
+    set -l sdir (_evoker_state_dir)
+    rm -f "$sdir/theme-active" 2>/dev/null
+
+    if test -x "$HOME/.config/evoker/hooks/render-themes.py"
+        python3 "$HOME/.config/evoker/hooks/render-themes.py" --disable >/dev/null 2>&1
+    end
+
+    set -l bak "$sdir/spicetify-prev.txt"
+    if command -q spicetify; and test -f "$bak"
+        set -l lines (cat "$bak")
+        set -l prev_t $lines[1]
+        set -l prev_c $lines[2]
+        if test -n "$prev_t"
+            spicetify config current_theme "$prev_t" >/dev/null 2>&1
+        end
+        if test -n "$prev_c"
+            spicetify config color_scheme "$prev_c" >/dev/null 2>&1
+        end
+        rm -f "$bak" 2>/dev/null
+        nohup spicetify apply -n >/dev/null 2>&1 &
+        disown
+    end
+end
+
 function _evoker_swayidle_start
     if not command -q swayidle
         echo "evoker: aviso: swayidle no instalado; inactividad automatica desactivada." >&2
@@ -193,6 +268,8 @@ end
 
 function adapter_start
     _evoker_backdrop_enable
+    _evoker_style_enable
+    _evoker_theme_enable
     _evoker_swayidle_start
     set -l bin (_evoker_bin)
     rt_binary_start evoker "$EVOKER_REGEX" (_rt_log_dir)"/evoker.log" "$bin" daemon
@@ -221,7 +298,11 @@ function adapter_stop
                 _evoker_rec_stop
                 _evoker_swayidle_stop
                 rm -f (_evoker_rt_dir)"/caffeine" 2>/dev/null
-                _evoker_backdrop_disable
+                _evoker_theme_disable
+                _evoker_style_disable
+                _evoker_theme_disable
+    _evoker_style_disable
+    _evoker_backdrop_disable
                 return 0
             end
             sleep 0.1

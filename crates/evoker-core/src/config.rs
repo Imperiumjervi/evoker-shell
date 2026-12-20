@@ -406,12 +406,24 @@ impl Default for QuickConfig {
     }
 }
 
+/// Audio capture mode for `[capture].rec_audio`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RecAudioMode {
+    #[default]
+    None,
+    System,
+    Mic,
+}
+
 /// `[capture]` configuration section (Etapa 3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CaptureConfig {
     pub rec_dir: String,
     pub rec_args: Vec<String>,
+    pub rec_audio: RecAudioMode,
+    pub rec_remux_mp4: bool,
 }
 
 impl Default for CaptureConfig {
@@ -419,6 +431,8 @@ impl Default for CaptureConfig {
         Self {
             rec_dir: "~/Videos".to_owned(),
             rec_args: Vec::new(),
+            rec_audio: RecAudioMode::None,
+            rec_remux_mp4: false,
         }
     }
 }
@@ -832,9 +846,10 @@ mod tests {
         LYRICS_CACHE_MAX_ENTRIES_MIN, MEDIA_COVER_MAX_PX_DEFAULT, MEDIA_COVER_MAX_PX_MAX,
         MEDIA_COVER_MAX_PX_MIN, METRICS_INTERVAL_MAX_MS, METRICS_INTERVAL_MIN_MS, MetricsMode,
         POPUPS_METRICS_INTERVAL_DEFAULT_MS, POPUPS_METRICS_INTERVAL_MAX_MS,
-        POPUPS_METRICS_INTERVAL_MIN_MS, PaletteMode, TemperatureUnits, WEATHER_CACHE_TTL_DEFAULT,
-        WEATHER_CACHE_TTL_MAX, WEATHER_CACHE_TTL_MIN, XdgEnv, expand_tilde, resolve_cache_dir,
-        resolve_config_dir, resolve_data_dir, resolve_runtime_dir, resolve_state_dir,
+        POPUPS_METRICS_INTERVAL_MIN_MS, PaletteMode, RecAudioMode, TemperatureUnits,
+        WEATHER_CACHE_TTL_DEFAULT, WEATHER_CACHE_TTL_MAX, WEATHER_CACHE_TTL_MIN, XdgEnv,
+        expand_tilde, resolve_cache_dir, resolve_config_dir, resolve_data_dir, resolve_runtime_dir,
+        resolve_state_dir,
     };
 
     const EXAMPLE_CONFIG_TOML: &str = include_str!("../../../config/config.example.toml");
@@ -1258,6 +1273,8 @@ bottom = ["launcher", "metrics", "volume"]
         assert!(parsed.quick.dnd_show_critical);
         assert_eq!(parsed.capture.rec_dir, "~/Videos");
         assert!(parsed.capture.rec_args.is_empty());
+        assert_eq!(parsed.capture.rec_audio, RecAudioMode::None);
+        assert!(!parsed.capture.rec_remux_mp4);
         assert_eq!(
             parsed.popups.metrics_interval_ms,
             POPUPS_METRICS_INTERVAL_DEFAULT_MS
@@ -1295,6 +1312,8 @@ dnd_show_critical = false
 [capture]
 rec_dir = "~/Videos/evoker"
 rec_args = ["-c", "h264_vaapi"]
+rec_audio = "system"
+rec_remux_mp4 = true
 
 [popups]
 metrics_interval_ms = 2000
@@ -1311,6 +1330,8 @@ metrics_interval_ms = 2000
         assert!(!custom.quick.dnd_show_critical);
         assert_eq!(custom.capture.rec_dir, "~/Videos/evoker");
         assert_eq!(custom.capture.rec_args, vec!["-c", "h264_vaapi"]);
+        assert_eq!(custom.capture.rec_audio, RecAudioMode::System);
+        assert!(custom.capture.rec_remux_mp4);
         assert_eq!(custom.popups.metrics_interval_ms, 2000);
 
         // Range & invariant rejections
@@ -1401,6 +1422,10 @@ metrics_interval_ms = 2000
                 field: "capture.rec_dir",
                 ..
             })
+        ));
+        assert!(matches!(
+            Config::from_toml_str("[capture]\nrec_audio = \"invalid\"\n"),
+            Err(ConfigError::Toml(_))
         ));
         assert!(matches!(
             Config::from_toml_str(&format!(

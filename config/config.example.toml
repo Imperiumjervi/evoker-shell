@@ -55,6 +55,8 @@ dnd_show_critical = true
 [capture]
 rec_dir = "~/Videos"            # debe quedar dentro de $HOME
 rec_args = []                   # argumentos extra pasados directos a wf-recorder (sin shell)
+rec_audio = "none"              # "none" | "system" (sink por defecto .monitor) | "mic"
+rec_remux_mp4 = false           # remux automatico .mkv -> .mp4 (ffmpeg -c copy +faststart)
 
 [popups]
 metrics_interval_ms = 1000      # solo con el popup abierto, rango 500..5000

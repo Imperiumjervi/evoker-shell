@@ -596,6 +596,7 @@ pub struct WaylandState {
     paths: Option<EvokerPaths>,
     home_dir: Option<PathBuf>,
     palette: Palette,
+    last_exported_palette: Option<Palette>,
     palette_transition: Option<PaletteTransition>,
     loop_handle: Option<LoopHandle<'static, Self>>,
     crossfade_timer: Option<RegistrationToken>,
@@ -751,6 +752,7 @@ impl WaylandState {
             paths: ctx.paths,
             home_dir: ctx.home_dir,
             palette: ctx.palette,
+            last_exported_palette: None,
             palette_transition: None,
             loop_handle: None,
             crossfade_timer: None,
@@ -770,6 +772,8 @@ impl WaylandState {
         for seat in ready_seats {
             state.clipboard.register_seat(qh, &seat);
         }
+
+        state.export_palette_and_notify(state.palette);
 
         Ok(state)
     }
@@ -6979,8 +6983,21 @@ impl WaylandState {
         self.palette_transition = None;
     }
 
+    fn export_palette_and_notify(&mut self, palette: Palette) {
+        if self.last_exported_palette == Some(palette) {
+            return;
+        }
+        self.last_exported_palette = Some(palette);
+        if let Some(ref paths) = self.paths
+            && write_palette_json_atomic(&paths.cache_dir, &palette).is_ok()
+        {
+            spawn_palette_change_hook(&paths.config_dir);
+        }
+    }
+
     fn start_palette_transition(&mut self, target: Palette) {
         self.cancel_palette_timer();
+        self.export_palette_and_notify(target);
         let animate = self.config.general.animations == AnimationsMode::Short;
         if !animate || self.palette == target {
             if self.palette != target {
@@ -8399,6 +8416,77 @@ fn dir_files_size_bytes(dir: &Path) -> u64 {
     total
 }
 
+fn palette_to_json(palette: &Palette) -> String {
+    format!(
+        "{{\n  \"bg\": \"{}\",\n  \"surface\": \"{}\",\n  \"chip_bg\": \"{}\",\n  \"border\": \"{}\",\n  \"fg\": \"{}\",\n  \"muted\": \"{}\",\n  \"accent1\": \"{}\",\n  \"accent2\": \"{}\"\n}}\n",
+        palette.bg.to_hex(),
+        palette.surface.to_hex(),
+        palette.chip_bg.to_hex(),
+        palette.border.to_hex(),
+        palette.fg.to_hex(),
+        palette.muted.to_hex(),
+        palette.accent1.to_hex(),
+        palette.accent2.to_hex(),
+    )
+}
+
+fn write_palette_json_atomic(cache_dir: &Path, palette: &Palette) -> io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    std::fs::create_dir_all(cache_dir)?;
+    let target = cache_dir.join("palette.json");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = cache_dir.join(format!(".palette.json.tmp.{}.{seq}", std::process::id()));
+    let payload = palette_to_json(palette);
+
+    let write_res = (|| -> io::Result<()> {
+        let mut file = File::create(&tmp)?;
+        file.write_all(payload.as_bytes())?;
+        file.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+
+    if let Err(err) = std::fs::rename(&tmp, &target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+
+    Ok(target)
+}
+
+fn spawn_palette_change_hook(config_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::process::{Command, Stdio};
+
+    let hook_path = config_dir.join("hooks").join("on-palette-change.fish");
+    let Ok(meta) = std::fs::metadata(&hook_path) else {
+        return;
+    };
+    if !meta.is_file() || (meta.permissions().mode() & 0o111) == 0 {
+        return;
+    }
+
+    let _ = std::thread::Builder::new()
+        .name("evoker-palette-hook".to_owned())
+        .spawn(move || {
+            if let Ok(mut child) = Command::new(&hook_path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                let _ = child.wait();
+            }
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::Redraw;
@@ -8510,5 +8598,82 @@ mod tests {
                 subtitle: None,
             })
         );
+    }
+
+    #[test]
+    fn write_palette_json_atomic_writes_exact_8_hex_keys() {
+        use std::path::PathBuf;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = PathBuf::from(format!(
+            "/tmp/evoker-palette-export-test-{}-{nanos}",
+            std::process::id()
+        ));
+        let palette = evoker_core::palette::Palette::default_fixed();
+
+        let written = super::write_palette_json_atomic(&dir, &palette);
+        assert!(
+            written.is_ok(),
+            "write_palette_json_atomic failed: {written:?}"
+        );
+        let json_path = dir.join("palette.json");
+        assert!(json_path.is_file());
+
+        // Ensure no temporary file remains after atomic rename.
+        let entries: Vec<String> = std::fs::read_dir(&dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["palette.json".to_owned()]);
+
+        let raw = std::fs::read_to_string(&json_path).unwrap_or_default();
+        let parsed: Result<serde_json::Value, _> = serde_json::from_str(&raw);
+        assert!(parsed.is_ok(), "invalid palette json: {raw}");
+        if let Ok(val) = parsed {
+            assert!(val.is_object(), "palette json must be an object");
+            if let Some(obj) = val.as_object() {
+                assert_eq!(obj.len(), 8);
+                assert_eq!(
+                    obj.get("bg").and_then(|v| v.as_str()),
+                    Some(palette.bg.to_hex().as_str())
+                );
+                assert_eq!(
+                    obj.get("surface").and_then(|v| v.as_str()),
+                    Some(palette.surface.to_hex().as_str())
+                );
+                assert_eq!(
+                    obj.get("chip_bg").and_then(|v| v.as_str()),
+                    Some(palette.chip_bg.to_hex().as_str())
+                );
+                assert_eq!(
+                    obj.get("border").and_then(|v| v.as_str()),
+                    Some(palette.border.to_hex().as_str())
+                );
+                assert_eq!(
+                    obj.get("fg").and_then(|v| v.as_str()),
+                    Some(palette.fg.to_hex().as_str())
+                );
+                assert_eq!(
+                    obj.get("muted").and_then(|v| v.as_str()),
+                    Some(palette.muted.to_hex().as_str())
+                );
+                assert_eq!(
+                    obj.get("accent1").and_then(|v| v.as_str()),
+                    Some(palette.accent1.to_hex().as_str())
+                );
+                assert_eq!(
+                    obj.get("accent2").and_then(|v| v.as_str()),
+                    Some(palette.accent2.to_hex().as_str())
+                );
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

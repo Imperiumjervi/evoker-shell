@@ -5,7 +5,7 @@
 //! up to 6 s for `.mkv` container finalization before escalating to `SIGTERM`).
 
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
@@ -15,7 +15,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
-use evoker_core::{config::CaptureConfig, ipc::CapAction};
+use evoker_core::{
+    config::{CaptureConfig, RecAudioMode},
+    ipc::CapAction,
+};
 use thiserror::Error;
 
 use crate::sources::desktop_entries::spawn_detached;
@@ -353,6 +356,7 @@ pub struct CaptureController {
     rec_available: bool,
     state: RecordingState,
     child: Option<Child>,
+    active_remux_mp4: bool,
 }
 
 impl CaptureController {
@@ -378,6 +382,7 @@ impl CaptureController {
             rec_available,
             state,
             child: None,
+            active_remux_mp4: false,
         }
     }
 
@@ -391,6 +396,7 @@ impl CaptureController {
             rec_available,
             state: RecordingState::Idle,
             child: None,
+            active_remux_mp4: false,
         }
     }
 
@@ -477,10 +483,22 @@ impl CaptureController {
         })?;
 
         let output_path = rec_dir.join(format_recording_filename(Local::now()));
+        let default_sink = if config.rec_audio == RecAudioMode::System
+            && !has_explicit_audio_arg(&config.rec_args)
+        {
+            resolve_default_pulse_sink()
+        } else {
+            None
+        };
+        let wf_args = build_wf_recorder_args(
+            &config.rec_args,
+            config.rec_audio,
+            default_sink.as_deref(),
+            &output_path,
+        );
+
         let mut cmd = Command::new(&wf_bin);
-        cmd.args(&config.rec_args)
-            .arg("-f")
-            .arg(&output_path)
+        cmd.args(&wf_args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -495,6 +513,7 @@ impl CaptureController {
         let _ = write_pid_file(&self.pid_path, pid);
 
         self.child = Some(child);
+        self.active_remux_mp4 = config.rec_remux_mp4;
         self.state = RecordingState::Recording {
             pid,
             output_path: Some(output_path.clone()),
@@ -503,29 +522,37 @@ impl CaptureController {
         Ok(Some(output_path))
     }
 
-    /// Stops an active `wf-recorder` process by sending `SIGINT` to its exact PID, waiting up to
-    /// 6 s so the `.mkv` container flushes cleanly, and escalating to `SIGTERM` only if
-    /// it is still running. Always removes `rec.pid`.
+    /// Stops an active `wf-recorder` process asynchronously so the IPC loop never blocks.
+    ///
+    /// Transitions immediately to `Idle` and delegates `SIGINT` grace wait, `SIGTERM` escalation,
+    /// `child.wait()`, conditional `rec.pid` cleanup, and optional `.mp4` remux to a short
+    /// background thread (`evoker-rec-stop`).
     pub fn stop_recording(&mut self) -> Result<bool, CaptureError> {
-        let RecordingState::Recording { pid, .. } = self.state else {
-            let _ = fs::remove_file(&self.pid_path);
-            if matches!(self.state, RecordingState::Error(_)) {
-                self.state = RecordingState::Idle;
-            }
+        let prev = std::mem::replace(&mut self.state, RecordingState::Idle);
+        let RecordingState::Recording {
+            pid, output_path, ..
+        } = prev
+        else {
+            self.active_remux_mp4 = false;
             return Ok(false);
         };
 
-        let _ = send_posix_signal(pid, libc::SIGINT);
-        let exited_on_int = self.wait_for_exit(pid, SIGINT_GRACE_TIMEOUT);
+        let child = self.child.take();
+        let remux_mp4 = std::mem::take(&mut self.active_remux_mp4);
+        let pid_path = self.pid_path.clone();
 
-        if !exited_on_int {
-            let _ = send_posix_signal(pid, libc::SIGTERM);
-            let _ = self.wait_for_exit(pid, SIGTERM_GRACE_TIMEOUT);
+        let spawn_res = thread::Builder::new()
+            .name("evoker-rec-stop".to_owned())
+            .spawn(move || {
+                finalize_recording_stop(pid, child, &pid_path, output_path.as_deref(), remux_mp4);
+            });
+
+        if spawn_res.is_err() {
+            // Fallback if thread creation fails: at least signal the process.
+            let _ = send_posix_signal(pid, libc::SIGINT);
+            remove_pid_file_if_matches(&self.pid_path, pid);
         }
 
-        self.child = None;
-        let _ = fs::remove_file(&self.pid_path);
-        self.state = RecordingState::Idle;
         Ok(true)
     }
 
@@ -540,7 +567,8 @@ impl CaptureController {
                 Ok(None) => PollOutcome::StillRecording,
                 Ok(Some(status)) => {
                     self.child = None;
-                    let _ = fs::remove_file(&self.pid_path);
+                    self.active_remux_mp4 = false;
+                    remove_pid_file_if_matches(&self.pid_path, pid);
                     if status.success() {
                         self.state = RecordingState::Idle;
                         PollOutcome::ExitedCleanly
@@ -552,7 +580,8 @@ impl CaptureController {
                 }
                 Err(err) => {
                     self.child = None;
-                    let _ = fs::remove_file(&self.pid_path);
+                    self.active_remux_mp4 = false;
+                    remove_pid_file_if_matches(&self.pid_path, pid);
                     let msg = format!("failed polling wf-recorder: {err}");
                     self.state = RecordingState::Error(msg.clone());
                     PollOutcome::ExitedWithError(msg)
@@ -561,7 +590,8 @@ impl CaptureController {
         } else if is_wf_recorder_proc(Path::new("/proc"), pid) {
             PollOutcome::StillRecording
         } else {
-            let _ = fs::remove_file(&self.pid_path);
+            self.active_remux_mp4 = false;
+            remove_pid_file_if_matches(&self.pid_path, pid);
             self.state = RecordingState::Idle;
             PollOutcome::ExitedCleanly
         }
@@ -572,28 +602,180 @@ impl CaptureController {
         let _ = self.stop_recording();
     }
 
-    fn wait_for_exit(&mut self, pid: u32, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Some(ref mut child) = self.child {
-                match child.try_wait() {
-                    Ok(Some(_)) | Err(_) => return true,
-                    Ok(None) => {}
-                }
-            } else if !is_wf_recorder_proc(Path::new("/proc"), pid) {
-                return true;
-            }
-
-            if Instant::now() >= deadline {
-                return false;
-            }
-            thread::sleep(STOP_POLL_STEP);
-        }
-    }
-
     #[cfg(test)]
     fn transition_for_test(&mut self, next: RecordingState) {
         self.state = next;
+    }
+
+    #[cfg(test)]
+    fn attach_child_for_test(&mut self, child: Child, output_path: Option<PathBuf>) {
+        let pid = child.id();
+        self.child = Some(child);
+        self.state = RecordingState::Recording {
+            pid,
+            output_path,
+            started_at: Instant::now(),
+        };
+    }
+}
+
+impl Drop for CaptureController {
+    fn drop(&mut self) {
+        let prev = std::mem::replace(&mut self.state, RecordingState::Idle);
+        let mut child = self.child.take();
+        if let RecordingState::Recording { pid, .. } = prev {
+            let _ = send_posix_signal(pid, libc::SIGTERM);
+            let exited = wait_for_child_or_proc(pid, &mut child, SIGTERM_GRACE_TIMEOUT);
+            if !exited {
+                let _ = send_posix_signal(pid, libc::SIGKILL);
+            }
+            if let Some(mut c) = child {
+                let _ = c.wait();
+            }
+            remove_pid_file_if_matches(&self.pid_path, pid);
+        } else if let Some(mut c) = child {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+fn has_explicit_audio_arg(rec_args: &[String]) -> bool {
+    rec_args
+        .iter()
+        .any(|arg| arg == "--audio" || arg == "-a" || arg.starts_with("--audio="))
+}
+
+fn resolve_default_pulse_sink() -> Option<String> {
+    let output = Command::new("pactl")
+        .arg("get-default-sink")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let sink = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if sink.is_empty() { None } else { Some(sink) }
+}
+
+fn build_wf_recorder_args(
+    rec_args: &[String],
+    rec_audio: RecAudioMode,
+    default_sink: Option<&str>,
+    output_path: &Path,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = rec_args.iter().map(OsString::from).collect();
+    if !has_explicit_audio_arg(rec_args) {
+        match rec_audio {
+            RecAudioMode::None => {}
+            RecAudioMode::System => {
+                if let Some(sink) = default_sink.map(str::trim).filter(|s| !s.is_empty()) {
+                    args.push(OsString::from(format!("--audio={sink}.monitor")));
+                }
+            }
+            RecAudioMode::Mic => {
+                args.push(OsString::from("--audio"));
+            }
+        }
+    }
+    args.push(OsString::from("-f"));
+    args.push(output_path.as_os_str().to_os_string());
+    args
+}
+
+fn remux_mp4_target_path(mkv_path: &Path) -> Option<PathBuf> {
+    let ext = mkv_path.extension()?.to_str()?;
+    if !ext.eq_ignore_ascii_case("mkv") {
+        return None;
+    }
+    Some(mkv_path.with_extension("mp4"))
+}
+
+fn remux_mkv_to_mp4(mkv_path: &Path) {
+    let Some(mp4_path) = remux_mp4_target_path(mkv_path) else {
+        return;
+    };
+    let mkv_size = fs::metadata(mkv_path).map_or(0, |m| m.len());
+    if mkv_size == 0 {
+        return;
+    }
+    let status = Command::new("ffmpeg")
+        .arg("-y")
+        .arg("-i")
+        .arg(mkv_path)
+        .arg("-c")
+        .arg("copy")
+        .arg("-movflags")
+        .arg("+faststart")
+        .arg(&mp4_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if let Ok(exit) = status
+        && exit.success()
+        && fs::metadata(&mp4_path).map_or(0, |m| m.len()) > 0
+    {
+        let _ = fs::remove_file(mkv_path);
+    }
+}
+
+fn remove_pid_file_if_matches(pid_path: &Path, expected_pid: u32) {
+    let Ok(raw) = fs::read_to_string(pid_path) else {
+        return;
+    };
+    if parse_pid_text(&raw) == Some(expected_pid) {
+        let _ = fs::remove_file(pid_path);
+    }
+}
+
+fn wait_for_child_or_proc(pid: u32, child: &mut Option<Child>, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(c) = child.as_mut() {
+            match c.try_wait() {
+                Ok(Some(_)) | Err(_) => return true,
+                Ok(None) => {}
+            }
+        } else if !is_wf_recorder_proc(Path::new("/proc"), pid) {
+            return true;
+        }
+
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(STOP_POLL_STEP);
+    }
+}
+
+fn finalize_recording_stop(
+    pid: u32,
+    mut child: Option<Child>,
+    pid_path: &Path,
+    output_path: Option<&Path>,
+    remux_mp4: bool,
+) {
+    let _ = send_posix_signal(pid, libc::SIGINT);
+    let exited_on_int = wait_for_child_or_proc(pid, &mut child, SIGINT_GRACE_TIMEOUT);
+
+    if !exited_on_int {
+        let _ = send_posix_signal(pid, libc::SIGTERM);
+        let exited_on_term = wait_for_child_or_proc(pid, &mut child, SIGTERM_GRACE_TIMEOUT);
+        if !exited_on_term {
+            let _ = send_posix_signal(pid, libc::SIGKILL);
+        }
+    }
+
+    if let Some(mut c) = child {
+        let _ = c.wait();
+    }
+
+    remove_pid_file_if_matches(pid_path, pid);
+
+    if remux_mp4 && let Some(mkv_path) = output_path {
+        remux_mkv_to_mp4(mkv_path);
     }
 }
 
@@ -826,5 +1008,150 @@ mod tests {
         // Stopping from error resets cleanly to Idle.
         assert_eq!(ctrl.stop_recording().ok(), Some(false));
         assert_eq!(ctrl.state(), &RecordingState::Idle);
+    }
+
+    #[test]
+    fn stop_recording_is_non_blocking_and_conditional_pid_cleanup_respects_new_pid() {
+        use std::process::{Command, Stdio};
+
+        let Some(tmp) = TempDirGuard::new("stop-nonblock") else {
+            return;
+        };
+        let pid_file = tmp.path().join("rec.pid");
+
+        // Verify conditional PID cleanup only removes when PID matches.
+        assert!(fs::write(&pid_file, "54321\n").is_ok());
+        super::remove_pid_file_if_matches(&pid_file, 11111);
+        assert!(pid_file.exists());
+        assert_eq!(
+            fs::read_to_string(&pid_file).ok().as_deref(),
+            Some("54321\n")
+        );
+        super::remove_pid_file_if_matches(&pid_file, 54321);
+        assert!(!pid_file.exists());
+
+        // Spawn a short-lived sleep child; stop_recording must return immediately without blocking.
+        let Ok(child) = Command::new("sleep")
+            .arg("5")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return;
+        };
+        let child_pid = child.id();
+        assert!(fs::write(&pid_file, format!("{child_pid}\n")).is_ok());
+
+        let mut ctrl = CaptureController::for_test(pid_file, true, true);
+        ctrl.attach_child_for_test(child, None);
+
+        let started = Instant::now();
+        let stopped = ctrl.stop_recording();
+        let elapsed = started.elapsed();
+
+        assert_eq!(stopped.ok(), Some(true));
+        assert_eq!(ctrl.state(), &RecordingState::Idle);
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "stop_recording blocked for {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn build_wf_recorder_args_handles_audio_modes_and_explicit_override() {
+        use std::ffi::OsString;
+
+        use evoker_core::config::RecAudioMode;
+
+        let out = Path::new("/home/user/Videos/evoker-2026.mkv");
+
+        // None: no audio flag added.
+        let args_none = super::build_wf_recorder_args(&[], RecAudioMode::None, Some("sink0"), out);
+        assert_eq!(
+            args_none,
+            vec![OsString::from("-f"), OsString::from(out.as_os_str())]
+        );
+
+        // System with sink: adds --audio=<sink>.monitor.
+        let args_sys = super::build_wf_recorder_args(
+            &["-c".to_owned(), "h264_vaapi".to_owned()],
+            RecAudioMode::System,
+            Some("alsa_output.pci-0000.analog-stereo"),
+            out,
+        );
+        assert_eq!(
+            args_sys,
+            vec![
+                OsString::from("-c"),
+                OsString::from("h264_vaapi"),
+                OsString::from("--audio=alsa_output.pci-0000.analog-stereo.monitor"),
+                OsString::from("-f"),
+                OsString::from(out.as_os_str()),
+            ]
+        );
+
+        // System without sink (pactl failed): continues video-only without aborting.
+        let args_sys_fallback = super::build_wf_recorder_args(&[], RecAudioMode::System, None, out);
+        assert_eq!(
+            args_sys_fallback,
+            vec![OsString::from("-f"), OsString::from(out.as_os_str())]
+        );
+
+        // Mic: adds --audio.
+        let args_mic = super::build_wf_recorder_args(&[], RecAudioMode::Mic, Some("sink0"), out);
+        assert_eq!(
+            args_mic,
+            vec![
+                OsString::from("--audio"),
+                OsString::from("-f"),
+                OsString::from(out.as_os_str()),
+            ]
+        );
+
+        // Explicit --audio / -a in rec_args is respected (no duplicate flag).
+        let explicit = vec!["--audio=custom.monitor".to_owned()];
+        let args_override =
+            super::build_wf_recorder_args(&explicit, RecAudioMode::System, Some("sink0"), out);
+        assert_eq!(
+            args_override,
+            vec![
+                OsString::from("--audio=custom.monitor"),
+                OsString::from("-f"),
+                OsString::from(out.as_os_str()),
+            ]
+        );
+
+        let explicit_short = vec!["-a".to_owned()];
+        let args_override_short =
+            super::build_wf_recorder_args(&explicit_short, RecAudioMode::Mic, None, out);
+        assert_eq!(
+            args_override_short,
+            vec![
+                OsString::from("-a"),
+                OsString::from("-f"),
+                OsString::from(out.as_os_str()),
+            ]
+        );
+    }
+
+    #[test]
+    fn remux_mp4_target_path_converts_mkv_only() {
+        assert_eq!(
+            super::remux_mp4_target_path(Path::new("/home/user/Videos/clip.mkv")),
+            Some(PathBuf::from("/home/user/Videos/clip.mp4"))
+        );
+        assert_eq!(
+            super::remux_mp4_target_path(Path::new("/home/user/Videos/clip.MKV")),
+            Some(PathBuf::from("/home/user/Videos/clip.mp4"))
+        );
+        assert_eq!(
+            super::remux_mp4_target_path(Path::new("/home/user/Videos/clip.mp4")),
+            None
+        );
+        assert_eq!(
+            super::remux_mp4_target_path(Path::new("/home/user/Videos/clip")),
+            None
+        );
     }
 }
