@@ -1,35 +1,53 @@
 //! Shared single-connection `zbus` session bus worker bridged to `calloop`.
 //!
-//! Hosts `org.freedesktop.Notifications` (T13) and is designed to be extended
-//! with StatusNotifierItem / DBusMenu (T15) on the same session D-Bus connection.
+//! Hosts `org.freedesktop.Notifications` (T13) and `org.kde.StatusNotifierWatcher` /
+//! `StatusNotifierItem` + `com.canonical.dbusmenu` (T15) on the same session D-Bus connection.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::poll_fn;
 use std::io::{self, Write as _};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::thread::{self, JoinHandle};
 
 use calloop::channel::{self, Channel, Sender};
-use zbus::Connection;
-use zbus::fdo::{RequestNameFlags, RequestNameReply};
+use zbus::export::futures_core::Stream as _;
+use zbus::fdo::{DBusProxy, RequestNameFlags, RequestNameReply};
+use zbus::message::Type as MessageType;
+use zbus::names::BusName;
+use zbus::proxy::CacheProperties;
+use zbus::{
+    Connection, MatchRule, MessageStream, ObjectPath, OwnedObjectPath, OwnedVariant, Proxy, Variant,
+};
 
 use super::notifications::{
     NOTIFICATIONS_BUS_NAME, NOTIFICATIONS_OBJECT_PATH, NotificationCommand, NotificationEvent,
     NotificationsServer,
 };
+use super::tray::{
+    DBUSMENU_IFACE, SNI_ITEM_IFACE, SNI_WATCHER_BUS_NAME, SNI_WATCHER_IFACE, SNI_WATCHER_PATH,
+    StatusNotifierWatcherServer, TRAY_MAX_ITEMS, TrayCommand, TrayEvent, TrayIconCache, TrayItem,
+    TrayStatus, WatcherRegistry, canonical_item_key, fallback_badge, flatten_dbusmenu,
+    hash_pixmaps, load_icon_by_name, parse_raw_menu_value, parse_sni_service, pixmaps_to_mask,
+    sanitize_tray_text,
+};
+
+const DBUS_IFACE: &str = "org.freedesktop.DBus";
 
 /// Events delivered from the shared session D-Bus worker into the `calloop` event loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionBusEvent {
     Notification(NotificationEvent),
+    Tray(TrayEvent),
 }
 
 /// Commands dispatched from `calloop` to the shared session D-Bus worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionBusCommand {
     Notification(NotificationCommand),
+    Tray(TrayCommand),
 }
 
 /// Handle owning the dedicated session-bus worker thread; shuts down without blocking forever.
@@ -110,26 +128,6 @@ impl CommandQueue {
     fn pop(&self) -> Option<SessionBusCommand> {
         self.pending.lock().ok().and_then(|mut q| q.pop_front())
     }
-
-    async fn next_or_shutdown(&self) -> Option<SessionBusCommand> {
-        poll_fn(|cx| {
-            if let Some(cmd) = self.pop() {
-                return Poll::Ready(Some(cmd));
-            }
-            if self.is_stopped() {
-                return Poll::Ready(None);
-            }
-            self.register(cx.waker());
-            if let Some(cmd) = self.pop() {
-                return Poll::Ready(Some(cmd));
-            }
-            if self.is_stopped() {
-                return Poll::Ready(None);
-            }
-            Poll::Pending
-        })
-        .await
-    }
 }
 
 /// Spawns the lightweight single-connection `zbus` session bus thread.
@@ -148,7 +146,7 @@ pub fn spawn() -> (Channel<SessionBusEvent>, SessionBusHandle) {
         Err(err) => {
             let _ = writeln!(
                 io::stderr(),
-                "{}: warning: failed to spawn session D-Bus thread ({err}); notifications disabled",
+                "{}: warning: failed to spawn session D-Bus thread ({err}); notifications and tray disabled",
                 evoker_core::APP_ID
             );
             None
@@ -156,6 +154,230 @@ pub fn spawn() -> (Channel<SessionBusEvent>, SessionBusHandle) {
     };
 
     (rx, SessionBusHandle { queue, thread })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TrayRole {
+    Watcher,
+    Host { host_name: Option<String> },
+    Disabled,
+}
+
+#[derive(Debug, Clone)]
+struct TrackedItem {
+    bus_name: String,
+    unique_owner: Option<String>,
+    object_path: String,
+    menu_path: Option<String>,
+}
+
+struct TrayRuntime {
+    role: TrayRole,
+    registry: Arc<Mutex<WatcherRegistry>>,
+    tracked: HashMap<String, TrackedItem>,
+    icon_cache: TrayIconCache,
+    tx: Sender<SessionBusEvent>,
+}
+
+impl TrayRuntime {
+    fn new(tx: Sender<SessionBusEvent>, registry: Arc<Mutex<WatcherRegistry>>) -> Self {
+        Self {
+            role: TrayRole::Disabled,
+            registry,
+            tracked: HashMap::new(),
+            icon_cache: TrayIconCache::default(),
+            tx,
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.role != TrayRole::Disabled
+    }
+
+    async fn refresh_item(
+        &mut self,
+        conn: &Connection,
+        dbus: Option<&DBusProxy<'_>>,
+        bus_name: &str,
+        object_path: &str,
+    ) {
+        let key = canonical_item_key(bus_name, object_path);
+        if !self.tracked.contains_key(&key) && self.tracked.len() >= TRAY_MAX_ITEMS {
+            return;
+        }
+        let Some(item) = query_sni_item(conn, &mut self.icon_cache, bus_name, object_path).await
+        else {
+            return;
+        };
+        let unique_owner = resolve_unique_owner(dbus, bus_name).await;
+        self.tracked.insert(
+            key,
+            TrackedItem {
+                bus_name: bus_name.to_owned(),
+                unique_owner,
+                object_path: object_path.to_owned(),
+                menu_path: item.menu_path.clone(),
+            },
+        );
+        let _ = self
+            .tx
+            .send(SessionBusEvent::Tray(TrayEvent::Upsert(Box::new(item))));
+    }
+
+    async fn remove_item(&mut self, conn: &Connection, key: &str) {
+        let removed_tracked = self.tracked.remove(key).is_some();
+        if self.role == TrayRole::Watcher {
+            if let Ok(mut reg) = self.registry.lock() {
+                let _ = reg.remove_by_bus_name(key);
+            }
+            emit_watcher_unregistered(conn, key).await;
+        }
+        if removed_tracked {
+            let _ = self.tx.send(SessionBusEvent::Tray(TrayEvent::Remove {
+                key: key.to_owned(),
+            }));
+        }
+    }
+
+    async fn handle_owner_vanished(&mut self, conn: &Connection, name: &str) {
+        let matching_keys: Vec<String> = self
+            .tracked
+            .iter()
+            .filter(|(_, info)| info.bus_name == name || info.unique_owner.as_deref() == Some(name))
+            .map(|(k, _)| k.clone())
+            .collect();
+
+        if self.role == TrayRole::Watcher {
+            let reg_removed = self
+                .registry
+                .lock()
+                .map(|mut reg| reg.remove_by_bus_name(name))
+                .unwrap_or_default();
+            for key in &reg_removed {
+                emit_watcher_unregistered(conn, key).await;
+            }
+        }
+
+        for key in matching_keys {
+            self.tracked.remove(&key);
+            if self.role == TrayRole::Watcher {
+                emit_watcher_unregistered(conn, &key).await;
+            }
+            let _ = self
+                .tx
+                .send(SessionBusEvent::Tray(TrayEvent::Remove { key }));
+        }
+    }
+
+    async fn handle_sni_signal(
+        &mut self,
+        conn: &Connection,
+        dbus: Option<&DBusProxy<'_>>,
+        sender: &str,
+        path: &str,
+    ) {
+        let targets: Vec<(String, String)> = self
+            .tracked
+            .values()
+            .filter(|info| {
+                info.object_path == path
+                    && (info.bus_name == sender || info.unique_owner.as_deref() == Some(sender))
+            })
+            .map(|info| (info.bus_name.clone(), info.object_path.clone()))
+            .collect();
+        for (bus, obj) in targets {
+            self.refresh_item(conn, dbus, &bus, &obj).await;
+        }
+    }
+
+    async fn dispatch_command(
+        &mut self,
+        conn: &Connection,
+        dbus: Option<&DBusProxy<'_>>,
+        cmd: TrayCommand,
+    ) {
+        match cmd {
+            TrayCommand::ItemRegistered {
+                bus_name,
+                object_path,
+            } => {
+                self.refresh_item(conn, dbus, &bus_name, &object_path).await;
+            }
+            TrayCommand::Activate { item_key, x, y } => {
+                let Some(info) = self.tracked.get(&item_key).cloned() else {
+                    return;
+                };
+                if let Some(proxy) =
+                    build_dynamic_proxy(conn, &info.bus_name, &info.object_path, SNI_ITEM_IFACE)
+                        .await
+                {
+                    let _ = proxy.call_noreply("Activate", &(x, y)).await;
+                }
+            }
+            TrayCommand::FetchMenu { item_key } => {
+                let entries = match self.tracked.get(&item_key).cloned() {
+                    Some(info) => match info.menu_path.as_deref() {
+                        Some(menu_path) => fetch_dbusmenu(conn, &info.bus_name, menu_path).await,
+                        None => Vec::new(),
+                    },
+                    None => Vec::new(),
+                };
+                let _ = self.tx.send(SessionBusEvent::Tray(TrayEvent::MenuLoaded {
+                    item_key,
+                    entries,
+                }));
+            }
+            TrayCommand::MenuClick {
+                item_key,
+                menu_item_id,
+            } => {
+                let Some(info) = self.tracked.get(&item_key).cloned() else {
+                    return;
+                };
+                let Some(menu_path) = info.menu_path.as_deref() else {
+                    return;
+                };
+                if let Some(proxy) =
+                    build_dynamic_proxy(conn, &info.bus_name, menu_path, DBUSMENU_IFACE).await
+                {
+                    let empty_data = Variant::from("");
+                    let _ = proxy
+                        .call_noreply("Event", &(menu_item_id, "clicked", empty_data, 0u32))
+                        .await;
+                }
+            }
+        }
+    }
+}
+
+enum SessionItem {
+    Message(zbus::Result<zbus::Message>),
+    Command(SessionBusCommand),
+    Shutdown,
+}
+
+async fn next_event(stream: &mut MessageStream, queue: &CommandQueue) -> SessionItem {
+    poll_fn(|cx| {
+        if queue.is_stopped() {
+            return Poll::Ready(SessionItem::Shutdown);
+        }
+        if let Some(cmd) = queue.pop() {
+            return Poll::Ready(SessionItem::Command(cmd));
+        }
+        queue.register(cx.waker());
+        if queue.is_stopped() {
+            return Poll::Ready(SessionItem::Shutdown);
+        }
+        if let Some(cmd) = queue.pop() {
+            return Poll::Ready(SessionItem::Command(cmd));
+        }
+        match Pin::new(&mut *stream).poll_next(cx) {
+            Poll::Ready(Some(item)) => Poll::Ready(SessionItem::Message(item)),
+            Poll::Ready(None) => Poll::Ready(SessionItem::Shutdown),
+            Poll::Pending => Poll::Pending,
+        }
+    })
+    .await
 }
 
 async fn run_session_bus(tx: Sender<SessionBusEvent>, queue: Arc<CommandQueue>) {
@@ -167,7 +389,7 @@ async fn run_session_bus(tx: Sender<SessionBusEvent>, queue: Arc<CommandQueue>) 
         Ok(conn) => conn,
         Err(err) => {
             warn_session_bus(&format!(
-                "session D-Bus unavailable ({err}); notifications disabled"
+                "session D-Bus unavailable ({err}); notifications and tray disabled"
             ));
             return;
         }
@@ -177,20 +399,422 @@ async fn run_session_bus(tx: Sender<SessionBusEvent>, queue: Arc<CommandQueue>) 
         return;
     }
 
-    let notifications_active = register_notifications(&conn, tx).await;
-    if !notifications_active {
+    // Create the single message stream before installing match rules so no signal is missed.
+    let mut stream = MessageStream::from(&conn);
+    let dbus_proxy = DBusProxy::new(&conn).await.ok();
+
+    let notifications_active = register_notifications(&conn, tx.clone()).await;
+
+    let registry = Arc::new(Mutex::new(WatcherRegistry::default()));
+    let mut tray = TrayRuntime::new(tx, Arc::clone(&registry));
+    let initial_items = init_tray(&conn, dbus_proxy.as_ref(), &queue, &mut tray).await;
+
+    if !notifications_active && !tray.is_active() {
         return;
     }
 
-    while let Some(cmd) = queue.next_or_shutdown().await {
-        match cmd {
-            SessionBusCommand::Notification(notif_cmd) => {
-                dispatch_notification_command(&conn, notif_cmd).await;
+    for (bus_name, object_path) in initial_items {
+        if queue.is_stopped() {
+            break;
+        }
+        tray.refresh_item(&conn, dbus_proxy.as_ref(), &bus_name, &object_path)
+            .await;
+    }
+
+    loop {
+        match next_event(&mut stream, &queue).await {
+            SessionItem::Shutdown => break,
+            SessionItem::Command(SessionBusCommand::Notification(notif_cmd)) => {
+                if notifications_active {
+                    dispatch_notification_command(&conn, notif_cmd).await;
+                }
+            }
+            SessionItem::Command(SessionBusCommand::Tray(tray_cmd)) => {
+                if tray.is_active() {
+                    tray.dispatch_command(&conn, dbus_proxy.as_ref(), tray_cmd)
+                        .await;
+                }
+            }
+            SessionItem::Message(item) => {
+                if !tray.is_active() {
+                    continue;
+                }
+                let Ok(msg) = item else {
+                    continue;
+                };
+                handle_session_signal(&conn, dbus_proxy.as_ref(), &mut tray, &msg).await;
             }
         }
     }
 
-    let _ = conn.release_name(NOTIFICATIONS_BUS_NAME).await;
+    if notifications_active {
+        let _ = conn.release_name(NOTIFICATIONS_BUS_NAME).await;
+    }
+    match &tray.role {
+        TrayRole::Watcher => {
+            let _ = conn.release_name(SNI_WATCHER_BUS_NAME).await;
+        }
+        TrayRole::Host {
+            host_name: Some(name),
+        } => {
+            let _ = conn.release_name(name.as_str()).await;
+        }
+        TrayRole::Host { host_name: None } | TrayRole::Disabled => {}
+    }
+}
+
+async fn init_tray(
+    conn: &Connection,
+    dbus: Option<&DBusProxy<'_>>,
+    queue: &Arc<CommandQueue>,
+    tray: &mut TrayRuntime,
+) -> Vec<(String, String)> {
+    let q_clone = Arc::clone(queue);
+    let server = StatusNotifierWatcherServer::new(
+        Arc::clone(&tray.registry),
+        Arc::new(move |bus_name, object_path| {
+            q_clone.push(SessionBusCommand::Tray(TrayCommand::ItemRegistered {
+                bus_name,
+                object_path,
+            }));
+        }),
+    );
+
+    let at_ok = conn.object_server().at(SNI_WATCHER_PATH, server).await;
+    let claim_result = if at_ok.is_ok() {
+        Some(
+            conn.request_name_with_flags(SNI_WATCHER_BUS_NAME, RequestNameFlags::DO_NOT_QUEUE)
+                .await,
+        )
+    } else {
+        None
+    };
+
+    match claim_result {
+        Some(Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner)) => {
+            tray.role = TrayRole::Watcher;
+            if let Some(dbus_proxy) = dbus {
+                install_common_tray_rules(dbus_proxy).await;
+            }
+            return Vec::new();
+        }
+        _ => {
+            if at_ok.is_ok() {
+                let _ = conn
+                    .object_server()
+                    .remove::<StatusNotifierWatcherServer, _>(SNI_WATCHER_PATH)
+                    .await;
+            }
+        }
+    }
+
+    // Another StatusNotifierWatcher already exists (or claiming failed): register as a Host.
+    let Some(watcher_proxy) = build_dynamic_proxy(
+        conn,
+        SNI_WATCHER_BUS_NAME,
+        SNI_WATCHER_PATH,
+        SNI_WATCHER_IFACE,
+    )
+    .await
+    else {
+        warn_session_bus(
+            "failed to connect to existing StatusNotifierWatcher; system tray disabled",
+        );
+        return Vec::new();
+    };
+
+    let host_bus_name = format!("org.kde.StatusNotifierHost-{}", std::process::id());
+    let claimed_host = conn
+        .request_name_with_flags(host_bus_name.as_str(), RequestNameFlags::DO_NOT_QUEUE)
+        .await
+        .is_ok_and(|r| {
+            matches!(
+                r,
+                RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner
+            )
+        });
+    let reg_name = if claimed_host {
+        host_bus_name.as_str()
+    } else {
+        conn.unique_name()
+            .map_or(host_bus_name.as_str(), |u| u.as_str())
+    };
+
+    if let Err(err) = watcher_proxy
+        .call_noreply("RegisterStatusNotifierHost", &(reg_name,))
+        .await
+    {
+        if claimed_host {
+            let _ = conn.release_name(host_bus_name.as_str()).await;
+        }
+        warn_session_bus(&format!(
+            "failed to register as StatusNotifierHost ({err}); system tray disabled"
+        ));
+        return Vec::new();
+    }
+
+    tray.role = TrayRole::Host {
+        host_name: claimed_host.then_some(host_bus_name),
+    };
+
+    if let Some(dbus_proxy) = dbus {
+        install_common_tray_rules(dbus_proxy).await;
+        add_signal_rule(
+            dbus_proxy,
+            SNI_WATCHER_IFACE,
+            "StatusNotifierItemRegistered",
+        )
+        .await;
+        add_signal_rule(
+            dbus_proxy,
+            SNI_WATCHER_IFACE,
+            "StatusNotifierItemUnregistered",
+        )
+        .await;
+    }
+
+    let existing: Vec<String> = watcher_proxy
+        .get_property("RegisteredStatusNotifierItems")
+        .await
+        .unwrap_or_default();
+    existing
+        .into_iter()
+        .filter_map(|svc| parse_sni_service(&svc, None))
+        .collect()
+}
+
+async fn install_common_tray_rules(dbus: &DBusProxy<'_>) {
+    add_signal_rule(dbus, DBUS_IFACE, "NameOwnerChanged").await;
+    for member in ["NewIcon", "NewStatus", "NewTitle", "NewAttentionIcon"] {
+        add_signal_rule(dbus, SNI_ITEM_IFACE, member).await;
+    }
+}
+
+async fn add_signal_rule(dbus: &DBusProxy<'_>, iface: &str, member: &str) {
+    let Ok(rule) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .interface(iface)
+        .member(member)
+        .build()
+    else {
+        return;
+    };
+    let _ = dbus.add_match_rule(rule).await;
+}
+
+async fn handle_session_signal(
+    conn: &Connection,
+    dbus: Option<&DBusProxy<'_>>,
+    tray: &mut TrayRuntime,
+    msg: &zbus::Message,
+) {
+    let header = msg.header();
+    if header.message_type() != MessageType::Signal {
+        return;
+    }
+    let Some(iface) = header.interface().map(|i| i.as_str()) else {
+        return;
+    };
+    let Some(member) = header.member().map(|m| m.as_str()) else {
+        return;
+    };
+
+    if iface == DBUS_IFACE && member == "NameOwnerChanged" {
+        if let Ok((name, _old, new_owner)) = msg.body().deserialize::<(String, String, String)>()
+            && new_owner.is_empty()
+        {
+            tray.handle_owner_vanished(conn, &name).await;
+        }
+        return;
+    }
+
+    if iface == SNI_WATCHER_IFACE {
+        if member == "StatusNotifierItemRegistered" {
+            if let Ok(service) = msg.body().deserialize::<String>()
+                && let Some((bus_name, object_path)) = parse_sni_service(&service, None)
+            {
+                tray.refresh_item(conn, dbus, &bus_name, &object_path).await;
+            }
+        } else if member == "StatusNotifierItemUnregistered"
+            && let Ok(service) = msg.body().deserialize::<String>()
+        {
+            let key = parse_sni_service(&service, None)
+                .map_or(service, |(b, p)| canonical_item_key(&b, &p));
+            tray.remove_item(conn, &key).await;
+        }
+        return;
+    }
+
+    if iface == SNI_ITEM_IFACE
+        && matches!(
+            member,
+            "NewIcon" | "NewStatus" | "NewTitle" | "NewAttentionIcon"
+        )
+        && let Some(sender) = header.sender().map(|s| s.as_str())
+        && let Some(path) = header.path().map(|p| p.as_str())
+    {
+        tray.handle_sni_signal(conn, dbus, sender, path).await;
+    }
+}
+
+async fn emit_watcher_unregistered(conn: &Connection, key: &str) {
+    let Ok(iface_ref) = conn
+        .object_server()
+        .interface::<_, StatusNotifierWatcherServer>(SNI_WATCHER_PATH)
+        .await
+    else {
+        return;
+    };
+    let _ = StatusNotifierWatcherServer::status_notifier_item_unregistered(
+        iface_ref.signal_emitter(),
+        key,
+    )
+    .await;
+}
+
+async fn resolve_unique_owner(dbus: Option<&DBusProxy<'_>>, bus_name: &str) -> Option<String> {
+    if bus_name.starts_with(':') {
+        return Some(bus_name.to_owned());
+    }
+    let dbus = dbus?;
+    let parsed = BusName::try_from(bus_name).ok()?;
+    dbus.get_name_owner(parsed)
+        .await
+        .ok()
+        .map(|owner| owner.to_string())
+}
+
+async fn build_dynamic_proxy(
+    conn: &Connection,
+    dest: &str,
+    path: &str,
+    iface: &'static str,
+) -> Option<Proxy<'static>> {
+    let dest_owned: BusName<'static> = BusName::try_from(dest).ok()?.to_owned();
+    let path_owned: ObjectPath<'static> = ObjectPath::try_from(path).ok()?.to_owned();
+    zbus::proxy::Builder::<Proxy<'static>>::new(conn)
+        .destination(dest_owned)
+        .path(path_owned)
+        .interface(iface)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+        .ok()
+}
+
+async fn query_sni_item(
+    conn: &Connection,
+    cache: &mut TrayIconCache,
+    bus_name: &str,
+    object_path: &str,
+) -> Option<TrayItem> {
+    let proxy = build_dynamic_proxy(conn, bus_name, object_path, SNI_ITEM_IFACE).await?;
+
+    let raw_id: String = proxy.get_property("Id").await.unwrap_or_default();
+    let raw_title: String = proxy.get_property("Title").await.unwrap_or_default();
+    let raw_status: String = proxy.get_property("Status").await.unwrap_or_default();
+    let status = TrayStatus::from_sni_str(&raw_status);
+
+    let icon_name: String = proxy.get_property("IconName").await.unwrap_or_default();
+    let attention_icon_name: String = if status.needs_attention() {
+        proxy
+            .get_property("AttentionIconName")
+            .await
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
+    let pixmaps: Vec<(i32, i32, Vec<u8>)> =
+        proxy.get_property("IconPixmap").await.unwrap_or_default();
+    let attention_pixmaps: Vec<(i32, i32, Vec<u8>)> = if status.needs_attention() {
+        proxy
+            .get_property("AttentionIconPixmap")
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let chosen_pixmaps = if !attention_pixmaps.is_empty() {
+        &attention_pixmaps
+    } else {
+        &pixmaps
+    };
+    let chosen_icon_name = if !attention_icon_name.trim().is_empty() {
+        attention_icon_name.trim()
+    } else {
+        icon_name.trim()
+    };
+
+    let icon = if !chosen_pixmaps.is_empty() {
+        let key = format!("pix:{:016x}", hash_pixmaps(chosen_pixmaps));
+        cache.get_or_insert_with(&key, || pixmaps_to_mask(chosen_pixmaps))
+    } else if !chosen_icon_name.is_empty() {
+        let key = format!("name:{chosen_icon_name}");
+        cache.get_or_insert_with(&key, || load_icon_by_name(chosen_icon_name))
+    } else {
+        None
+    };
+
+    let menu_path = proxy
+        .get_property::<OwnedObjectPath>("Menu")
+        .await
+        .ok()
+        .map(|p| p.as_str().to_owned())
+        .filter(|p| !p.is_empty() && p != "/");
+
+    let item_is_menu = proxy
+        .get_property::<bool>("ItemIsMenu")
+        .await
+        .unwrap_or(false);
+
+    let id = sanitize_tray_text(&raw_id);
+    let title = sanitize_tray_text(&raw_title);
+    let badge = fallback_badge(&id, &title);
+
+    Some(TrayItem {
+        key: canonical_item_key(bus_name, object_path),
+        bus_name: bus_name.to_owned(),
+        object_path: object_path.to_owned(),
+        id,
+        title,
+        badge,
+        status,
+        icon,
+        menu_path,
+        item_is_menu,
+    })
+}
+
+type RawDbusMenuReply = (u32, (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>));
+
+async fn fetch_dbusmenu(
+    conn: &Connection,
+    bus_name: &str,
+    menu_path: &str,
+) -> Vec<super::tray::TrayMenuEntry> {
+    let Some(proxy) = build_dynamic_proxy(conn, bus_name, menu_path, DBUSMENU_IFACE).await else {
+        return Vec::new();
+    };
+    let prop_names: Vec<&str> = Vec::new();
+    let reply: zbus::Result<RawDbusMenuReply> =
+        proxy.call("GetLayout", &(0i32, -1i32, prop_names)).await;
+    let Ok((_revision, (id, properties, raw_children))) = reply else {
+        return Vec::new();
+    };
+    let mut children = Vec::new();
+    for child in raw_children {
+        if let Some(parsed) = parse_raw_menu_value(child, 1) {
+            children.push(parsed);
+        }
+    }
+    let root = super::tray::RawMenuNode {
+        id,
+        properties,
+        children,
+    };
+    flatten_dbusmenu(&root)
 }
 
 async fn register_notifications(conn: &Connection, tx: Sender<SessionBusEvent>) -> bool {

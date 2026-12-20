@@ -230,6 +230,7 @@ impl<'a> Painter<'a> {
 
     /// Draws `items` left-to-right starting at `x`, never exceeding `limit_x`.
     /// Returns the x position after the last drawn item.
+    #[allow(dead_code)]
     pub fn row(&mut self, mut x: i32, limit_x: i32, items: &[(String, i32, CellColors)]) -> i32 {
         let gap = self.px(CELL_GAP);
         for (text, min_w, colors) in items {
@@ -244,6 +245,7 @@ impl<'a> Painter<'a> {
     }
 
     /// Total width of `items` laid out with gaps.
+    #[allow(dead_code)]
     pub fn row_width(&mut self, items: &[(String, i32, CellColors)]) -> i32 {
         let gap = self.px(CELL_GAP);
         let mut total = 0i32;

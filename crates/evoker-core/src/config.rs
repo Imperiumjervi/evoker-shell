@@ -151,6 +151,8 @@ pub enum BarModule {
     Launcher,
     Metrics,
     Volume,
+    /// Compact system tray (SNI) icons + `+N` overflow chip; hidden when empty.
+    Tray,
     /// Compact power-profile indicator (`PWR` / `BAL` / `PRF`); hidden when the daemon is absent.
     PowerProfile,
     /// Compact power/session button opening the `evoker:power` modal.
@@ -232,6 +234,7 @@ impl Default for BarsConfig {
                 BarModule::Apps,
                 BarModule::Clock,
                 BarModule::Battery,
+                BarModule::Tray,
                 BarModule::PowerProfile,
                 BarModule::Power,
             ],
@@ -605,6 +608,7 @@ mod tests {
                 BarModule::Apps,
                 BarModule::Clock,
                 BarModule::Battery,
+                BarModule::Tray,
                 BarModule::PowerProfile,
                 BarModule::Power
             ]
@@ -614,10 +618,11 @@ mod tests {
             legacy.bars.top,
             vec![BarModule::Workspaces, BarModule::Clock]
         );
-        let optional = Config::from_toml_str("[bars]\ntop = [\"power_profile\", \"power\"]\n")?;
+        let optional =
+            Config::from_toml_str("[bars]\ntop = [\"tray\", \"power_profile\", \"power\"]\n")?;
         assert_eq!(
             optional.bars.top,
-            vec![BarModule::PowerProfile, BarModule::Power]
+            vec![BarModule::Tray, BarModule::PowerProfile, BarModule::Power]
         );
         assert_eq!(
             parsed.bars.bottom,

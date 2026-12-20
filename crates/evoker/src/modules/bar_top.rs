@@ -8,17 +8,27 @@ use evoker_core::{
 };
 
 use super::bar_common::{CELL_GAP, CellColors, EDGE_PAD, Painter};
+use super::tray_popup::draw_icon_mask;
+use crate::render::{fill_rect, stroke_rect_border};
 use crate::sources::niri::{AppView, WorkspaceView};
+use crate::sources::tray::{IconMask, TRAY_MAX_VISIBLE, TrayItem};
 
 /// Minimum logical cell widths.
 const WORKSPACE_MIN_W: f32 = 22.0;
 const APP_MIN_W: f32 = 46.0;
+const TRAY_CELL_W: f32 = 22.0;
+const TRAY_ICON_LOGICAL_PX: f32 = 16.0;
+const TRAY_CELL_MARGIN_Y: f32 = 3.0;
 
 /// Interactive target inside `evoker:bar-top`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopHitTarget {
     Workspace(u64),
     App(u64),
+    /// Visible tray item index (`0..TRAY_MAX_VISIBLE`).
+    TrayItem(usize),
+    /// `+N` overflow chip opening `[ TRAY · +N OCULTOS ]`.
+    TrayOverflow,
     /// Compact `PWR` / `BAL` / `PRF` indicator opening `evoker:power-profile`.
     PowerProfile,
     /// Compact power button opening `evoker:power`.
@@ -72,6 +82,14 @@ pub struct TopView<'a> {
     pub clock: &'a str,
     /// Battery text; `None` when no battery is present (omitted without reserving space).
     pub battery: Option<&'a str>,
+    /// Visible tray items (at most [`TRAY_MAX_VISIBLE`]); empty omits the module with zero width.
+    pub tray_items: &'a [TrayItem],
+    /// Count of hidden tray items rendered as `+N` when `> 0`.
+    pub tray_hidden_count: usize,
+    /// Key of the tray item whose contextual menu is currently open (focus style).
+    pub tray_open_item: Option<&'a str>,
+    /// `true` while `[ TRAY · +N OCULTOS ]` is open (focus style on `+N`).
+    pub tray_hidden_open: bool,
     /// Compact power-profile label; `None` hides the module without reserving space.
     pub power_profile: Option<&'a str>,
     /// `true` while `evoker:power-profile` is open (focus style).
@@ -81,8 +99,76 @@ pub struct TopView<'a> {
     pub hovered: Option<TopHitTarget>,
 }
 
-type Item = (String, i32, CellColors);
-type RightItem = (Item, Option<TopHitTarget>);
+enum RightCell<'a> {
+    Text(String, i32, CellColors),
+    Icon(&'a IconMask, CellColors),
+}
+
+type RightItem<'a> = (RightCell<'a>, Option<TopHitTarget>);
+
+fn tray_cell_colors(palette: &Palette, focused: bool, urgent: bool, hovered: bool) -> CellColors {
+    let theme = Theme::from_palette(*palette);
+    if urgent {
+        let c = theme.state_colors(ComponentState::Error);
+        return CellColors {
+            fill: c.bg,
+            border: c.border,
+            fg: c.fg,
+        };
+    }
+    if focused {
+        let c = theme.state_colors(ComponentState::Focus);
+        return CellColors {
+            fill: c.bg,
+            border: c.border,
+            fg: c.fg,
+        };
+    }
+    if hovered {
+        let c = theme.state_colors(ComponentState::Hover);
+        return CellColors {
+            fill: c.bg,
+            border: c.border,
+            fg: c.fg,
+        };
+    }
+    CellColors::chip(palette)
+}
+
+fn measure_right_cell(p: &mut Painter<'_>, cell: &RightCell<'_>) -> i32 {
+    match cell {
+        RightCell::Text(text, min_w, _) => p.measure(text, *min_w),
+        RightCell::Icon(_, _) => p
+            .px(TRAY_CELL_W)
+            .max(p.px(TRAY_ICON_LOGICAL_PX).saturating_add(4)),
+    }
+}
+
+fn draw_tray_icon_cell(p: &mut Painter<'_>, x: i32, mask: &IconMask, colors: CellColors) -> i32 {
+    let icon_px = p.px(TRAY_ICON_LOGICAL_PX).max(8);
+    let w = p.px(TRAY_CELL_W).max(icon_px.saturating_add(4));
+    let bar_h = p.pixmap.height();
+    let my = u32::try_from(p.px(TRAY_CELL_MARGIN_Y)).unwrap_or(0);
+    let margin = if bar_h > my.saturating_mul(2).saturating_add(2) {
+        my
+    } else {
+        0
+    };
+    let cell_h = bar_h.saturating_sub(margin.saturating_mul(2)).max(1);
+    let y = i32::try_from(margin).unwrap_or(0);
+    let wu = u32::try_from(w).unwrap_or(0);
+    let border_px = u32::try_from(p.px(1.0).max(1)).unwrap_or(1);
+
+    fill_rect(p.pixmap, x, y, wu, cell_h, colors.fill);
+    stroke_rect_border(p.pixmap, x, y, wu, cell_h, border_px, colors.border);
+
+    let icon_u = u32::try_from(icon_px).unwrap_or(16).min(cell_h);
+    let icon_i = i32::try_from(icon_u).unwrap_or(16);
+    let ix = x.saturating_add((w.saturating_sub(icon_i)) / 2);
+    let iy = y.saturating_add(i32::try_from(cell_h.saturating_sub(icon_u) / 2).unwrap_or(0));
+    draw_icon_mask(p.pixmap, ix, iy, icon_u, mask, colors.fg);
+    w
+}
 
 fn interactive_cell_colors(
     palette: &Palette,
@@ -111,22 +197,61 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     let bar_h = p.pixmap.height();
     let palette = *p.palette;
 
-    let mut right: Vec<RightItem> = Vec::new();
+    let mut right: Vec<RightItem<'_>> = Vec::new();
+    let tray_min_w = p.px(TRAY_CELL_W);
     for module in view.modules {
         match module {
             BarModule::Clock if !view.clock.is_empty() => {
-                right.push(((view.clock.to_owned(), 0, CellColors::chip(&palette)), None));
+                right.push((
+                    RightCell::Text(view.clock.to_owned(), 0, CellColors::chip(&palette)),
+                    None,
+                ));
             }
             BarModule::Battery => {
                 if let Some(text) = view.battery {
-                    right.push(((text.to_owned(), 0, CellColors::chip(&palette)), None));
+                    right.push((
+                        RightCell::Text(text.to_owned(), 0, CellColors::chip(&palette)),
+                        None,
+                    ));
+                }
+            }
+            BarModule::Tray => {
+                if !view.tray_items.is_empty() || view.tray_hidden_count > 0 {
+                    for (idx, item) in view.tray_items.iter().take(TRAY_MAX_VISIBLE).enumerate() {
+                        let target = TopHitTarget::TrayItem(idx);
+                        let colors = tray_cell_colors(
+                            &palette,
+                            view.tray_open_item == Some(item.key.as_str()),
+                            item.status.needs_attention(),
+                            view.hovered == Some(target),
+                        );
+                        let cell = match item.icon.as_ref() {
+                            Some(mask) => RightCell::Icon(mask, colors),
+                            None => RightCell::Text(item.badge.clone(), tray_min_w, colors),
+                        };
+                        right.push((cell, Some(target)));
+                    }
+                    if view.tray_hidden_count > 0 {
+                        let target = TopHitTarget::TrayOverflow;
+                        let colors = interactive_cell_colors(
+                            &palette,
+                            view.tray_hidden_open,
+                            false,
+                            false,
+                            view.hovered == Some(target),
+                        );
+                        right.push((
+                            RightCell::Text(format!("+{}", view.tray_hidden_count), 0, colors),
+                            Some(target),
+                        ));
+                    }
                 }
             }
             BarModule::PowerProfile => {
                 if let Some(text) = view.power_profile {
                     let target = TopHitTarget::PowerProfile;
                     right.push((
-                        (
+                        RightCell::Text(
                             text.to_owned(),
                             0,
                             interactive_cell_colors(
@@ -144,7 +269,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
             BarModule::Power => {
                 let target = TopHitTarget::Power;
                 right.push((
-                    (
+                    RightCell::Text(
                         POWER_BUTTON_LABEL.to_owned(),
                         0,
                         interactive_cell_colors(
@@ -161,8 +286,13 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
             _ => {}
         }
     }
-    let right_items: Vec<Item> = right.iter().map(|(item, _)| item.clone()).collect();
-    let right_w = p.row_width(&right_items);
+    let mut right_w = 0i32;
+    for (i, (cell, _)) in right.iter().enumerate() {
+        if i > 0 {
+            right_w = right_w.saturating_add(gap);
+        }
+        right_w = right_w.saturating_add(measure_right_cell(p, cell));
+    }
     let right_x = if right.is_empty() {
         p.width().saturating_sub(edge)
     } else {
@@ -229,27 +359,29 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         }
     }
 
-    // Right-aligned row painted by the shared painter; interactive cells record hit regions with
-    // the exact same placement rules (`Painter::row` stops at the first cell that overflows).
+    // Right-aligned row painted left-to-right; stops at the first cell that overflows.
     let mut rx = right_x.max(edge);
     let width = p.width();
-    for ((text, min_w, _), target) in &right {
-        let w = p.measure(text, *min_w);
+    for (cell, target) in &right {
+        let w = measure_right_cell(p, cell);
         if rx.saturating_add(w) > width {
             break;
         }
+        let drawn_w = match cell {
+            RightCell::Text(text, min_w, colors) => p.cell(rx, *min_w, text, *colors),
+            RightCell::Icon(mask, colors) => draw_tray_icon_cell(p, rx, mask, *colors),
+        };
         if let Some(target) = *target {
             layout.regions.push(TopHitRegion {
                 x: rx,
                 y: 0,
-                w: u32::try_from(w).unwrap_or(0),
+                w: u32::try_from(drawn_w).unwrap_or(0),
                 h: bar_h,
                 target,
             });
         }
-        rx = rx.saturating_add(w).saturating_add(gap);
+        rx = rx.saturating_add(drawn_w).saturating_add(gap);
     }
-    p.row(right_x.max(edge), width, &right_items);
     layout
 }
 
@@ -265,13 +397,15 @@ mod tests {
     };
     use crate::render::new_opaque_pixmap;
     use crate::sources::niri::{AppView, WorkspaceView};
+    use crate::sources::tray::{IconMask, TrayItem, TrayStatus};
     use crate::wayland::output::ScaleFactor;
 
-    const MODULES: [BarModule; 6] = [
+    const MODULES: [BarModule; 7] = [
         BarModule::Workspaces,
         BarModule::Apps,
         BarModule::Clock,
         BarModule::Battery,
+        BarModule::Tray,
         BarModule::PowerProfile,
         BarModule::Power,
     ];
@@ -304,6 +438,10 @@ mod tests {
             apps,
             clock: "07/03 09:05",
             battery,
+            tray_items: &[],
+            tray_hidden_count: 0,
+            tray_open_item: None,
+            tray_hidden_open: false,
             power_profile: None,
             power_profile_open: false,
             power_open: false,
@@ -464,6 +602,10 @@ mod tests {
             apps: &[],
             clock: "07/03 09:05",
             battery: None,
+            tray_items: &[],
+            tray_hidden_count: 0,
+            tray_open_item: None,
+            tray_hidden_open: false,
             power_profile: profile,
             power_profile_open: false,
             power_open: false,
@@ -516,5 +658,109 @@ mod tests {
             return;
         };
         assert_ne!(with.data(), hover.data());
+    }
+
+    #[test]
+    fn tray_reserves_no_space_when_empty_and_renders_icons_badges_overflow_and_attention() {
+        let Some(mut text) = engine() else {
+            return;
+        };
+        let palette = Palette::default();
+        let scale = ScaleFactor::default();
+        let (pw, ph) = scale.physical_size(640, 28);
+
+        let Ok(mut empty_pm) = new_opaque_pixmap(pw, ph, palette.surface) else {
+            return;
+        };
+        let empty_layout = {
+            let mut painter = Painter::new(&mut empty_pm, &mut text, &palette, scale);
+            draw(
+                &mut painter,
+                &TopView {
+                    modules: &MODULES,
+                    workspaces: &[],
+                    apps: &[],
+                    clock: "07/03 09:05",
+                    battery: None,
+                    tray_items: &[],
+                    tray_hidden_count: 0,
+                    tray_open_item: None,
+                    tray_hidden_open: false,
+                    power_profile: None,
+                    power_profile_open: false,
+                    power_open: false,
+                    hovered: None,
+                },
+            )
+        };
+        assert_opaque(&empty_pm);
+        // Only the power button is interactive when tray is empty.
+        assert_eq!(empty_layout.regions.len(), 1);
+        assert_eq!(empty_layout.regions[0].target, TopHitTarget::Power);
+
+        let items = [
+            TrayItem {
+                key: ":1.1/StatusNotifierItem".to_owned(),
+                bus_name: ":1.1".to_owned(),
+                object_path: "/StatusNotifierItem".to_owned(),
+                id: "obs".to_owned(),
+                title: "OBS Studio".to_owned(),
+                badge: "OB".to_owned(),
+                status: TrayStatus::Active,
+                icon: Some(IconMask { alpha: [0xFF; 256] }),
+                menu_path: Some("/MenuBar".to_owned()),
+                item_is_menu: false,
+            },
+            TrayItem {
+                key: ":1.2/StatusNotifierItem".to_owned(),
+                bus_name: ":1.2".to_owned(),
+                object_path: "/StatusNotifierItem".to_owned(),
+                id: "steam".to_owned(),
+                title: "Steam".to_owned(),
+                badge: "ST".to_owned(),
+                status: TrayStatus::NeedsAttention,
+                icon: None,
+                menu_path: Some("/MenuBar".to_owned()),
+                item_is_menu: true,
+            },
+        ];
+
+        let Ok(mut with_tray_pm) = new_opaque_pixmap(pw, ph, palette.surface) else {
+            return;
+        };
+        let tray_layout = {
+            let mut painter = Painter::new(&mut with_tray_pm, &mut text, &palette, scale);
+            draw(
+                &mut painter,
+                &TopView {
+                    modules: &MODULES,
+                    workspaces: &[],
+                    apps: &[],
+                    clock: "07/03 09:05",
+                    battery: None,
+                    tray_items: &items,
+                    tray_hidden_count: 3,
+                    tray_open_item: None,
+                    tray_hidden_open: false,
+                    power_profile: None,
+                    power_profile_open: false,
+                    power_open: false,
+                    hovered: None,
+                },
+            )
+        };
+        assert_opaque(&with_tray_pm);
+        assert_ne!(empty_pm.data(), with_tray_pm.data());
+        // 2 tray items + "+3" overflow chip + Power button.
+        assert_eq!(tray_layout.regions.len(), 4);
+        assert_eq!(tray_layout.regions[0].target, TopHitTarget::TrayItem(0));
+        assert_eq!(tray_layout.regions[1].target, TopHitTarget::TrayItem(1));
+        assert_eq!(tray_layout.regions[2].target, TopHitTarget::TrayOverflow);
+        assert_eq!(tray_layout.regions[3].target, TopHitTarget::Power);
+        let overflow = tray_layout.regions[2];
+        assert_eq!(
+            tray_layout.hit_test(overflow.x + 2, 10),
+            Some(TopHitTarget::TrayOverflow)
+        );
     }
 }

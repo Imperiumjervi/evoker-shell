@@ -45,6 +45,9 @@ use crate::wayland::{
 /// Surface name passed to `evoker_core::namespace(...)` -> `"evoker:wallpaper"`.
 pub const WALLPAPER_SURFACE_NAME: &str = "wallpaper";
 
+/// Surface name passed to `evoker_core::namespace(...)` -> `"evoker:backdrop"` (dimmed Niri overview backdrop).
+pub const BACKDROP_SURFACE_NAME: &str = "backdrop";
+
 /// Mandatory crossfade duration (`200 ms`) when `general.animations == Short`.
 pub const CROSSFADE_DURATION: Duration = Duration::from_millis(200);
 
@@ -257,9 +260,14 @@ struct OutputWallpaperSurface {
     viewport: Option<WpViewport>,
     layer: Option<LayerSurface>,
     canvas: ShmCanvas,
+    backdrop_viewport: Option<WpViewport>,
+    backdrop_layer: Option<LayerSurface>,
+    backdrop_canvas: ShmCanvas,
     scale: ScaleFactor,
     logical_size: Option<(u32, u32)>,
+    backdrop_logical_size: Option<(u32, u32)>,
     dirty: bool,
+    backdrop_dirty: bool,
     buffers: WallpaperBuffers,
 }
 
@@ -268,6 +276,10 @@ impl OutputWallpaperSurface {
         self.layer
             .as_ref()
             .is_some_and(|layer| layer.wl_surface() == surface)
+            || self
+                .backdrop_layer
+                .as_ref()
+                .is_some_and(|layer| layer.wl_surface() == surface)
     }
 
     fn effective_physical_size(&self) -> Option<(u32, u32)> {
@@ -297,7 +309,11 @@ impl Drop for OutputWallpaperSurface {
         if let Some(vp) = self.viewport.take() {
             vp.destroy();
         }
+        if let Some(vp) = self.backdrop_viewport.take() {
+            vp.destroy();
+        }
         let _ = self.layer.take();
+        let _ = self.backdrop_layer.take();
         self.buffers.previous_bgra = None;
         self.buffers.current_bgra = None;
     }
@@ -374,6 +390,24 @@ impl WallpaperController {
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.commit();
 
+        let backdrop_canvas = ShmCanvas::new(ctx.shm)?;
+        let backdrop_wl = ctx.compositor.create_surface(ctx.qh);
+        let backdrop_viewport = ctx
+            .fractional_scaling
+            .map(|(_, viewporter)| viewporter.get_viewport(&backdrop_wl, ctx.qh, ()));
+        let backdrop_layer = ctx.layer_shell.create_layer_surface(
+            ctx.qh,
+            backdrop_wl,
+            Layer::Background,
+            Some(evoker_core::namespace(BACKDROP_SURFACE_NAME)),
+            Some(output),
+        );
+        backdrop_layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        backdrop_layer.set_size(0, 0);
+        backdrop_layer.set_exclusive_zone(-1);
+        backdrop_layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        backdrop_layer.commit();
+
         self.outputs.insert(
             id,
             OutputWallpaperSurface {
@@ -381,33 +415,55 @@ impl WallpaperController {
                 viewport,
                 layer: Some(layer),
                 canvas,
+                backdrop_viewport,
+                backdrop_layer: Some(backdrop_layer),
+                backdrop_canvas,
                 scale,
                 logical_size: None,
+                backdrop_logical_size: None,
                 dirty: false,
+                backdrop_dirty: false,
                 buffers: WallpaperBuffers::default(),
             },
         );
         Ok(())
     }
 
-    /// Records a `LayerSurfaceConfigure` logical size for output `id`.
-    pub fn configure_output(&mut self, id: u64, logical_w: u32, logical_h: u32) {
+    /// Records a `LayerSurfaceConfigure` logical size for a wallpaper or backdrop surface.
+    pub fn configure_surface(
+        &mut self,
+        id: u64,
+        surface: &wl_surface::WlSurface,
+        logical_w: u32,
+        logical_h: u32,
+    ) {
         if logical_w == 0 || logical_h == 0 {
             return;
         }
-        if let Some(entry) = self.outputs.get_mut(&id)
-            && entry.logical_size != Some((logical_w, logical_h))
+        let Some(entry) = self.outputs.get_mut(&id) else {
+            return;
+        };
+        if entry
+            .backdrop_layer
+            .as_ref()
+            .is_some_and(|l| l.wl_surface() == surface)
         {
+            if entry.backdrop_logical_size != Some((logical_w, logical_h)) {
+                entry.backdrop_logical_size = Some((logical_w, logical_h));
+                entry.backdrop_dirty = true;
+            }
+        } else if entry.logical_size != Some((logical_w, logical_h)) {
             entry.logical_size = Some((logical_w, logical_h));
             entry.dirty = true;
         }
     }
 
-    /// Updates scale factor for output `id` and marks its wallpaper dirty.
+    /// Updates scale factor for output `id` and marks its wallpaper and backdrop dirty.
     pub fn update_scale(&mut self, id: u64, scale: ScaleFactor) {
         if let Some(entry) = self.outputs.get_mut(&id) {
             entry.scale = scale;
             entry.dirty = true;
+            entry.backdrop_dirty = true;
         }
     }
 
@@ -438,6 +494,9 @@ impl WallpaperController {
             for entry in self.outputs.values_mut() {
                 if entry.logical_size.is_some() {
                     entry.dirty = true;
+                }
+                if entry.backdrop_logical_size.is_some() {
+                    entry.backdrop_dirty = true;
                 }
             }
         }
@@ -481,6 +540,7 @@ impl WallpaperController {
                     any_crossfade = true;
                 }
                 entry.dirty = true;
+                entry.backdrop_dirty = true;
             }
         }
 
@@ -540,6 +600,9 @@ impl WallpaperController {
             if entry.logical_size.is_some() {
                 entry.dirty = true;
             }
+            if entry.backdrop_logical_size.is_some() {
+                entry.backdrop_dirty = true;
+            }
         }
     }
 
@@ -559,104 +622,161 @@ impl WallpaperController {
         let active_t = self.crossfade.map(|cf| cf.progress);
 
         for entry in self.outputs.values_mut() {
-            if !entry.dirty {
-                continue;
-            }
-            let Some((logical_w, logical_h)) = entry.logical_size else {
-                continue;
-            };
-            if logical_w == 0 || logical_h == 0 {
-                entry.dirty = false;
-                continue;
-            }
-            entry.dirty = false;
-
-            let Some(ref layer) = entry.layer else {
-                continue;
-            };
-            let wl_surface = layer.wl_surface();
-
-            if let Ok(region) = Region::new(compositor) {
-                if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
-                    region.add(0, 0, lw, lh);
-                }
-                wl_surface.set_opaque_region(Some(region.wl_region()));
-            }
-
-            let render_scale = if let Some(ref viewport) = entry.viewport {
-                wl_surface.set_buffer_scale(1);
-                if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
-                    viewport.set_destination(lw, lh);
-                }
-                entry.scale
-            } else {
-                let buf_scale = entry.scale.fallback_buffer_scale();
-                wl_surface.set_buffer_scale(buf_scale);
-                ScaleFactor::from_integer(buf_scale)
-            };
-
-            let (physical_w, physical_h) = render_scale.physical_size(logical_w, logical_h);
-            let layout = buffer_layout(physical_w, physical_h)?;
-
-            // Ensure `current_bgra` is populated at `(physical_w, physical_h)` if a wallpaper path is active.
-            if let Some(ref path) = self.current_path
-                && entry.buffers.loaded_physical_size != Some((physical_w, physical_h))
+            if entry.dirty
+                && let Some((logical_w, logical_h)) = entry.logical_size
             {
-                entry.buffers.release_previous();
-                let resize_res = if let Some(ref cached) = self.startup_decoded {
-                    cover_resize_bgra(cached, physical_w, physical_h)
+                if logical_w > 0 && logical_h > 0 {
+                    entry.dirty = false;
+
+                    if let Some(ref layer) = entry.layer {
+                        let wl_surface = layer.wl_surface();
+
+                        if let Ok(region) = Region::new(compositor) {
+                            if let (Ok(lw), Ok(lh)) =
+                                (i32::try_from(logical_w), i32::try_from(logical_h))
+                            {
+                                region.add(0, 0, lw, lh);
+                            }
+                            wl_surface.set_opaque_region(Some(region.wl_region()));
+                        }
+
+                        let render_scale = if let Some(ref viewport) = entry.viewport {
+                            wl_surface.set_buffer_scale(1);
+                            if let (Ok(lw), Ok(lh)) =
+                                (i32::try_from(logical_w), i32::try_from(logical_h))
+                            {
+                                viewport.set_destination(lw, lh);
+                            }
+                            entry.scale
+                        } else {
+                            let buf_scale = entry.scale.fallback_buffer_scale();
+                            wl_surface.set_buffer_scale(buf_scale);
+                            ScaleFactor::from_integer(buf_scale)
+                        };
+
+                        let (physical_w, physical_h) =
+                            render_scale.physical_size(logical_w, logical_h);
+                        let layout = buffer_layout(physical_w, physical_h)?;
+
+                        // Ensure `current_bgra` is populated at `(physical_w, physical_h)` if a wallpaper path is active.
+                        if let Some(ref path) = self.current_path
+                            && entry.buffers.loaded_physical_size != Some((physical_w, physical_h))
+                        {
+                            entry.buffers.release_previous();
+                            let resize_res = if let Some(ref cached) = self.startup_decoded {
+                                cover_resize_bgra(cached, physical_w, physical_h)
+                            } else {
+                                decode_image(path)
+                                    .and_then(|img| cover_resize_bgra(&img, physical_w, physical_h))
+                            };
+                            match resize_res {
+                                Ok(buf) => {
+                                    entry.buffers.current_bgra = Some(buf);
+                                    entry.buffers.loaded_physical_size =
+                                        Some((physical_w, physical_h));
+                                    entry.backdrop_dirty = true;
+                                }
+                                Err(err) => {
+                                    let _ = writeln!(
+                                        stderr,
+                                        "{}: warning: failed rendering wallpaper `{}`: {err}",
+                                        evoker_core::APP_ID,
+                                        path.display()
+                                    );
+                                    entry.buffers.current_bgra = None;
+                                    entry.buffers.loaded_physical_size = None;
+                                }
+                            }
+                        }
+
+                        if let (Some(t), Some(prev), Some(curr)) = (
+                            active_t,
+                            entry.buffers.previous_bgra.as_deref(),
+                            entry.buffers.current_bgra.as_deref(),
+                        ) && prev.len() == layout.len
+                            && curr.len() == layout.len
+                        {
+                            entry.canvas.paint_blended_bgra(
+                                wl_surface, physical_w, physical_h, prev, curr, t,
+                            )?;
+                            entry.buffers.last_painted_solid = None;
+                        } else if entry
+                            .buffers
+                            .current_bgra
+                            .as_deref()
+                            .is_some_and(|c| c.len() == layout.len)
+                        {
+                            entry.buffers.previous_bgra = None;
+                            if let Some(curr) = entry.buffers.current_bgra.as_deref() {
+                                entry
+                                    .canvas
+                                    .paint_bgra(wl_surface, physical_w, physical_h, curr)?;
+                            }
+                            entry.buffers.last_painted_solid = None;
+                        } else {
+                            entry.buffers.release_previous();
+                            entry.canvas.paint_solid(
+                                wl_surface,
+                                physical_w,
+                                physical_h,
+                                fallback_bg,
+                            )?;
+                            entry.buffers.last_painted_solid = Some(fallback_bg);
+                        }
+                    }
                 } else {
-                    decode_image(path)
-                        .and_then(|img| cover_resize_bgra(&img, physical_w, physical_h))
-                };
-                match resize_res {
-                    Ok(buf) => {
-                        entry.buffers.current_bgra = Some(buf);
-                        entry.buffers.loaded_physical_size = Some((physical_w, physical_h));
-                    }
-                    Err(err) => {
-                        let _ = writeln!(
-                            stderr,
-                            "{}: warning: failed rendering wallpaper `{}`: {err}",
-                            evoker_core::APP_ID,
-                            path.display()
-                        );
-                        entry.buffers.current_bgra = None;
-                        entry.buffers.loaded_physical_size = None;
-                    }
+                    entry.dirty = false;
                 }
             }
 
-            if let (Some(t), Some(prev), Some(curr)) = (
-                active_t,
-                entry.buffers.previous_bgra.as_deref(),
-                entry.buffers.current_bgra.as_deref(),
-            ) && prev.len() == layout.len
-                && curr.len() == layout.len
+            if entry.backdrop_dirty
+                && active_t.is_none()
+                && let Some((bw, bh)) = entry.backdrop_logical_size
             {
-                entry
-                    .canvas
-                    .paint_blended_bgra(wl_surface, physical_w, physical_h, prev, curr, t)?;
-                entry.buffers.last_painted_solid = None;
-            } else if entry
-                .buffers
-                .current_bgra
-                .as_deref()
-                .is_some_and(|c| c.len() == layout.len)
-            {
-                entry.buffers.previous_bgra = None;
-                if let Some(curr) = entry.buffers.current_bgra.as_deref() {
-                    entry
-                        .canvas
-                        .paint_bgra(wl_surface, physical_w, physical_h, curr)?;
+                entry.backdrop_dirty = false;
+                if bw > 0
+                    && bh > 0
+                    && let Some(ref backdrop_layer) = entry.backdrop_layer
+                {
+                    let backdrop_wl = backdrop_layer.wl_surface();
+                    if let Ok(region) = Region::new(compositor) {
+                        if let (Ok(lw), Ok(lh)) = (i32::try_from(bw), i32::try_from(bh)) {
+                            region.add(0, 0, lw, lh);
+                        }
+                        backdrop_wl.set_opaque_region(Some(region.wl_region()));
+                    }
+                    let b_scale = if let Some(ref vp) = entry.backdrop_viewport {
+                        backdrop_wl.set_buffer_scale(1);
+                        if let (Ok(lw), Ok(lh)) = (i32::try_from(bw), i32::try_from(bh)) {
+                            vp.set_destination(lw, lh);
+                        }
+                        entry.scale
+                    } else {
+                        let bs = entry.scale.fallback_buffer_scale();
+                        backdrop_wl.set_buffer_scale(bs);
+                        ScaleFactor::from_integer(bs)
+                    };
+                    let (bpw, bph) = b_scale.physical_size(bw, bh);
+                    let b_layout = buffer_layout(bpw, bph)?;
+                    if let Some(curr) = entry
+                        .buffers
+                        .current_bgra
+                        .as_deref()
+                        .filter(|c| c.len() == b_layout.len)
+                    {
+                        let dimmed = dim_bgra(curr);
+                        entry
+                            .backdrop_canvas
+                            .paint_bgra(backdrop_wl, bpw, bph, &dimmed)?;
+                    } else {
+                        entry.backdrop_canvas.paint_solid(
+                            backdrop_wl,
+                            bpw,
+                            bph,
+                            dim_rgb(fallback_bg),
+                        )?;
+                    }
                 }
-                entry.buffers.last_painted_solid = None;
-            } else {
-                entry.buffers.release_previous();
-                entry
-                    .canvas
-                    .paint_solid(wl_surface, physical_w, physical_h, fallback_bg)?;
-                entry.buffers.last_painted_solid = Some(fallback_bg);
             }
         }
 
@@ -673,6 +793,25 @@ impl WallpaperController {
 
         Ok(())
     }
+}
+
+fn dim_bgra(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len());
+    for px in src.as_chunks::<4>().0 {
+        out.push(u8::try_from((u16::from(px[0]) * 45) / 100).unwrap_or(0));
+        out.push(u8::try_from((u16::from(px[1]) * 45) / 100).unwrap_or(0));
+        out.push(u8::try_from((u16::from(px[2]) * 45) / 100).unwrap_or(0));
+        out.push(0xFF);
+    }
+    out
+}
+
+fn dim_rgb(c: Rgb) -> Rgb {
+    Rgb::new(
+        u8::try_from((u16::from(c.r) * 45) / 100).unwrap_or(0),
+        u8::try_from((u16::from(c.g) * 45) / 100).unwrap_or(0),
+        u8::try_from((u16::from(c.b) * 45) / 100).unwrap_or(0),
+    )
 }
 
 #[cfg(test)]
