@@ -132,6 +132,23 @@ pub enum LyricsAction {
     Toggle,
 }
 
+/// Action for the `quick` IPC command (`evoker:quick` popup).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuickAction {
+    Toggle,
+}
+
+/// Action for boolean toggle/status IPC commands (`dnd`, `caffeine`, `wifi`, `bluetooth`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToggleAction {
+    On,
+    Off,
+    Toggle,
+    Status,
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -183,6 +200,21 @@ pub enum IpcRequest {
     },
     Lyrics {
         action: LyricsAction,
+    },
+    Quick {
+        action: QuickAction,
+    },
+    Dnd {
+        action: ToggleAction,
+    },
+    Caffeine {
+        action: ToggleAction,
+    },
+    Wifi {
+        action: ToggleAction,
+    },
+    Bluetooth {
+        action: ToggleAction,
     },
     Lock,
 }
@@ -277,6 +309,8 @@ pub struct IpcResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_updated: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -294,6 +328,7 @@ impl IpcResponse {
             palette: None,
             caches: None,
             visible: None,
+            enabled: None,
             palette_updated: None,
             error: None,
         }
@@ -310,6 +345,7 @@ impl IpcResponse {
             palette: None,
             caches: None,
             visible: None,
+            enabled: None,
             palette_updated: None,
             error: None,
         }
@@ -344,6 +380,24 @@ impl IpcResponse {
             palette: None,
             caches: None,
             visible: Some(visible),
+            enabled: None,
+            palette_updated: None,
+            error: None,
+        }
+    }
+
+    /// Boolean toggle/status response (`{"ok":true,"enabled":true|false}`).
+    #[must_use]
+    pub const fn enabled(enabled: bool) -> Self {
+        Self {
+            ok: true,
+            pong: None,
+            outputs: None,
+            wallpaper: None,
+            palette: None,
+            caches: None,
+            visible: None,
+            enabled: Some(enabled),
             palette_updated: None,
             error: None,
         }
@@ -360,6 +414,7 @@ impl IpcResponse {
             palette: None,
             caches: None,
             visible: None,
+            enabled: None,
             palette_updated: Some(palette_updated),
             error: None,
         }
@@ -779,6 +834,99 @@ mod tests {
             let decoded = decode_request(&encoded)?;
             assert_eq!(decoded, request);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn quick_dnd_caffeine_wifi_bluetooth_ipc_roundtrip() -> Result<(), IpcError> {
+        use super::{QuickAction, ToggleAction};
+
+        let cases = [
+            (
+                IpcRequest::Quick {
+                    action: QuickAction::Toggle,
+                },
+                r#"{"cmd":"quick","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::Dnd {
+                    action: ToggleAction::On,
+                },
+                r#"{"cmd":"dnd","action":"on"}"#,
+            ),
+            (
+                IpcRequest::Dnd {
+                    action: ToggleAction::Off,
+                },
+                r#"{"cmd":"dnd","action":"off"}"#,
+            ),
+            (
+                IpcRequest::Dnd {
+                    action: ToggleAction::Toggle,
+                },
+                r#"{"cmd":"dnd","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::Dnd {
+                    action: ToggleAction::Status,
+                },
+                r#"{"cmd":"dnd","action":"status"}"#,
+            ),
+            (
+                IpcRequest::Caffeine {
+                    action: ToggleAction::On,
+                },
+                r#"{"cmd":"caffeine","action":"on"}"#,
+            ),
+            (
+                IpcRequest::Caffeine {
+                    action: ToggleAction::Status,
+                },
+                r#"{"cmd":"caffeine","action":"status"}"#,
+            ),
+            (
+                IpcRequest::Wifi {
+                    action: ToggleAction::Toggle,
+                },
+                r#"{"cmd":"wifi","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::Wifi {
+                    action: ToggleAction::Status,
+                },
+                r#"{"cmd":"wifi","action":"status"}"#,
+            ),
+            (
+                IpcRequest::Bluetooth {
+                    action: ToggleAction::Off,
+                },
+                r#"{"cmd":"bluetooth","action":"off"}"#,
+            ),
+            (
+                IpcRequest::Bluetooth {
+                    action: ToggleAction::Status,
+                },
+                r#"{"cmd":"bluetooth","action":"status"}"#,
+            ),
+        ];
+
+        for (request, expected_json) in cases {
+            let encoded = encode_request(&request)?;
+            assert_eq!(encoded, format!("{expected_json}\n"));
+            let decoded = decode_request(&encoded)?;
+            assert_eq!(decoded, request);
+        }
+
+        let enabled_true = encode_response(&IpcResponse::enabled(true))?;
+        assert_eq!(enabled_true, "{\"ok\":true,\"enabled\":true}\n");
+        assert_eq!(decode_response(&enabled_true)?, IpcResponse::enabled(true));
+
+        let enabled_false = encode_response(&IpcResponse::enabled(false))?;
+        assert_eq!(enabled_false, "{\"ok\":true,\"enabled\":false}\n");
+        assert_eq!(
+            decode_response(&enabled_false)?,
+            IpcResponse::enabled(false)
+        );
         Ok(())
     }
 }

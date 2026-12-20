@@ -11,8 +11,8 @@ use evoker_core::{
     ipc::{
         BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
         LauncherTab, LyricsAction, MediaAction, NotificationsAction, OsdAction, OsdKind,
-        PowerAction, PowerProfileAction, PowerProfileKind, decode_response, encode_request,
-        encode_response,
+        PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, ToggleAction,
+        decode_response, encode_request, encode_response,
     },
 };
 use thiserror::Error;
@@ -168,13 +168,40 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["lyrics"] | ["lyrics", "toggle"] => IpcRequest::Lyrics {
             action: LyricsAction::Toggle,
         },
+        ["quick"] | ["quick", "toggle"] => IpcRequest::Quick {
+            action: QuickAction::Toggle,
+        },
+        ["dnd"] => IpcRequest::Dnd {
+            action: ToggleAction::Toggle,
+        },
+        ["dnd", raw] => IpcRequest::Dnd {
+            action: parse_toggle_action("dnd", raw)?,
+        },
+        ["caffeine"] => IpcRequest::Caffeine {
+            action: ToggleAction::Toggle,
+        },
+        ["caffeine", raw] => IpcRequest::Caffeine {
+            action: parse_toggle_action("caffeine", raw)?,
+        },
+        ["wifi"] => IpcRequest::Wifi {
+            action: ToggleAction::Toggle,
+        },
+        ["wifi", raw] => IpcRequest::Wifi {
+            action: parse_toggle_action("wifi", raw)?,
+        },
+        ["bluetooth"] => IpcRequest::Bluetooth {
+            action: ToggleAction::Toggle,
+        },
+        ["bluetooth", raw] => IpcRequest::Bluetooth {
+            action: parse_toggle_action("bluetooth", raw)?,
+        },
         ["lock"] => IpcRequest::Lock,
         [] => {
-            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, lock (try `evoker ctl --help`)".to_owned());
+            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, lock (try `evoker ctl --help`)".to_owned());
         }
         other => {
             return Err(format!(
-                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, lock (try `evoker ctl --help`)",
+                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, lock (try `evoker ctl --help`)",
                 other.join(" ")
             ));
         }
@@ -182,6 +209,18 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
 
     request.validate().map_err(|e| e.to_string())?;
     Ok(request)
+}
+
+fn parse_toggle_action(cmd: &str, raw: &str) -> Result<ToggleAction, String> {
+    match raw {
+        "on" => Ok(ToggleAction::On),
+        "off" => Ok(ToggleAction::Off),
+        "toggle" => Ok(ToggleAction::Toggle),
+        "status" => Ok(ToggleAction::Status),
+        other => Err(format!(
+            "invalid `{cmd}` action `{other}`: expected `on`, `off`, `toggle`, or `status`"
+        )),
+    }
 }
 
 fn parse_power_profile(raw: &str) -> Result<PowerProfileKind, String> {

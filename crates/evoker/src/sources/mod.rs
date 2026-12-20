@@ -4,6 +4,7 @@
 pub mod ascii_emoticons;
 pub mod audio;
 pub mod battery;
+pub mod bluez;
 pub mod brightness;
 pub mod cache;
 pub mod clipboard_history;
@@ -13,6 +14,7 @@ pub mod http;
 pub mod lyrics;
 pub mod metrics;
 pub mod mpris;
+pub mod network_manager;
 pub mod niri;
 pub mod notifications;
 pub mod pam_auth;

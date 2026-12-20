@@ -246,6 +246,22 @@ impl NotificationsServer {
     ) -> zbus::Result<()>;
 }
 
+/// Returns `true` when a notification with `urgency` should be displayed as a toast.
+///
+/// When Do Not Disturb (`dnd_enabled`) is active, low and normal notifications are suppressed,
+/// and critical notifications are shown only if `dnd_show_critical` is `true`.
+#[must_use]
+pub const fn should_show_toast(
+    urgency: NotificationUrgency,
+    dnd_enabled: bool,
+    dnd_show_critical: bool,
+) -> bool {
+    if !dnd_enabled {
+        return true;
+    }
+    matches!(urgency, NotificationUrgency::Critical) && dnd_show_critical
+}
+
 /// Extracts notification urgency from D-Bus `hints["urgency"]`, accepting byte or integer variants.
 #[must_use]
 pub fn extract_urgency(hints: &HashMap<&str, Variant<'_>>) -> NotificationUrgency {
@@ -551,5 +567,33 @@ mod tests {
 
         // Unclosed tag does not swallow trailing text.
         assert_eq!(sanitize_text("hello <unclosed", 200), "hello <unclosed");
+    }
+
+    #[test]
+    fn dnd_filters_low_and_normal_and_respects_show_critical_flag() {
+        use super::should_show_toast;
+
+        // DND disabled: every urgency is displayed.
+        assert!(should_show_toast(NotificationUrgency::Low, false, false));
+        assert!(should_show_toast(NotificationUrgency::Normal, false, false));
+        assert!(should_show_toast(
+            NotificationUrgency::Critical,
+            false,
+            false
+        ));
+
+        // DND enabled with `dnd_show_critical = true`: only Critical passes.
+        assert!(!should_show_toast(NotificationUrgency::Low, true, true));
+        assert!(!should_show_toast(NotificationUrgency::Normal, true, true));
+        assert!(should_show_toast(NotificationUrgency::Critical, true, true));
+
+        // DND enabled with `dnd_show_critical = false`: all suppressed.
+        assert!(!should_show_toast(NotificationUrgency::Low, true, false));
+        assert!(!should_show_toast(NotificationUrgency::Normal, true, false));
+        assert!(!should_show_toast(
+            NotificationUrgency::Critical,
+            true,
+            false
+        ));
     }
 }

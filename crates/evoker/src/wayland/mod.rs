@@ -25,7 +25,7 @@ use evoker_core::{
     ipc::{
         BarTarget, CacheSizesBytes, ClipAction, GalleryAction, IpcRequest, IpcResponse,
         LauncherAction, LauncherTab, LyricsAction, MediaAction, NotificationsAction, OsdAction,
-        OsdKind, PowerAction, PowerProfileAction, PowerProfileKind,
+        OsdKind, PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, ToggleAction,
     },
     lrc::synced_line_at,
     palette::{Palette, Rgb},
@@ -139,6 +139,11 @@ use crate::modules::power_popup::{
     POWER_POPUP_HEIGHT, POWER_POPUP_RIGHT_MARGIN, POWER_POPUP_TOP_GAP, POWER_POPUP_WIDTH,
     PowerPopupLayout, PowerPopupState, draw_power_popup,
 };
+use crate::modules::quick_panel::{
+    QUICK_PANEL_RIGHT_MARGIN, QUICK_PANEL_TOP_GAP, QUICK_PANEL_WIDTH, QuickActionKind,
+    QuickPanelData, QuickPanelLayout, QuickPanelState, caffeine_marker_path, draw_quick_panel,
+    is_caffeine_active, remove_caffeine_marker, set_caffeine_marker, terminal_tool_argv,
+};
 use crate::modules::tray_popup::{
     TRAY_POPUP_RIGHT_MARGIN, TRAY_POPUP_TOP_GAP, TRAY_POPUP_WIDTH, TrayPopupAction,
     TrayPopupLayout, TrayPopupState, draw_tray_popup,
@@ -159,6 +164,7 @@ use crate::render::{
 use crate::sources::{
     audio::{self, AudioHandle, AudioState, VOLUME_SCROLL_STEP_PERCENT, VolumeState},
     battery::BatteryState,
+    bluez::BluetoothState,
     brightness,
     cache::HttpCache,
     clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
@@ -173,8 +179,9 @@ use crate::sources::{
         CoverImage, MprisCommand, MprisEvent, MprisState, PlaybackStatus, decode_cover_bytes,
         load_local_cover, percent_decode_file_url,
     },
+    network_manager::WifiState,
     niri::{self, NiriAction, NiriLink},
-    notifications::{CloseReason, NotificationCommand, NotificationEvent},
+    notifications::{CloseReason, NotificationCommand, NotificationEvent, should_show_toast},
     pam_auth::{PamAuthEvent, PamAuthWorker, current_hostname, current_username},
     power_profiles::{PowerProfilesState, PowerProfilesStatus, profile_change_to_osd},
     session_bus::{self, SessionBusCommand, SessionBusEvent, SessionBusHandle},
@@ -312,6 +319,16 @@ struct PowerPopupOverlay {
     layout: PowerPopupLayout,
 }
 
+/// Ephemeral `evoker:quick` popup (top-right under `bar-top`); owns a dedicated
+/// `wl_shm` `SlotPool` created on open and destroyed immediately on close.
+struct QuickPanelOverlay {
+    output_id: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    state: QuickPanelState,
+    layout: QuickPanelLayout,
+}
+
 /// Ephemeral `evoker:tray` popup (top-right under `bar-top`); owns a dedicated
 /// `wl_shm` `SlotPool` created on open and destroyed immediately on close.
 struct TrayPopupOverlay {
@@ -443,6 +460,7 @@ pub struct StartupContext {
     pub paths: Option<EvokerPaths>,
     pub home_dir: Option<PathBuf>,
     pub initial_wallpaper: Option<(PathBuf, DecodedImage)>,
+    pub initial_dnd: bool,
     pub palette: Palette,
 }
 
@@ -481,6 +499,11 @@ pub struct WaylandState {
     power_profiles: PowerProfilesState,
     power_popup: Option<PowerPopupOverlay>,
     power_menu: Option<PowerMenuOverlay>,
+    dnd: bool,
+    caffeine: bool,
+    wifi: WifiState,
+    bluetooth: BluetoothState,
+    quick_panel: Option<QuickPanelOverlay>,
     tray: TrayState,
     tray_popup: Option<TrayPopupOverlay>,
     mpris: MprisState,
@@ -611,6 +634,11 @@ impl WaylandState {
             power_profiles: PowerProfilesState::default(),
             power_popup: None,
             power_menu: None,
+            dnd: ctx.initial_dnd,
+            caffeine: false,
+            wifi: WifiState::default(),
+            bluetooth: BluetoothState::default(),
+            quick_panel: None,
             tray: TrayState::default(),
             tray_popup: None,
             mpris,
@@ -701,11 +729,14 @@ impl WaylandState {
         self.close_tray_popup();
         self.close_tray_popup();
         self.close_power_popup();
+        self.close_quick_panel();
         self.close_power_menu();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_launcher();
         self.close_gallery();
+        remove_caffeine_marker(&self.caffeine_marker_path());
+        self.caffeine = false;
         self.cancel_clipboard_read();
         self.clipboard.shutdown();
         for (_, kb) in self.keyboards.drain() {
@@ -859,6 +890,9 @@ impl WaylandState {
                                     .is_some_and(|p| p.state.is_hidden_mode()),
                                 power_profile: self.power_profiles.bar_label(),
                                 power_profile_open: self.power_popup.is_some(),
+                                dnd_active: self.dnd,
+                                caffeine_active: self.caffeine,
+                                quick_panel_open: self.quick_panel.is_some(),
                                 power_open: self.power_menu.is_some(),
                                 hovered,
                             },
@@ -892,6 +926,7 @@ impl WaylandState {
         self.draw_gallery_if_dirty()?;
         self.draw_launcher_if_dirty()?;
         self.draw_power_popup_if_dirty()?;
+        self.draw_quick_panel_if_dirty()?;
         self.draw_tray_popup_if_dirty()?;
         self.draw_power_menu_if_dirty()?;
         self.draw_media_popup_if_dirty()?;
@@ -968,6 +1003,26 @@ impl WaylandState {
             self.palette.bg,
             |pixmap, scale| {
                 popup.layout = draw_power_popup(
+                    pixmap,
+                    &mut self.text_engine,
+                    &popup.state,
+                    &self.palette,
+                    scale,
+                );
+            },
+        )
+    }
+
+    fn draw_quick_panel_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut popup) = self.quick_panel else {
+            return Ok(());
+        };
+        Self::paint_overlay_surface(
+            &self.compositor,
+            &mut popup.surface,
+            self.palette.bg,
+            |pixmap, scale| {
+                popup.layout = draw_quick_panel(
                     pixmap,
                     &mut self.text_engine,
                     &popup.state,
@@ -1374,6 +1429,11 @@ impl WaylandState {
             IpcRequest::Power { action } => self.handle_power_ipc(action),
             IpcRequest::Media { action } => self.handle_media_ipc(action),
             IpcRequest::Lyrics { action } => self.handle_lyrics_ipc(action),
+            IpcRequest::Quick { action } => self.handle_quick_ipc(action),
+            IpcRequest::Dnd { action } => self.handle_dnd_ipc(action, stderr),
+            IpcRequest::Caffeine { action } => self.handle_caffeine_ipc(action),
+            IpcRequest::Wifi { action } => self.handle_wifi_ipc(action),
+            IpcRequest::Bluetooth { action } => self.handle_bluetooth_ipc(action),
             IpcRequest::Lock => match self.start_session_lock(stderr) {
                 Ok(()) => IpcResponse::ok(),
                 Err(err) => IpcResponse::error(err),
@@ -1432,9 +1492,18 @@ impl WaylandState {
             false
         };
 
+        self.save_shell_state(Some(resolved_path), stderr);
+
+        Ok(palette_updated)
+    }
+
+    fn save_shell_state(&self, wallpaper_override: Option<PathBuf>, stderr: &mut dyn io::Write) {
         if let Some(ref paths) = self.paths {
+            let last_wallpaper =
+                wallpaper_override.or_else(|| self.wallpaper.current_path().map(Path::to_path_buf));
             let persisted = ShellState {
-                last_wallpaper: Some(resolved_path),
+                last_wallpaper,
+                dnd: self.dnd,
             };
             if let Err(err) = persisted.save(paths) {
                 let _ = writeln!(
@@ -1445,8 +1514,6 @@ impl WaylandState {
                 );
             }
         }
-
-        Ok(palette_updated)
     }
 
     fn handle_palette_refresh(&mut self) -> IpcResponse {
@@ -1518,6 +1585,14 @@ impl WaylandState {
         if let Some(ref mut popup) = self.power_popup {
             if let Some(ref layer) = popup.surface.layer {
                 layer.set_margin(popup_margin, POWER_POPUP_RIGHT_MARGIN, 0, 0);
+                layer.commit();
+            }
+            popup.surface.redraw.mark_dirty();
+        }
+        let quick_margin = self.quick_panel_top_margin();
+        if let Some(ref mut popup) = self.quick_panel {
+            if let Some(ref layer) = popup.surface.layer {
+                layer.set_margin(quick_margin, QUICK_PANEL_RIGHT_MARGIN, 0, 0);
                 layer.commit();
             }
             popup.surface.redraw.mark_dirty();
@@ -1627,6 +1702,9 @@ impl WaylandState {
             launcher.surface.redraw.mark_dirty();
         }
         if let Some(ref mut popup) = self.power_popup {
+            popup.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut popup) = self.quick_panel {
             popup.surface.redraw.mark_dirty();
         }
         if let Some(ref mut popup) = self.tray_popup {
@@ -1777,13 +1855,14 @@ impl WaylandState {
         if !self.power_profiles.is_present() {
             return Err("power-profiles-daemon unavailable".to_owned());
         }
-        // Mutual exclusion with launcher, gallery, tray popup, media/lyrics popups and the power modal.
+        // Mutual exclusion with launcher, gallery, tray popup, quick panel, media/lyrics popups and the power modal.
         self.close_launcher();
         self.close_gallery();
         self.close_tray_popup();
         self.close_power_menu();
         self.close_media_popup();
         self.close_lyrics_popup();
+        self.close_quick_panel();
         self.close_power_popup();
 
         let output_id = self
@@ -1821,6 +1900,312 @@ impl WaylandState {
         }
     }
 
+    // ---- Quick Panel (`evoker:quick`), DND, Caffeine, Wi-Fi & Bluetooth ---------------------
+
+    fn quick_panel_top_margin(&self) -> i32 {
+        if self.bar_visibility.is_visible(BarKind::Top) {
+            i32::from(self.config.bars.height).saturating_add(QUICK_PANEL_TOP_GAP)
+        } else {
+            QUICK_PANEL_TOP_GAP
+        }
+    }
+
+    fn caffeine_marker_path(&self) -> PathBuf {
+        let runtime_dir = self.paths.as_ref().and_then(|p| p.runtime_dir.as_deref());
+        #[allow(unsafe_code)]
+        let uid = unsafe { libc::geteuid() };
+        caffeine_marker_path(runtime_dir, uid)
+    }
+
+    fn sync_caffeine_from_disk(&mut self) -> bool {
+        let active = is_caffeine_active(&self.caffeine_marker_path());
+        if self.caffeine != active {
+            self.caffeine = active;
+            self.mark_all_bars_dirty();
+            self.sync_quick_panel();
+        }
+        active
+    }
+
+    fn set_caffeine(&mut self, enabled: bool) -> Result<(), String> {
+        let path = self.caffeine_marker_path();
+        set_caffeine_marker(&path, enabled).map_err(|err| err.to_string())?;
+        self.caffeine = enabled;
+        self.mark_all_bars_dirty();
+        self.sync_quick_panel();
+        Ok(())
+    }
+
+    fn set_dnd(&mut self, enabled: bool, stderr: &mut dyn io::Write) {
+        if self.dnd != enabled {
+            self.dnd = enabled;
+            self.save_shell_state(None, stderr);
+            self.mark_all_bars_dirty();
+            self.sync_quick_panel();
+        }
+    }
+
+    fn handle_quick_ipc(&mut self, action: QuickAction) -> IpcResponse {
+        match action {
+            QuickAction::Toggle => {
+                if self.quick_panel.is_some() {
+                    self.close_quick_panel();
+                    IpcResponse::visible(false)
+                } else {
+                    match self.open_quick_panel() {
+                        Ok(()) => IpcResponse::visible(true),
+                        Err(err) => IpcResponse::error(err),
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_dnd_ipc(&mut self, action: ToggleAction, stderr: &mut dyn io::Write) -> IpcResponse {
+        match action {
+            ToggleAction::Status => IpcResponse::enabled(self.dnd),
+            ToggleAction::On => {
+                self.set_dnd(true, stderr);
+                IpcResponse::enabled(true)
+            }
+            ToggleAction::Off => {
+                self.set_dnd(false, stderr);
+                IpcResponse::enabled(false)
+            }
+            ToggleAction::Toggle => {
+                let next = !self.dnd;
+                self.set_dnd(next, stderr);
+                IpcResponse::enabled(next)
+            }
+        }
+    }
+
+    fn handle_caffeine_ipc(&mut self, action: ToggleAction) -> IpcResponse {
+        let current = self.sync_caffeine_from_disk();
+        match action {
+            ToggleAction::Status => IpcResponse::enabled(current),
+            ToggleAction::On => match self.set_caffeine(true) {
+                Ok(()) => IpcResponse::enabled(true),
+                Err(err) => IpcResponse::error(err),
+            },
+            ToggleAction::Off => match self.set_caffeine(false) {
+                Ok(()) => IpcResponse::enabled(false),
+                Err(err) => IpcResponse::error(err),
+            },
+            ToggleAction::Toggle => {
+                let next = !current;
+                match self.set_caffeine(next) {
+                    Ok(()) => IpcResponse::enabled(next),
+                    Err(err) => IpcResponse::error(err),
+                }
+            }
+        }
+    }
+
+    fn handle_wifi_ipc(&mut self, action: ToggleAction) -> IpcResponse {
+        let Some(current) = self.wifi.is_enabled() else {
+            return IpcResponse::error("unavailable");
+        };
+        let target = match action {
+            ToggleAction::Status => return IpcResponse::enabled(current),
+            ToggleAction::On => true,
+            ToggleAction::Off => false,
+            ToggleAction::Toggle => !current,
+        };
+        if self.send_system_command(SystemBusCommand::WifiSetEnabled(target)) {
+            IpcResponse::enabled(target)
+        } else {
+            IpcResponse::error("unavailable")
+        }
+    }
+
+    fn handle_bluetooth_ipc(&mut self, action: ToggleAction) -> IpcResponse {
+        let Some(snap) = self.bluetooth.snapshot() else {
+            return IpcResponse::error("unavailable");
+        };
+        let current = snap.powered;
+        let adapter_path = snap.adapter_path.clone();
+        let target = match action {
+            ToggleAction::Status => return IpcResponse::enabled(current),
+            ToggleAction::On => true,
+            ToggleAction::Off => false,
+            ToggleAction::Toggle => !current,
+        };
+        if self.send_system_command(SystemBusCommand::BluetoothSetPowered {
+            adapter_path,
+            powered: target,
+        }) {
+            IpcResponse::enabled(target)
+        } else {
+            IpcResponse::error("unavailable")
+        }
+    }
+
+    fn open_quick_panel(&mut self) -> Result<(), String> {
+        self.close_launcher();
+        self.close_gallery();
+        self.close_tray_popup();
+        self.close_power_popup();
+        self.close_power_menu();
+        self.close_media_popup();
+        self.close_lyrics_popup();
+        self.close_quick_panel();
+
+        let _ = self.sync_caffeine_from_disk();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for quick panel".to_owned())?;
+        let state = QuickPanelState::from_data(&QuickPanelData {
+            dnd: self.dnd,
+            caffeine: self.caffeine,
+            power_profiles: &self.power_profiles,
+            wifi: &self.wifi,
+            bluetooth: &self.bluetooth,
+        });
+        let requested_size = (QUICK_PANEL_WIDTH, state.logical_height());
+        let surface = self.create_overlay_surface(
+            output_id,
+            "quick",
+            Anchor::TOP | Anchor::RIGHT,
+            (
+                self.quick_panel_top_margin(),
+                QUICK_PANEL_RIGHT_MARGIN,
+                0,
+                0,
+            ),
+            requested_size,
+        )?;
+        self.quick_panel = Some(QuickPanelOverlay {
+            output_id,
+            requested_size,
+            surface,
+            state,
+            layout: QuickPanelLayout::default(),
+        });
+
+        // Trigger Wi-Fi scan ONLY when opening `evoker:quick`, debounced >= 15 s.
+        if let Some(device_path) = self.wifi.try_begin_scan(Instant::now()) {
+            let _ = self.send_system_command(SystemBusCommand::WifiScan { device_path });
+        }
+
+        self.mark_all_bars_dirty();
+        Ok(())
+    }
+
+    /// Destroys `evoker:quick` and its dedicated `SlotPool`.
+    fn close_quick_panel(&mut self) {
+        if self.quick_panel.take().is_some() {
+            self.mark_all_bars_dirty();
+        }
+    }
+
+    fn sync_quick_panel(&mut self) {
+        let Some(ref mut popup) = self.quick_panel else {
+            return;
+        };
+        let changed = popup.state.sync(&QuickPanelData {
+            dnd: self.dnd,
+            caffeine: self.caffeine,
+            power_profiles: &self.power_profiles,
+            wifi: &self.wifi,
+            bluetooth: &self.bluetooth,
+        });
+        if !changed {
+            return;
+        }
+        let next_h = popup.state.logical_height();
+        if popup.requested_size.1 != next_h {
+            popup.requested_size.1 = next_h;
+            if let Some(ref layer) = popup.surface.layer {
+                layer.set_size(QUICK_PANEL_WIDTH, next_h);
+                layer.commit();
+            }
+        }
+        popup.surface.redraw.mark_dirty();
+    }
+
+    fn apply_quick_panel_action(&mut self, action: QuickActionKind) {
+        let mut stderr = io::stderr();
+        match action {
+            QuickActionKind::ToggleDnd => {
+                let next = !self.dnd;
+                self.set_dnd(next, &mut stderr);
+            }
+            QuickActionKind::ToggleCaffeine => {
+                let next = !self.sync_caffeine_from_disk();
+                if let Err(err) = self.set_caffeine(next) {
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: failed updating caffeine marker: {err}",
+                        evoker_core::APP_ID
+                    );
+                }
+            }
+            QuickActionKind::CyclePowerProfile(next_profile) => {
+                let _ = self.send_system_command(SystemBusCommand::SetPowerProfile(next_profile));
+            }
+            QuickActionKind::WifiToggle(enabled) => {
+                let _ = self.send_system_command(SystemBusCommand::WifiSetEnabled(enabled));
+            }
+            QuickActionKind::WifiConnect {
+                conn_path,
+                device_path,
+                ap_path,
+            } => {
+                let _ = self.send_system_command(SystemBusCommand::WifiConnect {
+                    conn_path,
+                    device_path,
+                    ap_path,
+                });
+            }
+            QuickActionKind::WifiDisconnect { active_conn_path } => {
+                let _ =
+                    self.send_system_command(SystemBusCommand::WifiDisconnect { active_conn_path });
+            }
+            QuickActionKind::OpenNmtui => {
+                self.close_quick_panel();
+                self.open_terminal_tool("nmtui");
+            }
+            QuickActionKind::BluetoothToggle {
+                adapter_path,
+                powered,
+            } => {
+                let _ = self.send_system_command(SystemBusCommand::BluetoothSetPowered {
+                    adapter_path,
+                    powered,
+                });
+            }
+            QuickActionKind::BluetoothConnect { device_path } => {
+                let _ =
+                    self.send_system_command(SystemBusCommand::BluetoothConnect { device_path });
+            }
+            QuickActionKind::BluetoothDisconnect { device_path } => {
+                let _ =
+                    self.send_system_command(SystemBusCommand::BluetoothDisconnect { device_path });
+            }
+            QuickActionKind::OpenBluetoothctl => {
+                self.close_quick_panel();
+                self.open_terminal_tool("bluetoothctl");
+            }
+        }
+    }
+
+    /// Launches a CLI tool (`nmtui`, `bluetoothctl`) inside `general.terminal` detached without shell.
+    fn open_terminal_tool(&self, tool: &str) {
+        let Some(argv) = terminal_tool_argv(&self.config.general.terminal, tool) else {
+            return;
+        };
+        if let Err(err) = spawn_detached(&argv, None) {
+            let _ = writeln!(
+                io::stderr(),
+                "{}: warning: failed launching `{tool}`: {err}",
+                evoker_core::APP_ID
+            );
+        }
+    }
+
     // ---- System Tray popup (`evoker:tray`) --------------------------------------------------
 
     fn tray_popup_top_margin(&self) -> i32 {
@@ -1838,13 +2223,14 @@ impl WaylandState {
     }
 
     fn open_tray_popup_with_state(&mut self, state: TrayPopupState) -> Result<(), String> {
-        // Mutual exclusion with launcher, gallery, power-profile popup, media/lyrics popups and power modal.
+        // Mutual exclusion with launcher, gallery, power-profile popup, quick panel, media/lyrics popups and power modal.
         self.close_launcher();
         self.close_gallery();
         self.close_power_popup();
         self.close_power_menu();
         self.close_media_popup();
         self.close_lyrics_popup();
+        self.close_quick_panel();
         self.close_tray_popup();
 
         let output_id = self
@@ -2033,13 +2419,14 @@ impl WaylandState {
     }
 
     fn open_power_menu(&mut self) -> Result<(), String> {
-        // Mutual exclusion with launcher, gallery, tray popup, media/lyrics popups and the profile popup.
+        // Mutual exclusion with launcher, gallery, tray popup, quick panel, media/lyrics popups and the profile popup.
         self.close_launcher();
         self.close_gallery();
         self.close_tray_popup();
         self.close_power_popup();
         self.close_media_popup();
         self.close_lyrics_popup();
+        self.close_quick_panel();
         self.close_power_menu();
 
         let output_id = self
@@ -2171,6 +2558,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_power_menu();
         self.close_lyrics_popup();
+        self.close_quick_panel();
         self.close_media_popup();
 
         let output_id = self
@@ -2335,6 +2723,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_power_menu();
         self.close_media_popup();
+        self.close_quick_panel();
         self.close_lyrics_popup();
 
         let output_id = self
@@ -2627,6 +3016,7 @@ impl WaylandState {
         } else {
             self.close_power_popup();
         }
+        self.sync_quick_panel();
         if let Some(profile) = profile_change_to_osd(prev, status) {
             let _ = self.show_osd(OsdContent::Profile { profile });
         }
@@ -2718,6 +3108,7 @@ impl WaylandState {
         self.close_gallery();
         self.close_power_menu();
         self.close_power_popup();
+        self.close_quick_panel();
         self.close_tray_popup();
         self.close_media_popup();
         self.close_lyrics_popup();
@@ -3322,6 +3713,17 @@ impl WaylandState {
         let now = Instant::now();
         match event {
             NotificationEvent::Notify(incoming) => {
+                if !should_show_toast(
+                    incoming.urgency,
+                    self.dnd,
+                    self.config.quick.dnd_show_critical,
+                ) {
+                    self.emit_notification_command(NotificationCommand::EmitClosed {
+                        id: incoming.id,
+                        reason: CloseReason::ClosedByCall,
+                    });
+                    return;
+                }
                 let evicted = self.notification_stack.push_or_replace(incoming, now);
                 for (id, reason) in evicted {
                     self.emit_notification_command(NotificationCommand::EmitClosed { id, reason });
@@ -3525,10 +3927,11 @@ impl WaylandState {
     }
 
     fn open_launcher(&mut self, tab: LauncherTab) -> Result<(), String> {
-        // Mutual exclusion with gallery, tray popup, power popup and power modal.
+        // Mutual exclusion with gallery, tray popup, power popup, quick panel and power modal.
         self.close_gallery();
         self.close_tray_popup();
         self.close_power_popup();
+        self.close_quick_panel();
         self.close_power_menu();
         self.close_media_popup();
         self.close_lyrics_popup();
@@ -3736,6 +4139,7 @@ impl WaylandState {
     fn open_gallery(&mut self) -> Result<(), String> {
         self.close_tray_popup();
         self.close_power_popup();
+        self.close_quick_panel();
         self.close_power_menu();
         self.close_media_popup();
         self.close_lyrics_popup();
@@ -3957,6 +4361,34 @@ impl WaylandState {
                     let chosen = self.tray_popup.as_ref().and_then(|p| p.state.activate());
                     if let Some(action) = chosen {
                         self.apply_tray_popup_action(action);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.quick_panel.is_some() {
+            match event.keysym {
+                Keysym::Escape => self.close_quick_panel(),
+                Keysym::Up | Keysym::k => {
+                    if let Some(ref mut popup) = self.quick_panel
+                        && popup.state.move_up()
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Down | Keysym::j => {
+                    if let Some(ref mut popup) = self.quick_panel
+                        && popup.state.move_down()
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                    let chosen = self.quick_panel.as_ref().and_then(|p| p.state.activate());
+                    if let Some(action) = chosen {
+                        self.apply_quick_panel_action(action);
                     }
                 }
                 _ => {}
@@ -4371,6 +4803,44 @@ impl WaylandState {
         }
 
         if self
+            .quick_panel
+            .as_ref()
+            .is_some_and(|p| p.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(ref mut popup) = self.quick_panel {
+                        let (px, py) =
+                            logical_to_physical_point(popup.surface.render_scale(), event.position);
+                        let target = popup.layout.hit_test(px, py);
+                        if popup.state.set_hovered(target) {
+                            popup.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if let Some(ref mut popup) = self.quick_panel
+                        && popup.state.set_hovered(None)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let chosen = self.quick_panel.as_ref().and_then(|p| {
+                        let (px, py) =
+                            logical_to_physical_point(p.surface.render_scale(), event.position);
+                        p.layout.hit_test(px, py).and_then(|idx| p.state.click(idx))
+                    });
+                    if let Some(action) = chosen {
+                        self.apply_quick_panel_action(action);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
             .power_popup
             .as_ref()
             .is_some_and(|p| p.surface.matches_wl_surface(surface))
@@ -4747,6 +5217,10 @@ impl WaylandState {
                             let _ = self.handle_power_profile_ipc(PowerProfileAction::Toggle, None);
                             None
                         }
+                        Some(TopHitTarget::QuickPanel) => {
+                            let _ = self.handle_quick_ipc(QuickAction::Toggle);
+                            None
+                        }
                         Some(TopHitTarget::Power) => {
                             let _ = self.handle_power_ipc(PowerAction::Toggle);
                             None
@@ -5094,6 +5568,26 @@ impl WaylandState {
                     SystemBusEvent::PowerProfiles(status) => {
                         state.on_power_profiles_event(status);
                     }
+                    SystemBusEvent::Wifi(status) => {
+                        if state.wifi.update(status) {
+                            state.sync_quick_panel();
+                        }
+                    }
+                    SystemBusEvent::WifiError(err) => {
+                        if state.wifi.set_error(err) {
+                            state.sync_quick_panel();
+                        }
+                    }
+                    SystemBusEvent::Bluetooth(status) => {
+                        if state.bluetooth.update(status) {
+                            state.sync_quick_panel();
+                        }
+                    }
+                    SystemBusEvent::BluetoothError(err) => {
+                        if state.bluetooth.set_error(err) {
+                            state.sync_quick_panel();
+                        }
+                    }
                 }
             }
         }) {
@@ -5431,6 +5925,12 @@ impl WaylandState {
                     popup.surface.scale = scale;
                     popup.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut popup) = self.quick_panel
+                    && popup.output_id == id
+                {
+                    popup.surface.scale = scale;
+                    popup.surface.redraw.mark_dirty();
+                }
                 if let Some(ref mut popup) = self.tray_popup
                     && popup.output_id == id
                 {
@@ -5487,6 +5987,9 @@ impl WaylandState {
                 }
                 if self.power_popup.as_ref().is_some_and(|p| p.output_id == id) {
                     self.close_power_popup();
+                }
+                if self.quick_panel.as_ref().is_some_and(|p| p.output_id == id) {
+                    self.close_quick_panel();
                 }
                 if self.tray_popup.as_ref().is_some_and(|p| p.output_id == id) {
                     self.close_tray_popup();
@@ -5562,6 +6065,12 @@ impl WaylandState {
             })
             .or_else(|| {
                 self.power_popup
+                    .as_ref()
+                    .filter(|p| p.surface.matches_wl_surface(surface))
+                    .map(|p| p.output_id)
+            })
+            .or_else(|| {
+                self.quick_panel
                     .as_ref()
                     .filter(|p| p.surface.matches_wl_surface(surface))
                     .map(|p| p.output_id)
@@ -5711,6 +6220,12 @@ impl LayerShellHandler for WaylandState {
         {
             self.close_power_popup();
         } else if self
+            .quick_panel
+            .as_ref()
+            .is_some_and(|p| p.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_quick_panel();
+        } else if self
             .tray_popup
             .as_ref()
             .is_some_and(|p| p.surface.matches_wl_surface(wl_surface))
@@ -5799,6 +6314,24 @@ impl LayerShellHandler for WaylandState {
             return;
         }
         if let Some(ref mut popup) = self.power_popup
+            && popup.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                popup.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                popup.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                popup.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut popup) = self.quick_panel
             && popup.surface.matches_wl_surface(wl_surface)
         {
             let w = if configure.new_size.0 == 0 {

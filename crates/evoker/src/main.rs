@@ -71,6 +71,11 @@ SUBCOMMANDS:
     power close
     media toggle|play-pause|next|prev
     lyrics toggle
+    quick toggle
+    dnd on|off|toggle|status
+    caffeine on|off|toggle|status
+    wifi on|off|toggle|status
+    bluetooth on|off|toggle|status
     lock
 ";
 
@@ -552,6 +557,63 @@ mod tests {
                 action: NotificationsAction::Clear,
             }))
         );
+        assert_eq!(
+            parse_args(["ctl", "quick", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Quick {
+                action: evoker_core::ipc::QuickAction::Toggle,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "dnd", "on"]),
+            Ok(Command::Ctl(IpcRequest::Dnd {
+                action: evoker_core::ipc::ToggleAction::On,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "dnd", "status"]),
+            Ok(Command::Ctl(IpcRequest::Dnd {
+                action: evoker_core::ipc::ToggleAction::Status,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "caffeine", "off"]),
+            Ok(Command::Ctl(IpcRequest::Caffeine {
+                action: evoker_core::ipc::ToggleAction::Off,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "caffeine", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Caffeine {
+                action: evoker_core::ipc::ToggleAction::Toggle,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "wifi", "status"]),
+            Ok(Command::Ctl(IpcRequest::Wifi {
+                action: evoker_core::ipc::ToggleAction::Status,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "wifi", "on"]),
+            Ok(Command::Ctl(IpcRequest::Wifi {
+                action: evoker_core::ipc::ToggleAction::On,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "bluetooth", "off"]),
+            Ok(Command::Ctl(IpcRequest::Bluetooth {
+                action: evoker_core::ipc::ToggleAction::Off,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "bluetooth", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Bluetooth {
+                action: evoker_core::ipc::ToggleAction::Toggle,
+            }))
+        );
+        assert!(parse_args(["ctl", "dnd", "invalid"]).is_err());
+        assert!(parse_args(["ctl", "wifi", "scan"]).is_err());
+        assert!(parse_args(["ctl", "bluetooth", "pair"]).is_err());
         assert_eq!(
             parse_args(["ctl", "power-profile", "toggle"]),
             Ok(Command::Ctl(IpcRequest::PowerProfile {

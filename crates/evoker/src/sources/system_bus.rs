@@ -20,6 +20,13 @@ use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, OwnedVariant, 
 use evoker_core::ipc::PowerProfileKind;
 
 use super::battery::{self, BatteryReading};
+use super::bluez::{
+    self, BLUEZ_ADAPTER_IFACE, BLUEZ_DEST, BLUEZ_DEVICE_IFACE, BLUEZ_ROOT_PATH, BluetoothErrorKind,
+    BluetoothModel, BluetoothStatus, OBJECT_MANAGER_IFACE,
+};
+use super::network_manager::{
+    self, NM_DEST, NM_DEVICE_IFACE, NM_IFACE, NM_PATH, NM_WIRELESS_IFACE, WifiErrorKind, WifiStatus,
+};
 use super::power_profiles::{
     POWER_PROFILES_DEST, POWER_PROFILES_IFACE, POWER_PROFILES_PATH, PowerProfilesStatus,
     ProfileSet, parse_profile_name, profile_dbus_name,
@@ -39,15 +46,19 @@ const DBUS_PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 const DBUS_IFACE: &str = "org.freedesktop.DBus";
 
 /// Events delivered from the system D-Bus monitor into the `calloop` event loop.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemBusEvent {
     Battery(Option<BatteryReading>),
     Locked(bool),
     PowerProfiles(PowerProfilesStatus),
+    Wifi(WifiStatus),
+    WifiError(Option<WifiErrorKind>),
+    Bluetooth(BluetoothStatus),
+    BluetoothError(Option<BluetoothErrorKind>),
 }
 
 /// Commands dispatched from `calloop` to the system D-Bus worker (same single connection).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SystemBusCommand {
     /// Sets `net.hadess.PowerProfiles.ActiveProfile`.
     SetPowerProfile(PowerProfileKind),
@@ -57,17 +68,42 @@ pub enum SystemBusCommand {
     Reboot,
     /// `org.freedesktop.login1.Manager.PowerOff(false)`.
     PowerOff,
+    /// Toggles `org.freedesktop.NetworkManager.WirelessEnabled`.
+    WifiSetEnabled(bool),
+    /// Triggers `Device.Wireless.RequestScan({})` (only called when opening `evoker:quick`).
+    WifiScan { device_path: String },
+    /// Connects to an already saved NetworkManager Wi-Fi connection.
+    WifiConnect {
+        conn_path: String,
+        device_path: String,
+        ap_path: String,
+    },
+    /// Disconnects an active NetworkManager connection.
+    WifiDisconnect { active_conn_path: String },
+    /// Toggles `org.bluez.Adapter1.Powered`.
+    BluetoothSetPowered { adapter_path: String, powered: bool },
+    /// Connects an already paired BlueZ device (bounded timeout).
+    BluetoothConnect { device_path: String },
+    /// Disconnects a BlueZ device (bounded timeout).
+    BluetoothDisconnect { device_path: String },
 }
 
 impl SystemBusCommand {
     /// logind `Manager` method name for power actions (`None` for non-logind commands).
     #[must_use]
-    pub const fn logind_method(self) -> Option<&'static str> {
+    pub const fn logind_method(&self) -> Option<&'static str> {
         match self {
             Self::Suspend => Some("Suspend"),
             Self::Reboot => Some("Reboot"),
             Self::PowerOff => Some("PowerOff"),
-            Self::SetPowerProfile(_) => None,
+            Self::SetPowerProfile(_)
+            | Self::WifiSetEnabled(_)
+            | Self::WifiScan { .. }
+            | Self::WifiConnect { .. }
+            | Self::WifiDisconnect { .. }
+            | Self::BluetoothSetPowered { .. }
+            | Self::BluetoothConnect { .. }
+            | Self::BluetoothDisconnect { .. } => None,
         }
     }
 }
@@ -106,6 +142,7 @@ struct ShutdownSignal {
     closed: AtomicBool,
     pending: Mutex<VecDeque<SystemBusCommand>>,
     waker: Mutex<Option<Waker>>,
+    shutdown_waker: Mutex<Option<Waker>>,
 }
 
 impl ShutdownSignal {
@@ -115,12 +152,19 @@ impl ShutdownSignal {
             closed: AtomicBool::new(false),
             pending: Mutex::new(VecDeque::new()),
             waker: Mutex::new(None),
+            shutdown_waker: Mutex::new(None),
         }
     }
 
     /// Marks the worker as gone so later [`Self::push`] calls report failure.
     fn mark_closed(&self) {
         self.closed.store(true, Ordering::Release);
+    }
+
+    fn register_shutdown(&self, waker: &Waker) {
+        if let Ok(mut slot) = self.shutdown_waker.lock() {
+            *slot = Some(waker.clone());
+        }
     }
 
     /// Enqueues `cmd`; returns `false` when the worker already exited or is shutting down.
@@ -162,6 +206,11 @@ impl ShutdownSignal {
 
     fn trigger(&self) {
         self.stopped.store(true, Ordering::Release);
+        if let Ok(mut slot) = self.shutdown_waker.lock()
+            && let Some(waker) = slot.take()
+        {
+            waker.wake();
+        }
         self.wake();
     }
 }
@@ -222,7 +271,11 @@ pub fn spawn() -> (Channel<SystemBusEvent>, SystemBusHandle) {
     let thread = match thread::Builder::new()
         .name("evoker-sysbus".to_owned())
         .spawn(move || {
-            zbus::block_on(run_system_bus(tx, worker_shutdown));
+            let shutdown_sig = Arc::clone(&worker_shutdown);
+            zbus::block_on(race_shutdown(
+                shutdown_sig,
+                run_system_bus(tx, worker_shutdown),
+            ));
         }) {
         Ok(handle) => Some(handle),
         Err(err) => {
@@ -243,6 +296,8 @@ struct EventEmitter<'a> {
     last_battery: Option<Option<BatteryReading>>,
     last_locked: Option<bool>,
     last_profiles: Option<PowerProfilesStatus>,
+    last_wifi: Option<WifiStatus>,
+    last_bluetooth: Option<BluetoothStatus>,
 }
 
 impl<'a> EventEmitter<'a> {
@@ -252,6 +307,8 @@ impl<'a> EventEmitter<'a> {
             last_battery: None,
             last_locked: None,
             last_profiles: None,
+            last_wifi: None,
+            last_bluetooth: None,
         }
     }
 
@@ -261,6 +318,30 @@ impl<'a> EventEmitter<'a> {
         }
         self.last_profiles = Some(status);
         self.tx.send(SystemBusEvent::PowerProfiles(status)).is_ok()
+    }
+
+    fn wifi(&mut self, status: WifiStatus) -> bool {
+        if self.last_wifi.as_ref() == Some(&status) {
+            return true;
+        }
+        self.last_wifi = Some(status.clone());
+        self.tx.send(SystemBusEvent::Wifi(status)).is_ok()
+    }
+
+    fn wifi_error(&self, err: Option<WifiErrorKind>) -> bool {
+        self.tx.send(SystemBusEvent::WifiError(err)).is_ok()
+    }
+
+    fn bluetooth(&mut self, status: BluetoothStatus) -> bool {
+        if self.last_bluetooth.as_ref() == Some(&status) {
+            return true;
+        }
+        self.last_bluetooth = Some(status.clone());
+        self.tx.send(SystemBusEvent::Bluetooth(status)).is_ok()
+    }
+
+    fn bluetooth_error(&self, err: Option<BluetoothErrorKind>) -> bool {
+        self.tx.send(SystemBusEvent::BluetoothError(err)).is_ok()
     }
 
     fn battery(&mut self, reading: Option<BatteryReading>) -> bool {
@@ -278,6 +359,31 @@ impl<'a> EventEmitter<'a> {
         self.last_locked = Some(locked);
         self.tx.send(SystemBusEvent::Locked(locked)).is_ok()
     }
+}
+
+async fn race_shutdown(shutdown: Arc<ShutdownSignal>, fut: impl std::future::Future<Output = ()>) {
+    let mut fut = std::pin::pin!(fut);
+    poll_fn(|cx| {
+        if shutdown.is_stopped() {
+            return Poll::Ready(());
+        }
+        shutdown.register_shutdown(cx.waker());
+        if shutdown.is_stopped() {
+            return Poll::Ready(());
+        }
+        match std::future::Future::poll(fut.as_mut(), cx) {
+            Poll::Ready(()) => Poll::Ready(()),
+            Poll::Pending => {
+                shutdown.register_shutdown(cx.waker());
+                if shutdown.is_stopped() {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            }
+        }
+    })
+    .await;
 }
 
 async fn run_system_bus(tx: Sender<SystemBusEvent>, shutdown: Arc<ShutdownSignal>) {
@@ -305,6 +411,8 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
             let _ = emitter.battery(battery::read_system_sysfs_battery());
             let _ = emitter.locked(false);
             let _ = emitter.power_profiles(PowerProfilesStatus::Absent);
+            let _ = emitter.wifi(WifiStatus::Absent);
+            let _ = emitter.bluetooth(BluetoothStatus::Absent);
             return;
         }
     };
@@ -384,11 +492,37 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
         }
     }
 
+    // NetworkManager (optional Wi-Fi): same connection, zero polling (`RequestScan` only on demand).
+    let mut nm_active = false;
+    if let Some(ref dbus) = dbus_proxy {
+        nm_active = add_name_owner_rule(dbus, NM_DEST).await;
+        let _ = add_props_rule(dbus, NM_PATH, NM_IFACE).await;
+        let _ = add_props_iface_rule(dbus, NM_WIRELESS_IFACE).await;
+        let _ = add_props_iface_rule(dbus, NM_DEVICE_IFACE).await;
+        let _ = add_signal_rule(dbus, NM_WIRELESS_IFACE, "AccessPointAdded").await;
+        let _ = add_signal_rule(dbus, NM_WIRELESS_IFACE, "AccessPointRemoved").await;
+    }
+    let initial_wifi = network_manager::read_wifi_status(&conn).await;
+    let _ = emitter.wifi(initial_wifi);
+
+    // BlueZ (optional Bluetooth): same connection, `ObjectManager` + `PropertiesChanged`, zero polling.
+    let mut bt_model = BluetoothModel::default();
+    let mut bt_active = false;
+    if let Some(ref dbus) = dbus_proxy {
+        bt_active = add_name_owner_rule(dbus, BLUEZ_DEST).await;
+        let _ = add_object_manager_rule(dbus, BLUEZ_ROOT_PATH, "InterfacesAdded").await;
+        let _ = add_object_manager_rule(dbus, BLUEZ_ROOT_PATH, "InterfacesRemoved").await;
+        let _ = add_props_iface_rule(dbus, BLUEZ_ADAPTER_IFACE).await;
+        let _ = add_props_iface_rule(dbus, BLUEZ_DEVICE_IFACE).await;
+    }
+    let _ = bluez::load_initial_bluez(&conn, &mut bt_model).await;
+    let _ = emitter.bluetooth(bt_model.to_status());
+
     loop {
         let item = match next_event(&mut stream, shutdown).await {
             BusItem::Shutdown => break,
             BusItem::Command(cmd) => {
-                run_command(&conn, profiles_proxy.as_ref(), cmd).await;
+                run_command(&conn, profiles_proxy.as_ref(), &mut emitter, &tx, cmd).await;
                 continue;
             }
             BusItem::Message(item) => item,
@@ -400,24 +534,84 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
         if header.message_type() != MessageType::Signal {
             continue;
         }
-        if profiles_active
-            && header.interface().is_some_and(|i| i.as_str() == DBUS_IFACE)
+        if header.interface().is_some_and(|i| i.as_str() == DBUS_IFACE)
             && header
                 .member()
                 .is_some_and(|m| m.as_str() == "NameOwnerChanged")
         {
             if let Ok((name, _old, new_owner)) =
                 msg.body().deserialize::<(String, String, String)>()
-                && name == POWER_PROFILES_DEST
-                && let Some(proxy) = profiles_proxy.as_ref()
             {
-                if new_owner.is_empty() {
-                    if !emitter.power_profiles(PowerProfilesStatus::Absent) {
+                if profiles_active
+                    && name == POWER_PROFILES_DEST
+                    && let Some(proxy) = profiles_proxy.as_ref()
+                {
+                    if new_owner.is_empty() {
+                        if !emitter.power_profiles(PowerProfilesStatus::Absent) {
+                            break;
+                        }
+                    } else {
+                        refresh_power_profiles(proxy, &mut emitter, &mut profiles_warned).await;
+                    }
+                } else if nm_active && name == NM_DEST {
+                    let status = if new_owner.is_empty() {
+                        WifiStatus::Absent
+                    } else {
+                        network_manager::read_wifi_status(&conn).await
+                    };
+                    if !emitter.wifi(status) {
                         break;
                     }
-                } else {
-                    refresh_power_profiles(proxy, &mut emitter, &mut profiles_warned).await;
+                } else if bt_active && name == BLUEZ_DEST {
+                    if new_owner.is_empty() {
+                        bt_model.clear();
+                    } else {
+                        let _ = bluez::load_initial_bluez(&conn, &mut bt_model).await;
+                    }
+                    if !emitter.bluetooth(bt_model.to_status()) {
+                        break;
+                    }
                 }
+            }
+            continue;
+        }
+        if nm_active
+            && header
+                .interface()
+                .is_some_and(|i| i.as_str() == NM_WIRELESS_IFACE)
+            && header.member().is_some_and(|m| {
+                m.as_str() == "AccessPointAdded" || m.as_str() == "AccessPointRemoved"
+            })
+        {
+            let status = network_manager::read_wifi_status(&conn).await;
+            if !emitter.wifi(status) {
+                break;
+            }
+            continue;
+        }
+        if bt_active
+            && header
+                .interface()
+                .is_some_and(|i| i.as_str() == OBJECT_MANAGER_IFACE)
+        {
+            let member = header.member().map(|m| m.as_str().to_owned());
+            if member.as_deref() == Some("InterfacesAdded") {
+                if let Ok((path, ifaces)) = msg.body().deserialize::<(
+                    OwnedObjectPath,
+                    HashMap<String, HashMap<String, OwnedVariant>>,
+                )>() {
+                    bt_model.apply_interfaces_added_map(path.as_str(), &ifaces);
+                    if !emitter.bluetooth(bt_model.to_status()) {
+                        break;
+                    }
+                }
+            } else if member.as_deref() == Some("InterfacesRemoved")
+                && let Ok((path, ifaces)) =
+                    msg.body().deserialize::<(OwnedObjectPath, Vec<String>)>()
+                && bt_model.apply_interfaces_removed(path.as_str(), &ifaces)
+                && !emitter.bluetooth(bt_model.to_status())
+            {
+                break;
             }
             continue;
         }
@@ -446,6 +640,21 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
             && let Some(proxy) = profiles_proxy.as_ref()
         {
             refresh_power_profiles(proxy, &mut emitter, &mut profiles_warned).await;
+        } else if nm_active
+            && ((path == NM_PATH && iface == NM_IFACE)
+                || iface == NM_WIRELESS_IFACE
+                || iface == NM_DEVICE_IFACE)
+        {
+            let status = network_manager::read_wifi_status(&conn).await;
+            if !emitter.wifi(status) {
+                break;
+            }
+        } else if bt_active && (iface == BLUEZ_ADAPTER_IFACE || iface == BLUEZ_DEVICE_IFACE) {
+            if bt_model.apply_properties_changed(&path, &iface, &changed)
+                && !emitter.bluetooth(bt_model.to_status())
+            {
+                break;
+            }
         } else if upower_active && path == UPOWER_DISPLAY_PATH && iface == UPOWER_DEVICE_IFACE {
             if upower.apply_changes(&changed) && !emitter.battery(upower.reading()) {
                 break;
@@ -559,7 +768,14 @@ async fn read_power_profiles(proxy: &Proxy<'_>) -> zbus::Result<PowerProfilesSta
     Ok(PowerProfilesStatus::Present { active, available })
 }
 
-async fn run_command(conn: &Connection, profiles: Option<&Proxy<'_>>, cmd: SystemBusCommand) {
+async fn run_command(
+    conn: &Connection,
+    profiles: Option<&Proxy<'_>>,
+    emitter: &mut EventEmitter<'_>,
+    tx: &Sender<SystemBusEvent>,
+    cmd: SystemBusCommand,
+) {
+    let cmd_dbg = format!("{cmd:?}");
     let result: Result<(), String> = match cmd {
         SystemBusCommand::SetPowerProfile(kind) => match profiles {
             Some(proxy) => proxy
@@ -574,11 +790,125 @@ async fn run_command(conn: &Connection, profiles: Option<&Proxy<'_>>, cmd: Syste
                 None => Ok(()),
             }
         }
+        SystemBusCommand::WifiSetEnabled(enabled) => {
+            match network_manager::set_wifi_enabled(conn, enabled).await {
+                Ok(()) => {
+                    let _ = emitter.wifi_error(None);
+                    let status = network_manager::read_wifi_status(conn).await;
+                    let _ = emitter.wifi(status);
+                    Ok(())
+                }
+                Err(err) => {
+                    let label = format!("{err:?}");
+                    let _ = emitter.wifi_error(Some(err));
+                    Err(label)
+                }
+            }
+        }
+        SystemBusCommand::WifiScan { device_path } => {
+            match network_manager::request_wifi_scan(conn, &device_path).await {
+                Ok(()) => Ok(()),
+                Err(err) => {
+                    let label = format!("{err:?}");
+                    let _ = emitter.wifi_error(Some(err));
+                    Err(label)
+                }
+            }
+        }
+        SystemBusCommand::WifiConnect {
+            conn_path,
+            device_path,
+            ap_path,
+        } => {
+            match network_manager::activate_saved_connection(
+                conn,
+                &conn_path,
+                &device_path,
+                &ap_path,
+            )
+            .await
+            {
+                Ok(()) => {
+                    let _ = emitter.wifi_error(None);
+                    let status = network_manager::read_wifi_status(conn).await;
+                    let _ = emitter.wifi(status);
+                    Ok(())
+                }
+                Err(err) => {
+                    let label = format!("{err:?}");
+                    let _ = emitter.wifi_error(Some(err));
+                    Err(label)
+                }
+            }
+        }
+        SystemBusCommand::WifiDisconnect { active_conn_path } => {
+            match network_manager::deactivate_connection(conn, &active_conn_path).await {
+                Ok(()) => {
+                    let _ = emitter.wifi_error(None);
+                    let status = network_manager::read_wifi_status(conn).await;
+                    let _ = emitter.wifi(status);
+                    Ok(())
+                }
+                Err(err) => {
+                    let label = format!("{err:?}");
+                    let _ = emitter.wifi_error(Some(err));
+                    Err(label)
+                }
+            }
+        }
+        SystemBusCommand::BluetoothSetPowered {
+            adapter_path,
+            powered,
+        } => match bluez::set_adapter_powered(conn, &adapter_path, powered).await {
+            Ok(()) => {
+                let _ = emitter.bluetooth_error(None);
+                Ok(())
+            }
+            Err(err) => {
+                let label = format!("{err:?}");
+                let _ = emitter.bluetooth_error(Some(err));
+                Err(label)
+            }
+        },
+        SystemBusCommand::BluetoothConnect { device_path } => {
+            let _ = emitter.bluetooth_error(None);
+            let tx_clone = tx.clone();
+            bluez::run_device_action_with_timeout(conn.clone(), device_path, true, move |res| {
+                if let Err(err) = res {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "{}: warning: Bluetooth connect failed: {err:?}",
+                        evoker_core::APP_ID
+                    );
+                    let _ = tx_clone.send(SystemBusEvent::BluetoothError(Some(err)));
+                } else {
+                    let _ = tx_clone.send(SystemBusEvent::BluetoothError(None));
+                }
+            });
+            Ok(())
+        }
+        SystemBusCommand::BluetoothDisconnect { device_path } => {
+            let _ = emitter.bluetooth_error(None);
+            let tx_clone = tx.clone();
+            bluez::run_device_action_with_timeout(conn.clone(), device_path, false, move |res| {
+                if let Err(err) = res {
+                    let _ = writeln!(
+                        io::stderr(),
+                        "{}: warning: Bluetooth disconnect failed: {err:?}",
+                        evoker_core::APP_ID
+                    );
+                    let _ = tx_clone.send(SystemBusEvent::BluetoothError(Some(err)));
+                } else {
+                    let _ = tx_clone.send(SystemBusEvent::BluetoothError(None));
+                }
+            });
+            Ok(())
+        }
     };
     if let Err(err) = result {
         let _ = writeln!(
             io::stderr(),
-            "{}: warning: system D-Bus command {cmd:?} failed: {err}",
+            "{}: warning: system D-Bus command {cmd_dbg} failed: {err}",
             evoker_core::APP_ID
         );
     }
@@ -602,6 +932,44 @@ async fn add_props_rule(dbus: &DBusProxy<'_>, path: &str, arg0: &str) -> bool {
         .member("PropertiesChanged")
         .path(path)
         .add_arg(arg0)
+        .build()
+    else {
+        return false;
+    };
+    dbus.add_match_rule(rule).await.is_ok()
+}
+
+async fn add_props_iface_rule(dbus: &DBusProxy<'_>, arg0: &str) -> bool {
+    let Ok(rule) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .interface(DBUS_PROPS_IFACE)
+        .member("PropertiesChanged")
+        .add_arg(arg0)
+        .build()
+    else {
+        return false;
+    };
+    dbus.add_match_rule(rule).await.is_ok()
+}
+
+async fn add_signal_rule(dbus: &DBusProxy<'_>, iface: &str, member: &str) -> bool {
+    let Ok(rule) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .interface(iface)
+        .member(member)
+        .build()
+    else {
+        return false;
+    };
+    dbus.add_match_rule(rule).await.is_ok()
+}
+
+async fn add_object_manager_rule(dbus: &DBusProxy<'_>, path: &str, member: &str) -> bool {
+    let Ok(rule) = MatchRule::builder()
+        .msg_type(MessageType::Signal)
+        .interface(OBJECT_MANAGER_IFACE)
+        .member(member)
+        .path(path)
         .build()
     else {
         return false;

@@ -158,6 +158,7 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
             paths,
             home_dir: env_snap.home,
             initial_wallpaper,
+            initial_dnd: shell_state.dnd,
             palette: initial_palette,
         },
     )?;

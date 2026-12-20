@@ -31,9 +31,14 @@ pub enum TopHitTarget {
     TrayOverflow,
     /// Compact `PWR` / `BAL` / `PRF` indicator opening `evoker:power-profile`.
     PowerProfile,
+    /// Compact `PANEL` button opening `evoker:quick`.
+    QuickPanel,
     /// Compact power button opening `evoker:power`.
     Power,
 }
+
+/// Label of the compact Quick Panel button.
+pub const PANEL_BUTTON_LABEL: &str = "PANEL";
 
 /// Label of the compact power/session button.
 pub const POWER_BUTTON_LABEL: &str = "OFF";
@@ -94,6 +99,12 @@ pub struct TopView<'a> {
     pub power_profile: Option<&'a str>,
     /// `true` while `evoker:power-profile` is open (focus style).
     pub power_profile_open: bool,
+    /// `true` while Do Not Disturb is active (renders compact `DND` badge).
+    pub dnd_active: bool,
+    /// `true` while Caffeine is active (renders compact `CAF` badge).
+    pub caffeine_active: bool,
+    /// `true` while `evoker:quick` is open (focus style on `PANEL`).
+    pub quick_panel_open: bool,
     /// `true` while `evoker:power` is open (focus style).
     pub power_open: bool,
     pub hovered: Option<TopHitTarget>,
@@ -267,6 +278,42 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                 }
             }
             BarModule::Power => {
+                if view.dnd_active {
+                    right.push((
+                        RightCell::Text(
+                            "DND".to_owned(),
+                            0,
+                            CellColors::for_flags(&palette, false, true, false),
+                        ),
+                        None,
+                    ));
+                }
+                if view.caffeine_active {
+                    right.push((
+                        RightCell::Text(
+                            "CAF".to_owned(),
+                            0,
+                            CellColors::for_flags(&palette, false, true, false),
+                        ),
+                        None,
+                    ));
+                }
+                let panel_target = TopHitTarget::QuickPanel;
+                right.push((
+                    RightCell::Text(
+                        PANEL_BUTTON_LABEL.to_owned(),
+                        0,
+                        interactive_cell_colors(
+                            &palette,
+                            view.quick_panel_open,
+                            false,
+                            false,
+                            view.hovered == Some(panel_target),
+                        ),
+                    ),
+                    Some(panel_target),
+                ));
+
                 let target = TopHitTarget::Power;
                 right.push((
                     RightCell::Text(
@@ -444,6 +491,9 @@ mod tests {
             tray_hidden_open: false,
             power_profile: None,
             power_profile_open: false,
+            dnd_active: false,
+            caffeine_active: false,
+            quick_panel_open: false,
             power_open: false,
             hovered,
         };
@@ -553,9 +603,10 @@ mod tests {
         else {
             return;
         };
-        // 2 workspaces + 1 app + the always-visible power button.
-        assert_eq!(layout.regions.len(), 4);
-        assert_eq!(layout.regions[3].target, TopHitTarget::Power);
+        // 2 workspaces + 1 app + `PANEL` + `OFF`.
+        assert_eq!(layout.regions.len(), 5);
+        assert_eq!(layout.regions[3].target, TopHitTarget::QuickPanel);
+        assert_eq!(layout.regions[4].target, TopHitTarget::Power);
         let r0 = layout.regions[0];
         let r1 = layout.regions[1];
         let r2 = layout.regions[2];
@@ -569,7 +620,12 @@ mod tests {
         );
         assert_eq!(layout.hit_test(r2.x + 2, 10), Some(TopHitTarget::App(99)));
         let r3 = layout.regions[3];
-        assert_eq!(layout.hit_test(r3.x + 2, 10), Some(TopHitTarget::Power));
+        let r4 = layout.regions[4];
+        assert_eq!(
+            layout.hit_test(r3.x + 2, 10),
+            Some(TopHitTarget::QuickPanel)
+        );
+        assert_eq!(layout.hit_test(r4.x + 2, 10), Some(TopHitTarget::Power));
         assert_eq!(layout.hit_test(0, 10), None);
         assert_eq!(layout.hit_test(240, 10), None);
 
@@ -608,6 +664,9 @@ mod tests {
             tray_hidden_open: false,
             power_profile: profile,
             power_profile_open: false,
+            dnd_active: false,
+            caffeine_active: false,
+            quick_panel_open: false,
             power_open: false,
             hovered,
         };
@@ -626,10 +685,11 @@ mod tests {
         };
         assert_opaque(&without);
         assert_opaque(&with);
-        // Hidden module reserves no space and registers no hit region.
-        assert_eq!(layout_without.regions.len(), 1);
-        assert_eq!(layout_without.regions[0].target, TopHitTarget::Power);
-        assert_eq!(layout_with.regions.len(), 2);
+        // Hidden module reserves no space and registers no hit region (`PANEL` + `OFF` remain).
+        assert_eq!(layout_without.regions.len(), 2);
+        assert_eq!(layout_without.regions[0].target, TopHitTarget::QuickPanel);
+        assert_eq!(layout_without.regions[1].target, TopHitTarget::Power);
+        assert_eq!(layout_with.regions.len(), 3);
         let profile = layout_with
             .regions
             .iter()
@@ -688,15 +748,19 @@ mod tests {
                     tray_hidden_open: false,
                     power_profile: None,
                     power_profile_open: false,
+                    dnd_active: false,
+                    caffeine_active: false,
+                    quick_panel_open: false,
                     power_open: false,
                     hovered: None,
                 },
             )
         };
         assert_opaque(&empty_pm);
-        // Only the power button is interactive when tray is empty.
-        assert_eq!(empty_layout.regions.len(), 1);
-        assert_eq!(empty_layout.regions[0].target, TopHitTarget::Power);
+        // Only `PANEL` and `OFF` are interactive when tray is empty.
+        assert_eq!(empty_layout.regions.len(), 2);
+        assert_eq!(empty_layout.regions[0].target, TopHitTarget::QuickPanel);
+        assert_eq!(empty_layout.regions[1].target, TopHitTarget::Power);
 
         let items = [
             TrayItem {
@@ -744,6 +808,9 @@ mod tests {
                     tray_hidden_open: false,
                     power_profile: None,
                     power_profile_open: false,
+                    dnd_active: false,
+                    caffeine_active: false,
+                    quick_panel_open: false,
                     power_open: false,
                     hovered: None,
                 },
@@ -751,12 +818,13 @@ mod tests {
         };
         assert_opaque(&with_tray_pm);
         assert_ne!(empty_pm.data(), with_tray_pm.data());
-        // 2 tray items + "+3" overflow chip + Power button.
-        assert_eq!(tray_layout.regions.len(), 4);
+        // 2 tray items + "+3" overflow chip + `PANEL` + `OFF`.
+        assert_eq!(tray_layout.regions.len(), 5);
         assert_eq!(tray_layout.regions[0].target, TopHitTarget::TrayItem(0));
         assert_eq!(tray_layout.regions[1].target, TopHitTarget::TrayItem(1));
         assert_eq!(tray_layout.regions[2].target, TopHitTarget::TrayOverflow);
-        assert_eq!(tray_layout.regions[3].target, TopHitTarget::Power);
+        assert_eq!(tray_layout.regions[3].target, TopHitTarget::QuickPanel);
+        assert_eq!(tray_layout.regions[4].target, TopHitTarget::Power);
         let overflow = tray_layout.regions[2];
         assert_eq!(
             tray_layout.hit_test(overflow.x + 2, 10),

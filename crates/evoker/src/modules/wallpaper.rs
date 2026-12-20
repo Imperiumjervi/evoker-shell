@@ -960,6 +960,7 @@ mod tests {
         cfg.wallpaper.current = img_cfg.to_string_lossy().into_owned();
         let state = ShellState {
             last_wallpaper: Some(img_state.clone()),
+            dnd: false,
         };
 
         let mut log = Vec::new();

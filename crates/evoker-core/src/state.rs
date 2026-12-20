@@ -44,6 +44,9 @@ pub enum StateError {
 pub struct ShellState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_wallpaper: Option<PathBuf>,
+    /// Do Not Disturb flag persisted across daemon restarts.
+    #[serde(default)]
+    pub dnd: bool,
 }
 
 impl ShellState {
@@ -225,6 +228,7 @@ mod tests {
         // Atomic save and reload with a wallpaper path.
         let saved = ShellState {
             last_wallpaper: Some(PathBuf::from("/tmp/wallpapers/forest.webp")),
+            dnd: true,
         };
         saved.save(&paths)?;
         assert!(paths.state_file().is_file());
@@ -235,6 +239,7 @@ mod tests {
         // Overwrite atomically with `None` and ensure no leftover `.tmp` files remain.
         let cleared = ShellState {
             last_wallpaper: None,
+            dnd: false,
         };
         cleared.save(&paths)?;
         assert_eq!(ShellState::load(&paths)?, cleared);
@@ -265,6 +270,40 @@ mod tests {
         fs::write(paths.state_file(), "unexpected_key = true\n")?;
         let unknown_err = ShellState::load(&paths);
         assert!(matches!(unknown_err, Err(StateError::TomlDecode(_))));
+
+        Ok(())
+    }
+
+    #[test]
+    fn shell_state_dnd_persistence_and_legacy_backcompat() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let guard = TempDirGuard::new("dnd-backcompat");
+        let paths = test_paths(&guard.root)?;
+        fs::create_dir_all(&paths.state_dir)?;
+
+        // Legacy Etapa 1-2 `state.toml` without `dnd` must parse cleanly with `dnd == false`.
+        fs::write(
+            paths.state_file(),
+            "last_wallpaper = \"/tmp/wallpapers/legacy.png\"\n",
+        )?;
+        let legacy = ShellState::load(&paths)?;
+        assert_eq!(
+            legacy,
+            ShellState {
+                last_wallpaper: Some(PathBuf::from("/tmp/wallpapers/legacy.png")),
+                dnd: false,
+            }
+        );
+
+        // Persisting `dnd = true` preserves `last_wallpaper` and roundtrips atomically.
+        let updated = ShellState {
+            dnd: true,
+            ..legacy
+        };
+        updated.save(&paths)?;
+        let reloaded = ShellState::load(&paths)?;
+        assert_eq!(reloaded, updated);
+        assert!(reloaded.dnd);
 
         Ok(())
     }
