@@ -4,6 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::poll_fn;
 use std::io::{self, Write as _};
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -44,6 +45,7 @@ const LOGIND_SESSION_IFACE: &str = "org.freedesktop.login1.Session";
 
 const DBUS_PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 const DBUS_IFACE: &str = "org.freedesktop.DBus";
+const SYSTEM_DBUS_MAX_QUEUED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(511);
 
 /// Events delivered from the system D-Bus monitor into the `calloop` event loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,11 +139,15 @@ impl Drop for SystemBusHandle {
     }
 }
 
+struct ShutdownQueueState {
+    pending: VecDeque<SystemBusCommand>,
+    waker: Option<Waker>,
+}
+
 struct ShutdownSignal {
     stopped: AtomicBool,
     closed: AtomicBool,
-    pending: Mutex<VecDeque<SystemBusCommand>>,
-    waker: Mutex<Option<Waker>>,
+    state: Mutex<ShutdownQueueState>,
     shutdown_waker: Mutex<Option<Waker>>,
 }
 
@@ -150,8 +156,10 @@ impl ShutdownSignal {
         Self {
             stopped: AtomicBool::new(false),
             closed: AtomicBool::new(false),
-            pending: Mutex::new(VecDeque::new()),
-            waker: Mutex::new(None),
+            state: Mutex::new(ShutdownQueueState {
+                pending: VecDeque::new(),
+                waker: None,
+            }),
             shutdown_waker: Mutex::new(None),
         }
     }
@@ -163,7 +171,10 @@ impl ShutdownSignal {
 
     fn register_shutdown(&self, waker: &Waker) {
         if let Ok(mut slot) = self.shutdown_waker.lock() {
-            *slot = Some(waker.clone());
+            match slot.as_mut() {
+                Some(existing) => existing.clone_from(waker),
+                None => *slot = Some(waker.clone()),
+            }
         }
     }
 
@@ -172,46 +183,67 @@ impl ShutdownSignal {
         if self.is_stopped() || self.closed.load(Ordering::Acquire) {
             return false;
         }
-        let queued = self.pending.lock().is_ok_and(|mut q| {
-            q.push_back(cmd);
-            true
+        let outcome = self.state.lock().ok().map(|mut state| {
+            state.pending.push_back(cmd);
+            state.waker.take()
         });
-        if queued {
-            self.wake();
-        }
-        queued
-    }
-
-    fn pop(&self) -> Option<SystemBusCommand> {
-        self.pending.lock().ok().and_then(|mut q| q.pop_front())
-    }
-
-    fn wake(&self) {
-        if let Ok(mut slot) = self.waker.lock()
-            && let Some(waker) = slot.take()
-        {
+        let Some(waker) = outcome else {
+            return false;
+        };
+        if let Some(waker) = waker {
             waker.wake();
         }
+        true
+    }
+
+    #[cfg(test)]
+    fn pop(&self) -> Option<SystemBusCommand> {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|mut s| s.pending.pop_front())
     }
 
     fn is_stopped(&self) -> bool {
         self.stopped.load(Ordering::Acquire)
     }
 
-    fn register(&self, waker: &Waker) {
-        if let Ok(mut slot) = self.waker.lock() {
-            *slot = Some(waker.clone());
+    fn poll_pop(&self, waker: &Waker) -> Poll<Option<SystemBusCommand>> {
+        if self.is_stopped() {
+            return Poll::Ready(None);
+        }
+        let Ok(mut state) = self.state.lock() else {
+            return Poll::Ready(None);
+        };
+        if let Some(cmd) = state.pending.pop_front() {
+            return Poll::Ready(Some(cmd));
+        }
+        match state.waker.as_mut() {
+            Some(existing) => existing.clone_from(waker),
+            None => state.waker = Some(waker.clone()),
+        }
+        drop(state);
+        if self.is_stopped() {
+            Poll::Ready(None)
+        } else {
+            Poll::Pending
         }
     }
 
     fn trigger(&self) {
         self.stopped.store(true, Ordering::Release);
-        if let Ok(mut slot) = self.shutdown_waker.lock()
-            && let Some(waker) = slot.take()
-        {
+        let shutdown_waker = self
+            .shutdown_waker
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        if let Some(waker) = shutdown_waker {
             waker.wake();
         }
-        self.wake();
+        let waker = self.state.lock().ok().and_then(|mut s| s.waker.take());
+        if let Some(waker) = waker {
+            waker.wake();
+        }
     }
 }
 
@@ -401,7 +433,11 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
     let mut warned = false;
     let mut profiles_warned = false;
 
-    let conn = match Connection::system().await {
+    let conn = match zbus::connection::Builder::system()
+        .max_queued(SYSTEM_DBUS_MAX_QUEUED)
+        .build()
+        .await
+    {
         Ok(conn) => conn,
         Err(err) => {
             warn_once(
@@ -421,8 +457,6 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
         return;
     }
 
-    // Create the single message stream before installing match rules so no signal is missed.
-    let mut stream = MessageStream::from(&conn);
     let dbus_proxy = DBusProxy::new(&conn).await.ok();
 
     let mut upower = UpowerDeviceState::default();
@@ -517,6 +551,10 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
     }
     let _ = bluez::load_initial_bluez(&conn, &mut bt_model).await;
     let _ = emitter.bluetooth(bt_model.to_status());
+
+    // Create the single message stream right before entering the poll loop so startup D-Bus
+    // replies cannot fill `max_queued` and stall zbus's socket reader.
+    let mut stream = MessageStream::from(&conn);
 
     loop {
         let item = match next_event(&mut stream, shutdown).await {
@@ -678,18 +716,10 @@ enum BusItem {
 
 async fn next_event(stream: &mut MessageStream, control: &ShutdownSignal) -> BusItem {
     poll_fn(|cx| {
-        if control.is_stopped() {
-            return Poll::Ready(BusItem::Shutdown);
-        }
-        if let Some(cmd) = control.pop() {
-            return Poll::Ready(BusItem::Command(cmd));
-        }
-        control.register(cx.waker());
-        if control.is_stopped() {
-            return Poll::Ready(BusItem::Shutdown);
-        }
-        if let Some(cmd) = control.pop() {
-            return Poll::Ready(BusItem::Command(cmd));
+        match control.poll_pop(cx.waker()) {
+            Poll::Ready(Some(cmd)) => return Poll::Ready(BusItem::Command(cmd)),
+            Poll::Ready(None) => return Poll::Ready(BusItem::Shutdown),
+            Poll::Pending => {}
         }
         match Pin::new(&mut *stream).poll_next(cx) {
             Poll::Ready(Some(item)) => Poll::Ready(BusItem::Message(item)),
