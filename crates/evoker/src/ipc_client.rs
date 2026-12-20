@@ -57,29 +57,29 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
             path: (*path).to_owned(),
         },
         ["palette", "refresh"] => IpcRequest::PaletteRefresh,
-        ["bar", "toggle"] => IpcRequest::BarToggle { target: None },
-        ["bar", "toggle", "top"] => IpcRequest::BarToggle {
+        ["bar"] | ["bar", "toggle"] => IpcRequest::BarToggle { target: None },
+        ["bar", "top"] | ["bar", "toggle", "top"] => IpcRequest::BarToggle {
             target: Some(BarTarget::Top),
         },
-        ["bar", "toggle", "bottom"] => IpcRequest::BarToggle {
+        ["bar", "bottom"] | ["bar", "toggle", "bottom"] => IpcRequest::BarToggle {
             target: Some(BarTarget::Bottom),
         },
-        ["gallery", "toggle"] => IpcRequest::Gallery {
+        ["gallery"] | ["gallery", "toggle"] => IpcRequest::Gallery {
             action: GalleryAction::Toggle,
         },
-        ["launcher", "toggle"] => IpcRequest::Launcher {
+        ["launcher"] | ["launcher", "toggle"] => IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: None,
         },
-        ["launcher", "toggle", "apps"] => IpcRequest::Launcher {
+        ["launcher", "apps"] | ["launcher", "toggle", "apps"] => IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Apps),
         },
-        ["launcher", "toggle", "ascii"] => IpcRequest::Launcher {
+        ["launcher", "ascii"] | ["launcher", "toggle", "ascii"] => IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Ascii),
         },
-        ["launcher", "toggle", "clip"] => IpcRequest::Launcher {
+        ["clip"] | ["launcher", "clip"] | ["launcher", "toggle", "clip"] => IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Clip),
         },
@@ -138,7 +138,7 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["notifications", "clear"] => IpcRequest::Notifications {
             action: NotificationsAction::Clear,
         },
-        ["power-profile", "toggle"] => IpcRequest::PowerProfile {
+        ["power-profile"] | ["power-profile", "toggle"] => IpcRequest::PowerProfile {
             action: PowerProfileAction::Toggle,
             profile: None,
         },
@@ -146,7 +146,7 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
             action: PowerProfileAction::Set,
             profile: Some(parse_power_profile(raw)?),
         },
-        ["power", "toggle"] => IpcRequest::Power {
+        ["power"] | ["power", "toggle"] => IpcRequest::Power {
             action: PowerAction::Toggle,
         },
         ["power", "close"] => IpcRequest::Power {
@@ -154,11 +154,11 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         },
         ["lock"] => IpcRequest::Lock,
         [] => {
-            return Err("missing subcommand for `ctl` (try `evoker ctl --help`)".to_owned());
+            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, lock (try `evoker ctl --help`)".to_owned());
         }
         other => {
             return Err(format!(
-                "invalid `ctl` arguments: {} (try `evoker ctl --help`)",
+                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, lock (try `evoker ctl --help`)",
                 other.join(" ")
             ));
         }
@@ -170,9 +170,9 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
 
 fn parse_power_profile(raw: &str) -> Result<PowerProfileKind, String> {
     match raw {
-        "power-saver" => Ok(PowerProfileKind::PowerSaver),
-        "balanced" => Ok(PowerProfileKind::Balanced),
-        "performance" => Ok(PowerProfileKind::Performance),
+        "power-saver" | "saver" | "pwr" => Ok(PowerProfileKind::PowerSaver),
+        "balanced" | "bal" => Ok(PowerProfileKind::Balanced),
+        "performance" | "perf" | "prf" => Ok(PowerProfileKind::Performance),
         other => Err(format!(
             "invalid power profile `{other}`: expected `power-saver`, `balanced`, or `performance`"
         )),

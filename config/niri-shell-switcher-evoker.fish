@@ -1,8 +1,11 @@
 # Adaptador Evoker Shell para niri-shell-switcher (runtime=binary).
 # Arranca evoker daemon directamente y detiene con evoker ctl quit (respaldo SIGTERM al PID propio).
-# Nunca modifica iNiR, Noctalia ni ~/.config/niri/config.kdl.
+# Gestiona temporalmente la layer-rule de evoker:backdrop solo mientras Evoker esta activo
+# sin eliminar ni sobrescribir reglas de iNiR o Noctalia.
 
 set -g EVOKER_REGEX '(^|/)evoker[[:space:]]+daemon([[:space:]]|$)'
+set -g EVOKER_BACKDROP_START "// >>> evoker-backdrop >>>"
+set -g EVOKER_BACKDROP_END "// <<< evoker-backdrop <<<"
 
 function _evoker_bin
     if test -x "$HOME/.local/bin/evoker"
@@ -28,6 +31,44 @@ function _evoker_pid_file
     else
         echo "/tmp/evoker-"(id -u)"/pid"
     end
+end
+
+function _evoker_state_dir
+    if set -q XDG_STATE_HOME; and test -n "$XDG_STATE_HOME"
+        echo "$XDG_STATE_HOME/evoker"
+    else
+        echo "$HOME/.local/state/evoker"
+    end
+end
+
+function _evoker_backdrop_enable
+    set -l rules "$HOME/.config/niri/config.d/80-layer-rules.kdl"
+    if not test -f "$rules"
+        return 0
+    end
+    if grep -qF "$EVOKER_BACKDROP_START" "$rules" 2>/dev/null
+        return 0
+    end
+    set -l sdir (_evoker_state_dir)
+    mkdir -p "$sdir" 2>/dev/null
+    set -l bak "$sdir/80-layer-rules.kdl.bak"
+    if not test -f "$bak"
+        cp -a "$rules" "$bak" 2>/dev/null
+    end
+    printf '%s\n' "$EVOKER_BACKDROP_START" "layer-rule {" '    match namespace="^evoker:backdrop$"' "    place-within-backdrop true" "    opacity 1.0" "}" "$EVOKER_BACKDROP_END" >> "$rules"
+    niri msg action load-config-file >/dev/null 2>&1; or true
+end
+
+function _evoker_backdrop_disable
+    set -l rules "$HOME/.config/niri/config.d/80-layer-rules.kdl"
+    set -l bak (_evoker_state_dir)"/80-layer-rules.kdl.bak"
+    if test -f "$rules"; and grep -qF "$EVOKER_BACKDROP_START" "$rules" 2>/dev/null
+        set -l tmp "$rules.evoker.tmp"
+        awk -v s="$EVOKER_BACKDROP_START" -v e="$EVOKER_BACKDROP_END" '$0==s{skip=1;next} $0==e{skip=0;next} !skip{print}' "$rules" > "$tmp"
+        and mv "$tmp" "$rules"
+        niri msg action load-config-file >/dev/null 2>&1; or true
+    end
+    rm -f "$bak" 2>/dev/null
 end
 
 function adapter_meta
@@ -71,6 +112,7 @@ function adapter_status
 end
 
 function adapter_start
+    _evoker_backdrop_enable
     set -l bin (_evoker_bin)
     rt_binary_start evoker "$EVOKER_REGEX" (_rt_log_dir)"/evoker.log" "$bin" daemon
 end
@@ -95,6 +137,7 @@ function adapter_stop
         for i in (seq 1 20)
             if not adapter_status
                 rm -f (_rt_runtime_dir)"/evoker.pid" (_rt_runtime_dir)"/evoker.started_at"
+                _evoker_backdrop_disable
                 return 0
             end
             sleep 0.1
@@ -108,6 +151,7 @@ function adapter_stop
             _rt_stop_pid "$pid" "$EVOKER_REGEX" 5
         end
     end
+    _evoker_backdrop_disable
     not adapter_status
 end
 
@@ -123,8 +167,24 @@ function adapter_action
             "$bin" ctl launcher toggle apps
         case "ascii" "launcher-ascii"
             "$bin" ctl launcher toggle ascii
+        case "clip" "clipboard" "launcher-clip"
+            "$bin" ctl launcher toggle clip
         case "gallery" "wallpaper"
             "$bin" ctl gallery toggle
+        case "lock"
+            "$bin" ctl lock
+        case "power" "power-menu" "session"
+            "$bin" ctl power toggle
+        case "power-profile" "profile"
+            "$bin" ctl power-profile toggle
+        case "osd"
+            if test (count $argv) -ge 2
+                "$bin" ctl osd show $argv[2..-1]
+            else
+                "$bin" ctl osd show volume
+            end
+        case "notifications-clear"
+            "$bin" ctl notifications clear
         case "bar-toggle"
             "$bin" ctl bar toggle
         case "bar-top"
@@ -134,7 +194,7 @@ function adapter_action
         case "reload"
             "$bin" ctl reload
         case "*"
-            echo "evoker: accion '$action' no soportada en Etapa 1." >&2
+            echo "evoker: accion '$action' no soportada en Etapa 2." >&2
             return 1
     end
 end

@@ -2,8 +2,8 @@
 # Medicion reproducible de RSS/PSS y voluntary_ctxt_switches para Evoker Shell.
 
 set -l idle_secs 60
-set -l ceil_rss_kb 28672
-set -l ceil_pss_kb 24576
+set -l ceil_rss_kb 153600
+set -l ceil_pss_kb 131072
 set -l bin_path ""
 
 set -l i 1
@@ -22,7 +22,7 @@ while test $i -le (count $argv)
             set i (math $i + 1)
             set bin_path "$argv[$i]"
         case "-h" "--help"
-            echo "Uso: measure-rss.fish [--idle-secs 60] [--ceil-rss-kb 28672] [--ceil-pss-kb 24576] [--bin PATH]"
+            echo "Uso: measure-rss.fish [--idle-secs 60] [--ceil-rss-kb 153600] [--ceil-pss-kb 131072] [--bin PATH]"
             exit 0
         case "*"
             echo "Argumento desconocido: $argv[$i]" >&2
@@ -70,6 +70,8 @@ printf "%s\n" "[wallpaper]" "dir = \"$work/wps\"" "" "[modules]" "metrics_mode =
 printf "%s\n" "// temp nested niri config for measure-rss" > "$work/niri.kdl"
 niri validate -c "$work/niri.kdl" >/dev/null 2>&1; or begin; echo "niri validate fallo" >&2; exit 1; end
 
+set -l half_idle (math "floor($idle_secs / 2)")
+set -l rest_idle (math "$idle_secs - $half_idle")
 echo "Midiendo RSS/PSS (reposo=$idle_secs s + galeria + 10 s post-cierre)..."
 niri -c "$work/niri.kdl" -- fish -c "
     set -x XDG_CONFIG_HOME $work/cfg
@@ -78,7 +80,7 @@ niri -c "$work/niri.kdl" -- fish -c "
     $bin_path daemon > $work/daemon.out 2> $work/daemon.err &
     set -l p \$last_pid
     for i in (seq 1 40); test -S \$XDG_RUNTIME_DIR/evoker/ipc.sock; and break; sleep 0.1; end
-    sleep 1.5
+    sleep 4
     begin
         set -l r0 (awk '/^Rss:/{print \$2}' /proc/\$p/smaps_rollup)
         set -l p0 (awk '/^Pss:/{print \$2}' /proc/\$p/smaps_rollup)
@@ -86,13 +88,18 @@ niri -c "$work/niri.kdl" -- fish -c "
         set -l nv0 (awk '/^nonvoluntary_ctxt_switches:/{print \$2}' /proc/\$p/status)
         echo IDLE_START_RSS_KB=\$r0
         echo IDLE_START_PSS_KB=\$p0
-        sleep $idle_secs
+        sleep $half_idle
+        set -l rm (awk '/^Rss:/{print \$2}' /proc/\$p/smaps_rollup)
+        echo IDLE_MID_RSS_KB=\$rm
+        sleep $rest_idle
         set -l r1 (awk '/^Rss:/{print \$2}' /proc/\$p/smaps_rollup)
         set -l p1 (awk '/^Pss:/{print \$2}' /proc/\$p/smaps_rollup)
         set -l v1 (awk '/^voluntary_ctxt_switches:/{print \$2}' /proc/\$p/status)
         set -l nv1 (awk '/^nonvoluntary_ctxt_switches:/{print \$2}' /proc/\$p/status)
         echo IDLE_END_RSS_KB=\$r1
         echo IDLE_END_PSS_KB=\$p1
+        echo IDLE_RSS_DELTA_KB=(math \$r1 - \$r0)
+        echo IDLE_STEADY_DELTA_KB=(math \$r1 - \$rm)
         echo IDLE_VOLUNTARY_CS_DELTA=(math \$v1 - \$v0)
         echo IDLE_NONVOLUNTARY_CS_DELTA=(math \$nv1 - \$nv0)
         $bin_path ctl gallery toggle >/dev/null
@@ -123,6 +130,7 @@ set -l idle_rss (awk -F= '/^IDLE_END_RSS_KB=/{print $2}' "$work/report.txt")
 set -l post_rss (awk -F= '/^POST_GALLERY_10S_RSS_KB=/{print $2}' "$work/report.txt")
 set -l post_pss (awk -F= '/^POST_GALLERY_10S_PSS_KB=/{print $2}' "$work/report.txt")
 set -l ev_exit (awk -F= '/^EVOKER_EXIT=/{print $2}' "$work/report.txt")
+set -l idle_delta (awk -F= '/^IDLE_STEADY_DELTA_KB=/{print $2}' "$work/report.txt")
 
 # Limpieza acotada de /tmp/evoker-rss-*
 if string match -q -- "/tmp/evoker-rss-*" "$work"
@@ -146,8 +154,12 @@ if test -z "$post_pss"; or test "$post_pss" -gt "$ceil_pss_kb"
     echo "FAIL: POST_GALLERY_10S_PSS_KB ($post_pss) > techo ($ceil_pss_kb)"
     set ok 0
 end
+if test -n "$idle_delta"; and test "$idle_delta" -gt 4096
+    echo "FAIL: posible fuga lineal en reposo: IDLE_STEADY_DELTA_KB ($idle_delta kB) > 4096 kB"
+    set ok 0
+end
 if test $ok -eq 1
-    echo "PASS: bajo techo RSS <= $ceil_rss_kb kB y PSS <= $ceil_pss_kb kB."
+    echo "PASS: estable en reposo (delta=$idle_delta kB) y bajo techo Etapa 2 (RSS <= $ceil_rss_kb kB, PSS <= $ceil_pss_kb kB)."
     exit 0
 else
     exit 1

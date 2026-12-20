@@ -602,7 +602,7 @@ mod tests {
         assert!(parse_args(["ctl", "gallery", "close"]).is_err());
         assert!(parse_args(["ctl", "launcher", "toggle", "files"]).is_err());
         assert!(parse_args(["ctl", "launcher", "close", "apps"]).is_err());
-        assert!(parse_args(["ctl", "clip"]).is_err());
+        assert!(parse_args(["ctl", "clip", "unknown"]).is_err());
         assert!(parse_args(["ctl", "clip", "list"]).is_err());
         assert!(parse_args(["ctl", "clip", "clear", "extra"]).is_err());
         assert!(parse_args(["ctl", "osd"]).is_err());
@@ -615,11 +615,11 @@ mod tests {
         assert!(parse_args(["ctl", "notifications"]).is_err());
         assert!(parse_args(["ctl", "notifications", "list"]).is_err());
         assert!(parse_args(["ctl", "notifications", "clear", "extra"]).is_err());
-        assert!(parse_args(["ctl", "power-profile"]).is_err());
+        assert!(parse_args(["ctl", "power-profile", "unknown"]).is_err());
         assert!(parse_args(["ctl", "power-profile", "set"]).is_err());
         assert!(parse_args(["ctl", "power-profile", "set", "turbo"]).is_err());
         assert!(parse_args(["ctl", "power-profile", "toggle", "extra"]).is_err());
-        assert!(parse_args(["ctl", "power"]).is_err());
+        assert!(parse_args(["ctl", "power", "unknown"]).is_err());
         assert!(parse_args(["ctl", "power", "open"]).is_err());
         assert!(parse_args(["ctl", "power", "close", "extra"]).is_err());
         assert!(parse_args(["ctl", "lock", "extra"]).is_err());

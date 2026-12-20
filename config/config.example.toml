@@ -1,4 +1,4 @@
-# Evoker Shell — Configuracion de ejemplo (Etapa 1)
+# Evoker Shell — Configuracion de ejemplo (Etapa 2)
 # Copiar a: $XDG_CONFIG_HOME/evoker/config.toml (por defecto ~/.config/evoker/config.toml)
 
 [general]
@@ -22,7 +22,7 @@ fixed = { bg = "#11161D", surface = "#171F29", chip_bg = "#0A0E14", border = "#2
 [bars]
 height = 28                     # u16, rango 22..36
 always_visible = true           # ocultas solo en fullscreen de niri
-top = ["workspaces", "apps", "clock", "battery"]
+top = ["workspaces", "apps", "clock", "battery", "tray", "power_profile", "power"]
 bottom = ["launcher", "metrics", "volume"]
 
 [modules]
