@@ -19,6 +19,6 @@ toml = "0.8"
 [profile.release]
 lto = "fat"
 codegen-units = 1
-strip = "symbols"
+strip = "debuginfo"
 panic = "abort"
 opt-level = "s"

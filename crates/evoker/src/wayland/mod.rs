@@ -602,7 +602,7 @@ pub struct WaylandState {
     now_playing_widget: Option<WidgetSurface<NowPlayingHitTarget>>,
     now_playing_hovered: Option<NowPlayingHitTarget>,
     widgets_layout: WidgetsLayoutStore,
-    widget_drag: Option<(WidgetKind, f64, f64)>,
+    widget_drag: Option<(WidgetKind, WidgetPosition, f64, f64)>,
     pomodoro_state: PomodoroWidgetState,
     notes_state: NotesWidgetState,
     command_state: CommandWidgetState,
@@ -4418,7 +4418,7 @@ impl WaylandState {
     fn hide_widget(&mut self, kind: WidgetKind) {
         if self
             .widget_drag
-            .is_some_and(|(drag_kind, _, _)| drag_kind == kind)
+            .is_some_and(|(drag_kind, _, _, _)| drag_kind == kind)
         {
             self.widget_drag = None;
         }
@@ -4455,8 +4455,22 @@ impl WaylandState {
         self.cancel_pomodoro_timer();
     }
 
+    fn begin_widget_drag(&mut self, kind: WidgetKind, grab_x: f64, grab_y: f64) {
+        let output_id = match kind {
+            WidgetKind::Pomodoro => self.pomodoro_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Notes => self.notes_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Command => self.command_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Ping => self.ping_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::NowPlaying => self.now_playing_widget.as_ref().map(|w| w.output_id),
+        };
+        if let Some(output_id) = output_id {
+            let start_pos = self.resolved_widget_pos(kind, output_id);
+            self.widget_drag = Some((kind, start_pos, grab_x, grab_y));
+        }
+    }
+
     fn handle_widget_drag_motion(&mut self, kind: WidgetKind, cur_x: f64, cur_y: f64) -> bool {
-        let Some((drag_kind, grab_x, grab_y)) = self.widget_drag else {
+        let Some((drag_kind, start_pos, grab_x, grab_y)) = self.widget_drag else {
             return false;
         };
         if drag_kind != kind {
@@ -4483,8 +4497,8 @@ impl WaylandState {
         let (out_w, out_h, top_inset, bottom_inset) = self.widget_output_bounds(output_id);
         let (w, h) = Self::widget_size(kind);
         let next_pos = clamp_widget_pos(
-            cur_pos.x.saturating_add(dx),
-            cur_pos.y.saturating_add(dy),
+            start_pos.x.saturating_add(dx),
+            start_pos.y.saturating_add(dy),
             w,
             h,
             out_w,
@@ -4492,6 +4506,9 @@ impl WaylandState {
             top_inset,
             bottom_inset,
         );
+        if next_pos == cur_pos {
+            return true;
+        }
         self.widgets_layout.set(kind, next_pos);
         let layer_opt = match kind {
             WidgetKind::Pomodoro => self
@@ -7158,11 +7175,13 @@ impl WaylandState {
         {
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    if self.handle_widget_drag_motion(
-                        WidgetKind::Pomodoro,
-                        event.position.0,
-                        event.position.1,
-                    ) {
+                    if matches!(event.kind, PointerEventKind::Motion { .. })
+                        && self.handle_widget_drag_motion(
+                            WidgetKind::Pomodoro,
+                            event.position.0,
+                            event.position.1,
+                        )
+                    {
                         return;
                     }
                     let target = self.pomodoro_widget.as_ref().and_then(|w| {
@@ -7203,8 +7222,11 @@ impl WaylandState {
                             w.surface.redraw.mark_dirty();
                         }
                     } else if is_widget_header_y(event.position.1) {
-                        self.widget_drag =
-                            Some((WidgetKind::Pomodoro, event.position.0, event.position.1));
+                        self.begin_widget_drag(
+                            WidgetKind::Pomodoro,
+                            event.position.0,
+                            event.position.1,
+                        );
                     }
                 }
                 _ => {}
@@ -7219,11 +7241,13 @@ impl WaylandState {
         {
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    if self.handle_widget_drag_motion(
-                        WidgetKind::Notes,
-                        event.position.0,
-                        event.position.1,
-                    ) {
+                    if matches!(event.kind, PointerEventKind::Motion { .. })
+                        && self.handle_widget_drag_motion(
+                            WidgetKind::Notes,
+                            event.position.0,
+                            event.position.1,
+                        )
+                    {
                         return;
                     }
                     let target = self.notes_widget.as_ref().and_then(|w| {
@@ -7254,8 +7278,11 @@ impl WaylandState {
                         w.layout.hit_test(px, py)
                     });
                     if hit.is_none() && is_widget_header_y(event.position.1) {
-                        self.widget_drag =
-                            Some((WidgetKind::Notes, event.position.0, event.position.1));
+                        self.begin_widget_drag(
+                            WidgetKind::Notes,
+                            event.position.0,
+                            event.position.1,
+                        );
                     } else {
                         let changed = match hit {
                             Some(NotesHitTarget::ToggleItem(idx)) => self.notes_state.toggle(idx),
@@ -7283,11 +7310,13 @@ impl WaylandState {
         {
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    if self.handle_widget_drag_motion(
-                        WidgetKind::Command,
-                        event.position.0,
-                        event.position.1,
-                    ) {
+                    if matches!(event.kind, PointerEventKind::Motion { .. })
+                        && self.handle_widget_drag_motion(
+                            WidgetKind::Command,
+                            event.position.0,
+                            event.position.1,
+                        )
+                    {
                         return;
                     }
                     let target = self.command_widget.as_ref().and_then(|w| {
@@ -7320,8 +7349,11 @@ impl WaylandState {
                     if hit == Some(CommandHitTarget::Run) {
                         self.trigger_command_run();
                     } else if hit.is_none() && is_widget_header_y(event.position.1) {
-                        self.widget_drag =
-                            Some((WidgetKind::Command, event.position.0, event.position.1));
+                        self.begin_widget_drag(
+                            WidgetKind::Command,
+                            event.position.0,
+                            event.position.1,
+                        );
                     }
                 }
                 _ => {}
@@ -7336,11 +7368,13 @@ impl WaylandState {
         {
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    if self.handle_widget_drag_motion(
-                        WidgetKind::Ping,
-                        event.position.0,
-                        event.position.1,
-                    ) {
+                    if matches!(event.kind, PointerEventKind::Motion { .. })
+                        && self.handle_widget_drag_motion(
+                            WidgetKind::Ping,
+                            event.position.0,
+                            event.position.1,
+                        )
+                    {
                         return;
                     }
                     let target = self.ping_widget.as_ref().and_then(|w| {
@@ -7373,8 +7407,11 @@ impl WaylandState {
                     if hit == Some(PingHitTarget::ProbeNow) {
                         self.trigger_ping_probe();
                     } else if hit.is_none() && is_widget_header_y(event.position.1) {
-                        self.widget_drag =
-                            Some((WidgetKind::Ping, event.position.0, event.position.1));
+                        self.begin_widget_drag(
+                            WidgetKind::Ping,
+                            event.position.0,
+                            event.position.1,
+                        );
                     }
                 }
                 _ => {}
@@ -7389,11 +7426,13 @@ impl WaylandState {
         {
             match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
-                    if self.handle_widget_drag_motion(
-                        WidgetKind::NowPlaying,
-                        event.position.0,
-                        event.position.1,
-                    ) {
+                    if matches!(event.kind, PointerEventKind::Motion { .. })
+                        && self.handle_widget_drag_motion(
+                            WidgetKind::NowPlaying,
+                            event.position.0,
+                            event.position.1,
+                        )
+                    {
                         return;
                     }
                     let target = self.now_playing_widget.as_ref().and_then(|w| {
@@ -7449,12 +7488,18 @@ impl WaylandState {
                             }
                         }
                         Some(NowPlayingHitTarget::Header) => {
-                            self.widget_drag =
-                                Some((WidgetKind::NowPlaying, event.position.0, event.position.1));
+                            self.begin_widget_drag(
+                                WidgetKind::NowPlaying,
+                                event.position.0,
+                                event.position.1,
+                            );
                         }
                         None if is_widget_header_y(event.position.1) => {
-                            self.widget_drag =
-                                Some((WidgetKind::NowPlaying, event.position.0, event.position.1));
+                            self.begin_widget_drag(
+                                WidgetKind::NowPlaying,
+                                event.position.0,
+                                event.position.1,
+                            );
                         }
                         None => {}
                     }
@@ -9841,6 +9886,10 @@ impl PointerHandler for WaylandState {
         events: &[PointerEvent],
     ) {
         for event in events {
+            if matches!(event.kind, PointerEventKind::Release { button, .. } if button == BTN_LEFT)
+            {
+                self.finish_widget_drag();
+            }
             self.handle_pointer_event(pointer, event);
         }
     }
