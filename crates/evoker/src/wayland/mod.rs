@@ -24,9 +24,10 @@ use evoker_core::{
     config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
     ipc::{
         BarTarget, CacheSizesBytes, ClipAction, GalleryAction, IpcRequest, IpcResponse,
-        LauncherAction, LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerAction,
-        PowerProfileAction, PowerProfileKind,
+        LauncherAction, LauncherTab, LyricsAction, MediaAction, NotificationsAction, OsdAction,
+        OsdKind, PowerAction, PowerProfileAction, PowerProfileKind,
     },
+    lrc::synced_line_at,
     palette::{Palette, Rgb},
 };
 use smithay_client_toolkit::{
@@ -114,6 +115,14 @@ use crate::modules::launcher::{
 use crate::modules::lock::{
     LockAuthOutcome, LockState, LockSubmitOutcome, draw_lock_screen, sample_lock_clock,
 };
+use crate::modules::lyrics_popup::{
+    LYRICS_POPUP_BOTTOM_GAP, LYRICS_POPUP_HEIGHT, LYRICS_POPUP_WIDTH, LyricsHitTarget,
+    LyricsPopupLayout, LyricsPopupState, LyricsPopupView, draw_lyrics_popup,
+};
+use crate::modules::media_popup::{
+    MEDIA_POPUP_BOTTOM_GAP, MEDIA_POPUP_HEIGHT, MEDIA_POPUP_WIDTH, MediaControl, MediaControlMask,
+    MediaPopupLayout, MediaPopupState, MediaPopupView, draw_media_popup,
+};
 use crate::modules::notifications::{
     NOTIF_RIGHT_MARGIN, NOTIF_TOP_MARGIN_GAP, NotificationHitTarget, NotificationLayout,
     NotificationStack, draw_notifications,
@@ -151,10 +160,19 @@ use crate::sources::{
     audio::{self, AudioHandle, AudioState, VOLUME_SCROLL_STEP_PERCENT, VolumeState},
     battery::BatteryState,
     brightness,
+    cache::HttpCache,
     clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
     clock::{self, ClockState},
     desktop_entries::{build_launch_argv, scan_desktop_entries, spawn_detached},
+    http::{HttpClient, HttpEvent, HttpRequest},
+    lyrics::{
+        LyricsCache, LyricsResolution, LyricsStatus, apply_lrclib_http_result, resolve_lyrics,
+    },
     metrics::MetricsState,
+    mpris::{
+        CoverImage, MprisCommand, MprisEvent, MprisState, PlaybackStatus, decode_cover_bytes,
+        load_local_cover, percent_decode_file_url,
+    },
     niri::{self, NiriAction, NiriLink},
     notifications::{CloseReason, NotificationCommand, NotificationEvent},
     pam_auth::{PamAuthEvent, PamAuthWorker, current_hostname, current_username},
@@ -314,6 +332,44 @@ struct PowerMenuOverlay {
     layout: PowerMenuLayout,
 }
 
+/// Ephemeral `evoker:media` popup (Now Playing via MPRIS); owns its `SlotPool`, a single
+/// resized cover image (freed on close), and an optional 1 s progress timer active ONLY while open.
+struct MediaPopupOverlay {
+    output_id: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    state: MediaPopupState,
+    layout: MediaPopupLayout,
+    cover: Option<CoverImage>,
+    cover_art_url: Option<String>,
+    progress_timer: Option<RegistrationToken>,
+}
+
+/// Ephemeral `evoker:lyrics` popup; owns its `SlotPool` and a single one-shot timer scheduled
+/// strictly toward the next synchronized lyric line (0 timers when closed).
+struct LyricsPopupOverlay {
+    output_id: u64,
+    requested_size: (u32, u32),
+    surface: OutputSurface,
+    state: LyricsPopupState,
+    layout: LyricsPopupLayout,
+    status: LyricsStatus,
+    track_key: Option<String>,
+    sync_timer: Option<RegistrationToken>,
+}
+
+/// Correlates an in-flight [`HttpClient`] request ID with its consumer.
+#[derive(Debug, Clone)]
+enum PendingHttpKind {
+    MediaCover {
+        art_url: String,
+    },
+    LyricsLrcLib {
+        track_key: String,
+        cache_key: String,
+    },
+}
+
 /// Ephemeral `evoker:osd` overlay state (`300x72 px`); owns a dedicated `wl_shm` `SlotPool`
 /// (`OutputSurface::canvas`) created on show and destroyed immediately when its timer expires.
 struct OsdOverlay {
@@ -427,6 +483,15 @@ pub struct WaylandState {
     power_menu: Option<PowerMenuOverlay>,
     tray: TrayState,
     tray_popup: Option<TrayPopupOverlay>,
+    mpris: MprisState,
+    media_popup: Option<MediaPopupOverlay>,
+    lyrics_popup: Option<LyricsPopupOverlay>,
+    http_client: Option<HttpClient>,
+    http_token: Option<RegistrationToken>,
+    http_cache: Option<HttpCache>,
+    lyrics_cache: Option<LyricsCache>,
+    next_http_id: u64,
+    pending_http: HashMap<u64, PendingHttpKind>,
     notifications: Option<NotificationsOverlay>,
     notification_stack: NotificationStack,
     notification_timer: Option<RegistrationToken>,
@@ -499,6 +564,17 @@ impl WaylandState {
             ctx.config.clipboard.max_entries,
             ctx.config.clipboard.max_entry_bytes,
         );
+        let mpris = MprisState::new(ctx.config.media.player_priority.clone());
+        let http_cache = ctx
+            .paths
+            .as_ref()
+            .map(|p| HttpCache::new(p.http_cache_dir()));
+        let lyrics_cache = ctx.paths.as_ref().map(|p| {
+            LyricsCache::new(
+                p.cache_dir.join("lyrics"),
+                ctx.config.lyrics.cache_max_entries,
+            )
+        });
 
         let mut state = Self {
             registry_state: RegistryState::new(globals),
@@ -537,6 +613,15 @@ impl WaylandState {
             power_menu: None,
             tray: TrayState::default(),
             tray_popup: None,
+            mpris,
+            media_popup: None,
+            lyrics_popup: None,
+            http_client: None,
+            http_token: None,
+            http_cache,
+            lyrics_cache,
+            next_http_id: 1,
+            pending_http: HashMap::new(),
             notifications: None,
             notification_stack: NotificationStack::new(),
             notification_timer: None,
@@ -617,6 +702,8 @@ impl WaylandState {
         self.close_tray_popup();
         self.close_power_popup();
         self.close_power_menu();
+        self.close_media_popup();
+        self.close_lyrics_popup();
         self.close_launcher();
         self.close_gallery();
         self.cancel_clipboard_read();
@@ -647,6 +734,7 @@ impl WaylandState {
                 self.session_bus_token.take(),
                 self.notification_timer.take(),
                 self.audio_token.take(),
+                self.http_token.take(),
                 self.metrics_timer.take(),
             ]
             .into_iter()
@@ -655,6 +743,9 @@ impl WaylandState {
                 handle.remove(token);
             }
         }
+        self.http_client = None;
+        self.pending_http.clear();
+        self.mpris.clear();
         if let Some(mut audio) = self.audio_handle.take() {
             audio.shutdown();
         }
@@ -776,6 +867,7 @@ impl WaylandState {
                     }
                     BarKind::Bottom => {
                         let hovered = self.bar_bottom_hover.get(&id).copied();
+                        let media_label = self.mpris.bar_label(30);
                         let layout = bar_bottom::draw(
                             &mut painter,
                             &bar_bottom::BottomView {
@@ -783,9 +875,11 @@ impl WaylandState {
                                 metrics_enabled: self.config.modules.metrics_mode
                                     != MetricsMode::Off,
                                 metrics: self.metrics.label(),
+                                media: media_label.as_deref(),
                                 volume: self.audio.label(),
                                 hovered,
                                 launcher_open: self.launcher.is_some(),
+                                media_open: self.media_popup.is_some(),
                             },
                         );
                         self.bar_bottom_layouts.insert(id, layout);
@@ -800,6 +894,8 @@ impl WaylandState {
         self.draw_power_popup_if_dirty()?;
         self.draw_tray_popup_if_dirty()?;
         self.draw_power_menu_if_dirty()?;
+        self.draw_media_popup_if_dirty()?;
+        self.draw_lyrics_popup_if_dirty()?;
         self.draw_osd_if_dirty()?;
         self.draw_notifications_if_dirty()?;
         self.draw_session_lock_if_dirty()?;
@@ -875,6 +971,77 @@ impl WaylandState {
                     pixmap,
                     &mut self.text_engine,
                     &popup.state,
+                    &self.palette,
+                    scale,
+                );
+            },
+        )
+    }
+
+    fn draw_media_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut popup) = self.media_popup else {
+            return Ok(());
+        };
+        let player = self.mpris.active_player();
+        let now = Instant::now();
+        let position_us = player.map_or(0, |p| p.extrapolated_position_us(now));
+        let lyrics_enabled = self.config.lyrics.enabled;
+        let cover = popup.cover.as_ref();
+        let state = &popup.state;
+        Self::paint_overlay_surface(
+            &self.compositor,
+            &mut popup.surface,
+            self.palette.bg,
+            |pixmap, scale| {
+                popup.layout = draw_media_popup(
+                    pixmap,
+                    &mut self.text_engine,
+                    &MediaPopupView {
+                        player,
+                        position_us,
+                        cover,
+                        lyrics_enabled,
+                        state,
+                    },
+                    &self.palette,
+                    scale,
+                );
+            },
+        )
+    }
+
+    fn draw_lyrics_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut popup) = self.lyrics_popup else {
+            return Ok(());
+        };
+        let player = self.mpris.active_player();
+        let now = Instant::now();
+        let active_line = match (&popup.status, player) {
+            (LyricsStatus::Synced { lines, .. }, Some(p)) => {
+                let pos_ms = p.extrapolated_position_us(now) / 1000;
+                synced_line_at(lines, pos_ms).active_index
+            }
+            _ => None,
+        };
+        let track_title = player.map(|p| p.metadata.title.as_str());
+        let track_artist = player.map(|p| p.metadata.artist.as_str());
+        let status = &popup.status;
+        let state = &popup.state;
+        Self::paint_overlay_surface(
+            &self.compositor,
+            &mut popup.surface,
+            self.palette.bg,
+            |pixmap, scale| {
+                popup.layout = draw_lyrics_popup(
+                    pixmap,
+                    &mut self.text_engine,
+                    &LyricsPopupView {
+                        track_title,
+                        track_artist,
+                        status,
+                        active_line,
+                        state,
+                    },
                     &self.palette,
                     scale,
                 );
@@ -1205,6 +1372,8 @@ impl WaylandState {
                 self.handle_power_profile_ipc(action, profile)
             }
             IpcRequest::Power { action } => self.handle_power_ipc(action),
+            IpcRequest::Media { action } => self.handle_media_ipc(action),
+            IpcRequest::Lyrics { action } => self.handle_lyrics_ipc(action),
             IpcRequest::Lock => match self.start_session_lock(stderr) {
                 Ok(()) => IpcResponse::ok(),
                 Err(err) => IpcResponse::error(err),
@@ -1369,6 +1538,31 @@ impl WaylandState {
             }
             osd.surface.redraw.mark_dirty();
         }
+        let media_margin = self.media_popup_bottom_margin();
+        if let Some(ref mut popup) = self.media_popup {
+            if let Some(ref layer) = popup.surface.layer {
+                layer.set_margin(0, 0, media_margin, 0);
+                layer.commit();
+            }
+            popup.surface.redraw.mark_dirty();
+        }
+        let lyrics_margin = self.lyrics_popup_bottom_margin();
+        if let Some(ref mut popup) = self.lyrics_popup {
+            if let Some(ref layer) = popup.surface.layer {
+                layer.set_margin(0, 0, lyrics_margin, 0);
+                layer.commit();
+            }
+            popup.surface.redraw.mark_dirty();
+        }
+        let _ = self
+            .mpris
+            .set_priority(self.config.media.player_priority.clone());
+        self.lyrics_cache = self.paths.as_ref().map(|p| {
+            LyricsCache::new(
+                p.cache_dir.join("lyrics"),
+                self.config.lyrics.cache_max_entries,
+            )
+        });
 
         let configured_wp = self.config.wallpaper.current.trim().to_owned();
         if !configured_wp.is_empty() {
@@ -1440,6 +1634,12 @@ impl WaylandState {
         }
         if let Some(ref mut menu) = self.power_menu {
             menu.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut popup) = self.media_popup {
+            popup.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut popup) = self.lyrics_popup {
+            popup.surface.redraw.mark_dirty();
         }
         if let Some(ref mut osd) = self.osd {
             osd.surface.redraw.mark_dirty();
@@ -1577,11 +1777,13 @@ impl WaylandState {
         if !self.power_profiles.is_present() {
             return Err("power-profiles-daemon unavailable".to_owned());
         }
-        // Mutual exclusion with launcher, gallery, tray popup and the power modal.
+        // Mutual exclusion with launcher, gallery, tray popup, media/lyrics popups and the power modal.
         self.close_launcher();
         self.close_gallery();
         self.close_tray_popup();
         self.close_power_menu();
+        self.close_media_popup();
+        self.close_lyrics_popup();
         self.close_power_popup();
 
         let output_id = self
@@ -1636,11 +1838,13 @@ impl WaylandState {
     }
 
     fn open_tray_popup_with_state(&mut self, state: TrayPopupState) -> Result<(), String> {
-        // Mutual exclusion with launcher, gallery, power-profile popup and power modal.
+        // Mutual exclusion with launcher, gallery, power-profile popup, media/lyrics popups and power modal.
         self.close_launcher();
         self.close_gallery();
         self.close_power_popup();
         self.close_power_menu();
+        self.close_media_popup();
+        self.close_lyrics_popup();
         self.close_tray_popup();
 
         let output_id = self
@@ -1829,11 +2033,13 @@ impl WaylandState {
     }
 
     fn open_power_menu(&mut self) -> Result<(), String> {
-        // Mutual exclusion with launcher, gallery, tray popup and the profile popup.
+        // Mutual exclusion with launcher, gallery, tray popup, media/lyrics popups and the profile popup.
         self.close_launcher();
         self.close_gallery();
         self.close_tray_popup();
         self.close_power_popup();
+        self.close_media_popup();
+        self.close_lyrics_popup();
         self.close_power_menu();
 
         let output_id = self
@@ -1865,6 +2071,543 @@ impl WaylandState {
     fn close_power_menu(&mut self) {
         if self.power_menu.take().is_some() {
             self.mark_all_bars_dirty();
+        }
+    }
+
+    // ---- Now Playing (`evoker:media`) + Lyrics (`evoker:lyrics`) + HTTP worker --------------
+
+    fn media_popup_bottom_margin(&self) -> i32 {
+        if self.bar_visibility.is_visible(BarKind::Bottom) {
+            i32::from(self.config.bars.height).saturating_add(MEDIA_POPUP_BOTTOM_GAP)
+        } else {
+            MEDIA_POPUP_BOTTOM_GAP
+        }
+    }
+
+    fn lyrics_popup_bottom_margin(&self) -> i32 {
+        if self.bar_visibility.is_visible(BarKind::Bottom) {
+            i32::from(self.config.bars.height).saturating_add(LYRICS_POPUP_BOTTOM_GAP)
+        } else {
+            LYRICS_POPUP_BOTTOM_GAP
+        }
+    }
+
+    fn send_mpris_command(&self, cmd: MprisCommand) -> bool {
+        if let Some(ref handle) = self.session_bus_handle {
+            handle.send(SessionBusCommand::Mpris(cmd));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn handle_media_ipc(&mut self, action: MediaAction) -> IpcResponse {
+        match action {
+            MediaAction::Toggle => {
+                if self.media_popup.is_some() {
+                    self.close_media_popup();
+                    IpcResponse::visible(false)
+                } else {
+                    match self.open_media_popup() {
+                        Ok(()) => IpcResponse::visible(true),
+                        Err(err) => IpcResponse::error(err),
+                    }
+                }
+            }
+            MediaAction::PlayPause => self.dispatch_media_control(MediaControl::PlayPause),
+            MediaAction::Next => self.dispatch_media_control(MediaControl::Next),
+            MediaAction::Prev => self.dispatch_media_control(MediaControl::Prev),
+        }
+    }
+
+    fn handle_lyrics_ipc(&mut self, action: LyricsAction) -> IpcResponse {
+        match action {
+            LyricsAction::Toggle => {
+                if self.lyrics_popup.is_some() {
+                    self.close_lyrics_popup();
+                    IpcResponse::visible(false)
+                } else {
+                    match self.open_lyrics_popup() {
+                        Ok(()) => IpcResponse::visible(true),
+                        Err(err) => IpcResponse::error(err),
+                    }
+                }
+            }
+        }
+    }
+
+    fn dispatch_media_control(&mut self, control: MediaControl) -> IpcResponse {
+        if control == MediaControl::Lyrics {
+            return match self.open_lyrics_popup() {
+                Ok(()) => IpcResponse::visible(true),
+                Err(err) => IpcResponse::error(err),
+            };
+        }
+        let Some(player) = self.mpris.active_player() else {
+            return IpcResponse::error("unavailable");
+        };
+        let mask = MediaControlMask::from_player(Some(player), self.config.lyrics.enabled);
+        if !mask.is_enabled(control) {
+            return IpcResponse::error("unavailable");
+        }
+        let bus_name = player.bus_name.clone();
+        let cmd = match control {
+            MediaControl::PlayPause => MprisCommand::PlayPause { bus_name },
+            MediaControl::Next => MprisCommand::Next { bus_name },
+            MediaControl::Prev => MprisCommand::Previous { bus_name },
+            MediaControl::Lyrics => unreachable!(),
+        };
+        if self.send_mpris_command(cmd) {
+            IpcResponse::ok()
+        } else {
+            IpcResponse::error("unavailable")
+        }
+    }
+
+    fn open_media_popup(&mut self) -> Result<(), String> {
+        self.close_launcher();
+        self.close_gallery();
+        self.close_tray_popup();
+        self.close_power_popup();
+        self.close_power_menu();
+        self.close_lyrics_popup();
+        self.close_media_popup();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for media popup".to_owned())?;
+        let requested_size = (MEDIA_POPUP_WIDTH, MEDIA_POPUP_HEIGHT);
+        let surface = self.create_overlay_surface(
+            output_id,
+            "media",
+            Anchor::BOTTOM,
+            (0, 0, self.media_popup_bottom_margin(), 0),
+            requested_size,
+        )?;
+        let mask =
+            MediaControlMask::from_player(self.mpris.active_player(), self.config.lyrics.enabled);
+        self.media_popup = Some(MediaPopupOverlay {
+            output_id,
+            requested_size,
+            surface,
+            state: MediaPopupState::new(mask),
+            layout: MediaPopupLayout::default(),
+            cover: None,
+            cover_art_url: None,
+            progress_timer: None,
+        });
+        self.refresh_media_popup_cover();
+        self.sync_media_progress_timer();
+        self.mark_all_bars_dirty();
+        Ok(())
+    }
+
+    /// Destroys `evoker:media`, its `SlotPool`, its single cover image, and its 1 s progress timer.
+    fn close_media_popup(&mut self) {
+        let Some(mut popup) = self.media_popup.take() else {
+            return;
+        };
+        if let (Some(handle), Some(token)) = (&self.loop_handle, popup.progress_timer.take()) {
+            handle.remove(token);
+        }
+        drop(popup);
+        self.mark_all_bars_dirty();
+    }
+
+    fn sync_media_progress_timer(&mut self) {
+        if let Some(ref mut popup) = self.media_popup
+            && let Some(token) = popup.progress_timer.take()
+            && let Some(ref handle) = self.loop_handle
+        {
+            handle.remove(token);
+        }
+        let should_tick = self.media_popup.is_some()
+            && self
+                .mpris
+                .active_player()
+                .is_some_and(|p| p.status == PlaybackStatus::Playing);
+        if !should_tick {
+            return;
+        }
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let token = handle
+            .insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, st| {
+                let keep = st.media_popup.is_some()
+                    && st
+                        .mpris
+                        .active_player()
+                        .is_some_and(|p| p.status == PlaybackStatus::Playing);
+                if keep {
+                    if let Some(ref mut popup) = st.media_popup {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                    TimeoutAction::ToDuration(Duration::from_secs(1))
+                } else {
+                    if let Some(ref mut popup) = st.media_popup {
+                        popup.progress_timer = None;
+                    }
+                    TimeoutAction::Drop
+                }
+            })
+            .ok();
+        if let Some(ref mut popup) = self.media_popup {
+            popup.progress_timer = token;
+        }
+    }
+
+    fn refresh_media_popup_cover(&mut self) {
+        let art_url = self
+            .mpris
+            .active_player()
+            .and_then(|p| p.metadata.art_url.clone());
+        let already_matches = self
+            .media_popup
+            .as_ref()
+            .is_some_and(|p| p.cover_art_url == art_url);
+        if already_matches {
+            return;
+        }
+        let max_px = self.config.media.cover_max_px;
+        let Some(url) = art_url else {
+            if let Some(ref mut popup) = self.media_popup {
+                popup.cover = None;
+                popup.cover_art_url = None;
+                popup.surface.redraw.mark_dirty();
+            }
+            return;
+        };
+
+        if let Some(path) = percent_decode_file_url(&url) {
+            let loaded = load_local_cover(&path, max_px);
+            if let Some(ref mut popup) = self.media_popup {
+                popup.cover = loaded;
+                popup.cover_art_url = Some(url);
+                popup.surface.redraw.mark_dirty();
+            }
+            return;
+        }
+
+        if url.starts_with("https://") {
+            if let Some(ref cache) = self.http_cache
+                && let Ok(Some(bytes)) = cache.get(&url)
+                && let Some(loaded) = decode_cover_bytes(&bytes, max_px)
+            {
+                if let Some(ref mut popup) = self.media_popup {
+                    popup.cover = Some(loaded);
+                    popup.cover_art_url = Some(url);
+                    popup.surface.redraw.mark_dirty();
+                }
+                return;
+            }
+            if let Some(ref mut popup) = self.media_popup {
+                popup.cover = None;
+                popup.cover_art_url = Some(url.clone());
+                popup.surface.redraw.mark_dirty();
+            }
+            let id = self.next_http_request_id();
+            self.pending_http.insert(
+                id,
+                PendingHttpKind::MediaCover {
+                    art_url: url.clone(),
+                },
+            );
+            let req = HttpRequest::image(id, url);
+            if !self.submit_http_request(req) {
+                self.pending_http.remove(&id);
+            }
+            return;
+        }
+
+        if let Some(ref mut popup) = self.media_popup {
+            popup.cover = None;
+            popup.cover_art_url = Some(url);
+            popup.surface.redraw.mark_dirty();
+        }
+    }
+
+    fn open_lyrics_popup(&mut self) -> Result<(), String> {
+        self.close_launcher();
+        self.close_gallery();
+        self.close_tray_popup();
+        self.close_power_popup();
+        self.close_power_menu();
+        self.close_media_popup();
+        self.close_lyrics_popup();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for lyrics popup".to_owned())?;
+        let requested_size = (LYRICS_POPUP_WIDTH, LYRICS_POPUP_HEIGHT);
+        let surface = self.create_overlay_surface(
+            output_id,
+            "lyrics",
+            Anchor::BOTTOM,
+            (0, 0, self.lyrics_popup_bottom_margin(), 0),
+            requested_size,
+        )?;
+        self.lyrics_popup = Some(LyricsPopupOverlay {
+            output_id,
+            requested_size,
+            surface,
+            state: LyricsPopupState::default(),
+            layout: LyricsPopupLayout::default(),
+            status: LyricsStatus::Idle,
+            track_key: None,
+            sync_timer: None,
+        });
+        self.refresh_lyrics_popup_for_active_track();
+        self.mark_all_bars_dirty();
+        Ok(())
+    }
+
+    /// Destroys `evoker:lyrics`, its `SlotPool`, and its single sync timer.
+    fn close_lyrics_popup(&mut self) {
+        let Some(mut popup) = self.lyrics_popup.take() else {
+            return;
+        };
+        if let (Some(handle), Some(token)) = (&self.loop_handle, popup.sync_timer.take()) {
+            handle.remove(token);
+        }
+        drop(popup);
+        self.mark_all_bars_dirty();
+    }
+
+    fn scroll_lyrics_plain(&mut self, delta: i32) {
+        if let Some(ref mut popup) = self.lyrics_popup
+            && let LyricsStatus::Plain { ref lines, .. } = popup.status
+            && popup
+                .state
+                .scroll_by(delta, lines.len(), popup.layout.visible_plain_lines)
+        {
+            popup.surface.redraw.mark_dirty();
+        }
+    }
+
+    fn refresh_lyrics_popup_for_active_track(&mut self) {
+        if self.lyrics_popup.is_none() {
+            return;
+        }
+        let Some(meta) = self.mpris.active_player().map(|p| p.metadata.clone()) else {
+            if let Some(ref mut popup) = self.lyrics_popup {
+                popup.status = LyricsStatus::Idle;
+                popup.track_key = None;
+                popup.state.reset_scroll();
+                popup.surface.redraw.mark_dirty();
+            }
+            self.sync_lyrics_timer();
+            return;
+        };
+
+        let resolution = resolve_lyrics(
+            &meta,
+            self.config.lyrics.enabled,
+            &self.config.lyrics.local_dirs,
+            self.home_dir.as_deref(),
+            self.config.lyrics.lrclib,
+            self.lyrics_cache.as_ref(),
+        );
+        match resolution {
+            LyricsResolution::Ready(status) => {
+                if let Some(ref mut popup) = self.lyrics_popup {
+                    popup.status = status;
+                    popup.track_key = Some(meta.track_key());
+                    popup.state.reset_scroll();
+                    popup.surface.redraw.mark_dirty();
+                }
+                self.sync_lyrics_timer();
+            }
+            LyricsResolution::FetchHttp {
+                url,
+                cache_key,
+                track_key,
+            } => {
+                if let Some(ref mut popup) = self.lyrics_popup {
+                    popup.status = LyricsStatus::Loading {
+                        track_key: track_key.clone(),
+                    };
+                    popup.track_key = Some(track_key.clone());
+                    popup.state.reset_scroll();
+                    popup.surface.redraw.mark_dirty();
+                }
+                self.sync_lyrics_timer();
+                let id = self.next_http_request_id();
+                self.pending_http.insert(
+                    id,
+                    PendingHttpKind::LyricsLrcLib {
+                        track_key,
+                        cache_key,
+                    },
+                );
+                let req = HttpRequest::json(id, url);
+                if !self.submit_http_request(req) {
+                    self.pending_http.remove(&id);
+                    if let Some(ref mut popup) = self.lyrics_popup {
+                        popup.status = LyricsStatus::Offline;
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Schedules a single one-shot timer strictly to the next synchronized lyric line.
+    ///
+    /// Cancels any previous timer; installs `0` timers when closed, paused, plain, or on last line.
+    fn sync_lyrics_timer(&mut self) {
+        if let Some(ref mut popup) = self.lyrics_popup
+            && let Some(token) = popup.sync_timer.take()
+            && let Some(ref handle) = self.loop_handle
+        {
+            handle.remove(token);
+        }
+        let next_delay_ms = match (&self.lyrics_popup, self.mpris.active_player()) {
+            (
+                Some(LyricsPopupOverlay {
+                    status: LyricsStatus::Synced { lines, .. },
+                    ..
+                }),
+                Some(player),
+            ) if player.status == PlaybackStatus::Playing => {
+                let pos_ms = player.extrapolated_position_us(Instant::now()) / 1000;
+                synced_line_at(lines, pos_ms).next_delay_ms
+            }
+            _ => None,
+        };
+        let Some(delay_ms) = next_delay_ms else {
+            return;
+        };
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let token = handle
+            .insert_source(
+                Timer::from_duration(Duration::from_millis(delay_ms)),
+                |_, _, st| {
+                    if let Some(ref mut popup) = st.lyrics_popup {
+                        popup.sync_timer = None;
+                        popup.surface.redraw.mark_dirty();
+                    }
+                    st.sync_lyrics_timer();
+                    TimeoutAction::Drop
+                },
+            )
+            .ok();
+        if let Some(ref mut popup) = self.lyrics_popup {
+            popup.sync_timer = token;
+        }
+    }
+
+    fn handle_mpris_event(&mut self, event: MprisEvent) {
+        let change = self.mpris.apply_event(event, Instant::now());
+        if !change.ui_dirty {
+            return;
+        }
+        self.mark_all_bars_dirty();
+
+        if self.media_popup.is_some() {
+            let mask = MediaControlMask::from_player(
+                self.mpris.active_player(),
+                self.config.lyrics.enabled,
+            );
+            if let Some(ref mut popup) = self.media_popup {
+                popup.state.sync_mask(mask);
+                popup.surface.redraw.mark_dirty();
+            }
+            if change.art_changed {
+                self.refresh_media_popup_cover();
+            }
+            if change.status_changed || change.active_changed {
+                self.sync_media_progress_timer();
+            }
+        }
+
+        if self.lyrics_popup.is_some() {
+            if change.track_changed {
+                self.refresh_lyrics_popup_for_active_track();
+            } else if change.seeked || change.status_changed {
+                if let Some(ref mut popup) = self.lyrics_popup {
+                    popup.surface.redraw.mark_dirty();
+                }
+                self.sync_lyrics_timer();
+            }
+        }
+    }
+
+    fn next_http_request_id(&mut self) -> u64 {
+        let id = self.next_http_id;
+        self.next_http_id = self.next_http_id.wrapping_add(1).max(1);
+        id
+    }
+
+    fn submit_http_request(&mut self, req: HttpRequest) -> bool {
+        if self.http_client.is_none() {
+            let Some(handle) = self.loop_handle.clone() else {
+                return false;
+            };
+            let (tx, rx) = calloop::channel::channel::<HttpEvent>();
+            let Ok(token) = handle.insert_source(rx, |event, (), state| {
+                if let ChannelEvent::Msg(http_event) = event {
+                    state.handle_http_event(http_event);
+                }
+            }) else {
+                return false;
+            };
+            self.http_token = Some(token);
+            self.http_client = Some(HttpClient::new(tx));
+        }
+        self.http_client
+            .as_mut()
+            .is_some_and(|client| client.request(req).is_ok())
+    }
+
+    fn handle_http_event(&mut self, event: HttpEvent) {
+        let Some(kind) = self.pending_http.remove(&event.id) else {
+            return;
+        };
+        match kind {
+            PendingHttpKind::MediaCover { art_url } => {
+                let Ok(resp) = event.result else {
+                    return;
+                };
+                if let Some(ref cache) = self.http_cache {
+                    let _ = cache.put(&art_url, &resp.body, Duration::from_secs(24 * 3600));
+                }
+                let still_wanted = self
+                    .media_popup
+                    .as_ref()
+                    .is_some_and(|p| p.cover_art_url.as_deref() == Some(art_url.as_str()));
+                if still_wanted
+                    && let Some(loaded) =
+                        decode_cover_bytes(&resp.body, self.config.media.cover_max_px)
+                    && let Some(ref mut popup) = self.media_popup
+                {
+                    popup.cover = Some(loaded);
+                    popup.surface.redraw.mark_dirty();
+                }
+            }
+            PendingHttpKind::LyricsLrcLib {
+                track_key,
+                cache_key,
+            } => {
+                let status =
+                    apply_lrclib_http_result(event.result, self.lyrics_cache.as_ref(), &cache_key);
+                let still_wanted = self
+                    .lyrics_popup
+                    .as_ref()
+                    .is_some_and(|p| p.track_key.as_deref() == Some(track_key.as_str()));
+                if still_wanted {
+                    if let Some(ref mut popup) = self.lyrics_popup {
+                        popup.status = status;
+                        popup.state.reset_scroll();
+                        popup.surface.redraw.mark_dirty();
+                    }
+                    self.sync_lyrics_timer();
+                }
+            }
         }
     }
 
@@ -1976,6 +2719,8 @@ impl WaylandState {
         self.close_power_menu();
         self.close_power_popup();
         self.close_tray_popup();
+        self.close_media_popup();
+        self.close_lyrics_popup();
         self.close_osd();
         self.close_notifications_surface();
 
@@ -2785,6 +3530,8 @@ impl WaylandState {
         self.close_tray_popup();
         self.close_power_popup();
         self.close_power_menu();
+        self.close_media_popup();
+        self.close_lyrics_popup();
         self.close_launcher();
 
         let output_id = self
@@ -2990,6 +3737,8 @@ impl WaylandState {
         self.close_tray_popup();
         self.close_power_popup();
         self.close_power_menu();
+        self.close_media_popup();
+        self.close_lyrics_popup();
         self.close_launcher();
         self.close_gallery();
 
@@ -3238,6 +3987,63 @@ impl WaylandState {
                         self.apply_power_popup_selection(chosen);
                     }
                 }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.media_popup.is_some() {
+            let mask = MediaControlMask::from_player(
+                self.mpris.active_player(),
+                self.config.lyrics.enabled,
+            );
+            match event.keysym {
+                Keysym::Escape => self.close_media_popup(),
+                Keysym::Left | Keysym::h => {
+                    if let Some(ref mut popup) = self.media_popup
+                        && popup.state.move_left(mask)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Right | Keysym::Tab => {
+                    if let Some(ref mut popup) = self.media_popup
+                        && popup.state.move_right(mask)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::l | Keysym::L => {
+                    if mask.lyrics {
+                        let _ = self.open_lyrics_popup();
+                    }
+                }
+                Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                    let chosen = self
+                        .media_popup
+                        .as_ref()
+                        .and_then(|p| p.state.activate(mask));
+                    if let Some(control) = chosen {
+                        let _ = self.dispatch_media_control(control);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.lyrics_popup.is_some() {
+            match event.keysym {
+                Keysym::Escape => self.close_lyrics_popup(),
+                Keysym::m | Keysym::M => {
+                    let _ = self.open_media_popup();
+                }
+                Keysym::Down | Keysym::j => self.scroll_lyrics_plain(1),
+                Keysym::Up | Keysym::k => self.scroll_lyrics_plain(-1),
+                Keysym::Page_Down => self.scroll_lyrics_plain(8),
+                Keysym::Page_Up => self.scroll_lyrics_plain(-8),
+                Keysym::Home => self.scroll_lyrics_plain(i32::MIN / 2),
+                Keysym::End => self.scroll_lyrics_plain(i32::MAX / 2),
                 _ => {}
             }
             return;
@@ -3603,6 +4409,92 @@ impl WaylandState {
         }
 
         if self
+            .media_popup
+            .as_ref()
+            .is_some_and(|p| p.surface.matches_wl_surface(surface))
+        {
+            let mask = MediaControlMask::from_player(
+                self.mpris.active_player(),
+                self.config.lyrics.enabled,
+            );
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(ref mut popup) = self.media_popup {
+                        let (px, py) =
+                            logical_to_physical_point(popup.surface.render_scale(), event.position);
+                        let target = popup.layout.hit_test(px, py);
+                        if popup.state.set_hovered(target, mask) {
+                            popup.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if let Some(ref mut popup) = self.media_popup
+                        && popup.state.set_hovered(None, mask)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let chosen = self.media_popup.as_ref().and_then(|p| {
+                        let (px, py) =
+                            logical_to_physical_point(p.surface.render_scale(), event.position);
+                        p.layout.hit_test(px, py)
+                    });
+                    if let Some(control) = chosen {
+                        let _ = self.dispatch_media_control(control);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
+            .lyrics_popup
+            .as_ref()
+            .is_some_and(|p| p.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(ref mut popup) = self.lyrics_popup {
+                        let (px, py) =
+                            logical_to_physical_point(popup.surface.render_scale(), event.position);
+                        let target = popup.layout.hit_test(px, py);
+                        if popup.state.set_hovered(target) {
+                            popup.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if let Some(ref mut popup) = self.lyrics_popup
+                        && popup.state.set_hovered(None)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let hit = self.lyrics_popup.as_ref().and_then(|p| {
+                        let (px, py) =
+                            logical_to_physical_point(p.surface.render_scale(), event.position);
+                        p.layout.hit_test(px, py)
+                    });
+                    if hit == Some(LyricsHitTarget::BackToMedia) {
+                        let _ = self.open_media_popup();
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let step = axis_step(vertical.discrete, vertical.absolute);
+                    if step != 0 {
+                        self.scroll_lyrics_plain(i32::from(step) * 2);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self
             .power_menu
             .as_ref()
             .is_some_and(|m| m.surface.matches_wl_surface(surface))
@@ -3925,6 +4817,9 @@ impl WaylandState {
                         (BTN_LEFT, Some(BottomHitTarget::Launcher)) => {
                             let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None);
                         }
+                        (BTN_LEFT, Some(BottomHitTarget::Media)) => {
+                            let _ = self.handle_media_ipc(MediaAction::Toggle);
+                        }
                         (BTN_MIDDLE, Some(BottomHitTarget::Volume)) => {
                             if let Some(ref audio) = self.audio_handle {
                                 audio.toggle_mute();
@@ -4232,6 +5127,9 @@ impl WaylandState {
                     }
                     SessionBusEvent::Tray(tray_event) => {
                         state.handle_tray_event(tray_event);
+                    }
+                    SessionBusEvent::Mpris(mpris_event) => {
+                        state.handle_mpris_event(mpris_event);
                     }
                 }
             }
@@ -4545,6 +5443,18 @@ impl WaylandState {
                     menu.surface.scale = scale;
                     menu.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut popup) = self.media_popup
+                    && popup.output_id == id
+                {
+                    popup.surface.scale = scale;
+                    popup.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut popup) = self.lyrics_popup
+                    && popup.output_id == id
+                {
+                    popup.surface.scale = scale;
+                    popup.surface.redraw.mark_dirty();
+                }
                 if let Some(ref mut osd) = self.osd
                     && osd.output_id == id
                 {
@@ -4583,6 +5493,16 @@ impl WaylandState {
                 }
                 if self.power_menu.as_ref().is_some_and(|m| m.output_id == id) {
                     self.close_power_menu();
+                }
+                if self.media_popup.as_ref().is_some_and(|p| p.output_id == id) {
+                    self.close_media_popup();
+                }
+                if self
+                    .lyrics_popup
+                    .as_ref()
+                    .is_some_and(|p| p.output_id == id)
+                {
+                    self.close_lyrics_popup();
                 }
                 if self.launcher.as_ref().is_some_and(|l| l.output_id == id) {
                     self.close_launcher();
@@ -4657,6 +5577,18 @@ impl WaylandState {
                     .as_ref()
                     .filter(|m| m.surface.matches_wl_surface(surface))
                     .map(|m| m.output_id)
+            })
+            .or_else(|| {
+                self.media_popup
+                    .as_ref()
+                    .filter(|p| p.surface.matches_wl_surface(surface))
+                    .map(|p| p.output_id)
+            })
+            .or_else(|| {
+                self.lyrics_popup
+                    .as_ref()
+                    .filter(|p| p.surface.matches_wl_surface(surface))
+                    .map(|p| p.output_id)
             })
             .or_else(|| {
                 self.osd
@@ -4791,6 +5723,18 @@ impl LayerShellHandler for WaylandState {
         {
             self.close_power_menu();
         } else if self
+            .media_popup
+            .as_ref()
+            .is_some_and(|p| p.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_media_popup();
+        } else if self
+            .lyrics_popup
+            .as_ref()
+            .is_some_and(|p| p.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_lyrics_popup();
+        } else if self
             .launcher
             .as_ref()
             .is_some_and(|l| l.surface.matches_wl_surface(wl_surface))
@@ -4855,6 +5799,42 @@ impl LayerShellHandler for WaylandState {
             return;
         }
         if let Some(ref mut popup) = self.power_popup
+            && popup.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                popup.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                popup.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                popup.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut popup) = self.media_popup
+            && popup.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                popup.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                popup.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                popup.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut popup) = self.lyrics_popup
             && popup.surface.matches_wl_surface(wl_surface)
         {
             let w = if configure.new_size.0 == 0 {

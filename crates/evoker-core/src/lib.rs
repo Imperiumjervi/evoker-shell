@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod ipc;
+pub mod lrc;
 pub mod palette;
 pub mod state;
 pub mod theme;

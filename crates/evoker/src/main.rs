@@ -69,6 +69,8 @@ SUBCOMMANDS:
     power-profile set <power-saver|balanced|performance>
     power toggle
     power close
+    media toggle|play-pause|next|prev
+    lyrics toggle
     lock
 ";
 
@@ -741,5 +743,43 @@ mod tests {
             .is_err()
         );
         Ok(())
+    }
+
+    #[test]
+    fn parses_media_and_lyrics_ctl_subcommands() {
+        use evoker_core::ipc::{IpcRequest, LyricsAction, MediaAction};
+
+        assert_eq!(
+            parse_args(["ctl", "media", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Media {
+                action: MediaAction::Toggle,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "media", "play-pause"]),
+            Ok(Command::Ctl(IpcRequest::Media {
+                action: MediaAction::PlayPause,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "media", "next"]),
+            Ok(Command::Ctl(IpcRequest::Media {
+                action: MediaAction::Next,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "media", "prev"]),
+            Ok(Command::Ctl(IpcRequest::Media {
+                action: MediaAction::Prev,
+            }))
+        );
+        assert_eq!(
+            parse_args(["ctl", "lyrics", "toggle"]),
+            Ok(Command::Ctl(IpcRequest::Lyrics {
+                action: LyricsAction::Toggle,
+            }))
+        );
+        assert!(parse_args(["ctl", "media", "unknown"]).is_err());
+        assert!(parse_args(["ctl", "lyrics", "unknown"]).is_err());
     }
 }

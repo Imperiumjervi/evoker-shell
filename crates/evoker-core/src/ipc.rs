@@ -115,6 +115,23 @@ pub enum PowerAction {
     Close,
 }
 
+/// Action for the `media` IPC command (`evoker:media` popup and MPRIS playback control).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MediaAction {
+    Toggle,
+    PlayPause,
+    Next,
+    Prev,
+}
+
+/// Action for the `lyrics` IPC command (`evoker:lyrics` popup).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricsAction {
+    Toggle,
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -160,6 +177,12 @@ pub enum IpcRequest {
     },
     Power {
         action: PowerAction,
+    },
+    Media {
+        action: MediaAction,
+    },
+    Lyrics {
+        action: LyricsAction,
     },
     Lock,
 }
@@ -710,6 +733,52 @@ mod tests {
         let decoded = decode_response(&encoded)?;
         assert_eq!(decoded, resp);
         assert_eq!(decoded.caches, Some(caches));
+        Ok(())
+    }
+
+    #[test]
+    fn media_and_lyrics_ipc_requests_roundtrip_cleanly() -> Result<(), IpcError> {
+        use super::{LyricsAction, MediaAction};
+
+        let cases = [
+            (
+                IpcRequest::Media {
+                    action: MediaAction::Toggle,
+                },
+                r#"{"cmd":"media","action":"toggle"}"#,
+            ),
+            (
+                IpcRequest::Media {
+                    action: MediaAction::PlayPause,
+                },
+                r#"{"cmd":"media","action":"play-pause"}"#,
+            ),
+            (
+                IpcRequest::Media {
+                    action: MediaAction::Next,
+                },
+                r#"{"cmd":"media","action":"next"}"#,
+            ),
+            (
+                IpcRequest::Media {
+                    action: MediaAction::Prev,
+                },
+                r#"{"cmd":"media","action":"prev"}"#,
+            ),
+            (
+                IpcRequest::Lyrics {
+                    action: LyricsAction::Toggle,
+                },
+                r#"{"cmd":"lyrics","action":"toggle"}"#,
+            ),
+        ];
+
+        for (request, expected_json) in cases {
+            let encoded = encode_request(&request)?;
+            assert_eq!(encoded, format!("{expected_json}\n"));
+            let decoded = decode_request(&encoded)?;
+            assert_eq!(decoded, request);
+        }
         Ok(())
     }
 }

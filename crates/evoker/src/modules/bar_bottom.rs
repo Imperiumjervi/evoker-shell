@@ -18,6 +18,7 @@ pub const LAUNCHER_LABEL: &str = "[ APPS ]";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomHitTarget {
     Launcher,
+    Media,
     Volume,
 }
 
@@ -64,9 +65,12 @@ pub struct BottomView<'a> {
     pub metrics_enabled: bool,
     /// Metrics text; `None` when disabled or unavailable (omitted without reserving space).
     pub metrics: Option<&'a str>,
+    /// Compact event-driven Now Playing label; `None` when no MPRIS player is present.
+    pub media: Option<&'a str>,
     pub volume: &'a str,
     pub hovered: Option<BottomHitTarget>,
     pub launcher_open: bool,
+    pub media_open: bool,
 }
 
 /// Paints the bottom bar onto `p.pixmap` and returns its clickable regions.
@@ -139,10 +143,11 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
         }
     }
 
+    let gap = p.px(CELL_GAP);
+    let mut launcher_right = left_end;
     if has(BarModule::Launcher) {
         let w = p.measure(LAUNCHER_LABEL, 0);
         let x = (width.saturating_sub(w)) / 2;
-        let gap = p.px(CELL_GAP);
         if x >= left_end.saturating_add(gap) && x.saturating_add(w) <= right_x {
             let launcher_colors = if view.launcher_open {
                 focus
@@ -158,6 +163,32 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
                 w: u32::try_from(drawn_w).unwrap_or(0),
                 h: bar_h,
                 target: BottomHitTarget::Launcher,
+            });
+            launcher_right = x.saturating_add(drawn_w);
+        }
+    }
+
+    if let Some(media_text) = view.media
+        && !media_text.is_empty()
+    {
+        let w = p.measure(media_text, 0);
+        let max_right = right_x.saturating_sub(gap);
+        let x = max_right.saturating_sub(w);
+        if x >= launcher_right.saturating_add(gap) && x.saturating_add(w) <= max_right {
+            let media_colors = if view.media_open {
+                focus
+            } else if view.hovered == Some(BottomHitTarget::Media) {
+                hover
+            } else {
+                chip
+            };
+            let drawn_w = p.cell(x, 0, media_text, media_colors);
+            layout.regions.push(BottomHitRegion {
+                x,
+                y: 0,
+                w: u32::try_from(drawn_w).unwrap_or(0),
+                h: bar_h,
+                target: BottomHitTarget::Media,
             });
         }
     }
@@ -197,9 +228,11 @@ mod tests {
                 modules: &modules,
                 metrics_enabled: true,
                 metrics: Some("CPU 3% RAM 41%"),
+                media: None,
                 volume: VOLUME_PLACEHOLDER,
                 hovered: None,
                 launcher_open: false,
+                media_open: false,
             };
             let mut painter = Painter::new(&mut pm, &mut text, &palette, scale);
             draw(&mut painter, &view);
@@ -221,9 +254,11 @@ mod tests {
             modules: &[],
             metrics_enabled: false,
             metrics: Some("x"),
+            media: None,
             volume: VOLUME_PLACEHOLDER,
             hovered: None,
             launcher_open: false,
+            media_open: false,
         };
         let mut painter = Painter::new(&mut pm, &mut text, &palette, ScaleFactor::default());
         draw(&mut painter, &view);
@@ -248,9 +283,11 @@ mod tests {
                 modules: &modules,
                 metrics_enabled: true,
                 metrics: None,
+                media: None,
                 volume: "VOL 60%",
                 hovered: None,
                 launcher_open: false,
+                media_open: false,
             },
         );
 
@@ -264,9 +301,11 @@ mod tests {
                 modules: &modules,
                 metrics_enabled: true,
                 metrics: Some("CPU 12% RAM 41%"),
+                media: None,
                 volume: "VOL 60%",
                 hovered: None,
                 launcher_open: false,
+                media_open: false,
             },
         );
 
@@ -293,9 +332,11 @@ mod tests {
                 modules: &modules,
                 metrics_enabled: true,
                 metrics: Some("CPU 10%"),
+                media: None,
                 volume: "VOL 55%",
                 hovered: None,
                 launcher_open: false,
+                media_open: false,
             },
         );
         assert_eq!(layout.regions.len(), 2);
@@ -332,12 +373,46 @@ mod tests {
                 modules: &modules,
                 metrics_enabled: true,
                 metrics: Some("CPU 10%"),
+                media: None,
                 volume: "VOL 55%",
                 hovered: Some(BottomHitTarget::Launcher),
                 launcher_open: false,
+                media_open: false,
             },
         );
         assert_opaque(&pm_hover);
         assert_ne!(pm_base.data(), pm_hover.data());
+
+        // Media chip appears on wide bar and hit-tests to `BottomHitTarget::Media`.
+        let Ok(mut pm_media) = new_opaque_pixmap(760, 28, palette.surface) else {
+            return;
+        };
+        let mut p_media = Painter::new(&mut pm_media, &mut text, &palette, ScaleFactor::default());
+        let media_layout = draw(
+            &mut p_media,
+            &BottomView {
+                modules: &modules,
+                metrics_enabled: true,
+                metrics: Some("CPU 10%"),
+                media: Some("▶ Canción"),
+                volume: "VOL 55%",
+                hovered: None,
+                launcher_open: false,
+                media_open: true,
+            },
+        );
+        assert_opaque(&pm_media);
+        let media_region = media_layout
+            .regions
+            .iter()
+            .find(|r| r.target == BottomHitTarget::Media)
+            .copied();
+        assert!(media_region.is_some());
+        if let Some(m) = media_region {
+            assert_eq!(
+                media_layout.hit_test(m.x + 2, 10),
+                Some(BottomHitTarget::Media)
+            );
+        }
     }
 }

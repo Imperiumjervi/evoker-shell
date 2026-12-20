@@ -171,6 +171,14 @@ function adapter_action
             "$bin" ctl launcher toggle clip
         case "gallery" "wallpaper"
             "$bin" ctl gallery toggle
+        case "screenshot" "cap"
+            niri msg action screenshot
+        case "screenshot-screen"
+            niri msg action screenshot-screen
+        case "screenshot-window"
+            niri msg action screenshot-window
+        case "window-switcher"
+            niri msg action toggle-overview
         case "lock"
             "$bin" ctl lock
         case "power" "power-menu" "session"

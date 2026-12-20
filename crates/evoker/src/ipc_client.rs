@@ -10,8 +10,9 @@ use evoker_core::{
     config::{ConfigError, resolve_runtime_dir},
     ipc::{
         BarTarget, ClipAction, GalleryAction, IpcError, IpcRequest, IpcResponse, LauncherAction,
-        LauncherTab, NotificationsAction, OsdAction, OsdKind, PowerAction, PowerProfileAction,
-        PowerProfileKind, decode_response, encode_request, encode_response,
+        LauncherTab, LyricsAction, MediaAction, NotificationsAction, OsdAction, OsdKind,
+        PowerAction, PowerProfileAction, PowerProfileKind, decode_response, encode_request,
+        encode_response,
     },
 };
 use thiserror::Error;
@@ -152,13 +153,28 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["power", "close"] => IpcRequest::Power {
             action: PowerAction::Close,
         },
+        ["media"] | ["media", "toggle"] => IpcRequest::Media {
+            action: MediaAction::Toggle,
+        },
+        ["media", "play-pause"] => IpcRequest::Media {
+            action: MediaAction::PlayPause,
+        },
+        ["media", "next"] => IpcRequest::Media {
+            action: MediaAction::Next,
+        },
+        ["media", "prev"] => IpcRequest::Media {
+            action: MediaAction::Prev,
+        },
+        ["lyrics"] | ["lyrics", "toggle"] => IpcRequest::Lyrics {
+            action: LyricsAction::Toggle,
+        },
         ["lock"] => IpcRequest::Lock,
         [] => {
-            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, lock (try `evoker ctl --help`)".to_owned());
+            return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, lock (try `evoker ctl --help`)".to_owned());
         }
         other => {
             return Err(format!(
-                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, lock (try `evoker ctl --help`)",
+                "invalid `ctl` arguments: {} -- valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, lock (try `evoker ctl --help`)",
                 other.join(" ")
             ));
         }
