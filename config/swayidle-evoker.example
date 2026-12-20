@@ -1,0 +1,7 @@
+# Configuracion de swayidle para Evoker Shell (Etapa 3).
+# Lanzado exclusivamente desde niri-shell-switcher-evoker.fish (swayidle -w -C <este-archivo>).
+# Respeta el marcador $XDG_RUNTIME_DIR/evoker/caffeine antes de bloquear o apagar monitores.
+
+timeout 300 'test -e "${XDG_RUNTIME_DIR:-/tmp}/evoker/caffeine" || PATH="$HOME/.local/bin:$PATH" evoker ctl lock'
+timeout 420 'test -e "${XDG_RUNTIME_DIR:-/tmp}/evoker/caffeine" || niri msg action power-off-monitors' resume 'niri msg action power-on-monitors'
+before-sleep 'PATH="$HOME/.local/bin:$PATH" evoker ctl lock'

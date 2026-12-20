@@ -92,6 +92,16 @@ if test -f "$repo_root/config/niri-binds.example.kdl"
     set -a installed_files "file:$data_dir/niri-binds.example.kdl"
 end
 
+if test -f "$repo_root/config/swayidle-evoker.example"
+    install -m 0644 "$repo_root/config/swayidle-evoker.example" "$data_dir/swayidle-evoker.example"; or exit 1
+    set -a installed_files "file:$data_dir/swayidle-evoker.example"
+end
+
+if not test -f "$cfg_dir/swayidle.conf"; and test -f "$repo_root/config/swayidle-evoker.example"
+    install -m 0644 "$repo_root/config/swayidle-evoker.example" "$cfg_dir/swayidle.conf"; or exit 1
+    echo "Configuracion swayidle inicial creada en $cfg_dir/swayidle.conf"
+end
+
 if not test -f "$cfg_dir/config.toml"; and test -f "$repo_root/config/config.example.toml"
     install -m 0644 "$repo_root/config/config.example.toml" "$cfg_dir/config.toml"; or exit 1
     echo "Configuracion inicial creada en $cfg_dir/config.toml"

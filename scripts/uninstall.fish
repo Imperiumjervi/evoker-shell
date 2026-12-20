@@ -147,6 +147,32 @@ if test $dry_run -eq 0; and test -n "$rt_dir"
     end
 end
 
+if test $dry_run -eq 0; and test -n "$rt_dir"
+    if test -f "$rt_dir/rec.pid"
+        set -l rpid (string trim < "$rt_dir/rec.pid" 2>/dev/null)
+        if string match -qr '^[1-9][0-9]*$' -- "$rpid"; and test -r "/proc/$rpid/cmdline"
+            set -l rcmd (tr "\0" " " < "/proc/$rpid/cmdline" 2>/dev/null)
+            if string match -q -- "*wf-recorder*" "$rcmd"
+                kill -INT "$rpid" 2>/dev/null
+                sleep 0.5
+                if kill -0 "$rpid" 2>/dev/null
+                    kill -TERM "$rpid" 2>/dev/null
+                end
+            end
+        end
+    end
+    if test -f "$rt_dir/swayidle.pid"
+        set -l spid (string trim < "$rt_dir/swayidle.pid" 2>/dev/null)
+        if string match -qr '^[1-9][0-9]*$' -- "$spid"; and test -r "/proc/$spid/cmdline"
+            set -l scmd (tr "\0" " " < "/proc/$spid/cmdline" 2>/dev/null)
+            if string match -q -- "*swayidle*" "$scmd"
+                kill -TERM "$spid" 2>/dev/null
+                sleep 0.2
+            end
+        end
+    end
+end
+
 # 1. Borrar archivos registrados en el manifiesto
 set -l manifest_paths
 if test -f "$manifest"
@@ -172,6 +198,17 @@ _safe_rm_file "$data_dir/niri-binds.example.kdl" "$HOME" "$dry_run"
 _safe_rm_file "$manifest" "$HOME" "$dry_run"
 _safe_rm_file "$state_dir/state.toml" "$HOME" "$dry_run"
 _safe_rm_file "$state_dir/crash.log" "$HOME" "$dry_run"
+_safe_rm_file "$data_dir/swayidle-evoker.example" "$HOME" "$dry_run"
+_safe_rm_file "$state_dir/80-layer-rules.kdl.bak" "$HOME" "$dry_run"
+for csub in http lyrics
+    if test -d "$cache_dir/$csub"
+        for f in "$cache_dir/$csub/"*
+            if test -f "$f"
+                _safe_rm_file "$f" "$HOME" "$dry_run"
+            end
+        end
+    end
+end
 if test -d "$cache_dir/thumbs"
     for f in "$cache_dir/thumbs/"*.png
         if test -e "$f"
@@ -182,18 +219,29 @@ end
 if test -n "$rt_dir"
     _safe_rm_file "$rt_dir/ipc.sock" "$rt_base" "$dry_run"
     _safe_rm_file "$rt_dir/pid" "$rt_base" "$dry_run"
+    _safe_rm_file "$rt_dir/caffeine" "$rt_base" "$dry_run"
+    _safe_rm_file "$rt_dir/rec.pid" "$rt_base" "$dry_run"
+    _safe_rm_file "$rt_dir/swayidle.pid" "$rt_base" "$dry_run"
     _safe_rmdir "$rt_dir" "$rt_base" "$dry_run"
 end
 
 if test $purge_config -eq 1
     _safe_rm_file "$cfg_dir/config.toml" "$HOME" "$dry_run"
+    _safe_rm_file "$cfg_dir/swayidle.conf" "$HOME" "$dry_run"
     _safe_rmdir "$cfg_dir" "$HOME" "$dry_run"
 end
 
 _safe_rmdir "$cache_dir/thumbs" "$HOME" "$dry_run"
+_safe_rmdir "$cache_dir/http" "$HOME" "$dry_run"
+_safe_rmdir "$cache_dir/lyrics" "$HOME" "$dry_run"
 _safe_rmdir "$cache_dir" "$HOME" "$dry_run"
 _safe_rmdir "$state_dir" "$HOME" "$dry_run"
 _safe_rmdir "$data_dir" "$HOME" "$dry_run"
+
+if test $dry_run -eq 1
+    echo "[dry-run] Simulacion completa (sin borrar archivos)."
+    exit 0
+end
 
 # 3. Verificacion de restos propios
 set -l leftovers 0
