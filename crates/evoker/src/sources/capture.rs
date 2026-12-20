@@ -2,7 +2,7 @@
 //!
 //! All external commands are invoked directly without a shell, `rec_dir` is validated to stay
 //! strictly inside `$HOME`, and `wf-recorder` is stopped via `SIGINT` to its exact PID (waiting
-//! up to 2.5 s for `.mp4` `moov` atom finalization before escalating to `SIGTERM`).
+//! up to 6 s for `.mkv` container finalization before escalating to `SIGTERM`).
 
 use std::env;
 use std::ffi::OsStr;
@@ -23,8 +23,8 @@ use crate::sources::desktop_entries::spawn_detached;
 /// Default PID file name inside `$XDG_RUNTIME_DIR/evoker/`.
 pub const REC_PID_FILENAME: &str = "rec.pid";
 
-/// Maximum wait after `SIGINT` so `wf-recorder` can flush the `.mp4` `moov` atom.
-const SIGINT_GRACE_TIMEOUT: Duration = Duration::from_millis(2500);
+/// Maximum wait after `SIGINT` so `wf-recorder` can flush and close the `.mkv` container cleanly.
+const SIGINT_GRACE_TIMEOUT: Duration = Duration::from_millis(6000);
 /// Wait after escalating to `SIGTERM` before giving up on reaping.
 const SIGTERM_GRACE_TIMEOUT: Duration = Duration::from_millis(500);
 /// Polling interval while waiting for `wf-recorder` to exit during stop.
@@ -110,10 +110,10 @@ pub fn format_elapsed_mm_ss(elapsed: Duration) -> String {
     format!("{mins:02}:{secs:02}")
 }
 
-/// Formats a recording filename as `evoker-YYYYMMDD-HHMMSS.mp4`.
+/// Formats a recording filename as `evoker-YYYYMMDD-HHMMSS.mkv`.
 #[must_use]
 pub fn format_recording_filename(now: DateTime<Local>) -> String {
-    format!("evoker-{}.mp4", now.format("%Y%m%d-%H%M%S"))
+    format!("evoker-{}.mkv", now.format("%Y%m%d-%H%M%S"))
 }
 
 /// Finds an executable binary named `program` in `path_env`.
@@ -504,7 +504,7 @@ impl CaptureController {
     }
 
     /// Stops an active `wf-recorder` process by sending `SIGINT` to its exact PID, waiting up to
-    /// 2.5 s so `.mp4` metadata (`moov` atom) flushes cleanly, and escalating to `SIGTERM` only if
+    /// 6 s so the `.mkv` container flushes cleanly, and escalating to `SIGTERM` only if
     /// it is still running. Always removes `rec.pid`.
     pub fn stop_recording(&mut self) -> Result<bool, CaptureError> {
         let RecordingState::Recording { pid, .. } = self.state else {
@@ -691,7 +691,7 @@ mod tests {
         let dt = Local.with_ymd_and_hms(2026, 4, 15, 9, 5, 3).single();
         assert!(dt.is_some());
         if let Some(dt) = dt {
-            assert_eq!(format_recording_filename(dt), "evoker-20260415-090503.mp4");
+            assert_eq!(format_recording_filename(dt), "evoker-20260415-090503.mkv");
         }
 
         assert_eq!(format_elapsed_mm_ss(Duration::from_secs(0)), "00:00");
@@ -805,7 +805,7 @@ mod tests {
 
         ctrl.transition_for_test(RecordingState::Recording {
             pid: 999_999,
-            output_path: Some(PathBuf::from("/tmp/out.mp4")),
+            output_path: Some(PathBuf::from("/tmp/out.mkv")),
             started_at: t0,
         });
         assert!(ctrl.is_recording());

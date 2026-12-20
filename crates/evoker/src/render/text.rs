@@ -14,6 +14,15 @@ use evoker_core::config::FONT_PRIMARY_PATH;
 use evoker_core::config::{FONT_FALLBACK_NERD_PATH, FONT_FALLBACK_NL_PATH, FONT_SIZE_DEFAULT};
 use evoker_core::palette::Rgb;
 
+/// Optional system CJK fallback font files checked in order without scanning system directories.
+const CJK_FALLBACK_FONT_PATHS: [&str; 5] = [
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
+];
+
 /// Single failed font-loading attempt recorded during fixed-path resolution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontAttempt {
@@ -178,6 +187,7 @@ impl TextEngine {
             db.set_monospace_family(&family_name);
             db.set_sans_serif_family(&family_name);
             db.set_serif_family(&family_name);
+            load_optional_cjk_fallback(&mut db, &CJK_FALLBACK_FONT_PATHS);
             Ok((db, family_name))
         })?;
 
@@ -321,6 +331,22 @@ impl TextEngine {
             },
         );
     }
+}
+
+/// Optionally loads the first readable CJK fallback font file into `db` without scanning system
+/// font directories. Failures or missing files are ignored so startup never fails without CJK fonts.
+fn load_optional_cjk_fallback(db: &mut fontdb::Database, candidates: &[&str]) -> Option<PathBuf> {
+    for raw_path in candidates {
+        let path = Path::new(raw_path);
+        if !path.is_file() {
+            continue;
+        }
+        let before = db.faces().count();
+        if db.load_font_file(path).is_ok() && db.faces().count() > before {
+            return Some(path.to_path_buf());
+        }
+    }
+    None
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -503,7 +529,7 @@ mod tests {
             Err(err) => panic!("backup 2 should load: {err}"),
         };
         assert_eq!(eng2.loaded_path(), p_fb2.as_path());
-        assert_eq!(eng2.font_system.db().faces().count(), 1);
+        assert!(eng2.font_system.db().faces().count() >= 1);
         assert!(String::from_utf8_lossy(&log2).contains(&p_fb2.display().to_string()));
 
         // Backup 1 also appears -> prefers backup 1 over backup 2.
@@ -574,5 +600,36 @@ mod tests {
         assert_eq!((glyphs[0].start, glyphs[0].end), (0, 1));
         assert_eq!((glyphs[1].start, glyphs[1].end), (1, 2));
         assert_eq!((glyphs[2].start, glyphs[2].end), (2, 3));
+    }
+
+    #[test]
+    fn cjk_text_shapes_without_notdef_when_cjk_fallback_is_present() {
+        let Some(primary) = existing_system_jetbrains_font() else {
+            return;
+        };
+        if !CJK_FALLBACK_FONT_PATHS
+            .iter()
+            .any(|p| Path::new(p).is_file())
+        {
+            return;
+        }
+
+        let mut log = Vec::new();
+        let mut engine = match TextEngine::load(&primary, 12.0, &mut log) {
+            Ok(eng) => eng,
+            Err(err) => panic!("failed to load JetBrains Mono with CJK fallback: {err}"),
+        };
+
+        let sample = "Ado - うっせぇわ / 아이유";
+        let glyphs = engine.shape_glyphs(sample);
+        assert!(
+            glyphs.len() >= 10,
+            "expected shaped glyphs for `{sample}`, got {}",
+            glyphs.len()
+        );
+        assert!(
+            glyphs.iter().all(|g| g.glyph_id != 0),
+            "found .notdef (glyph_id == 0) while shaping `{sample}`: {glyphs:?}"
+        );
     }
 }

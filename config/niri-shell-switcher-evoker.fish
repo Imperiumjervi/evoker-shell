@@ -315,7 +315,25 @@ function adapter_action
                 "$bin" ctl bluetooth toggle
             end
         case "audio"
-            "$bin" ctl audio toggle
+            if test (count $argv) -ge 2
+                switch "$argv[2]"
+                    case "volumeUp" "up"
+                        wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+
+                        "$bin" ctl osd show volume >/dev/null 2>&1
+                    case "volumeDown" "down"
+                        wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+                        "$bin" ctl osd show volume >/dev/null 2>&1
+                    case "mute"
+                        wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+                        "$bin" ctl osd show volume >/dev/null 2>&1
+                    case "micMute"
+                        wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+                    case "*"
+                        "$bin" ctl audio toggle
+                end
+            else
+                "$bin" ctl audio toggle
+            end
         case "metrics"
             "$bin" ctl metrics toggle
         case "lock"
@@ -340,6 +358,23 @@ function adapter_action
             "$bin" ctl bar toggle bottom
         case "reload"
             "$bin" ctl reload
+        case "settings"
+            "$bin" ctl quick toggle
+        case "close-window"
+            niri msg action close-window
+        case "brightness"
+            set -l sub "increment"
+            if test (count $argv) -ge 2
+                set sub "$argv[2]"
+            end
+            switch "$sub"
+                case "increment" "up"
+                    brightnessctl set +5% >/dev/null 2>&1
+                    "$bin" ctl osd show brightness >/dev/null 2>&1
+                case "decrement" "down"
+                    brightnessctl set 5%- >/dev/null 2>&1
+                    "$bin" ctl osd show brightness >/dev/null 2>&1
+            end
         case "*"
             echo "evoker: accion '$action' no soportada." >&2
             return 1

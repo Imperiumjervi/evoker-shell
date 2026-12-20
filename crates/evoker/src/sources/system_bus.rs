@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use calloop::channel::{self, Channel, Sender};
 use zbus::export::futures_core::Stream as _;
@@ -46,6 +47,8 @@ const LOGIND_SESSION_IFACE: &str = "org.freedesktop.login1.Session";
 const DBUS_PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
 const DBUS_IFACE: &str = "org.freedesktop.DBus";
 const SYSTEM_DBUS_MAX_QUEUED: NonZeroUsize = NonZeroUsize::MIN.saturating_add(511);
+const SYSTEM_DBUS_METHOD_TIMEOUT: Duration = Duration::from_secs(5);
+const BUFFERED_SIGNAL_CAP: usize = 256;
 
 /// Events delivered from the system D-Bus monitor into the `calloop` event loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,9 +186,12 @@ impl ShutdownSignal {
         if self.is_stopped() || self.closed.load(Ordering::Acquire) {
             return false;
         }
-        let outcome = self.state.lock().ok().map(|mut state| {
+        let outcome = self.state.lock().ok().and_then(|mut state| {
+            if self.is_stopped() || self.closed.load(Ordering::Acquire) {
+                return None;
+            }
             state.pending.push_back(cmd);
-            state.waker.take()
+            Some(state.waker.take())
         });
         let Some(waker) = outcome else {
             return false;
@@ -434,6 +440,7 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
     let mut profiles_warned = false;
 
     let conn = match zbus::connection::Builder::system()
+        .method_timeout(SYSTEM_DBUS_METHOD_TIMEOUT)
         .max_queued(SYSTEM_DBUS_MAX_QUEUED)
         .build()
         .await
@@ -514,8 +521,9 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
     .await;
     let mut profiles_active = false;
     if let Some(ref dbus) = dbus_proxy {
-        profiles_active = add_props_rule(dbus, POWER_PROFILES_PATH, POWER_PROFILES_IFACE).await;
-        profiles_active &= add_name_owner_rule(dbus, POWER_PROFILES_DEST).await;
+        let props_ok = add_props_rule(dbus, POWER_PROFILES_PATH, POWER_PROFILES_IFACE).await;
+        let owner_ok = add_name_owner_rule(dbus, POWER_PROFILES_DEST).await;
+        profiles_active = props_ok || owner_ok;
     }
     match profiles_proxy.as_ref() {
         Some(proxy) => {
@@ -555,12 +563,25 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
     // Create the single message stream right before entering the poll loop so startup D-Bus
     // replies cannot fill `max_queued` and stall zbus's socket reader.
     let mut stream = MessageStream::from(&conn);
+    let mut buffered_signals: VecDeque<zbus::Message> = VecDeque::new();
 
     loop {
-        let item = match next_event(&mut stream, shutdown).await {
+        let item = match next_event(&mut stream, &mut buffered_signals, shutdown).await {
             BusItem::Shutdown => break,
             BusItem::Command(cmd) => {
-                run_command(&conn, profiles_proxy.as_ref(), &mut emitter, &tx, cmd).await;
+                await_draining(
+                    run_command(
+                        &conn,
+                        profiles_proxy.as_ref(),
+                        &mut emitter,
+                        &mut profiles_warned,
+                        &tx,
+                        cmd,
+                    ),
+                    &mut stream,
+                    &mut buffered_signals,
+                )
+                .await;
                 continue;
             }
             BusItem::Message(item) => item,
@@ -589,13 +610,23 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
                             break;
                         }
                     } else {
-                        refresh_power_profiles(proxy, &mut emitter, &mut profiles_warned).await;
+                        await_draining(
+                            refresh_power_profiles(proxy, &mut emitter, &mut profiles_warned),
+                            &mut stream,
+                            &mut buffered_signals,
+                        )
+                        .await;
                     }
                 } else if nm_active && name == NM_DEST {
                     let status = if new_owner.is_empty() {
                         WifiStatus::Absent
                     } else {
-                        network_manager::read_wifi_status(&conn).await
+                        await_draining(
+                            network_manager::read_wifi_status(&conn),
+                            &mut stream,
+                            &mut buffered_signals,
+                        )
+                        .await
                     };
                     if !emitter.wifi(status) {
                         break;
@@ -604,7 +635,12 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
                     if new_owner.is_empty() {
                         bt_model.clear();
                     } else {
-                        let _ = bluez::load_initial_bluez(&conn, &mut bt_model).await;
+                        let _ = await_draining(
+                            bluez::load_initial_bluez(&conn, &mut bt_model),
+                            &mut stream,
+                            &mut buffered_signals,
+                        )
+                        .await;
                     }
                     if !emitter.bluetooth(bt_model.to_status()) {
                         break;
@@ -621,7 +657,12 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
                 m.as_str() == "AccessPointAdded" || m.as_str() == "AccessPointRemoved"
             })
         {
-            let status = network_manager::read_wifi_status(&conn).await;
+            let status = await_draining(
+                network_manager::read_wifi_status(&conn),
+                &mut stream,
+                &mut buffered_signals,
+            )
+            .await;
             if !emitter.wifi(status) {
                 break;
             }
@@ -677,13 +718,23 @@ async fn run_system_bus_inner(tx: Sender<SystemBusEvent>, shutdown: &Arc<Shutdow
             && iface == POWER_PROFILES_IFACE
             && let Some(proxy) = profiles_proxy.as_ref()
         {
-            refresh_power_profiles(proxy, &mut emitter, &mut profiles_warned).await;
+            await_draining(
+                refresh_power_profiles(proxy, &mut emitter, &mut profiles_warned),
+                &mut stream,
+                &mut buffered_signals,
+            )
+            .await;
         } else if nm_active
             && ((path == NM_PATH && iface == NM_IFACE)
                 || iface == NM_WIRELESS_IFACE
                 || iface == NM_DEVICE_IFACE)
         {
-            let status = network_manager::read_wifi_status(&conn).await;
+            let status = await_draining(
+                network_manager::read_wifi_status(&conn),
+                &mut stream,
+                &mut buffered_signals,
+            )
+            .await;
             if !emitter.wifi(status) {
                 break;
             }
@@ -714,18 +765,56 @@ enum BusItem {
     Shutdown,
 }
 
-async fn next_event(stream: &mut MessageStream, control: &ShutdownSignal) -> BusItem {
+async fn next_event(
+    stream: &mut MessageStream,
+    buffered: &mut VecDeque<zbus::Message>,
+    control: &ShutdownSignal,
+) -> BusItem {
     poll_fn(|cx| {
         match control.poll_pop(cx.waker()) {
             Poll::Ready(Some(cmd)) => return Poll::Ready(BusItem::Command(cmd)),
             Poll::Ready(None) => return Poll::Ready(BusItem::Shutdown),
             Poll::Pending => {}
         }
+        if let Some(msg) = buffered.pop_front() {
+            return Poll::Ready(BusItem::Message(Ok(msg)));
+        }
         match Pin::new(&mut *stream).poll_next(cx) {
             Poll::Ready(Some(item)) => Poll::Ready(BusItem::Message(item)),
             Poll::Ready(None) => Poll::Ready(BusItem::Shutdown),
             Poll::Pending => Poll::Pending,
         }
+    })
+    .await
+}
+
+/// Polls `fut` to completion while continuously draining `stream` so D-Bus method replies
+/// and incoming signals can never fill `max_queued` and deadlock `zbus`'s socket reader.
+async fn await_draining<F, T>(
+    fut: F,
+    stream: &mut MessageStream,
+    buffered: &mut VecDeque<zbus::Message>,
+) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    let mut fut = std::pin::pin!(fut);
+    poll_fn(|cx| {
+        loop {
+            match Pin::new(&mut *stream).poll_next(cx) {
+                Poll::Ready(Some(Ok(msg))) => {
+                    if msg.header().message_type() == MessageType::Signal {
+                        if buffered.len() >= BUFFERED_SIGNAL_CAP {
+                            buffered.pop_front();
+                        }
+                        buffered.push_back(msg);
+                    }
+                }
+                Poll::Ready(Some(Err(_))) => {}
+                Poll::Ready(None) | Poll::Pending => break,
+            }
+        }
+        fut.as_mut().poll(cx)
     })
     .await
 }
@@ -802,16 +891,23 @@ async fn run_command(
     conn: &Connection,
     profiles: Option<&Proxy<'_>>,
     emitter: &mut EventEmitter<'_>,
+    profiles_warned: &mut bool,
     tx: &Sender<SystemBusEvent>,
     cmd: SystemBusCommand,
 ) {
     let cmd_dbg = format!("{cmd:?}");
     let result: Result<(), String> = match cmd {
         SystemBusCommand::SetPowerProfile(kind) => match profiles {
-            Some(proxy) => proxy
-                .set_property("ActiveProfile", profile_dbus_name(kind))
-                .await
-                .map_err(|e| e.to_string()),
+            Some(proxy) => {
+                let res = proxy
+                    .set_property("ActiveProfile", profile_dbus_name(kind))
+                    .await
+                    .map_err(|e| e.to_string());
+                if res.is_ok() {
+                    refresh_power_profiles(proxy, emitter, profiles_warned).await;
+                }
+                res
+            }
             None => Err("power-profiles-daemon proxy unavailable".to_owned()),
         },
         SystemBusCommand::Suspend | SystemBusCommand::Reboot | SystemBusCommand::PowerOff => {
@@ -945,7 +1041,12 @@ async fn run_command(
 }
 
 async fn call_logind(conn: &Connection, method: &str) -> Result<(), String> {
-    let manager = Proxy::new(conn, LOGIND_DEST, LOGIND_PATH, LOGIND_MANAGER_IFACE)
+    let manager = zbus::proxy::Builder::<Proxy<'_>>::new(conn)
+        .destination(LOGIND_DEST)
+        .path(LOGIND_PATH)
+        .interface(LOGIND_MANAGER_IFACE)
+        .cache_properties(CacheProperties::No)
+        .build()
         .await
         .map_err(|e| e.to_string())?;
     manager
@@ -1008,7 +1109,13 @@ async fn add_object_manager_rule(dbus: &DBusProxy<'_>, path: &str, member: &str)
 }
 
 async fn read_initial_upower(conn: &Connection) -> zbus::Result<UpowerDeviceState> {
-    let proxy = Proxy::new(conn, UPOWER_DEST, UPOWER_DISPLAY_PATH, UPOWER_DEVICE_IFACE).await?;
+    let proxy = zbus::proxy::Builder::<Proxy<'_>>::new(conn)
+        .destination(UPOWER_DEST)
+        .path(UPOWER_DISPLAY_PATH)
+        .interface(UPOWER_DEVICE_IFACE)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
     let is_present: bool = proxy.get_property("IsPresent").await?;
     let device_type: u32 = proxy.get_property("Type").await?;
     let percentage: f64 = proxy.get_property("Percentage").await.unwrap_or(0.0);
@@ -1022,7 +1129,13 @@ async fn read_initial_upower(conn: &Connection) -> zbus::Result<UpowerDeviceStat
 }
 
 async fn resolve_logind_session(conn: &Connection) -> zbus::Result<String> {
-    let manager = Proxy::new(conn, LOGIND_DEST, LOGIND_PATH, LOGIND_MANAGER_IFACE).await?;
+    let manager = zbus::proxy::Builder::<Proxy<'_>>::new(conn)
+        .destination(LOGIND_DEST)
+        .path(LOGIND_PATH)
+        .interface(LOGIND_MANAGER_IFACE)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
     if let Ok(reply) = manager
         .call_method("GetSessionByPID", &(std::process::id(),))
         .await
@@ -1044,7 +1157,13 @@ async fn resolve_logind_session(conn: &Connection) -> zbus::Result<String> {
 }
 
 async fn read_initial_locked_hint(conn: &Connection, session_path: &str) -> zbus::Result<bool> {
-    let proxy = Proxy::new(conn, LOGIND_DEST, session_path, LOGIND_SESSION_IFACE).await?;
+    let proxy = zbus::proxy::Builder::<Proxy<'_>>::new(conn)
+        .destination(LOGIND_DEST)
+        .path(session_path)
+        .interface(LOGIND_SESSION_IFACE)
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await?;
     proxy.get_property("LockedHint").await
 }
 
@@ -1057,9 +1176,31 @@ fn warn_once(warned: &mut bool, message: &str) {
 
 #[cfg(test)]
 mod tests {
-    use evoker_core::ipc::PowerProfileKind;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Poll, Wake, Waker};
 
-    use super::{ShutdownSignal, SystemBusCommand};
+    use calloop::channel;
+    use evoker_core::ipc::PowerProfileKind;
+    use zbus::OwnedVariant;
+
+    use super::{
+        EventEmitter, PowerProfilesStatus, ProfileSet, ShutdownSignal, SystemBusCommand,
+        SystemBusEvent, UPOWER_TYPE_BATTERY, UpowerDeviceState,
+    };
+
+    struct CountingWaker(AtomicUsize);
+
+    impl Wake for CountingWaker {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 
     #[test]
     fn command_queue_is_fifo_and_rejects_after_close_or_stop() {
@@ -1083,6 +1224,99 @@ mod tests {
         let stopped = ShutdownSignal::new();
         stopped.trigger();
         assert!(!stopped.push(SystemBusCommand::PowerOff));
+    }
+
+    #[test]
+    fn shutdown_signal_wakes_registered_waker_on_command_and_trigger() {
+        let signal = ShutdownSignal::new();
+        let counter = Arc::new(CountingWaker(AtomicUsize::new(0)));
+        let waker = Waker::from(Arc::clone(&counter));
+
+        assert_eq!(signal.poll_pop(&waker), Poll::Pending);
+        assert_eq!(counter.0.load(Ordering::SeqCst), 0);
+
+        assert!(signal.push(SystemBusCommand::SetPowerProfile(
+            PowerProfileKind::Performance
+        )));
+        assert_eq!(counter.0.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            signal.poll_pop(&waker),
+            Poll::Ready(Some(SystemBusCommand::SetPowerProfile(
+                PowerProfileKind::Performance
+            )))
+        );
+
+        assert_eq!(signal.poll_pop(&waker), Poll::Pending);
+        signal.trigger();
+        assert_eq!(counter.0.load(Ordering::SeqCst), 2);
+        assert_eq!(signal.poll_pop(&waker), Poll::Ready(None));
+    }
+
+    #[test]
+    fn upower_property_changes_and_power_profile_updates_emit_events() {
+        let (tx, rx) = channel::channel();
+        let mut emitter = EventEmitter::new(&tx);
+
+        let mut upower = UpowerDeviceState {
+            is_present: true,
+            device_type: UPOWER_TYPE_BATTERY,
+            percentage: 44.0,
+            state: 2, // discharging
+        };
+        assert!(emitter.battery(upower.reading()));
+
+        let mut changed = HashMap::new();
+        changed.insert("Percentage".to_owned(), OwnedVariant::from(55.0_f64));
+        changed.insert("State".to_owned(), OwnedVariant::from(1_u32)); // charging
+        assert!(upower.apply_changes(&changed));
+        assert!(emitter.battery(upower.reading()));
+        // Duplicate reading is suppressed by EventEmitter.
+        assert!(emitter.battery(upower.reading()));
+
+        let available = ProfileSet::from_names(["power-saver", "balanced", "performance"]);
+        assert!(emitter.power_profiles(PowerProfilesStatus::Present {
+            active: PowerProfileKind::Balanced,
+            available,
+        }));
+        assert!(emitter.power_profiles(PowerProfilesStatus::Present {
+            active: PowerProfileKind::Performance,
+            available,
+        }));
+        // Duplicate profile status is suppressed.
+        assert!(emitter.power_profiles(PowerProfilesStatus::Present {
+            active: PowerProfileKind::Performance,
+            available,
+        }));
+
+        let first_bat = rx.try_recv().ok();
+        let second_bat = rx.try_recv().ok();
+        let first_prof = rx.try_recv().ok();
+        let second_prof = rx.try_recv().ok();
+        assert!(rx.try_recv().is_err());
+
+        assert!(matches!(first_bat, Some(SystemBusEvent::Battery(Some(b))) if b.percent == 44));
+        assert!(matches!(
+            second_bat,
+            Some(SystemBusEvent::Battery(Some(b))) if b.percent == 55 && b.charging
+        ));
+        assert_eq!(
+            first_prof,
+            Some(SystemBusEvent::PowerProfiles(
+                PowerProfilesStatus::Present {
+                    active: PowerProfileKind::Balanced,
+                    available,
+                }
+            ))
+        );
+        assert_eq!(
+            second_prof,
+            Some(SystemBusEvent::PowerProfiles(
+                PowerProfilesStatus::Present {
+                    active: PowerProfileKind::Performance,
+                    available,
+                }
+            ))
+        );
     }
 
     #[test]
