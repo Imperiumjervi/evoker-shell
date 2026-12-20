@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Quality Gates (fmt, clippy, test, POSIX)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux/Wayland build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libpam0g-dev libpulse-dev fonts-jetbrains-mono fonts-noto-cjk
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Gate 1 — cargo fmt
+        run: cargo fmt --all -- --check
+
+      - name: Gate 2 — cargo clippy (all targets)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Gate 3 — cargo test
+        run: cargo test --workspace
+
+      - name: Gate 4 — cargo clippy (no default features)
+        run: cargo clippy --workspace --no-default-features -- -D warnings
+
+      - name: Gate 5 — POSIX installer syntax
+        run: sh -n scripts/install.sh
