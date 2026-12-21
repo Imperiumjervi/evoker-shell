@@ -3,14 +3,19 @@
 
 set -l skip_build 0
 set -l install_switcher 1
+set -l app_themes "ask"
 for arg in $argv
     switch "$arg"
         case "--skip-build"
             set skip_build 1
         case "--no-switcher"
             set install_switcher 0
+        case "--with-app-themes"
+            set app_themes "yes"
+        case "--no-app-themes"
+            set app_themes "no"
         case "-h" "--help"
-            echo "Uso: install.fish [--skip-build] [--no-switcher]"
+            echo "Uso: install.fish [--skip-build] [--no-switcher] [--with-app-themes | --no-app-themes]"
             exit 0
         case "*"
             echo "Argumento desconocido: $arg" >&2
@@ -130,6 +135,34 @@ if test $install_switcher -eq 1; and test -f "$repo_root/config/niri-shell-switc
     else
         echo "Aviso: no se detecto niri-shell-switcher bajo HOME; adaptador omitido."
     end
+end
+
+if test "$app_themes" = "ask"
+    if isatty stdin
+        echo ""
+        echo "Personalizacion dinamica opcional de apps (Kitty, Foot, Alacritty, btop, GTK3/4, Qt, Vesktop, Spicetify):"
+        echo "  Cambios contenidos bajo Evoker con respaldo automatico; al cambiar de shell (p. ej. niri-shell-switcher)"
+        echo "  o desinstalar Evoker se restauran sin interferir con otras shells."
+        read -l -P "¿Instalar hooks de tematizacion dinamica de apps? [s/N]: " reply
+        if string match -qri '^(s|si|y|yes)$' -- "$reply"
+            set app_themes "yes"
+        else
+            set app_themes "no"
+        end
+    else
+        set app_themes "no"
+    end
+end
+
+if test "$app_themes" = "yes"; and test -f "$repo_root/config/hooks/render-themes.py"
+    mkdir -p "$cfg_dir/hooks"; or exit 1
+    install -m 0755 "$repo_root/config/hooks/render-themes.py" "$cfg_dir/hooks/render-themes.py"; or exit 1
+    install -m 0755 "$repo_root/config/hooks/on-palette-change.sh" "$cfg_dir/hooks/on-palette-change.sh"; or exit 1
+    install -m 0755 "$repo_root/config/hooks/on-palette-change.fish" "$cfg_dir/hooks/on-palette-change.fish"; or exit 1
+    set -a installed_files "file:$cfg_dir/hooks/render-themes.py"
+    set -a installed_files "file:$cfg_dir/hooks/on-palette-change.sh"
+    set -a installed_files "file:$cfg_dir/hooks/on-palette-change.fish"
+    echo "Hooks de tematizacion aislada instalados en $cfg_dir/hooks"
 end
 
 set -l tmp_manifest "$manifest.tmp."(echo %self)

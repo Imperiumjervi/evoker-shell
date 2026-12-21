@@ -173,6 +173,12 @@ if test $dry_run -eq 0; and test -n "$rt_dir"
     end
 end
 
+# 0. Si se instalaron hooks de tematizacion de apps, restaurar temas previos antes de borrar
+if test $dry_run -eq 0; and test -f "$cfg_dir/hooks/render-themes.py"; and command -q python3
+    echo "Restaurando temas de aplicaciones respaldados por Evoker..."
+    python3 "$cfg_dir/hooks/render-themes.py" --disable >/dev/null 2>&1; or true
+end
+
 # 1. Borrar archivos registrados en el manifiesto
 set -l manifest_paths
 if test -f "$manifest"
@@ -222,13 +228,20 @@ if test -n "$rt_dir"
     _safe_rm_file "$rt_dir/caffeine" "$rt_base" "$dry_run"
     _safe_rm_file "$rt_dir/rec.pid" "$rt_base" "$dry_run"
     _safe_rm_file "$rt_dir/swayidle.pid" "$rt_base" "$dry_run"
+    _safe_rm_file "$rt_dir/session-locked" "$rt_base" "$dry_run"
     _safe_rmdir "$rt_dir" "$rt_base" "$dry_run"
 end
 
 if test $purge_config -eq 1
+    _safe_rm_file "$cfg_dir/hooks/render-themes.py" "$HOME" "$dry_run"
+    _safe_rm_file "$cfg_dir/hooks/on-palette-change.sh" "$HOME" "$dry_run"
+    _safe_rm_file "$cfg_dir/hooks/on-palette-change.fish" "$HOME" "$dry_run"
+    _safe_rmdir "$cfg_dir/hooks" "$HOME" "$dry_run"
     _safe_rm_file "$cfg_dir/config.toml" "$HOME" "$dry_run"
     _safe_rm_file "$cfg_dir/swayidle.conf" "$HOME" "$dry_run"
     _safe_rmdir "$cfg_dir" "$HOME" "$dry_run"
+else
+    _safe_rmdir "$cfg_dir/hooks" "$HOME" "$dry_run"
 end
 
 _safe_rmdir "$cache_dir/thumbs" "$HOME" "$dry_run"

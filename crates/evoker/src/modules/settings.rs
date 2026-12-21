@@ -79,8 +79,8 @@ impl SettingsTab {
     #[must_use]
     pub const fn row_count(self) -> usize {
         match self {
-            // wallpaper.dir, palette.mode, [REFRESCAR PALETA], font_primary, font_size, animations, terminal
-            Self::General => 7,
+            // wallpaper.dir, palette.mode, [REFRESCAR PALETA], font_primary, font_size, animations, terminal, lock_on_startup
+            Self::General => 8,
             // bars.height, bars.always_visible, 10 top modules, 10 bottom modules
             Self::Bars => 2 + ALL_BAR_MODULES.len() * 2,
             // 5 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
@@ -450,6 +450,10 @@ impl SettingsState {
                     AnimationsMode::Short => AnimationsMode::Off,
                     AnimationsMode::Off => AnimationsMode::Short,
                 };
+                SettingsOutcome::Redraw
+            }
+            (SettingsTab::General, 7) => {
+                self.draft.general.lock_on_startup = !self.draft.general.lock_on_startup;
                 SettingsOutcome::Redraw
             }
             (SettingsTab::Bars, 1) => {
@@ -1300,6 +1304,25 @@ pub fn draw_settings(
                 sel == 6,
                 hov == Some(SettingsHit::Row(6)),
                 sel == 6 && state.is_editing_text(),
+            );
+            y = y.saturating_add(row_step);
+
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                7,
+                y,
+                "general.lock_on_startup",
+                if draft.general.lock_on_startup {
+                    "SI"
+                } else {
+                    "NO"
+                },
+                sel == 7,
+                hov == Some(SettingsHit::Row(7)),
+                false,
             );
         }
         SettingsTab::Bars => {

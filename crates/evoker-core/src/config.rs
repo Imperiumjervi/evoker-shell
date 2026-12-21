@@ -238,6 +238,7 @@ pub struct GeneralConfig {
     pub font_size: u16,
     pub animations: AnimationsMode,
     pub terminal: String,
+    pub lock_on_startup: bool,
 }
 
 impl Default for GeneralConfig {
@@ -247,6 +248,7 @@ impl Default for GeneralConfig {
             font_size: FONT_SIZE_DEFAULT,
             animations: AnimationsMode::Short,
             terminal: "alacritty".to_owned(),
+            lock_on_startup: false,
         }
     }
 }

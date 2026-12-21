@@ -52,15 +52,36 @@ fn format_attempts(attempts: &[FontAttempt]) -> String {
     format!("tried: {}", parts.join(", "))
 }
 
-/// Builds the ordered 3-slot candidate list:
-/// `[configured_primary, JetBrainsMonoNL-Regular.ttf, JetBrainsMonoNerdFontMono-Regular.ttf]`.
+/// Fixed cross-distro fallback font paths (Gentoo, Debian/Ubuntu, Fedora, Void).
+/// No global fontconfig scanning is performed.
+const DISTRO_FONT_FALLBACK_PATHS: &[&str] = &[
+    "/usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf",
+    "/usr/share/fonts/jetbrains-mono/JetBrainsMonoNL-Regular.ttf",
+    "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+    "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMonoNL-Regular.ttf",
+    "/usr/share/fonts/jetbrains-mono-fonts-all/JetBrainsMono-Regular.ttf",
+    "/usr/share/fonts/jetbrains-mono-fonts/JetBrainsMono-Regular.ttf",
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+];
+
+/// Builds the ordered candidate list starting with `configured_primary`, followed by
+/// fixed JetBrains Mono and cross-distro monospace fallback paths.
 #[must_use]
-pub fn candidate_font_paths(configured_primary: &Path) -> [PathBuf; 3] {
-    [
-        configured_primary.to_path_buf(),
-        PathBuf::from(FONT_FALLBACK_NL_PATH),
-        PathBuf::from(FONT_FALLBACK_NERD_PATH),
-    ]
+pub fn candidate_font_paths(configured_primary: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::with_capacity(3 + DISTRO_FONT_FALLBACK_PATHS.len());
+    out.push(configured_primary.to_path_buf());
+    for path in [FONT_FALLBACK_NL_PATH, FONT_FALLBACK_NERD_PATH]
+        .into_iter()
+        .chain(DISTRO_FONT_FALLBACK_PATHS.iter().copied())
+    {
+        let pb = PathBuf::from(path);
+        if !out.contains(&pb) {
+            out.push(pb);
+        }
+    }
+    out
 }
 
 /// Pure candidate resolver: evaluates `try_load` in strict candidate order and returns

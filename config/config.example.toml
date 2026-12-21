@@ -10,6 +10,7 @@ font_primary = "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"
 font_size = 11                  # u16, rango 9..18
 animations = "short"            # "short" (crossfade/paleta/galeria) | "off"
 terminal = "alacritty"          # ejecutable para apps .desktop con Terminal=true
+lock_on_startup = false         # true = bloquear sesion PAM una vez al iniciar Niri
 
 [wallpaper]
 dir = "~/Pictures/Wallpapers"   # carpeta origen

@@ -522,6 +522,7 @@ pub fn send_action_to(socket_path: &Path, action: NiriAction) -> io::Result<()> 
     let line = action.to_ipc_line();
     stream.write_all(line.as_bytes())?;
     stream.flush()?;
+    let _ = stream.shutdown(std::net::Shutdown::Write);
     Ok(())
 }
 

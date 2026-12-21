@@ -612,6 +612,7 @@ pub struct WaylandState {
     widget_bg_tx: Option<calloop::channel::Sender<WidgetBgEvent>>,
     widget_bg_token: Option<RegistrationToken>,
     widgets_initial_opened: bool,
+    startup_lock_checked: bool,
     capture: CaptureController,
     rec_timer: Option<RegistrationToken>,
     weather: WeatherState,
@@ -803,6 +804,7 @@ impl WaylandState {
             widget_bg_tx: None,
             widget_bg_token: None,
             widgets_initial_opened: false,
+            startup_lock_checked: false,
             capture,
             rec_timer: None,
             weather,
@@ -4881,12 +4883,43 @@ impl WaylandState {
                 }
             }
             PowerMenuAction::Logout => {
-                if let Err(err) = niri::send_action(NiriAction::Quit) {
-                    let _ = writeln!(
-                        stderr,
-                        "{}: warning: failed sending niri Quit action: {err}",
-                        evoker_core::APP_ID
+                self.close_launcher();
+                self.close_gallery();
+                self.close_power_menu();
+                self.close_power_popup();
+                self.close_quick_panel();
+                self.close_tray_popup();
+                self.close_media_popup();
+                self.close_lyrics_popup();
+                self.close_t20_t25_popups();
+                self.close_settings();
+                self.close_osd();
+                self.close_notifications_surface();
+                if let Some(handle) = self.loop_handle.clone() {
+                    let _ = handle.insert_source(
+                        Timer::from_duration(Duration::from_millis(80)),
+                        |_, _, st| {
+                            if let Err(err) = niri::send_action(NiriAction::Quit) {
+                                let mut err_out = io::stderr();
+                                let _ = writeln!(
+                                    err_out,
+                                    "{}: warning: failed sending niri Quit action: {err}",
+                                    evoker_core::APP_ID
+                                );
+                            }
+                            st.request_exit();
+                            TimeoutAction::Drop
+                        },
                     );
+                } else {
+                    if let Err(err) = niri::send_action(NiriAction::Quit) {
+                        let _ = writeln!(
+                            stderr,
+                            "{}: warning: failed sending niri Quit action: {err}",
+                            evoker_core::APP_ID
+                        );
+                    }
+                    self.request_exit();
                 }
             }
             PowerMenuAction::Suspend | PowerMenuAction::Reboot | PowerMenuAction::PowerOff => {
@@ -4924,6 +4957,56 @@ impl WaylandState {
     // ---- native ext-session-lock-v1 lockscreen (T16) -------------------------------------
 
     /// Activates the multi-monitor `ext-session-lock-v1` lockscreen and dedicated PAM worker.
+    fn maybe_lock_on_startup(&mut self) {
+        if !self.config.general.lock_on_startup || self.session_lock.is_some() {
+            return;
+        }
+        let session_id = std::env::var("NIRI_SOCKET")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                std::env::var("WAYLAND_DISPLAY")
+                    .ok()
+                    .filter(|v| !v.is_empty())
+            })
+            .unwrap_or_else(|| "default".to_owned());
+        let marker = self
+            .paths
+            .as_ref()
+            .and_then(|p| p.runtime_dir.as_deref())
+            .map(|dir| dir.join("session-locked"));
+        if let Some(ref path) = marker
+            && let Ok(prev) = std::fs::read_to_string(path)
+            && prev.trim() == session_id
+        {
+            return;
+        }
+        let mut stderr = io::stderr();
+        match self.start_session_lock(&mut stderr) {
+            Ok(()) => {
+                if let Some(path) = marker {
+                    if let Some(parent) = path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(
+                        path,
+                        format!(
+                            "{session_id}
+"
+                        ),
+                    );
+                }
+            }
+            Err(err) => {
+                let _ = writeln!(
+                    stderr,
+                    "{}: warning: lock_on_startup failed: {err}",
+                    evoker_core::APP_ID
+                );
+            }
+        }
+    }
+
     fn start_session_lock(&mut self, stderr: &mut dyn io::Write) -> Result<(), String> {
         if self.session_lock.is_some() {
             return Ok(());
@@ -8713,6 +8796,10 @@ impl WaylandState {
                         let _ = self.show_widget(kind);
                     }
                 }
+                if !self.startup_lock_checked {
+                    self.startup_lock_checked = true;
+                    self.maybe_lock_on_startup();
+                }
             }
             other => self.apply_action(other),
         }
@@ -10317,7 +10404,12 @@ fn spawn_palette_change_hook(config_dir: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::{Command, Stdio};
 
-    let hook_path = config_dir.join("hooks").join("on-palette-change.fish");
+    let sh_hook = config_dir.join("hooks").join("on-palette-change.sh");
+    let hook_path = if sh_hook.is_file() {
+        sh_hook
+    } else {
+        config_dir.join("hooks").join("on-palette-change.fish")
+    };
     let Ok(meta) = std::fs::metadata(&hook_path) else {
         return;
     };
