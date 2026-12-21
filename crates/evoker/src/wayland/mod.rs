@@ -127,7 +127,8 @@ use crate::modules::launcher::{
     LauncherState, build_web_search_url, draw_launcher,
 };
 use crate::modules::lock::{
-    LockAuthOutcome, LockState, LockSubmitOutcome, draw_lock_screen, sample_lock_clock,
+    AUTH_TIMEOUT_SECS, LockAuthOutcome, LockState, LockSubmitOutcome, draw_lock_screen,
+    sample_lock_clock,
 };
 use crate::modules::lyrics_popup::{
     LYRICS_POPUP_BOTTOM_GAP, LYRICS_POPUP_HEIGHT, LYRICS_POPUP_WIDTH, LyricsHitTarget,
@@ -531,6 +532,7 @@ struct SessionLockSession {
     pam_worker: Option<PamAuthWorker>,
     pam_token: Option<RegistrationToken>,
     lockout_timer: Option<RegistrationToken>,
+    auth_timeout_timer: Option<RegistrationToken>,
 }
 
 /// Initial runtime configuration and preloaded resources passed into [`WaylandState::new`].
@@ -5048,16 +5050,7 @@ impl WaylandState {
         };
 
         let lock = manager.lock(&self.qh, ());
-        let (pam_rx, pam_worker) = PamAuthWorker::spawn();
-        let pam_token = self.loop_handle.as_ref().and_then(|handle| {
-            handle
-                .insert_source(pam_rx, |event, (), state| {
-                    if let ChannelEvent::Msg(pam_event) = event {
-                        state.on_pam_event(pam_event);
-                    }
-                })
-                .ok()
-        });
+        // Spawn the PAM worker lazily on submit so it is created fresh after suspend/resume.
 
         let primary_output_id = self
             .tracker
@@ -5079,9 +5072,10 @@ impl WaylandState {
             primary_output_id,
             surfaces: BTreeMap::new(),
             state: lock_state,
-            pam_worker: Some(pam_worker),
-            pam_token,
+            pam_worker: None,
+            pam_token: None,
             lockout_timer: None,
+            auth_timeout_timer: None,
         });
 
         let outputs_snapshot: Vec<(u64, ScaleFactor, wl_output::WlOutput)> = self
@@ -5167,6 +5161,9 @@ impl WaylandState {
                 handle.remove(token);
             }
             if let Some(token) = session.lockout_timer.take() {
+                handle.remove(token);
+            }
+            if let Some(token) = session.auth_timeout_timer.take() {
                 handle.remove(token);
             }
         }
@@ -5289,12 +5286,16 @@ impl WaylandState {
         }
 
         if let Some((request_id, username, password)) = submit_job {
-            let sent = self
-                .session_lock
-                .as_ref()
-                .and_then(|s| s.pam_worker.as_ref())
-                .is_some_and(|w| w.verify(request_id, username, password));
-            if !sent {
+            let sent = self.ensure_pam_worker()
+                && self
+                    .session_lock
+                    .as_ref()
+                    .and_then(|s| s.pam_worker.as_ref())
+                    .is_some_and(|w| w.verify(request_id, username, password));
+            if sent {
+                self.schedule_auth_timeout(request_id);
+            } else {
+                let _ = self.respawn_pam_worker();
                 self.on_pam_event(PamAuthEvent {
                     request_id,
                     result: crate::sources::pam_auth::PamAuthResult::Error(
@@ -5315,6 +5316,9 @@ impl WaylandState {
                     .state
                     .on_auth_result(event.request_id, event.result, now)
             });
+        if outcome != LockAuthOutcome::Ignored {
+            self.cancel_auth_timeout();
+        }
         match outcome {
             LockAuthOutcome::Ignored => {}
             LockAuthOutcome::Unlock => {
@@ -5326,6 +5330,108 @@ impl WaylandState {
             LockAuthOutcome::LockoutStarted => {
                 self.mark_primary_lock_surface_dirty();
                 self.schedule_lockout_timer();
+            }
+        }
+    }
+
+    fn ensure_pam_worker(&mut self) -> bool {
+        let has_worker = self
+            .session_lock
+            .as_ref()
+            .is_some_and(|s| s.pam_worker.is_some() && s.pam_token.is_some());
+        if has_worker {
+            return true;
+        }
+        self.respawn_pam_worker()
+    }
+
+    fn respawn_pam_worker(&mut self) -> bool {
+        let Some(handle) = self.loop_handle.clone() else {
+            return false;
+        };
+        let Some(ref mut session) = self.session_lock else {
+            return false;
+        };
+        if let Some(token) = session.pam_token.take() {
+            handle.remove(token);
+        }
+        let _ = session.pam_worker.take();
+
+        let (pam_rx, pam_worker) = PamAuthWorker::spawn();
+        let Ok(pam_token) = handle.insert_source(pam_rx, |event, (), state| match event {
+            ChannelEvent::Msg(pam_event) => state.on_pam_event(pam_event),
+            ChannelEvent::Closed => state.on_pam_worker_closed(),
+        }) else {
+            return false;
+        };
+        session.pam_worker = Some(pam_worker);
+        session.pam_token = Some(pam_token);
+        true
+    }
+
+    fn cancel_auth_timeout(&mut self) {
+        if let Some(ref mut session) = self.session_lock
+            && let Some(token) = session.auth_timeout_timer.take()
+            && let Some(ref handle) = self.loop_handle
+        {
+            handle.remove(token);
+        }
+    }
+
+    fn schedule_auth_timeout(&mut self, request_id: u64) {
+        self.cancel_auth_timeout();
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Ok(token) = handle.insert_source(
+            Timer::from_duration(Duration::from_secs(AUTH_TIMEOUT_SECS)),
+            move |_, _, state| {
+                state.on_pam_timeout(request_id);
+                TimeoutAction::Drop
+            },
+        ) && let Some(ref mut session) = self.session_lock
+        {
+            session.auth_timeout_timer = Some(token);
+        }
+    }
+
+    fn on_pam_timeout(&mut self, request_id: u64) {
+        self.cancel_auth_timeout();
+        let timed_out = self
+            .session_lock
+            .as_mut()
+            .is_some_and(|session| session.state.on_auth_timeout(request_id));
+        if timed_out {
+            let _ = writeln!(
+                io::stderr(),
+                "{}: warning: PAM verification timed out after {}s; respawning worker",
+                evoker_core::APP_ID,
+                AUTH_TIMEOUT_SECS
+            );
+            let _ = self.respawn_pam_worker();
+            self.mark_primary_lock_surface_dirty();
+        }
+    }
+
+    fn on_pam_worker_closed(&mut self) {
+        self.cancel_auth_timeout();
+        if let Some(ref mut session) = self.session_lock {
+            if let Some(ref handle) = self.loop_handle
+                && let Some(token) = session.pam_token.take()
+            {
+                handle.remove(token);
+            }
+            let _ = session.pam_worker.take();
+            if session.state.on_worker_disconnected() {
+                let _ = writeln!(
+                    io::stderr(),
+                    "{}: warning: PAM worker closed during verification; ready to retry",
+                    evoker_core::APP_ID
+                );
+                let primary = session.primary_output_id;
+                if let Some(entry) = session.surfaces.get_mut(&primary) {
+                    entry.redraw.mark_dirty();
+                }
             }
         }
     }

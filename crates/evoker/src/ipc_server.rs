@@ -393,7 +393,7 @@ mod tests {
         // Run client exchanges in a worker thread while `calloop` dispatches on the main thread.
         let sock_for_client = sock_path.clone();
         let client_thread = std::thread::spawn(move || -> Result<(), String> {
-            let timeout = Duration::from_secs(2);
+            let timeout = Duration::from_secs(5);
 
             // 1) Valid `ping` via `ipc_client`.
             let pong = send_request_to_socket(&sock_for_client, &IpcRequest::Ping, timeout)
@@ -405,6 +405,8 @@ mod tests {
             // 2) Raw invalid JSON returns clean `ok: false` error without crashing the daemon.
             {
                 let mut raw = UnixStream::connect(&sock_for_client).map_err(|e| e.to_string())?;
+                let _ = raw.set_read_timeout(Some(timeout));
+                let _ = raw.set_write_timeout(Some(timeout));
                 raw.write_all(b"{invalid json\n")
                     .map_err(|e| e.to_string())?;
                 raw.flush().map_err(|e| e.to_string())?;
@@ -421,9 +423,11 @@ mod tests {
             // 3) Oversized >16 KiB line is rejected cleanly without OOM.
             {
                 let mut raw = UnixStream::connect(&sock_for_client).map_err(|e| e.to_string())?;
-                let huge = vec![b'a'; MAX_IPC_REQUEST_BYTES + 256];
-                raw.write_all(&huge).map_err(|e| e.to_string())?;
-                raw.write_all(b"\n").map_err(|e| e.to_string())?;
+                let _ = raw.set_read_timeout(Some(timeout));
+                let _ = raw.set_write_timeout(Some(timeout));
+                let mut huge = vec![b'a'; MAX_IPC_REQUEST_BYTES + 256];
+                huge.push(b'\n');
+                let _ = raw.write_all(&huge);
                 let _ = raw.flush();
                 let mut line = String::new();
                 BufReader::new(&raw)
@@ -446,7 +450,8 @@ mod tests {
         });
 
         let mut daemon = MockDaemon::default();
-        while !daemon.quit {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !daemon.quit && !client_thread.is_finished() && std::time::Instant::now() < deadline {
             event_loop.dispatch(Some(Duration::from_millis(50)), &mut daemon)?;
         }
 

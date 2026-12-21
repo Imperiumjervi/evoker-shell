@@ -78,7 +78,6 @@ unsafe extern "C" {
         pamh: *mut *mut PamHandle,
     ) -> c_int;
     fn pam_authenticate(pamh: *mut PamHandle, flags: c_int) -> c_int;
-    fn pam_acct_mgmt(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_end(pamh: *mut PamHandle, pam_status: c_int) -> c_int;
 }
 
@@ -399,12 +398,10 @@ pub fn authenticate_pam(service: &str, username: &str, password: SecretBuffer) -
     // Drop and zeroize the password buffer immediately once `pam_authenticate` finishes.
     drop(password);
 
-    let final_rc = if auth_rc == PAM_SUCCESS {
-        // SAFETY: `pamh` is still valid until `pam_end`.
-        unsafe { pam_acct_mgmt(pamh, PAM_SILENT) }
-    } else {
-        auth_rc
-    };
+    // Unprivileged screen lockers authenticate an already-active user session; skipping
+    // `pam_acct_mgmt` avoids non-root `setuid` failures in `pam_unix(login:account)` and
+    // extra `pam_systemd_home` IPC stalls right after suspend/resume.
+    let final_rc = auth_rc;
 
     // SAFETY: `pamh` was created by `pam_start` and is closed exactly once here.
     unsafe {

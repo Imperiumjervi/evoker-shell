@@ -28,6 +28,9 @@ pub const FAILLOCK_BASE_SECS: u64 = 15;
 /// Upper cap for local faillock cooldown duration in seconds.
 pub const FAILLOCK_MAX_SECS: u64 = 300;
 
+/// Maximum seconds to wait for a PAM verification response before recovering.
+pub const AUTH_TIMEOUT_SECS: u64 = 8;
+
 /// Logical width of the `[ SESSION LOCK ]` card on the primary output.
 const CARD_WIDTH: f32 = 420.0;
 const CARD_HEADER_H: f32 = 30.0;
@@ -430,6 +433,30 @@ impl LockState {
                 LockAuthOutcome::Failed
             }
         }
+    }
+
+    /// Cancels a stalled PAM verification attempt if `request_id` is still active.
+    ///
+    /// Does not increment `failed_attempts` so a PAM/resume stall never triggers faillock.
+    pub fn on_auth_timeout(&mut self, request_id: u64) -> bool {
+        if !self.authenticating || request_id != self.active_request_id {
+            return false;
+        }
+        self.authenticating = false;
+        zeroize_string(&mut self.password);
+        self.error_message = Some("TIEMPO AGOTADO EN PAM — REINTENTA".to_owned());
+        true
+    }
+
+    /// Recovers from an unexpected PAM worker disconnect while `AUTENTICANDO` is active.
+    pub fn on_worker_disconnected(&mut self) -> bool {
+        if !self.authenticating {
+            return false;
+        }
+        self.authenticating = false;
+        zeroize_string(&mut self.password);
+        self.error_message = Some("HILO PAM REINICIADO — REINTENTA".to_owned());
+        true
     }
 
     /// Advances the faillock countdown timer; returns `true` if the countdown is still active or
@@ -1099,5 +1126,41 @@ mod tests {
             now,
         );
         assert_opaque(&pm);
+    }
+    #[test]
+    fn auth_timeout_and_worker_disconnect_recover_without_faillock() {
+        let now = Instant::now();
+        let mut st = LockState::new(
+            "jeffer".to_owned(),
+            "cachy".to_owned(),
+            "16:00".to_owned(),
+            "LUNES · 21 DIC 2026".to_owned(),
+            false,
+        );
+        assert!(st.push_text("secret", now));
+        let req_id = match st.submit(now) {
+            LockSubmitOutcome::Authenticate { request_id, .. } => request_id,
+            LockSubmitOutcome::Ignored => panic!("expected auth submit"),
+        };
+        assert_eq!(st.visual_state(now), LockVisualState::Authenticating);
+        assert!(!st.on_auth_timeout(req_id + 99));
+        assert!(st.on_auth_timeout(req_id));
+        assert_eq!(st.visual_state(now), LockVisualState::Incorrect);
+        assert_eq!(st.failed_attempts(), 0);
+        // Late response from the timed-out attempt must be ignored.
+        assert_eq!(
+            st.on_auth_result(req_id, PamAuthResult::Authenticated, now),
+            LockAuthOutcome::Ignored
+        );
+        // Immediate retry works and worker disconnect also recovers cleanly.
+        assert!(st.push_text("retry", now));
+        assert!(matches!(
+            st.submit(now),
+            LockSubmitOutcome::Authenticate { .. }
+        ));
+        assert!(st.on_worker_disconnected());
+        assert_eq!(st.visual_state(now), LockVisualState::Incorrect);
+        assert_eq!(st.failed_attempts(), 0);
+        assert!(!st.on_worker_disconnected());
     }
 }
