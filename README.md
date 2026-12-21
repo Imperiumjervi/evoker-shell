@@ -1,130 +1,176 @@
 **English** | [Español](README.es.md)
 
+<div align="center">
+
 # Evoker Shell
+
+A lightweight, self-contained TUI-inspired Wayland desktop shell for [Niri](https://github.com/YaLTeR/niri), written in pure Rust.
 
 ![Rust](https://img.shields.io/badge/Rust-2024_edition-orange?style=flat-square)
 ![Wayland / Niri](https://img.shields.io/badge/Wayland-Niri-blue?style=flat-square)
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green?style=flat-square)
-![Release](https://img.shields.io/badge/release-v0.1.0-informational?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.2.0-informational?style=flat-square)
 
-A lightweight, single-binary Wayland desktop shell written in pure Rust (`smithay-client-toolkit`, `tiny-skia`, `cosmic-text`) designed specifically for the [Niri](https://github.com/YaLTeR/niri) scrollable-tiling compositor.  
-Self-contained in user space with adaptive WCAG AA palettes, zero webview/Electron overhead, and instant IPC control via `evoker ctl`.
+<!-- VIDEO: drag your showcase .mp4 here in GitHub web editor and remove this line -->
 
----
+<img src="assets/preview/desktop/desktop-preview.png" alt="Evoker Shell desktop preview" width="900">
 
-## Verified Resource Usage
-
-Measured on Arch Linux / CachyOS (`x86_64`) with the stripped release binary (`lto = "fat"`, `opt-level = "s"`, `codegen-units = 1`):
-
-| Metric | Value | Notes |
-| --- | --- | --- |
-| **Release Binary** | **7.18 MiB** (`7,530,384 B`) | Single statically-optimized ELF (`target/release/evoker`) |
-| **Live Daemon (post-restart)** | **~15.6 MiB PSS** / **~24.8 MiB RSS** | Active session with bars, wallpaper, MPRIS, D-Bus & tray (`4.9 MiB` Private Dirty) |
-| **Isolated Idle Audit (`measure-rss.fish`)** | **~11.4 MiB PSS** / **~16.6 MiB RSS** | **0 kB** drift over 60 s idle window |
-| **Test Suite** | **237 unit tests** | All passing (`cargo test --workspace`) |
-
-![Live Resource Footprint](assets/preview/02-real-metrics.png)
+</div>
 
 ---
 
-## Components & Previews
+## Highlights
 
-### Desktop Bars & Wallpaper Backdrop (`evoker:bar-top`, `evoker:bar-bottom`, `evoker:wallpaper`)
-Top bar (workspaces, active apps, clock, battery, system tray, power profile, quick panel & power triggers) and bottom bar (CPU/RAM telemetry, launcher trigger, MPRIS ticker, `CAP`/`REC`, volume), rendered over a native Wayland wallpaper surface with optional Niri overview backdrop support.
+- **Native lockscreen.** Built-in `ext-session-lock-v1` with PAM authentication, optional once-per-session lock on startup (`general.lock_on_startup`), and `swayidle` support.
+- **Fully self-contained shell.** Own daemon, `evoker:*` layer surfaces, isolated keybinds, and user-level files designed not to interfere with other shells. Switches cleanly to and from iNiR or Noctalia via [niri-shell-switcher](https://github.com/Imperiumjervi/niri-shell-switcher).
+- **Optional isolated app themes.** The WCAG AA palette extracted from your wallpaper can dynamically theme Kitty, Foot, Alacritty, `btop`, GTK 3/4, Qt 5/6, Vesktop, and Spicetify. Opt-in during install, automatically backed up, and restored when switching shells or uninstalling.
+- **Low memory footprint.** `~20.6 MiB` PSS (`~10.1 MiB` private dirty) in a live session ([details](#resource-usage)).
+- **Everything in one `9.5 MiB` binary.** Bars, launcher (`APPS`/`ASCII`/`CLIP`), wallpaper gallery, notifications, OSD, tray, quick panel, MPRIS & synced lyrics, calendar & weather, draggable desktop widgets, screen recording, and GUI settings. No webview, no Electron, no QML.
 
-![Desktop Bars & Wallpaper](assets/preview/01-desktop-bars.png)
+## Quick start
 
-### Launcher (`evoker:launcher` — `APPS` / `ASCII` / `CLIP`)
-Three-tab keyboard-first launcher for `.desktop` applications, ASCII emoticons, and native Wayland clipboard history (`wlr-data-control`).
-
-![Launcher](assets/preview/03-launcher.png)
-
-### Wallpaper Gallery & WCAG AA Palette (`evoker:gallery`)
-Cascading thumbnail gallery with automatic contrast-checked WCAG AA palette extraction and live swatches.
-
-![Wallpaper Gallery](assets/preview/04-gallery.png)
-
-### Quick Panel (`evoker:quick`)
-Unified control panel for Do Not Disturb (DND), Caffeine (idle-lock inhibit), Power Profiles, Wi-Fi (`NetworkManager`), and Bluetooth (`BlueZ`).
-
-![Quick Panel](assets/preview/05-quick-panel.png)
-
-### Calendar & Weather (`evoker:calendar`)
-Interactive monthly calendar with Open-Meteo weather forecasts and bounded disk caching (`8 MiB` cap).
-
-![Calendar and Weather](assets/preview/06-calendar-weather.png)
-
-### Now Playing MPRIS & Lyrics (`evoker:media`, `evoker:lyrics`)
-Interactive MPRIS media player popup with album art, progress bar, playback controls, and synchronized `.lrc` / LRCLIB lyrics viewer.
-
-![Now Playing Media](assets/preview/07-media-lyrics.png)
-
-### Audio & Metrics Popups (`evoker:audio`, `evoker:metrics`)
-Volume, mute, audio sink selection, screen brightness controls, and live CPU/RAM/thermal breakdown.
-
-![Audio and Brightness Popup](assets/preview/08-audio-metrics.png)
-
-### Power & Session Menu (`evoker:power`)
-Confirmation-guarded modal for Lock, Logout (`niri`), Suspend, Reboot, and Poweroff, plus quick `btop` launch.
-
-![Power Menu](assets/preview/09-power-menu.png)
-
-### Additional Built-in Components
-- **Notifications & OSD (`org.freedesktop.Notifications`)**: Toast stack with DND filtering and volume/brightness/profile OSD overlays.
-- **System Tray (SNI)**: StatusNotifierWatcher/Item support with clickable tray menu popup (`evoker:tray`).
-- **Native PAM Lockscreen**: Wayland `ext-session-lock-v1` lock surface with direct PAM authentication (not captured via screen-grab by design).
-- **Screen Capture & Recording (`CAP` / `REC`)**: Interactive/screen/window screenshots via `niri msg` and screen recording via `wf-recorder`.
-
----
-
-## Compatible Distros & Required Packages
-
-### Build Dependencies
-`rust` (edition 2024 / Cargo), `pkg-config`, `pam` headers, `libpulse` headers (optional with `--no-default-features`), `libxkbcommon` headers.
-
-### Runtime Dependencies
-- **Required**: `niri`, `fish` (for installer/uninstaller scripts), `JetBrains Mono` font.
-- **Optional (clean degradation if absent)**: `pipewire-pulse` (audio), `networkmanager` (Wi-Fi), `bluez` (Bluetooth), `power-profiles-daemon` (power profiles), `upower` (battery), `wf-recorder` (recording), `swayidle` (auto-lock/DPMS), `mpd-mpris` (MPD media), `btop` (terminal monitor).
-
-| Distribution | Status | Build Packages | Runtime & Optional Packages |
-| --- | --- | --- | --- |
-| **Arch Linux / CachyOS** | Verified | `rust pkgconf pam libpulse libxkbcommon` | `niri fish ttf-jetbrains-mono` + optional: `pipewire-pulse networkmanager bluez power-profiles-daemon upower wf-recorder swayidle btop` |
-| **Fedora (41+)** | Compatible | `rust cargo pkgconf-pkg-config pam-devel pulseaudio-libs-devel libxkbcommon-devel` | `niri fish jetbrains-mono-fonts` + optional: `pipewire-pulseaudio NetworkManager bluez power-profiles-daemon upower wf-recorder swayidle btop` |
-| **Debian (Testing/Sid) / Ubuntu (24.04+)** | Compatible | `rustc cargo pkg-config libpam0g-dev libpulse-dev libxkbcommon-dev` | `niri fish fonts-jetbrains-mono` + optional: `pipewire-pulse network-manager bluez power-profiles-daemon upower wf-recorder swayidle btop` |
-| **openSUSE Tumbleweed** | Compatible | `rust cargo pkgconf pam-devel libpulse-devel libxkbcommon-devel` | `niri fish jetbrains-mono-fonts` + optional: `pipewire-pulseaudio NetworkManager bluez power-profiles-daemon upower wf-recorder swayidle btop` |
-
-> **Building without PulseAudio / `libpulse`:** compile with `cargo build --release -p evoker --no-default-features` to disable the `audio` feature cleanly.
-
----
-
-## Installation & Uninstallation
-
-User-level installation (no `sudo` required, manifest-tracked):
-
-```fish
-# Build release binary and install to ~/.local/bin/evoker
-./scripts/install.fish
-
-# Skip build if target/release/evoker is already compiled
-./scripts/install.fish --skip-build
-
-# Clean uninstall (preserves ~/.config/evoker by default)
-./scripts/uninstall.fish
-
-# Full uninstall including configuration files
-./scripts/uninstall.fish --purge-config
+```sh
+git clone https://github.com/Imperiumjervi/evoker-shell
+cd evoker-shell
+sh scripts/install.sh
 ```
 
-- **Configuration files**:
-  - `~/.config/evoker/config.toml` (template: [`config/config.example.toml`](config/config.example.toml))
-  - `~/.config/evoker/swayidle.conf` (template: [`config/swayidle-evoker.example`](config/swayidle-evoker.example))
-- **`niri-shell-switcher` integration**: `install.fish` automatically installs the [`evoker.fish`](config/niri-shell-switcher-evoker.fish) adapter when `niri-shell-switcher` is detected under `$HOME`, without touching `config.kdl` or other shells.
+Then add the keybinds from [`config/niri-binds.example.kdl`](config/niri-binds.example.kdl). See [Requirements](#installation) first.
 
----
+## Components
 
-## CLI / IPC (`evoker ctl`) & Keybinds
+### Desktop & Overview
 
-Control the running daemon over `$XDG_RUNTIME_DIR/evoker/ipc.sock`:
+<table>
+<tr>
+<td align="center"><img src="assets/preview/desktop/desktop-preview.png" width="430"><br><sub><b>Full desktop &amp; bars</b></sub></td>
+<td align="center"><img src="assets/preview/desktop/overview-wallpaper.png" width="430"><br><sub><b>Niri overview &amp; wallpaper backdrop</b></sub></td>
+</tr>
+</table>
+
+### Launcher, Gallery, Settings & Power
+
+<table>
+<tr>
+<td align="center"><img src="assets/preview/components/launcher-apps.png" width="280"><br><sub><b>Launcher — APPS</b></sub></td>
+<td align="center"><img src="assets/preview/components/launcher-ascii.png" width="280"><br><sub><b>Launcher — ASCII emoticons</b></sub></td>
+<td align="center"><img src="assets/preview/components/launcher-clipboard.png" width="280"><br><sub><b>Launcher — Clipboard history</b></sub></td>
+</tr>
+<tr>
+<td align="center"><img src="assets/preview/components/wallpaper-gallery.png" width="280"><br><sub><b>Wallpaper gallery &amp; WCAG AA palette</b></sub></td>
+<td align="center"><img src="assets/preview/components/settings-gui.png" width="280"><br><sub><b>Settings GUI</b></sub></td>
+<td align="center"><img src="assets/preview/components/power-menu.png" width="280"><br><sub><b>Power &amp; session menu</b></sub></td>
+</tr>
+</table>
+
+### Popups, Notifications & OSD
+
+<table>
+<tr>
+<td align="center"><img src="assets/preview/components/quick-panel.png" width="280"><br><sub><b>Quick panel</b></sub></td>
+<td align="center"><img src="assets/preview/components/calendar-weather.png" width="280"><br><sub><b>Calendar &amp; weather</b></sub></td>
+<td align="center"><img src="assets/preview/components/now-playing-popup.png" width="280"><br><sub><b>Now playing (MPRIS)</b></sub></td>
+</tr>
+<tr>
+<td align="center"><img src="assets/preview/components/audio-brightness-popup.png" width="280"><br><sub><b>Audio &amp; brightness controls</b></sub></td>
+<td align="center"><img src="assets/preview/components/power-profiles-popup.png" width="280"><br><sub><b>Power profiles</b></sub></td>
+<td align="center"><img src="assets/preview/components/notifications.png" width="280"><br><sub><b>TUI notifications</b></sub></td>
+</tr>
+<tr>
+<td align="center"><img src="assets/preview/components/osd-volume.png" width="280"><br><sub><b>OSD — Volume</b></sub></td>
+<td align="center"><img src="assets/preview/components/osd-brightness.png" width="280"><br><sub><b>OSD — Brightness</b></sub></td>
+<td align="center"><img src="assets/preview/components/osd-power-profile.png" width="280"><br><sub><b>OSD — Power profile</b></sub></td>
+</tr>
+</table>
+
+### Desktop TUI Widgets
+
+<table>
+<tr>
+<td align="center"><img src="assets/preview/widgets/widget-pomodoro.png" width="280"><br><sub><b>Pomodoro</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-notes.png" width="280"><br><sub><b>Notes / Todo</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-command.png" width="280"><br><sub><b>Command / Snippet</b></sub></td>
+</tr>
+<tr>
+<td align="center"><img src="assets/preview/widgets/widget-ping.png" width="280"><br><sub><b>Ping / Latency</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-now-playing.png" width="280"><br><sub><b>Now playing widget</b></sub></td>
+<td align="center"><sub>Draggable 1:1 on the desktop,<br>snapped inside bar insets,<br>persisted across restarts.</sub></td>
+</tr>
+</table>
+
+### Optional Isolated App Themes
+
+<table>
+<tr>
+<td align="center"><img src="assets/preview/themes/theme-kitty-fish.png" width="280"><br><sub><b>Kitty &amp; Fish prompt</b></sub></td>
+<td align="center"><img src="assets/preview/themes/theme-spicetify.png" width="280"><br><sub><b>Spicetify (EvokerTUI)</b></sub></td>
+<td align="center"><img src="assets/preview/themes/theme-vesktop.png" width="280"><br><sub><b>Vesktop (dynamic CSS)</b></sub></td>
+</tr>
+</table>
+
+## Resource usage
+
+Measured on CachyOS / Arch Linux (`x86_64`, Intel N100) with the `v0.2.0` release binary (`opt-level = 3`, `lto = "thin"`, `strip = "debuginfo"` to keep readable backtraces in `crash.log`).
+
+| Metric | Value |
+| --- | --- |
+| Release binary | `9.5 MiB` |
+| Live session (`smaps_rollup`: bars, wallpaper, tray, MPRIS) | `~20.6 MiB` PSS / `~29.9 MiB` RSS / `~10.1 MiB` Private Dirty |
+| Automated tests (`evoker` + `evoker-core`) | `263` passing |
+
+<table>
+<tr>
+<td align="center"><img src="assets/preview/metrics/btop-footprint.png" width="430"><br><sub><b>Live `evoker` memory in `btop`</b></sub></td>
+<td align="center"><img src="assets/preview/metrics/post-reboot-metrics.png" width="430"><br><sub><b>Clean post-reboot metrics</b></sub></td>
+</tr>
+</table>
+
+## Installation
+
+<details>
+<summary><b>Requirements &amp; distro packages</b></summary>
+
+- **Build:** Rust (`edition = "2024"`), `pkg-config`, PAM headers, `libxkbcommon` headers, `libpulse` headers (optional, see below).
+- **Required at runtime:** `niri` and `JetBrains Mono` (automatic fixed cross-distro fallback to `JetBrainsMonoNL`, Nerd Font, or `DejaVu Sans Mono` with zero global fontconfig scanning). `fish` is only needed for `install.fish` and the `niri-shell-switcher` adapter.
+- **Optional (modules hide cleanly if missing):** `pipewire-pulse` / `wpctl` / `pactl`, `brightnessctl`, `networkmanager`, `bluez`, `power-profiles-daemon`, `upower`, `wf-recorder`, `ffmpeg` (auto-remux `.mkv` to `.mp4`), `swayidle`, `btop`, `python3` (app theming hooks).
+
+| Distribution | Status | Build packages |
+| --- | --- | --- |
+| Arch Linux / CachyOS | Verified | `rust pkgconf pam libpulse libxkbcommon ttf-jetbrains-mono` |
+| Gentoo | Compatible (POSIX `sh`) | `dev-lang/rust sys-libs/pam media-libs/libpulse x11-libs/libxkbcommon virtual/pkgconfig media-fonts/jetbrains-mono` |
+| Fedora 41+ | Compatible | `rust cargo pkgconf-pkg-config pam-devel pulseaudio-libs-devel libxkbcommon-devel jetbrains-mono-fonts` |
+| Debian / Ubuntu 24.04+ | Compatible | `rustc cargo pkg-config libpam0g-dev libpulse-dev libxkbcommon-dev fonts-jetbrains-mono` |
+| openSUSE Tumbleweed | Compatible | `rust cargo pkgconf pam-devel libpulse-devel libxkbcommon-devel jetbrains-mono-fonts` |
+
+Without PulseAudio: `cargo build --release -p evoker --no-default-features`.
+
+</details>
+
+### POSIX installer (no `fish` required)
+
+Works on Arch/CachyOS, Gentoo, Fedora, Debian/Ubuntu, and Void. User-level, no `sudo`.
+
+```sh
+sh scripts/install.sh                     # build, prompt for optional app themes, install to ~/.local/bin/evoker
+sh scripts/install.sh --skip-build        # install an already-built target/release/evoker
+sh scripts/install.sh --prefix DIR        # custom prefix
+sh scripts/install.sh --with-app-themes   # non-interactive opt-in for isolated app themes
+sh scripts/install.sh --no-app-themes     # skip app theming hooks
+sh scripts/install.sh --uninstall         # restore app themes, remove binary & hooks, keep config.toml
+```
+
+### Fish installer
+
+`./scripts/install.fish [--skip-build] [--no-switcher] [--with-app-themes | --no-app-themes]` and `./scripts/uninstall.fish [--purge-config] [--dry-run]` (manifest-tracked; also installs the `niri-shell-switcher` adapter if present).
+
+**Configuration:** `~/.config/evoker/config.toml` ([template](config/config.example.toml)) and `~/.config/evoker/swayidle.conf` ([template](config/swayidle-evoker.example)).
+
+## CLI / IPC
+
+Control the running daemon with `evoker ctl <command>` (`status`, `reload`, `launcher`, `gallery`, `wallpaper set`, `quick`, `media`, `lyrics`, `settings`, `widget`, `rec`, `lock`, …). Keybind examples live in [`config/niri-binds.example.kdl`](config/niri-binds.example.kdl).
+
+<details>
+<summary><b>Full command reference</b></summary>
 
 | Command | Description |
 | --- | --- |
@@ -142,10 +188,18 @@ Control the running daemon over `$XDG_RUNTIME_DIR/evoker/ipc.sock`:
 | `evoker ctl rec [toggle\|start\|stop\|status]` | Control `wf-recorder` screen recording |
 | `evoker ctl lock` | Lock session via native `ext-session-lock-v1` + PAM |
 
-See [`config/niri-binds.example.kdl`](config/niri-binds.example.kdl) for ready-to-use Niri keybindings and backdrop layer rules.
-
----
+</details>
 
 ## License
 
-Licensed under the **GNU General Public License v3.0 (GPL-3.0-only)**. See [`LICENSE`](LICENSE) for the full text.
+GPL-3.0-only. See [`LICENSE`](LICENSE).
+
+---
+
+## Credits & copyright
+
+- **Wallpapers.** Screenshots and demo video show third-party wallpapers, some sourced from Wallhaven and Moe Walls and installed via [iNiR-Walls](https://github.com/snowarch/iNiR-Walls). Evoker Shell does not bundle or redistribute any wallpaper. All artwork belongs to its respective authors; open an issue if you are an author and want an image removed from the previews.
+- **Music.** Demo video features *"Before I Die"* by **BoyWithUke**. All rights belong to the artist and copyright holders; used solely for demonstration purposes.
+- **Font.** [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL OFL 1.1), not bundled.
+- **Name.** "Evoker" is a reference to *Persona 3*. Independent fan project, not affiliated with or endorsed by Atlus or SEGA.
+- **Built with** [Niri](https://github.com/YaLTeR/niri), `smithay-client-toolkit`, `tiny-skia`, `cosmic-text`, `calloop`, and `zbus`.
