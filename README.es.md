@@ -11,11 +11,9 @@ Shell de escritorio Wayland ligera, autocontenida y de estética TUI para [Niri]
 ![Licencia: GPL-3.0](https://img.shields.io/badge/Licencia-GPL--3.0-green?style=flat-square)
 ![Release](https://img.shields.io/badge/release-v0.2.0-informational?style=flat-square)
 
-<!-- VIDEO: arrastra tu .mp4 aquí desde el editor web de GitHub y borra esta línea -->
-
-<img src="assets/preview/desktop/desktop-preview.png" alt="Vista previa de escritorio de Evoker Shell" width="900">
-
 </div>
+
+https://github.com/user-attachments/assets/2b3b0e30-4686-4e4a-87e5-2bc62df216ab
 
 ---
 

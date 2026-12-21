@@ -11,14 +11,9 @@ A lightweight, self-contained TUI-inspired Wayland desktop shell for [Niri](http
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green?style=flat-square)
 ![Release](https://img.shields.io/badge/release-v0.2.0-informational?style=flat-square)
 
+</div>
 
 https://github.com/user-attachments/assets/2b3b0e30-4686-4e4a-87e5-2bc62df216ab
-
-
-
-<img src="assets/preview/desktop/desktop-preview.png" alt="Evoker Shell desktop preview" width="900">
-
-</div>
 
 ---
 
