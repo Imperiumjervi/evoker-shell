@@ -879,6 +879,7 @@ impl WaylandState {
         self.start_audio();
         self.sync_metrics_timer();
         self.sync_rec_timer();
+        self.maybe_lock_on_startup();
     }
 
     pub fn should_exit(&self) -> bool {
@@ -4958,6 +4959,27 @@ impl WaylandState {
 
     /// Activates the multi-monitor `ext-session-lock-v1` lockscreen and dedicated PAM worker.
     fn maybe_lock_on_startup(&mut self) {
+        if self.startup_lock_checked
+            || !self.config.general.lock_on_startup
+            || self.session_lock.is_some()
+            || !self.widgets_initial_opened
+        {
+            return;
+        }
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        self.startup_lock_checked = true;
+        let _ = handle.insert_source(
+            Timer::from_duration(Duration::from_millis(150)),
+            |_, _, st| {
+                st.run_startup_lock();
+                TimeoutAction::Drop
+            },
+        );
+    }
+
+    fn run_startup_lock(&mut self) {
         if !self.config.general.lock_on_startup || self.session_lock.is_some() {
             return;
         }
@@ -4988,13 +5010,7 @@ impl WaylandState {
                     if let Some(parent) = path.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
-                    let _ = std::fs::write(
-                        path,
-                        format!(
-                            "{session_id}
-"
-                        ),
-                    );
+                    let _ = std::fs::write(path, format!("{session_id}\n"));
                 }
             }
             Err(err) => {
@@ -8796,10 +8812,7 @@ impl WaylandState {
                         let _ = self.show_widget(kind);
                     }
                 }
-                if !self.startup_lock_checked {
-                    self.startup_lock_checked = true;
-                    self.maybe_lock_on_startup();
-                }
+                self.maybe_lock_on_startup();
             }
             other => self.apply_action(other),
         }
