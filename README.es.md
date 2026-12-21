@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/2b3b0e30-4686-4e4a-87e5-2bc62df216ab
 
 ## Lo principal
 
-- **Pantalla de bloqueo nativa.** `ext-session-lock-v1` integrado con autenticación PAM, bloqueo opcional una vez por sesión al iniciar (`general.lock_on_startup`) y soporte para `swayidle`.
+- **Pantalla de bloqueo nativa (experimental).** `ext-session-lock-v1` integrado con autenticación PAM, bloqueo opcional una vez por sesión al iniciar (`general.lock_on_startup`) y soporte para `swayidle`.
 - **Shell totalmente autocontenida.** Daemon propio, superficies `evoker:*`, atajos aislados y archivos en espacio de usuario diseñados para no interferir con otras shells. Cambia limpio entre Evoker, iNiR o Noctalia con [niri-shell-switcher](https://github.com/Imperiumjervi/niri-shell-switcher).
 - **Temas dinámicos opcionales y aislados para apps.** La paleta WCAG AA extraída de tu wallpaper puede tematizar Kitty, Foot, Alacritty, `btop`, GTK 3/4, Qt 5/6, Vesktop y Spicetify. Es opcional al instalar, crea respaldos automáticos y restaura todo al cambiar de shell o desinstalar.
 - **Bajo consumo de memoria.** `~20.6 MiB` PSS (`~10.1 MiB` private dirty) en sesión activa ([detalles](#uso-de-recursos)).
@@ -114,7 +114,8 @@ Medido en CachyOS / Arch Linux (`x86_64`, Intel N100) con el binario release `v0
 | --- | --- |
 | Binario release | `9.5 MiB` |
 | Sesión activa (`smaps_rollup`: barras, wallpaper, tray, MPRIS) | `~20.6 MiB` PSS / `~29.9 MiB` RSS / `~10.1 MiB` Private Dirty |
-| Pruebas automatizadas (`evoker` + `evoker-core`) | `263` pasando |
+| Pico tras abrir la galería de wallpapers (`~250` wallpapers) | `~108–117 MiB` PSS / `~121–130 MiB` RSS / `~90–99 MiB` Private Dirty |
+| Pruebas automatizadas (`evoker` + `evoker-core`) | `264` pasando |
 
 <table>
 <tr>
