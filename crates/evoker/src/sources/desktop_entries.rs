@@ -430,11 +430,17 @@ pub fn spawn_detached(argv: &[String], working_dir: Option<&Path>) -> Result<(),
         cmd.current_dir(dir);
     }
 
-    // SAFETY: `libc::setsid()` is async-signal-safe per POSIX.1-2008 and allocates no memory,
-    // so calling it inside `pre_exec` (between `fork` and `exec`) is sound and detaches the
-    // child into a new session so it outlives the Evoker daemon.
+    // SAFETY: `libc::fork()`, `libc::_exit()`, and `libc::setsid()` are all async-signal-safe
+    // per POSIX.1-2008 and allocate no memory. Double-forking reparents the grandchild to PID 1 /
+    // the session subreaper so detached processes never linger as `<defunct>` zombies after exit,
+    // while keeping Rust's internal `CLOEXEC` exec-error pipe open until `exec` succeeds or fails.
     unsafe {
         cmd.pre_exec(|| {
+            match libc::fork() {
+                -1 => return Err(io::Error::last_os_error()),
+                0 => {}
+                _ => libc::_exit(0),
+            }
             if libc::setsid() == -1 {
                 return Err(io::Error::last_os_error());
             }
@@ -442,10 +448,12 @@ pub fn spawn_detached(argv: &[String], working_dir: Option<&Path>) -> Result<(),
         });
     }
 
-    let _child = cmd.spawn().map_err(|source| SpawnError::Io {
+    let mut intermediate = cmd.spawn().map_err(|source| SpawnError::Io {
         program: program.clone(),
         source,
     })?;
+    // Immediately reap the short-lived intermediate child that exited right after the second fork.
+    let _ = intermediate.wait();
     Ok(())
 }
 
@@ -456,8 +464,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        DesktopEntry, build_launch_argv, parse_desktop_entry, parse_exec_line,
-        scan_desktop_entries_in,
+        DesktopEntry, SpawnError, build_launch_argv, parse_desktop_entry, parse_exec_line,
+        scan_desktop_entries_in, spawn_detached,
     };
 
     struct TempDirGuard {
@@ -619,5 +627,52 @@ mod tests {
         assert!(entries[1].terminal);
 
         Ok(())
+    }
+
+    #[test]
+    fn spawn_detached_reparents_grandchild_and_avoids_zombies() -> Result<(), std::io::Error> {
+        let tmp = TempDirGuard::new("detached")?;
+        let marker = tmp.path().join("ppid.txt");
+        let argv = vec![
+            "/bin/sh".to_owned(),
+            "-c".to_owned(),
+            r#"printf "%s" "$PPID" > "$1""#.to_owned(),
+            "sh".to_owned(),
+            marker.to_string_lossy().into_owned(),
+        ];
+
+        let spawn_res = spawn_detached(&argv, Some(tmp.path()));
+        assert!(
+            spawn_res.is_ok(),
+            "spawn_detached failed: {:?}",
+            spawn_res.err()
+        );
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut recorded_ppid = None;
+        while std::time::Instant::now() < deadline {
+            if let Ok(text) = fs::read_to_string(&marker)
+                && let Ok(ppid) = text.trim().parse::<u32>()
+            {
+                recorded_ppid = Some(ppid);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        let ppid = recorded_ppid.expect("detached grandchild did not write its PPID");
+        assert_ne!(
+            ppid,
+            std::process::id(),
+            "detached process must not remain a direct child of the daemon"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn spawn_detached_propagates_exec_error_for_missing_binary() {
+        let argv = vec!["/nonexistent-evoker-binary-for-test".to_owned()];
+        let err = spawn_detached(&argv, None);
+        assert!(matches!(err, Err(SpawnError::Io { .. })));
     }
 }
