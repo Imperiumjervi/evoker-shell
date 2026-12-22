@@ -1,0 +1,308 @@
+//! TOML parsing, validation, and atomic persistence for [`Config`].
+
+use super::*;
+
+impl Config {
+    /// Parses and validates a configuration from a TOML string.
+    pub fn from_toml_str(input: &str) -> Result<Self, ConfigError> {
+        let config: Self = toml::from_str(input)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Reads, parses, and validates a configuration file from disk.
+    pub fn from_file(path: &Path) -> Result<Self, ConfigError> {
+        let content = fs::read_to_string(path).map_err(|source| ConfigError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Self::from_toml_str(&content)
+    }
+
+    /// Validates, serializes to pretty TOML, and atomically writes `self` to `path`.
+    ///
+    /// Creates missing parent directories, writes into a unique temporary file in the
+    /// same directory, and replaces `path` via `fs::rename`. Invalid configurations are
+    /// rejected before touching the filesystem.
+    pub fn save_atomic(&self, path: &Path) -> Result<(), ConfigError> {
+        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+        self.validate()?;
+        let serialized = toml::to_string_pretty(self)?;
+
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|source| ConfigError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let base_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("config.toml");
+        let tmp_name = format!(".{base_name}.{}.{seq}.tmp", std::process::id());
+        let tmp_path = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+            _ => PathBuf::from(tmp_name),
+        };
+
+        if let Err(source) = fs::write(&tmp_path, serialized.as_bytes()) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(ConfigError::Io {
+                path: tmp_path,
+                source,
+            });
+        }
+
+        if let Err(source) = fs::rename(&tmp_path, path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(ConfigError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+
+        Ok(())
+    }
+
+    /// Validates all Etapa 1 ranges and path/string invariants.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if !(FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&self.general.font_size) {
+            return Err(ConfigError::OutOfRange {
+                field: "general.font_size",
+                value: u64::from(self.general.font_size),
+                min: u64::from(FONT_SIZE_MIN),
+                max: u64::from(FONT_SIZE_MAX),
+            });
+        }
+
+        if !(BAR_HEIGHT_MIN..=BAR_HEIGHT_MAX).contains(&self.bars.height) {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.height",
+                value: u64::from(self.bars.height),
+                min: u64::from(BAR_HEIGHT_MIN),
+                max: u64::from(BAR_HEIGHT_MAX),
+            });
+        }
+
+        if !(METRICS_INTERVAL_MIN_MS..=METRICS_INTERVAL_MAX_MS)
+            .contains(&self.modules.metrics_interval_ms)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "modules.metrics_interval_ms",
+                value: self.modules.metrics_interval_ms,
+                min: METRICS_INTERVAL_MIN_MS,
+                max: METRICS_INTERVAL_MAX_MS,
+            });
+        }
+
+        if !(CLIPBOARD_MAX_ENTRIES_MIN..=CLIPBOARD_MAX_ENTRIES_MAX)
+            .contains(&self.clipboard.max_entries)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "clipboard.max_entries",
+                value: u64::try_from(self.clipboard.max_entries).unwrap_or(u64::MAX),
+                min: u64::try_from(CLIPBOARD_MAX_ENTRIES_MIN).unwrap_or(u64::MAX),
+                max: u64::try_from(CLIPBOARD_MAX_ENTRIES_MAX).unwrap_or(u64::MAX),
+            });
+        }
+
+        if !(CLIPBOARD_MAX_ENTRY_BYTES_MIN..=CLIPBOARD_MAX_ENTRY_BYTES_MAX)
+            .contains(&self.clipboard.max_entry_bytes)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "clipboard.max_entry_bytes",
+                value: u64::try_from(self.clipboard.max_entry_bytes).unwrap_or(u64::MAX),
+                min: u64::try_from(CLIPBOARD_MAX_ENTRY_BYTES_MIN).unwrap_or(u64::MAX),
+                max: u64::try_from(CLIPBOARD_MAX_ENTRY_BYTES_MAX).unwrap_or(u64::MAX),
+            });
+        }
+
+        validate_non_empty_field("general.font_primary", &self.general.font_primary)?;
+        validate_non_empty_field("general.terminal", &self.general.terminal)?;
+        validate_non_empty_field("wallpaper.dir", &self.wallpaper.dir)?;
+        validate_tilde_syntax("general.font_primary", &self.general.font_primary)?;
+        validate_tilde_syntax("wallpaper.dir", &self.wallpaper.dir)?;
+
+        if !self.wallpaper.current.is_empty() {
+            if self.wallpaper.current.contains('\0') {
+                return Err(ConfigError::InvalidField {
+                    field: "wallpaper.current",
+                    reason: "must not contain NUL bytes",
+                });
+            }
+            validate_tilde_syntax("wallpaper.current", &self.wallpaper.current)?;
+        }
+
+        // Etapa 3 sections validation
+        if !self.weather.latitude.is_finite() || !(-90.0..=90.0).contains(&self.weather.latitude) {
+            return Err(ConfigError::InvalidField {
+                field: "weather.latitude",
+                reason: "must be finite and within -90.0..=90.0",
+            });
+        }
+        if !self.weather.longitude.is_finite()
+            || !(-180.0..=180.0).contains(&self.weather.longitude)
+        {
+            return Err(ConfigError::InvalidField {
+                field: "weather.longitude",
+                reason: "must be finite and within -180.0..=180.0",
+            });
+        }
+        if !(WEATHER_CACHE_TTL_MIN..=WEATHER_CACHE_TTL_MAX).contains(&self.weather.cache_ttl_min) {
+            return Err(ConfigError::OutOfRange {
+                field: "weather.cache_ttl_min",
+                value: u64::from(self.weather.cache_ttl_min),
+                min: u64::from(WEATHER_CACHE_TTL_MIN),
+                max: u64::from(WEATHER_CACHE_TTL_MAX),
+            });
+        }
+
+        if !(MEDIA_COVER_MAX_PX_MIN..=MEDIA_COVER_MAX_PX_MAX).contains(&self.media.cover_max_px) {
+            return Err(ConfigError::OutOfRange {
+                field: "media.cover_max_px",
+                value: u64::from(self.media.cover_max_px),
+                min: u64::from(MEDIA_COVER_MAX_PX_MIN),
+                max: u64::from(MEDIA_COVER_MAX_PX_MAX),
+            });
+        }
+        for player in &self.media.player_priority {
+            validate_non_empty_field("media.player_priority", player)?;
+        }
+
+        if !(LYRICS_CACHE_MAX_ENTRIES_MIN..=LYRICS_CACHE_MAX_ENTRIES_MAX)
+            .contains(&self.lyrics.cache_max_entries)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "lyrics.cache_max_entries",
+                value: u64::try_from(self.lyrics.cache_max_entries).unwrap_or(u64::MAX),
+                min: u64::try_from(LYRICS_CACHE_MAX_ENTRIES_MIN).unwrap_or(u64::MAX),
+                max: u64::try_from(LYRICS_CACHE_MAX_ENTRIES_MAX).unwrap_or(u64::MAX),
+            });
+        }
+        for dir in &self.lyrics.local_dirs {
+            validate_non_empty_field("lyrics.local_dirs", dir)?;
+            validate_tilde_syntax("lyrics.local_dirs", dir)?;
+        }
+
+        validate_non_empty_field("capture.rec_dir", &self.capture.rec_dir)?;
+        validate_tilde_syntax("capture.rec_dir", &self.capture.rec_dir)?;
+        for arg in &self.capture.rec_args {
+            if arg.contains('\0') {
+                return Err(ConfigError::InvalidField {
+                    field: "capture.rec_args",
+                    reason: "must not contain NUL bytes",
+                });
+            }
+        }
+
+        if !(POPUPS_METRICS_INTERVAL_MIN_MS..=POPUPS_METRICS_INTERVAL_MAX_MS)
+            .contains(&self.popups.metrics_interval_ms)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "popups.metrics_interval_ms",
+                value: self.popups.metrics_interval_ms,
+                min: POPUPS_METRICS_INTERVAL_MIN_MS,
+                max: POPUPS_METRICS_INTERVAL_MAX_MS,
+            });
+        }
+
+        // Etapa 4A `[widgets]` validation
+        if !(WIDGET_POMODORO_WORK_MIN..=WIDGET_POMODORO_WORK_MAX)
+            .contains(&self.widgets.pomodoro_work_mins)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.pomodoro_work_mins",
+                value: u64::from(self.widgets.pomodoro_work_mins),
+                min: u64::from(WIDGET_POMODORO_WORK_MIN),
+                max: u64::from(WIDGET_POMODORO_WORK_MAX),
+            });
+        }
+        if !(WIDGET_POMODORO_BREAK_MIN..=WIDGET_POMODORO_BREAK_MAX)
+            .contains(&self.widgets.pomodoro_break_mins)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.pomodoro_break_mins",
+                value: u64::from(self.widgets.pomodoro_break_mins),
+                min: u64::from(WIDGET_POMODORO_BREAK_MIN),
+                max: u64::from(WIDGET_POMODORO_BREAK_MAX),
+            });
+        }
+        validate_non_empty_field("widgets.ping_host", &self.widgets.ping_host)?;
+        if self
+            .widgets
+            .ping_host
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(ConfigError::InvalidField {
+                field: "widgets.ping_host",
+                reason: "must not contain whitespace or control characters",
+            });
+        }
+        if self.widgets.ping_host.starts_with('-') {
+            return Err(ConfigError::InvalidField {
+                field: "widgets.ping_host",
+                reason: "must not start with `-`",
+            });
+        }
+        if !(WIDGET_PING_INTERVAL_MIN_MS..=WIDGET_PING_INTERVAL_MAX_MS)
+            .contains(&self.widgets.ping_interval_ms)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.ping_interval_ms",
+                value: self.widgets.ping_interval_ms,
+                min: WIDGET_PING_INTERVAL_MIN_MS,
+                max: WIDGET_PING_INTERVAL_MAX_MS,
+            });
+        }
+        if !(WIDGET_MARGIN_MIN_PX..=WIDGET_MARGIN_MAX_PX).contains(&self.widgets.margin_x) {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.margin_x",
+                value: u64::try_from(self.widgets.margin_x).unwrap_or(u64::MAX),
+                min: u64::try_from(WIDGET_MARGIN_MIN_PX).unwrap_or(0),
+                max: u64::try_from(WIDGET_MARGIN_MAX_PX).unwrap_or(u64::MAX),
+            });
+        }
+        if !(WIDGET_MARGIN_MIN_PX..=WIDGET_MARGIN_MAX_PX).contains(&self.widgets.margin_y) {
+            return Err(ConfigError::OutOfRange {
+                field: "widgets.margin_y",
+                value: u64::try_from(self.widgets.margin_y).unwrap_or(u64::MAX),
+                min: u64::try_from(WIDGET_MARGIN_MIN_PX).unwrap_or(0),
+                max: u64::try_from(WIDGET_MARGIN_MAX_PX).unwrap_or(u64::MAX),
+            });
+        }
+
+        Ok(())
+    }
+}
+
+fn validate_non_empty_field(field: &'static str, value: &str) -> Result<(), ConfigError> {
+    if value.trim().is_empty() {
+        return Err(ConfigError::InvalidField {
+            field,
+            reason: "must not be empty",
+        });
+    }
+    if value.contains('\0') {
+        return Err(ConfigError::InvalidField {
+            field,
+            reason: "must not contain NUL bytes",
+        });
+    }
+    Ok(())
+}
+
+fn validate_tilde_syntax(field: &'static str, value: &str) -> Result<(), ConfigError> {
+    if value.starts_with('~') && value != "~" && !value.starts_with("~/") {
+        return Err(ConfigError::InvalidField {
+            field,
+            reason: "only `~` and `~/...` tilde syntax is supported",
+        });
+    }
+    Ok(())
+}
