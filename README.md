@@ -114,7 +114,7 @@ Measured on CachyOS / Arch Linux (`x86_64`, Intel N100) with the `v0.2.1` releas
 | --- | --- |
 | Release binary | `9.5 MiB` |
 | Live session (`smaps_rollup`: bars, wallpaper, tray, MPRIS) | `~20.6 MiB` PSS / `~29.9 MiB` RSS / `~10.1 MiB` Private Dirty |
-| Peak after opening wallpaper gallery (`~250` wallpapers) | `~108–117 MiB` PSS / `~121–130 MiB` RSS / `~90–99 MiB` Private Dirty |
+| After opening & closing gallery (`~250` wallpapers, `±6` window + `malloc_trim`, 5 s post-close) | `~24.0 MiB` PSS / `~32.7 MiB` RSS / `~12.3 MiB` Private Dirty |
 | Automated tests (`evoker` + `evoker-core`) | `264` passing |
 
 <table>

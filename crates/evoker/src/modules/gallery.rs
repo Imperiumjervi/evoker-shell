@@ -87,6 +87,10 @@ impl GalleryLayout {
     }
 }
 
+/// Half-width of the in-memory thumbnail window around the active card
+/// (7 visible cards + 3 cards of margin per side = at most 13 decoded thumbnails in RAM).
+pub const THUMB_WINDOW_RADIUS: usize = 6;
+
 /// Pure gallery state: wallpaper paths, active selection, in-memory thumbnail cache, and slide animation.
 #[derive(Debug, Clone)]
 pub struct GalleryState {
@@ -177,9 +181,22 @@ impl GalleryState {
         }
     }
 
-    /// Stores a decoded thumbnail + preview palette for card `index`.
+    /// Returns `true` when `index` falls inside `selected ± THUMB_WINDOW_RADIUS`.
+    #[must_use]
+    pub const fn is_within_thumb_window(&self, index: usize) -> bool {
+        index.abs_diff(self.selected) <= THUMB_WINDOW_RADIUS
+    }
+
+    /// Evicts cached thumbnails outside `selected ± THUMB_WINDOW_RADIUS` to keep RAM bounded.
+    pub fn prune_thumbnails_to_window(&mut self) {
+        let selected = self.selected;
+        self.thumbs
+            .retain(|&idx, _| idx.abs_diff(selected) <= THUMB_WINDOW_RADIUS);
+    }
+
+    /// Stores a decoded thumbnail + preview palette for card `index` if within the active window.
     pub fn insert_thumbnail(&mut self, index: usize, thumb: ThumbnailData) {
-        if index < self.paths.len() {
+        if index < self.paths.len() && self.is_within_thumb_window(index) {
             self.thumbs.insert(index, thumb);
         }
     }
@@ -202,6 +219,7 @@ impl GalleryState {
         }
         let current_visual = self.slide_offset(now);
         self.selected -= 1;
+        self.prune_thumbnails_to_window();
         self.start_slide((current_visual - 1.0).clamp(-3.0, 3.0), now);
         true
     }
@@ -213,6 +231,7 @@ impl GalleryState {
         }
         let current_visual = self.slide_offset(now);
         self.selected += 1;
+        self.prune_thumbnails_to_window();
         self.start_slide((current_visual + 1.0).clamp(-3.0, 3.0), now);
         true
     }
@@ -230,6 +249,7 @@ impl GalleryState {
             -((self.selected - index) as f32)
         };
         self.selected = index;
+        self.prune_thumbnails_to_window();
         self.start_slide((current_visual + delta).clamp(-3.0, 3.0), now);
         true
     }
@@ -1061,5 +1081,23 @@ mod tests {
         assert!(!state.can_step_right());
         assert!(!state.select_index(4, now));
         assert!(!state.select_index(99, now));
+    }
+
+    #[test]
+    fn thumbnail_cache_evicts_outside_active_window() {
+        let now = Instant::now();
+        let mut state = GalleryState::new(sample_paths(30), None, AnimationsMode::Off);
+        for i in 0..30 {
+            state.insert_thumbnail(i, solid_thumb(Rgb::new(10, 20, 30), 16, 16));
+        }
+        assert!(state.thumbnail(0).is_some());
+        assert!(state.thumbnail(super::THUMB_WINDOW_RADIUS).is_some());
+        assert!(state.thumbnail(super::THUMB_WINDOW_RADIUS + 1).is_none());
+
+        assert!(state.select_index(15, now));
+        assert!(state.thumbnail(0).is_none());
+        assert!(state.thumbnail(6).is_none());
+        state.insert_thumbnail(15, solid_thumb(Rgb::new(40, 50, 60), 16, 16));
+        assert!(state.thumbnail(15).is_some());
     }
 }

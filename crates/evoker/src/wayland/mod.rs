@@ -218,7 +218,7 @@ use crate::sources::{
     power_profiles::{PowerProfilesState, PowerProfilesStatus, profile_change_to_osd},
     session_bus::{self, SessionBusCommand, SessionBusEvent, SessionBusHandle},
     system_bus::{self, SystemBusCommand, SystemBusEvent, SystemBusHandle},
-    thumbs::{ThumbLoader, ThumbReady, scan_wallpapers},
+    thumbs::{ThumbLoader, ThumbReady, scan_wallpapers, trim_allocator_heap},
     tray::{TrayCommand, TrayEvent, TrayItem, TrayState},
     weather::{WeatherFetchPlan, WeatherState, WeatherStatus, is_unset_location},
 };
@@ -1876,6 +1876,7 @@ impl WaylandState {
         ) {
             Ok(needs_timer) => {
                 drop(decoded);
+                trim_allocator_heap();
                 if needs_timer {
                     self.schedule_crossfade_timer();
                 } else {
@@ -6204,7 +6205,14 @@ impl WaylandState {
                 })
                 .ok();
             let loader = token.is_some().then(|| {
-                ThumbLoader::spawn(generation, spawn_paths, priority_center, thumbs_dir, tx)
+                ThumbLoader::spawn(
+                    generation,
+                    spawn_paths,
+                    priority_center,
+                    crate::modules::gallery::THUMB_WINDOW_RADIUS,
+                    thumbs_dir,
+                    tx,
+                )
             });
             (loader, token)
         } else {
@@ -6255,6 +6263,7 @@ impl WaylandState {
         // Dropping `gallery` destroys `OutputSurface` (WpFractionalScaleV1, WpViewport,
         // LayerSurface, and dedicated `ShmCanvas`/`SlotPool`).
         drop(gallery);
+        trim_allocator_heap();
     }
 
     fn cancel_gallery_slide_timer(&mut self) {
@@ -6777,6 +6786,9 @@ impl WaylandState {
                     if moved {
                         if let Some(ref mut g) = self.gallery {
                             g.surface.redraw.mark_dirty();
+                            if let Some(ref loader) = g.loader {
+                                loader.set_center(g.state.selected_index());
+                            }
                         }
                         if self.config.general.animations == AnimationsMode::Short {
                             self.schedule_gallery_slide_timer();
@@ -6792,6 +6804,9 @@ impl WaylandState {
                     if moved {
                         if let Some(ref mut g) = self.gallery {
                             g.surface.redraw.mark_dirty();
+                            if let Some(ref loader) = g.loader {
+                                loader.set_center(g.state.selected_index());
+                            }
                         }
                         if self.config.general.animations == AnimationsMode::Short {
                             self.schedule_gallery_slide_timer();
@@ -6936,6 +6951,9 @@ impl WaylandState {
         if moved {
             if let Some(ref mut g) = self.gallery {
                 g.surface.redraw.mark_dirty();
+                if let Some(ref loader) = g.loader {
+                    loader.set_center(g.state.selected_index());
+                }
             }
             if self.config.general.animations == AnimationsMode::Short {
                 self.schedule_gallery_slide_timer();
@@ -6952,6 +6970,9 @@ impl WaylandState {
         if moved {
             if let Some(ref mut g) = self.gallery {
                 g.surface.redraw.mark_dirty();
+                if let Some(ref loader) = g.loader {
+                    loader.set_center(g.state.selected_index());
+                }
             }
             if self.config.general.animations == AnimationsMode::Short {
                 self.schedule_gallery_slide_timer();
@@ -8006,6 +8027,9 @@ impl WaylandState {
                                 if moved {
                                     if let Some(ref mut g) = self.gallery {
                                         g.surface.redraw.mark_dirty();
+                                        if let Some(ref loader) = g.loader {
+                                            loader.set_center(g.state.selected_index());
+                                        }
                                     }
                                     if self.config.general.animations == AnimationsMode::Short {
                                         self.schedule_gallery_slide_timer();

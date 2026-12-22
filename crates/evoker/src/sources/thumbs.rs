@@ -1,12 +1,13 @@
 //! Wallpaper directory scanning, deterministic `(path, mtime)` thumbnail cache,
 //! and non-blocking background decoding bridged via `calloop::channel`.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::UNIX_EPOCH;
 
@@ -225,17 +226,29 @@ fn write_thumbnail_png_atomic(
     Ok(())
 }
 
-/// Computes index loading order radiating outward from `center` (`0, +1, -1, +2, -2, ...`)
-/// so the 7 visible gallery cards around the active selection appear first.
+/// Hints glibc's allocator to return free heap and thread-arena pages back to the kernel.
+pub fn trim_allocator_heap() {
+    #[cfg(target_env = "gnu")]
+    {
+        // SAFETY: `libc::malloc_trim(0)` is thread-safe in glibc, takes no pointers,
+        // and only asks the allocator to release free pages back to the OS.
+        unsafe {
+            let _ = libc::malloc_trim(0);
+        }
+    }
+}
+
+/// Computes prioritized indices radiating outward from `center` bounded to `center ± radius`.
 #[must_use]
-pub fn prioritized_indices(len: usize, center: usize) -> Vec<usize> {
+pub fn window_indices(len: usize, center: usize, radius: usize) -> Vec<usize> {
     if len == 0 {
         return Vec::new();
     }
     let center = center.min(len - 1);
-    let mut order = Vec::with_capacity(len);
+    let cap = radius.saturating_mul(2).saturating_add(1).min(len);
+    let mut order = Vec::with_capacity(cap);
     order.push(center);
-    for dist in 1..len {
+    for dist in 1..=radius {
         if let Some(right) = center.checked_add(dist)
             && right < len
         {
@@ -251,74 +264,175 @@ pub fn prioritized_indices(len: usize, center: usize) -> Vec<usize> {
     order
 }
 
+struct FocusState {
+    center: usize,
+    revision: u64,
+    cancelled: bool,
+}
+
+struct TrimOnExit;
+
+impl Drop for TrimOnExit {
+    fn drop(&mut self) {
+        trim_allocator_heap();
+    }
+}
+
 /// Handle to a background thumbnail decoding worker tied to one gallery opening (`generation`).
+/// Decodes only the active window (`center ± window_radius`) and parks between navigation events.
 pub struct ThumbLoader {
-    cancel: Arc<AtomicBool>,
+    shared: Arc<(Mutex<FocusState>, Condvar)>,
     _worker: Option<JoinHandle<()>>,
 }
 
 impl ThumbLoader {
-    /// Spawns a lightweight background thread decoding/caching thumbnails in prioritized order
-    /// around `priority_center` and sending them over `calloop::channel::Sender`.
+    /// Spawns a single background thread decoding/caching thumbnails only for the active window
+    /// around `priority_center` (`center ± window_radius`) and sending them over `calloop::channel`.
     #[must_use]
     pub fn spawn(
         generation: u64,
         paths: Vec<PathBuf>,
         priority_center: usize,
+        window_radius: usize,
         thumbs_dir: Option<PathBuf>,
         tx: calloop::channel::Sender<ThumbReady>,
     ) -> Self {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let cancel_bg = Arc::clone(&cancel);
+        let shared = Arc::new((
+            Mutex::new(FocusState {
+                center: priority_center,
+                revision: 1,
+                cancelled: false,
+            }),
+            Condvar::new(),
+        ));
+        let shared_bg = Arc::clone(&shared);
 
         let worker = thread::Builder::new()
             .name("evoker-thumbs".to_owned())
             .spawn(move || {
-                let order = prioritized_indices(paths.len(), priority_center);
-                for idx in order {
-                    if cancel_bg.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Some(path) = paths.get(idx) else {
-                        continue;
-                    };
-                    match load_or_generate_thumbnail(path, thumbs_dir.as_deref(), THUMB_MAX_DIM) {
-                        Ok(thumb) => {
-                            if cancel_bg.load(Ordering::Relaxed) {
-                                break;
-                            }
-                            let msg = ThumbReady {
-                                generation,
-                                index: idx,
-                                path: path.clone(),
-                                thumb,
+                let _trim_guard = TrimOnExit;
+                let (lock, cvar) = &*shared_bg;
+                let mut loaded: HashSet<usize> = HashSet::new();
+                let mut processed_rev: u64 = 0;
+
+                loop {
+                    let (center, rev) = {
+                        let mut guard = match lock.lock() {
+                            Ok(g) => g,
+                            Err(poisoned) => poisoned.into_inner(),
+                        };
+                        while !guard.cancelled && guard.revision == processed_rev {
+                            guard = match cvar.wait(guard) {
+                                Ok(g) => g,
+                                Err(poisoned) => poisoned.into_inner(),
                             };
-                            if tx.send(msg).is_err() {
+                        }
+                        if guard.cancelled {
+                            break;
+                        }
+                        (guard.center, guard.revision)
+                    };
+
+                    loaded.retain(|&idx| idx.abs_diff(center) <= window_radius);
+                    let order = window_indices(paths.len(), center, window_radius);
+                    let mut interrupted = false;
+
+                    for idx in order {
+                        if loaded.contains(&idx) {
+                            continue;
+                        }
+                        {
+                            let guard = match lock.lock() {
+                                Ok(g) => g,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
+                            if guard.cancelled {
+                                return;
+                            }
+                            if guard.revision != rev {
+                                interrupted = true;
                                 break;
                             }
                         }
-                        Err(err) => {
-                            let _ = writeln!(
-                                io::stderr(),
-                                "{}: warning: skipping unreadable thumbnail `{}`: {err}",
-                                evoker_core::APP_ID,
-                                path.display()
-                            );
+                        let Some(path) = paths.get(idx) else {
+                            continue;
+                        };
+                        match load_or_generate_thumbnail(path, thumbs_dir.as_deref(), THUMB_MAX_DIM)
+                        {
+                            Ok(thumb) => {
+                                {
+                                    let guard = match lock.lock() {
+                                        Ok(g) => g,
+                                        Err(poisoned) => poisoned.into_inner(),
+                                    };
+                                    if guard.cancelled {
+                                        return;
+                                    }
+                                    if guard.revision != rev {
+                                        interrupted = true;
+                                        break;
+                                    }
+                                }
+                                let msg = ThumbReady {
+                                    generation,
+                                    index: idx,
+                                    path: path.clone(),
+                                    thumb,
+                                };
+                                if tx.send(msg).is_err() {
+                                    return;
+                                }
+                                loaded.insert(idx);
+                            }
+                            Err(err) => {
+                                loaded.insert(idx);
+                                let _ = writeln!(
+                                    io::stderr(),
+                                    "{}: warning: skipping unreadable thumbnail `{}`: {err}",
+                                    evoker_core::APP_ID,
+                                    path.display()
+                                );
+                            }
                         }
+                    }
+
+                    if !interrupted {
+                        processed_rev = rev;
+                        trim_allocator_heap();
                     }
                 }
             })
             .ok();
 
         Self {
-            cancel,
+            shared,
             _worker: worker,
+        }
+    }
+
+    /// Updates the gallery focus center, cancelling stale out-of-window decoding immediately.
+    pub fn set_center(&self, center: usize) {
+        let (lock, cvar) = &*self.shared;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if guard.center != center && !guard.cancelled {
+            guard.center = center;
+            guard.revision = guard.revision.wrapping_add(1);
+            cvar.notify_one();
         }
     }
 
     /// Signals the background worker to stop immediately without blocking the Wayland loop.
     pub fn cancel(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        let (lock, cvar) = &*self.shared;
+        let mut guard = match lock.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.cancelled = true;
+        cvar.notify_one();
     }
 }
 
@@ -339,8 +453,8 @@ mod tests {
     use image::{ImageFormat, Rgb, RgbImage};
 
     use super::{
-        THUMB_MAX_DIM, cache_key_for, file_mtime, load_or_generate_thumbnail, prioritized_indices,
-        scan_wallpapers,
+        THUMB_MAX_DIM, cache_key_for, file_mtime, load_or_generate_thumbnail, scan_wallpapers,
+        window_indices,
     };
 
     static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -475,8 +589,9 @@ mod tests {
         assert!(load_or_generate_thumbnail(&found[2], Some(&cache_dir), THUMB_MAX_DIM).is_err());
 
         // Prioritized index ordering radiates from center.
-        assert_eq!(prioritized_indices(5, 2), vec![2, 3, 1, 4, 0]);
-        assert_eq!(prioritized_indices(0, 0), Vec::<usize>::new());
+        assert_eq!(window_indices(20, 10, 2), vec![10, 11, 9, 12, 8]);
+        assert_eq!(window_indices(20, 0, 2), vec![0, 1, 2]);
+        assert_eq!(window_indices(0, 0, 2), Vec::<usize>::new());
 
         Ok(())
     }
