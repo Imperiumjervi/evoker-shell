@@ -104,13 +104,6 @@ pub const WIDGET_POMODORO_BREAK_MAX: u16 = 60;
 /// Default Pomodoro break duration in minutes.
 pub const WIDGET_POMODORO_BREAK_DEFAULT: u16 = 5;
 
-/// Minimum allowed command widget execution timeout in seconds.
-pub const WIDGET_COMMAND_TIMEOUT_MIN_SECS: u64 = 1;
-/// Maximum allowed command widget execution timeout in seconds.
-pub const WIDGET_COMMAND_TIMEOUT_MAX_SECS: u64 = 120;
-/// Default command widget execution timeout in seconds.
-pub const WIDGET_COMMAND_TIMEOUT_DEFAULT_SECS: u64 = 15;
-
 /// Minimum allowed ping widget interval in milliseconds.
 pub const WIDGET_PING_INTERVAL_MIN_MS: u64 = 1000;
 /// Maximum allowed ping widget interval in milliseconds.
@@ -503,29 +496,21 @@ impl Default for PopupsConfig {
 pub enum WidgetKind {
     Pomodoro,
     Notes,
-    Command,
     Ping,
     #[serde(rename = "now_playing")]
     NowPlaying,
 }
 
 impl WidgetKind {
-    /// All five built-in desktop widgets in deterministic order.
-    pub const ALL: [Self; 5] = [
-        Self::Pomodoro,
-        Self::Notes,
-        Self::Command,
-        Self::Ping,
-        Self::NowPlaying,
-    ];
+    /// All four built-in desktop widgets in deterministic order.
+    pub const ALL: [Self; 4] = [Self::Pomodoro, Self::Notes, Self::Ping, Self::NowPlaying];
 
-    /// Canonical lowercase identifier (`"pomodoro"`, `"notes"`, `"command"`, `"ping"`, `"now_playing"`).
+    /// Canonical lowercase identifier (`"pomodoro"`, `"notes"`, `"ping"`, `"now_playing"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Pomodoro => "pomodoro",
             Self::Notes => "notes",
-            Self::Command => "command",
             Self::Ping => "ping",
             Self::NowPlaying => "now_playing",
         }
@@ -537,22 +522,64 @@ impl WidgetKind {
         match self {
             Self::Pomodoro => "widget-pomodoro",
             Self::Notes => "widget-notes",
-            Self::Command => "widget-command",
             Self::Ping => "widget-ping",
             Self::NowPlaying => "widget-now-playing",
         }
     }
 }
 
+/// Absorbs removed v0.2.0 `command_*` TOML keys without failing `deny_unknown_fields`
+/// and omits them when serializing configs back to disk.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct LegacyIgnored;
+
+impl<'de> Deserialize<'de> for LegacyIgnored {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let _ = serde::de::IgnoredAny::deserialize(deserializer)?;
+        Ok(Self)
+    }
+}
+
+fn deserialize_widget_kinds<'de, D>(deserializer: D) -> Result<Vec<WidgetKind>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Vec::<String>::deserialize(deserializer)?;
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        match item.as_str() {
+            "pomodoro" => out.push(WidgetKind::Pomodoro),
+            "notes" => out.push(WidgetKind::Notes),
+            "ping" => out.push(WidgetKind::Ping),
+            "now_playing" => out.push(WidgetKind::NowPlaying),
+            // Legacy v0.2.0 widget removed for security; ignore cleanly on load.
+            "command" => {}
+            other => {
+                return Err(serde::de::Error::unknown_variant(
+                    other,
+                    &["pomodoro", "notes", "ping", "now_playing"],
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// `[widgets]` configuration section (Etapa 4A).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WidgetsConfig {
+    #[serde(deserialize_with = "deserialize_widget_kinds")]
     pub enabled: Vec<WidgetKind>,
     pub pomodoro_work_mins: u16,
     pub pomodoro_break_mins: u16,
-    pub command_argv: Vec<String>,
-    pub command_timeout_secs: u64,
+    #[serde(rename = "command_argv", default, skip_serializing)]
+    _legacy_command_argv: LegacyIgnored,
+    #[serde(rename = "command_timeout_secs", default, skip_serializing)]
+    _legacy_command_timeout_secs: LegacyIgnored,
     pub ping_host: String,
     pub ping_interval_ms: u64,
     pub margin_x: i32,
@@ -565,8 +592,8 @@ impl Default for WidgetsConfig {
             enabled: Vec::new(),
             pomodoro_work_mins: WIDGET_POMODORO_WORK_DEFAULT,
             pomodoro_break_mins: WIDGET_POMODORO_BREAK_DEFAULT,
-            command_argv: vec!["uname".to_owned(), "-sr".to_owned()],
-            command_timeout_secs: WIDGET_COMMAND_TIMEOUT_DEFAULT_SECS,
+            _legacy_command_argv: LegacyIgnored,
+            _legacy_command_timeout_secs: LegacyIgnored,
             ping_host: WIDGET_PING_HOST_DEFAULT.to_owned(),
             ping_interval_ms: WIDGET_PING_INTERVAL_DEFAULT_MS,
             margin_x: WIDGET_MARGIN_DEFAULT_PX,
@@ -823,25 +850,6 @@ impl Config {
                 value: u64::from(self.widgets.pomodoro_break_mins),
                 min: u64::from(WIDGET_POMODORO_BREAK_MIN),
                 max: u64::from(WIDGET_POMODORO_BREAK_MAX),
-            });
-        }
-        if self.widgets.command_argv.is_empty() {
-            return Err(ConfigError::InvalidField {
-                field: "widgets.command_argv",
-                reason: "must contain at least an executable name",
-            });
-        }
-        for arg in &self.widgets.command_argv {
-            validate_non_empty_field("widgets.command_argv", arg)?;
-        }
-        if !(WIDGET_COMMAND_TIMEOUT_MIN_SECS..=WIDGET_COMMAND_TIMEOUT_MAX_SECS)
-            .contains(&self.widgets.command_timeout_secs)
-        {
-            return Err(ConfigError::OutOfRange {
-                field: "widgets.command_timeout_secs",
-                value: self.widgets.command_timeout_secs,
-                min: WIDGET_COMMAND_TIMEOUT_MIN_SECS,
-                max: WIDGET_COMMAND_TIMEOUT_MAX_SECS,
             });
         }
         validate_non_empty_field("widgets.ping_host", &self.widgets.ping_host)?;
@@ -1737,8 +1745,6 @@ metrics_interval_ms = 2000
         assert!(default_cfg.widgets.enabled.is_empty());
         assert_eq!(default_cfg.widgets.pomodoro_work_mins, 25);
         assert_eq!(default_cfg.widgets.pomodoro_break_mins, 5);
-        assert_eq!(default_cfg.widgets.command_argv, vec!["uname", "-sr"]);
-        assert_eq!(default_cfg.widgets.command_timeout_secs, 15);
         assert_eq!(default_cfg.widgets.ping_host, "1.1.1.1");
         assert_eq!(default_cfg.widgets.ping_interval_ms, 5000);
         assert_eq!(default_cfg.widgets.margin_x, 12);
@@ -1750,8 +1756,6 @@ metrics_interval_ms = 2000
 enabled = ["pomodoro", "notes", "ping", "now_playing"]
 pomodoro_work_mins = 50
 pomodoro_break_mins = 10
-command_argv = ["cargo", "check", "--release"]
-command_timeout_secs = 45
 ping_host = "9.9.9.9"
 ping_interval_ms = 2000
 margin_x = 16
@@ -1774,11 +1778,21 @@ margin_y = 20
         );
         assert_eq!(custom.widgets.pomodoro_work_mins, 50);
         assert_eq!(custom.widgets.pomodoro_break_mins, 10);
+        let legacy = Config::from_toml_str(
+            r#"
+[widgets]
+enabled = ["pomodoro", "command", "now_playing"]
+command_argv = ["uname", "-sr"]
+command_timeout_secs = 15
+"#,
+        )?;
         assert_eq!(
-            custom.widgets.command_argv,
-            vec!["cargo", "check", "--release"]
+            legacy.widgets.enabled,
+            vec![super::WidgetKind::Pomodoro, super::WidgetKind::NowPlaying]
         );
-        assert_eq!(custom.widgets.command_timeout_secs, 45);
+        let serialized = toml::to_string(&legacy)?;
+        assert!(!serialized.contains("command_argv"));
+        assert!(!serialized.contains("command_timeout_secs"));
         assert_eq!(custom.widgets.ping_host, "9.9.9.9");
         assert_eq!(custom.widgets.ping_interval_ms, 2000);
         assert_eq!(custom.widgets.margin_x, 16);
@@ -1813,34 +1827,6 @@ margin_y = 20
             Config::from_toml_str("[widgets]\npomodoro_break_mins = 61\n"),
             Err(ConfigError::OutOfRange {
                 field: "widgets.pomodoro_break_mins",
-                ..
-            })
-        ));
-        assert!(matches!(
-            Config::from_toml_str("[widgets]\ncommand_argv = []\n"),
-            Err(ConfigError::InvalidField {
-                field: "widgets.command_argv",
-                ..
-            })
-        ));
-        assert!(matches!(
-            Config::from_toml_str("[widgets]\ncommand_argv = [\"uname\", \"   \"]\n"),
-            Err(ConfigError::InvalidField {
-                field: "widgets.command_argv",
-                ..
-            })
-        ));
-        assert!(matches!(
-            Config::from_toml_str("[widgets]\ncommand_timeout_secs = 0\n"),
-            Err(ConfigError::OutOfRange {
-                field: "widgets.command_timeout_secs",
-                ..
-            })
-        ));
-        assert!(matches!(
-            Config::from_toml_str("[widgets]\ncommand_timeout_secs = 121\n"),
-            Err(ConfigError::OutOfRange {
-                field: "widgets.command_timeout_secs",
                 ..
             })
         ));

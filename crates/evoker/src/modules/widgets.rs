@@ -1,17 +1,15 @@
 //! Stage 4A Desktop TUI widgets (`Layer::Bottom`, `exclusive_zone = 0`):
 //! - `evoker:widget-pomodoro` — Focus/break timer with TUI progress bar and controls.
 //! - `evoker:widget-notes` — Compact checklist with atomic JSON persistence and quick input.
-//! - `evoker:widget-command` — Direct `argv` command runner (no shell) with bounded timeout.
 //! - `evoker:widget-ping` — Background ICMP latency probe with average and TUI sparkline.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
-use std::io::{self, Read as _};
+use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
 
 use calloop::channel::Sender;
 use evoker_core::{
@@ -33,8 +31,6 @@ pub const WIDGET_WIDTH: u32 = 276;
 pub const POMODORO_HEIGHT: u32 = 136;
 /// Logical height of `evoker:widget-notes`.
 pub const NOTES_HEIGHT: u32 = 196;
-/// Logical height of `evoker:widget-command`.
-pub const COMMAND_HEIGHT: u32 = 148;
 /// Logical height of `evoker:widget-ping`.
 pub const PING_HEIGHT: u32 = 140;
 /// Logical height of `evoker:widget-now-playing`.
@@ -47,23 +43,12 @@ const BUTTON_H: f32 = 22.0;
 const ROW_H: f32 = 20.0;
 const MAX_VISIBLE_NOTES: usize = 5;
 const MAX_NOTE_TEXT_CHARS: usize = 120;
-const MAX_COMMAND_OUTPUT_BYTES: usize = 4096;
-const MAX_COMMAND_LINES: usize = 3;
 const MAX_PING_SAMPLES: usize = 16;
 
 /// Background worker completions delivered over a `calloop` channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WidgetBgEvent {
-    CommandDone {
-        exit_code: Option<i32>,
-        timed_out: bool,
-        duration_ms: u64,
-        output_lines: Vec<String>,
-        error: Option<String>,
-    },
-    PingDone {
-        sample: PingSample,
-    },
+    PingDone { sample: PingSample },
 }
 
 /// Physical-pixel clickable region recorded during widget rendering.
@@ -717,297 +702,6 @@ pub fn draw_notes_widget(
 }
 
 // ============================================================================
-// 3. Command / Snippet Widget
-// ============================================================================
-
-/// Execution state of `evoker:widget-command`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommandRunStatus {
-    Idle,
-    Running,
-    Ok(i32),
-    Error(String),
-}
-
-/// Clickable button inside `evoker:widget-command`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandHitTarget {
-    Run,
-}
-
-/// State of `evoker:widget-command`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandWidgetState {
-    pub argv: Vec<String>,
-    pub timeout_secs: u64,
-    pub status: CommandRunStatus,
-    pub output_lines: Vec<String>,
-    pub last_duration_ms: Option<u64>,
-    pub last_exit_code: Option<i32>,
-    pub hovered: Option<CommandHitTarget>,
-}
-
-impl CommandWidgetState {
-    #[must_use]
-    pub fn from_config(cfg: &WidgetsConfig) -> Self {
-        Self {
-            argv: cfg.command_argv.clone(),
-            timeout_secs: cfg.command_timeout_secs,
-            status: CommandRunStatus::Idle,
-            output_lines: Vec::new(),
-            last_duration_ms: None,
-            last_exit_code: None,
-            hovered: None,
-        }
-    }
-
-    pub fn reconfigure(&mut self, cfg: &WidgetsConfig) {
-        self.argv.clone_from(&cfg.command_argv);
-        self.timeout_secs = cfg.command_timeout_secs;
-    }
-
-    #[must_use]
-    pub fn is_running(&self) -> bool {
-        matches!(self.status, CommandRunStatus::Running)
-    }
-
-    pub fn mark_running(&mut self) {
-        self.status = CommandRunStatus::Running;
-    }
-
-    pub fn apply_result(
-        &mut self,
-        exit_code: Option<i32>,
-        timed_out: bool,
-        duration_ms: u64,
-        output_lines: Vec<String>,
-        error: Option<String>,
-    ) {
-        self.last_duration_ms = Some(duration_ms);
-        self.last_exit_code = exit_code;
-        self.output_lines = output_lines;
-        if let Some(err) = error {
-            self.status = CommandRunStatus::Error(err);
-        } else if timed_out {
-            self.status = CommandRunStatus::Error("TIMEOUT".to_owned());
-        } else if exit_code == Some(0) {
-            self.status = CommandRunStatus::Ok(0);
-        } else {
-            let code = exit_code.unwrap_or(-1);
-            self.status = CommandRunStatus::Error(format!("EXIT {code}"));
-        }
-    }
-
-    pub fn set_hovered(&mut self, target: Option<CommandHitTarget>) -> bool {
-        if self.hovered == target {
-            return false;
-        }
-        self.hovered = target;
-        true
-    }
-}
-
-/// Spawns an ephemeral worker thread to run `argv` directly (no shell) with bounded timeout.
-pub fn spawn_command_run(argv: Vec<String>, timeout: Duration, tx: Sender<WidgetBgEvent>) {
-    let _ = thread::Builder::new()
-        .name("evoker-wcmd".to_owned())
-        .spawn(move || {
-            let start = Instant::now();
-            let Some((program, args)) = argv.split_first() else {
-                let _ = tx.send(WidgetBgEvent::CommandDone {
-                    exit_code: None,
-                    timed_out: false,
-                    duration_ms: 0,
-                    output_lines: Vec::new(),
-                    error: Some("empty argv".to_owned()),
-                });
-                return;
-            };
-
-            let mut child = match Command::new(program)
-                .args(args)
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-            {
-                Ok(child) => child,
-                Err(err) => {
-                    let _ = tx.send(WidgetBgEvent::CommandDone {
-                        exit_code: None,
-                        timed_out: false,
-                        duration_ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(0),
-                        output_lines: Vec::new(),
-                        error: Some(truncate_chars(&err.to_string(), 32)),
-                    });
-                    return;
-                }
-            };
-
-            let mut timed_out = false;
-            let exit_code = loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break status.code(),
-                    Ok(None) => {
-                        if start.elapsed() >= timeout {
-                            timed_out = true;
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            break None;
-                        }
-                        thread::sleep(Duration::from_millis(25));
-                    }
-                    Err(_) => break None,
-                }
-            };
-
-            let mut combined = String::new();
-            if let Some(mut stdout) = child.stdout.take() {
-                let mut buf = Vec::new();
-                let _ = stdout
-                    .by_ref()
-                    .take(MAX_COMMAND_OUTPUT_BYTES as u64)
-                    .read_to_end(&mut buf);
-                combined.push_str(&String::from_utf8_lossy(&buf));
-            }
-            if combined.trim().is_empty()
-                && let Some(mut stderr) = child.stderr.take()
-            {
-                let mut buf = Vec::new();
-                let _ = stderr
-                    .by_ref()
-                    .take(MAX_COMMAND_OUTPUT_BYTES as u64)
-                    .read_to_end(&mut buf);
-                combined.push_str(&String::from_utf8_lossy(&buf));
-            }
-
-            let output_lines = combined
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .take(MAX_COMMAND_LINES)
-                .map(|line| truncate_chars(line, 34))
-                .collect();
-
-            let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(0);
-            let _ = tx.send(WidgetBgEvent::CommandDone {
-                exit_code,
-                timed_out,
-                duration_ms,
-                output_lines,
-                error: None,
-            });
-        });
-}
-
-/// Renders `evoker:widget-command` onto an opaque pixmap.
-pub fn draw_command_widget(
-    pixmap: &mut Pixmap,
-    text: &mut TextEngine,
-    palette: &Palette,
-    scale: ScaleFactor,
-    state: &CommandWidgetState,
-) -> WidgetLayout<CommandHitTarget> {
-    let mut layout = WidgetLayout::default();
-    let badge = match &state.status {
-        CommandRunStatus::Idle => "LISTO".to_owned(),
-        CommandRunStatus::Running => "EJECUTANDO...".to_owned(),
-        CommandRunStatus::Ok(code) => format!("OK ({code})"),
-        CommandRunStatus::Error(msg) => format!("ERR · {}", truncate_chars(msg, 12)),
-    };
-    let (inner_x, inner_w, mut y, border_px) = paint_widget_chrome(
-        pixmap,
-        text,
-        palette,
-        scale,
-        "[ COMANDO ]",
-        Some(&badge),
-        state.is_running(),
-    );
-
-    let row_h = scale.snap_px(18.0).max(1);
-    let row_hu = u32::try_from(row_h).unwrap_or(1);
-
-    let cmd_preview = format!("$ {}", truncate_chars(&state.argv.join(" "), 31));
-    let _ = draw_text_in_band(
-        pixmap,
-        text,
-        inner_x,
-        y,
-        row_hu,
-        &cmd_preview,
-        palette.accent1,
-    );
-    y = y.saturating_add(row_h).saturating_add(scale.snap_px(2.0));
-
-    // Up to 3 lines of output.
-    for i in 0..MAX_COMMAND_LINES {
-        if let Some(line) = state.output_lines.get(i) {
-            let _ = draw_text_in_band(pixmap, text, inner_x, y, row_hu, line, palette.fg);
-        } else if i == 0 && state.output_lines.is_empty() {
-            let placeholder = if state.is_running() {
-                "Ejecutando comando..."
-            } else {
-                "(sin salida aun)"
-            };
-            let _ = draw_text_in_band(pixmap, text, inner_x, y, row_hu, placeholder, palette.muted);
-        }
-        y = y.saturating_add(row_h);
-    }
-
-    y = y.saturating_add(scale.snap_px(4.0));
-    let btn_h = scale.snap_px(BUTTON_H).max(1);
-    let dur_w = scale.snap_px(110.0).max(60);
-    let dur_label = match (state.last_exit_code, state.last_duration_ms) {
-        (Some(code), Some(ms)) => format!("RC:{code}  {ms}ms"),
-        (None, Some(ms)) => format!("{ms}ms"),
-        _ => format!("MAX {}s", state.timeout_secs),
-    };
-    let _ = draw_text_in_band(
-        pixmap,
-        text,
-        inner_x,
-        y,
-        u32::try_from(btn_h).unwrap_or(1),
-        &dur_label,
-        palette.muted,
-    );
-
-    let run_w = inner_w
-        .saturating_sub(dur_w)
-        .saturating_sub(scale.snap_px(4.0))
-        .max(64);
-    let rx = inner_x.saturating_add(inner_w).saturating_sub(run_w);
-    let label = if state.is_running() {
-        "EJECUTANDO..."
-    } else {
-        "EJECUTAR"
-    };
-    draw_button(
-        pixmap,
-        text,
-        palette,
-        border_px,
-        rx,
-        y,
-        run_w,
-        btn_h,
-        label,
-        state.hovered == Some(CommandHitTarget::Run),
-        state.is_running(),
-    );
-    layout.regions.push(WidgetHitRegion {
-        x: rx,
-        y,
-        w: u32::try_from(run_w).unwrap_or(1),
-        h: u32::try_from(btn_h).unwrap_or(1),
-        target: CommandHitTarget::Run,
-    });
-
-    layout
-}
-
-// ============================================================================
 // 4. Ping / Latency Widget
 // ============================================================================
 
@@ -1298,9 +992,37 @@ pub fn draw_ping_widget(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NowPlayingHitTarget {
     Header,
+    ProgressBar,
     Prev,
     PlayPause,
     Next,
+}
+
+impl WidgetLayout<NowPlayingHitTarget> {
+    /// Computes the target playback position in microseconds when `(px, py)` hits the progress bar.
+    #[must_use]
+    pub fn hit_test_seek_us(&self, px: i32, py: i32, length_us: u64) -> Option<u64> {
+        if length_us == 0 {
+            return None;
+        }
+        let bar = self
+            .regions
+            .iter()
+            .find(|r| r.target == NowPlayingHitTarget::ProgressBar && r.contains(px, py))?;
+        if bar.w == 0 {
+            return None;
+        }
+        let max_w = i32::try_from(bar.w).unwrap_or(i32::MAX);
+        let rel_x = px.saturating_sub(bar.x).clamp(0, max_w);
+        let ratio = (f64::from(rel_x) / f64::from(bar.w)).clamp(0.0, 1.0);
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let target = (ratio * (length_us as f64)).round() as u64;
+        Some(target.min(length_us))
+    }
 }
 
 /// Lightweight view model fed from `MprisState::active_player()` into `draw_now_playing_widget`.
@@ -1312,6 +1034,7 @@ pub struct NowPlayingView {
     pub progress: f32,
     pub can_prev: bool,
     pub can_next: bool,
+    pub can_seek: bool,
     pub has_player: bool,
     pub hovered: Option<NowPlayingHitTarget>,
 }
@@ -1325,6 +1048,7 @@ impl Default for NowPlayingView {
             progress: 0.0,
             can_prev: false,
             can_next: false,
+            can_seek: false,
             has_player: false,
             hovered: None,
         }
@@ -1404,10 +1128,12 @@ pub fn draw_now_playing_widget(
         .saturating_add(artist_h)
         .saturating_add(scale.snap_px(6.0));
 
-    // TUI progress bar (100% opaque, sharp corners).
+    // Interactive TUI progress bar (100% opaque, sharp corners).
     let bar_h = scale.snap_px(10.0).max(4);
     let bar_hu = u32::try_from(bar_h).unwrap_or(4);
     let inner_wu = u32::try_from(inner_w).unwrap_or(1);
+    let bar_hovered =
+        view.has_player && view.can_seek && view.hovered == Some(NowPlayingHitTarget::ProgressBar);
     fill_rect(pixmap, inner_x, y, inner_wu, bar_hu, palette.chip_bg);
     stroke_rect_border(
         pixmap,
@@ -1416,8 +1142,21 @@ pub fn draw_now_playing_widget(
         inner_wu,
         bar_hu,
         border_px,
-        palette.border,
+        if bar_hovered {
+            palette.accent1
+        } else {
+            palette.border
+        },
     );
+    let hit_pad = scale.snap_px(2.0).max(1);
+    let hit_pad_u = u32::try_from(hit_pad).unwrap_or(1);
+    layout.regions.push(WidgetHitRegion {
+        x: inner_x,
+        y: y.saturating_sub(hit_pad),
+        w: inner_wu,
+        h: bar_hu.saturating_add(hit_pad_u.saturating_mul(2)),
+        target: NowPlayingHitTarget::ProgressBar,
+    });
     let clamped_progress = if view.progress.is_finite() {
         view.progress.clamp(0.0, 1.0)
     } else {
@@ -1494,10 +1233,26 @@ impl WidgetsLayoutStore {
     /// Loads saved widget positions from `path`, falling back to empty defaults on missing or invalid JSON.
     #[must_use]
     pub fn load_from_file(path: &Path) -> Self {
-        match fs::read_to_string(path) {
-            Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
-            Err(_) => Self::default(),
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let Ok(parsed) = serde_json::from_str::<BTreeMap<String, WidgetPosition>>(&raw) else {
+            return Self::default();
+        };
+        let mut positions = BTreeMap::new();
+        for (k, pos) in parsed {
+            let kind = match k.as_str() {
+                "pomodoro" => Some(WidgetKind::Pomodoro),
+                "notes" => Some(WidgetKind::Notes),
+                "ping" => Some(WidgetKind::Ping),
+                "now_playing" => Some(WidgetKind::NowPlaying),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                positions.insert(kind, pos);
+            }
         }
+        Self { positions }
     }
 
     /// Atomically persists widget positions to `path` (`write temp` + `rename`).
@@ -1714,11 +1469,10 @@ mod tests {
     use crate::wayland::output::ScaleFactor;
 
     use super::{
-        COMMAND_HEIGHT, CommandHitTarget, CommandWidgetState, NOTES_HEIGHT, NOW_PLAYING_HEIGHT,
-        NotesHitTarget, NotesWidgetState, NowPlayingHitTarget, NowPlayingView, PING_HEIGHT,
-        POMODORO_HEIGHT, PingHitTarget, PingSample, PingWidgetState, PomodoroHitTarget,
-        PomodoroPhase, PomodoroWidgetState, WIDGET_WIDTH, WidgetPosition, WidgetsLayoutStore,
-        clamp_widget_pos, draw_command_widget, draw_notes_widget, draw_now_playing_widget,
+        NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget, NotesWidgetState, NowPlayingHitTarget,
+        NowPlayingView, PING_HEIGHT, POMODORO_HEIGHT, PingHitTarget, PingSample, PingWidgetState,
+        PomodoroHitTarget, PomodoroPhase, PomodoroWidgetState, WIDGET_WIDTH, WidgetPosition,
+        WidgetsLayoutStore, clamp_widget_pos, draw_notes_widget, draw_now_playing_widget,
         draw_ping_widget, draw_pomodoro_widget, is_widget_header_y, parse_ping_output,
     };
 
@@ -1840,18 +1594,6 @@ mod tests {
                 .any(|r| r.target == NotesHitTarget::ClearDone)
         );
 
-        // 3. Command
-        let mut pix = Pixmap::new(WIDGET_WIDTH, COMMAND_HEIGHT).expect("pixmap");
-        let mut cmd = CommandWidgetState::from_config(&WidgetsConfig::default());
-        cmd.apply_result(Some(0), false, 12, vec!["Linux 6.12.0".to_owned()], None);
-        let cmd_layout = draw_command_widget(&mut pix, &mut text, &palette, scale, &cmd);
-        assert_opaque(&pix);
-        let run_btn = cmd_layout.regions[0];
-        assert_eq!(
-            cmd_layout.hit_test(run_btn.x + 2, run_btn.y + 2),
-            Some(CommandHitTarget::Run)
-        );
-
         // 4. Ping
         let mut pix = Pixmap::new(WIDGET_WIDTH, PING_HEIGHT).expect("pixmap");
         let mut ping = PingWidgetState::from_config(&WidgetsConfig::default());
@@ -1875,10 +1617,27 @@ mod tests {
             progress: 0.42,
             can_prev: true,
             can_next: true,
+            can_seek: true,
             has_player: true,
             hovered: Some(NowPlayingHitTarget::PlayPause),
         };
         let np_layout = draw_now_playing_widget(&mut pix, &mut text, &palette, scale, &active_view);
+        let bar = np_layout
+            .regions
+            .iter()
+            .find(|r| r.target == NowPlayingHitTarget::ProgressBar)
+            .expect("progress bar hit region");
+        let mid_x = bar.x + i32::try_from(bar.w / 2).unwrap_or(0);
+        let mid_y = bar.y + i32::try_from(bar.h / 2).unwrap_or(0);
+        assert_eq!(
+            np_layout.hit_test(mid_x, mid_y),
+            Some(NowPlayingHitTarget::ProgressBar)
+        );
+        let seek_mid = np_layout
+            .hit_test_seek_us(mid_x, mid_y, 200_000_000)
+            .expect("seek target");
+        assert!((95_000_000..=105_000_000).contains(&seek_mid));
+        assert_eq!(np_layout.hit_test_seek_us(mid_x, mid_y, 0), None);
         assert_opaque(&pix);
         for target in [
             NowPlayingHitTarget::Header,

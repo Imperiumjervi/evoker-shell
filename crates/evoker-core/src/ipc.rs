@@ -214,7 +214,6 @@ pub use crate::config::WidgetKind;
 pub enum WidgetTarget {
     Pomodoro,
     Notes,
-    Command,
     Ping,
     NowPlaying,
     All,
@@ -251,7 +250,6 @@ pub enum WidgetAction {
     Status,
     Pomodoro { action: PomodoroAction },
     Notes { action: NotesAction },
-    CommandRun,
     PingNow,
 }
 
@@ -448,8 +446,6 @@ pub struct WidgetsStatus {
     pub pomodoro_cycles: u32,
     pub notes_total: usize,
     pub notes_done: usize,
-    pub command_running: bool,
-    pub command_exit_code: Option<i32>,
     pub ping_host: String,
     pub ping_last_ms: Option<u32>,
 }
@@ -1283,9 +1279,6 @@ mod tests {
                 },
             },
             IpcRequest::Widget {
-                action: super::WidgetAction::CommandRun,
-            },
-            IpcRequest::Widget {
                 action: super::WidgetAction::PingNow,
             },
         ];
@@ -1320,8 +1313,6 @@ mod tests {
             pomodoro_cycles: 2,
             notes_total: 3,
             notes_done: 1,
-            command_running: false,
-            command_exit_code: Some(0),
             ping_host: "1.1.1.1".to_owned(),
             ping_last_ms: Some(18),
         };

@@ -83,7 +83,7 @@ impl SettingsTab {
             Self::General => 8,
             // bars.height, bars.always_visible, 10 top modules, 10 bottom modules
             Self::Bars => 2 + ALL_BAR_MODULES.len() * 2,
-            // 5 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
+            // 4 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
             Self::Widgets => WidgetKind::ALL.len() + 4,
             // rec_dir, rec_audio, rec_remux_mp4
             Self::Capture => 3,
@@ -412,7 +412,7 @@ impl SettingsState {
         matches!(
             (self.tab, idx),
             (SettingsTab::General, 0 | 3 | 6)
-                | (SettingsTab::Widgets, 7)
+                | (SettingsTab::Widgets, 6)
                 | (SettingsTab::Capture, 0)
         )
     }
@@ -422,7 +422,7 @@ impl SettingsState {
             (SettingsTab::General, 0) => Some(&mut self.draft.wallpaper.dir),
             (SettingsTab::General, 3) => Some(&mut self.draft.general.font_primary),
             (SettingsTab::General, 6) => Some(&mut self.draft.general.terminal),
-            (SettingsTab::Widgets, 7) => Some(&mut self.draft.widgets.ping_host),
+            (SettingsTab::Widgets, 6) => Some(&mut self.draft.widgets.ping_host),
             (SettingsTab::Capture, 0) => Some(&mut self.draft.capture.rec_dir),
             _ => None,
         }
@@ -432,7 +432,7 @@ impl SettingsState {
         self.banner = None;
         match (self.tab, idx) {
             (SettingsTab::General, 0 | 3 | 6)
-            | (SettingsTab::Widgets, 7)
+            | (SettingsTab::Widgets, 6)
             | (SettingsTab::Capture, 0) => {
                 self.editing_text = true;
                 SettingsOutcome::Redraw
@@ -528,7 +528,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Widgets, 5) => {
+            (SettingsTab::Widgets, 4) => {
                 let next = step_u16(
                     self.draft.widgets.pomodoro_work_mins,
                     dir,
@@ -541,7 +541,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Widgets, 6) => {
+            (SettingsTab::Widgets, 5) => {
                 let next = step_u16(
                     self.draft.widgets.pomodoro_break_mins,
                     dir,
@@ -554,7 +554,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Widgets, 8) => {
+            (SettingsTab::Widgets, 7) => {
                 let next = step_u64(
                     self.draft.widgets.ping_interval_ms,
                     dir,
@@ -1441,56 +1441,53 @@ pub fn draw_settings(
                 text_engine,
                 &mut layout,
                 ctx,
-                5,
+                4,
                 y,
                 "widgets.pomodoro_work_mins",
                 &work_str,
-                sel == 5,
+                sel == 4,
                 hov,
             );
             y = y.saturating_add(row_step);
-
             let break_str = format!("{} min", draft.widgets.pomodoro_break_mins);
             draw_stepper_row(
                 pixmap,
                 text_engine,
                 &mut layout,
                 ctx,
-                6,
+                5,
                 y,
                 "widgets.pomodoro_break_mins",
                 &break_str,
-                sel == 6,
+                sel == 5,
                 hov,
             );
             y = y.saturating_add(row_step);
-
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
                 ctx,
-                7,
+                6,
                 y,
                 "widgets.ping_host",
                 &draft.widgets.ping_host,
-                sel == 7,
-                hov == Some(SettingsHit::Row(7)),
-                sel == 7 && state.is_editing_text(),
+                sel == 6,
+                hov == Some(SettingsHit::Row(6)),
+                sel == 6 && state.is_editing_text(),
             );
             y = y.saturating_add(row_step);
-
             let interval_str = format!("{} ms", draft.widgets.ping_interval_ms);
             draw_stepper_row(
                 pixmap,
                 text_engine,
                 &mut layout,
                 ctx,
-                8,
+                7,
                 y,
                 "widgets.ping_interval_ms",
                 &interval_str,
-                sel == 8,
+                sel == 7,
                 hov,
             );
         }
@@ -1688,8 +1685,8 @@ mod tests {
         // Toggle widgets.enabled: now_playing (row 4), ping (row 3), then pomodoro (row 0)
         // -> deterministic order [Pomodoro, Ping, NowPlaying].
         st.select_tab(SettingsTab::Widgets);
-        assert_eq!(st.click(SettingsHit::Row(4)), SettingsOutcome::Redraw);
         assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+        assert_eq!(st.click(SettingsHit::Row(2)), SettingsOutcome::Redraw);
         assert_eq!(st.click(SettingsHit::Row(0)), SettingsOutcome::Redraw);
         assert_eq!(
             st.draft().widgets.enabled,
@@ -1728,20 +1725,20 @@ mod tests {
         // Widgets -> ping_interval_ms (row 8, step 1000)
         st.select_tab(SettingsTab::Widgets);
         let initial = st.draft().widgets.ping_interval_ms;
-        st.click(SettingsHit::StepInc(8));
+        st.click(SettingsHit::StepInc(7));
         assert_eq!(
             st.draft().widgets.ping_interval_ms,
             initial + PING_INTERVAL_STEP_MS
         );
         for _ in 0..100 {
-            st.click(SettingsHit::StepDec(8));
+            st.click(SettingsHit::StepDec(7));
         }
         assert_eq!(
             st.draft().widgets.ping_interval_ms,
             WIDGET_PING_INTERVAL_MIN_MS
         );
         for _ in 0..100 {
-            st.click(SettingsHit::StepInc(8));
+            st.click(SettingsHit::StepInc(7));
         }
         assert_eq!(
             st.draft().widgets.ping_interval_ms,

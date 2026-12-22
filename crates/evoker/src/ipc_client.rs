@@ -284,9 +284,6 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
                 action: NotesAction::ClearDone,
             },
         },
-        ["widget", "command", "run"] => IpcRequest::Widget {
-            action: WidgetAction::CommandRun,
-        },
         ["widget", "ping", "now"] => IpcRequest::Widget {
             action: WidgetAction::PingNow,
         },
@@ -352,11 +349,10 @@ fn parse_widget_kind(raw: &str) -> Result<WidgetKind, String> {
     match raw {
         "pomodoro" => Ok(WidgetKind::Pomodoro),
         "notes" => Ok(WidgetKind::Notes),
-        "command" => Ok(WidgetKind::Command),
         "ping" => Ok(WidgetKind::Ping),
         "now_playing" | "now-playing" | "media" => Ok(WidgetKind::NowPlaying),
         other => Err(format!(
-            "invalid widget `{other}`: expected `pomodoro`, `notes`, `command`, `ping`, or `now_playing`"
+            "invalid widget `{other}`: expected `pomodoro`, `notes`, `ping`, or `now_playing`"
         )),
     }
 }
@@ -365,12 +361,11 @@ fn parse_widget_target(raw: &str) -> Result<WidgetTarget, String> {
     match raw {
         "pomodoro" => Ok(WidgetTarget::Pomodoro),
         "notes" => Ok(WidgetTarget::Notes),
-        "command" => Ok(WidgetTarget::Command),
         "ping" => Ok(WidgetTarget::Ping),
         "now_playing" | "now-playing" | "media" => Ok(WidgetTarget::NowPlaying),
         "all" => Ok(WidgetTarget::All),
         other => Err(format!(
-            "invalid widget target `{other}`: expected `pomodoro`, `notes`, `command`, `ping`, `now_playing`, or `all`"
+            "invalid widget target `{other}`: expected `pomodoro`, `notes`, `ping`, `now_playing`, or `all`"
         )),
     }
 }
@@ -607,12 +602,8 @@ mod tests {
                 },
             }
         );
-        assert_eq!(
-            parse_ctl_subcommand(&["widget", "command", "run"])?,
-            IpcRequest::Widget {
-                action: WidgetAction::CommandRun,
-            }
-        );
+        assert!(parse_ctl_subcommand(&["widget", "command", "run"]).is_err());
+        assert!(parse_ctl_subcommand(&["widget", "toggle", "command"]).is_err());
         assert_eq!(
             parse_ctl_subcommand(&["widget", "ping", "now"])?,
             IpcRequest::Widget {
