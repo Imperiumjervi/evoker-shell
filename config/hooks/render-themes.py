@@ -29,6 +29,8 @@ QT6CT_CONF = HOME / ".config/qt6ct/qt6ct.conf"
 QT5CT_CONF = HOME / ".config/qt5ct/qt5ct.conf"
 SDDM_THEME_CONF_USER = pathlib.Path("/usr/share/sddm/themes/evoker/theme.conf.user")
 SDDM_CACHE_CONF = CACHE_DIR / "sddm-theme.conf"
+RMPC_EVOKER_DIR = HOME / ".config/evoker/rmpc"
+RMPC_EVOKER_THEME = RMPC_EVOKER_DIR / "themes/evoker.ron"
 
 Q = chr(34)
 NL = chr(10)
@@ -244,6 +246,131 @@ def sync_sddm_theme(pal):
         except OSError:
             pass
 
+def notify_evoker_rmpc(theme_path):
+    target_dir = str(RMPC_EVOKER_DIR)
+    proc_root = pathlib.Path("/proc")
+    if not proc_root.is_dir():
+        return
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            parts = (entry / "cmdline").read_bytes().split(bytes([0]))
+            args = [b.decode("utf-8", "ignore") for b in parts if b]
+        except OSError:
+            continue
+        if not args or pathlib.Path(args[0]).name != "rmpc":
+            continue
+        if any(target_dir in a for a in args[1:]):
+            subprocess.run(
+                ["rmpc", "remote", "--pid", entry.name, "set", "theme", str(theme_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+def write_rmpc_theme(pal):
+    bg, surf, chip, brd, fg, muted, acc1, acc2 = unpack_pal(pal)
+    RMPC_EVOKER_THEME.parent.mkdir(parents=True, exist_ok=True)
+    sq = chr(39)
+    bars = ", ".join(f"{sq}{c}{sq}" for c in ["⡀", "⣀", "⣄", "⣤", "⣦", "⣶", "⣷", "⣿"])
+    inv_bars = ", ".join(f"{sq}{c}{sq}" for c in ["⠁", "⠉", "⠋", "⠛", "⠟", "⠿", "⡿", "⣿"])
+    theme_ron = f"""#![enable(implicit_some)]
+#![enable(unwrap_newtypes)]
+#![enable(unwrap_variant_newtypes)]
+(
+    background_color: "{bg}",
+    text_color: "{fg}",
+    header_background_color: "{bg}",
+    modal_background_color: "{surf}",
+    modal_backdrop: true,
+    preview_label_style: (fg: "{acc2}"),
+    preview_metadata_group_style: (fg: "{acc2}", modifiers: "Bold"),
+    highlighted_item_style: (fg: "{acc1}", modifiers: "Bold"),
+    current_item_style: (fg: "{bg}", bg: "{acc1}", modifiers: "Bold"),
+    borders_style: (fg: "{brd}"),
+    highlight_border_style: (fg: "{acc1}"),
+    level_styles: (
+        info: (fg: "{acc1}", bg: "{bg}"),
+        warn: (fg: "{acc2}", bg: "{bg}"),
+        error: (fg: "#E06C75", bg: "{bg}"),
+        debug: (fg: "{muted}", bg: "{bg}"),
+        trace: (fg: "{muted}", bg: "{bg}"),
+    ),
+    progress_bar: (
+        symbols: ["─", "─", "█", "─", "─"],
+        track_style: (fg: "{brd}"),
+        elapsed_style: (fg: "{acc1}"),
+        thumb_style: (fg: "{acc1}"),
+        use_track_when_empty: true,
+    ),
+    scrollbar: (
+        symbols: ["│", "█", "▲", "▼"],
+        track_style: (fg: "{brd}"),
+        ends_style: (fg: "{brd}"),
+        thumb_style: (fg: "{acc1}"),
+    ),
+    tab_bar: (
+        active_style: (fg: "{bg}", bg: "{acc1}", modifiers: "Bold"),
+        inactive_style: (fg: "{muted}"),
+    ),
+    browser_column_widths: [18, 32, 50],
+    symbols: (
+        song: "├─ 󰎆 ",
+        dir: " ",
+        playlist: "P",
+        marker: "M",
+        ellipsis: "...",
+        song_style: None,
+        dir_style: (fg: "{muted}"),
+        playlist_style: None,
+    ),
+    cava: (
+        bg_color: "{bg}",
+        orientation: Horizontal,
+        bar_symbols: [{bars}],
+        inverted_bar_symbols: [{inv_bars}],
+        bar_color: Rows(["{muted}", "{acc1}", "{acc2}"]),
+    ),
+    layout: Split(
+        direction: Horizontal,
+        panes: [
+            (
+                size: "38",
+                pane: Split(
+                    direction: Vertical,
+                    panes: [
+                        (size: "16", borders: "ALL", border_symbols: Plain, pane: Pane(AlbumArt)),
+                        (size: "5", borders: "ALL", border_symbols: Plain, pane: Split(
+                            direction: Vertical,
+                            panes: [
+                                (size: "1", pane: Component("title")),
+                                (size: "1", pane: Component("artist_and_album")),
+                                (size: "1", pane: Pane(Property(content: [(kind: Property(Status(QueueLength()))), (kind: Text(" songs / ")), (kind: Property(Status(QueueTimeTotal()))), (kind: Text(" total"))], align: Center))),
+                            ],
+                        )),
+                        (size: "100%", borders: "ALL", border_symbols: Plain, pane: Pane(Lyrics)),
+                    ],
+                ),
+            ),
+            (
+                size: "100%",
+                pane: Split(
+                    direction: Vertical,
+                    panes: [
+                        (size: "3", borders: "ALL", border_symbols: Plain, border_title: [(kind: Text(" ")), (kind: Property(Status(Elapsed))), (kind: Text(" / ")), (kind: Property(Status(Duration))), (kind: Group([(kind: Text(" (")), (kind: Property(Status(Bitrate))), (kind: Text(" kbps)"))])), (kind: Text(" [")), (kind: Property(Status(RepeatV2(on_label: "R", off_label: "R", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"))))), (kind: Text(" ")), (kind: Property(Status(RandomV2(on_label: "z", off_label: "z", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"))))), (kind: Text(" ")), (kind: Property(Status(ConsumeV2(on_label: "c", off_label: "c", oneshot_label: "c", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"), oneshot_style: (fg: "{acc2}", modifiers: "Bold"))))), (kind: Text(" ")), (kind: Property(Status(SingleV2(on_label: "1", off_label: "1", oneshot_label: "1", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"), oneshot_style: (fg: "{acc2}", modifiers: "Bold"))))), (kind: Text("] "))], border_title_alignment: Left, pane: Pane(ProgressBar)),
+                        (size: "1", pane: Pane(Tabs)),
+                        (size: "100%", pane: Pane(TabContent)),
+                        (size: "6", borders: "ALL", border_symbols: Plain, pane: Pane(Cava)),
+                    ],
+                ),
+            ),
+        ],
+    ),
+)
+"""
+    RMPC_EVOKER_THEME.write_text(theme_ron, encoding="utf-8")
+    notify_evoker_rmpc(RMPC_EVOKER_THEME)
+
 def write_standalone_themes(pal):
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     bg, surf, chip, brd, fg, muted, acc1, acc2 = unpack_pal(pal)
@@ -393,6 +520,7 @@ def write_standalone_themes(pal):
         f"theme[process_end]={Q}#E06C75{Q}",
     ]
     (BTOP_THEMES / "evoker.theme").write_text(NL.join(btop_lines) + NL)
+    write_rmpc_theme(pal)
 
 def broadcast_osc(seq_path):
     if not seq_path.is_file():
