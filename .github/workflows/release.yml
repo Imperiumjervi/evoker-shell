@@ -6,28 +6,31 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release:
     name: Build and Publish Linux x86_64 Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Linux/Wayland build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libpam0g-dev libpulse-dev fonts-jetbrains-mono fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libpam0g-dev libpulse-dev fonts-jetbrains-mono fonts-noto-cjk shellcheck
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust toolchain (rustup stable, edition 2024)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Run quality gates
         run: |
@@ -36,33 +39,51 @@ jobs:
           cargo test --workspace
           cargo clippy --workspace --no-default-features -- -D warnings
           sh -n scripts/install.sh
+          sh -n scripts/uninstall.sh
           sh -n scripts/install-sddm.sh
+          shellcheck scripts/install.sh scripts/uninstall.sh scripts/install-sddm.sh
           python3 -m py_compile config/hooks/render-themes.py
+          python3 scripts/check-line-limits.py
 
       - name: Build release binary
         run: cargo build --release -p evoker
+
+      - name: Smoke test binary (--version and ldd portability)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./target/release/evoker --version
+          ldd target/release/evoker
+          if ldd target/release/evoker | grep -q 'not found'; then
+            echo "ERROR: unresolved shared library in release binary" >&2
+            exit 1
+          fi
+          echo "Max GLIBC symbols required:"
+          objdump -T target/release/evoker | grep -oE 'GLIBC_[0-9]+[.][0-9]+' | sort -Vu | tail -n 5 || true
 
       - name: Package tarball and SHA256SUMS
         shell: bash
         run: |
           set -euo pipefail
-          TAG=${GITHUB_REF_NAME}
-          STAGE=dist/evoker-${TAG}-linux-x86_64
-          mkdir -p ${STAGE}/config ${STAGE}/scripts ${STAGE}/sddm
-          cp target/release/evoker ${STAGE}/evoker
-          cp README.md ${STAGE}/README.md
-          test -f LICENSE && cp LICENSE ${STAGE}/LICENSE || true
-          cp config/config.example.toml ${STAGE}/config/
-          test -f config/niri-shell-switcher-evoker.fish && cp config/niri-shell-switcher-evoker.fish ${STAGE}/config/ || true
-          cp scripts/install.sh ${STAGE}/scripts/
-          cp scripts/install-sddm.sh ${STAGE}/scripts/
-          test -f scripts/install.fish && cp scripts/install.fish ${STAGE}/scripts/ || true
-          cp -r sddm/evoker ${STAGE}/sddm/
-          tar -czf evoker-${TAG}-linux-x86_64.tar.gz -C dist evoker-${TAG}-linux-x86_64
-          sha256sum evoker-${TAG}-linux-x86_64.tar.gz > SHA256SUMS.txt
+          TAG="${GITHUB_REF_NAME}"
+          STAGE="dist/evoker-${TAG}-linux-x86_64"
+          mkdir -p "${STAGE}/config" "${STAGE}/scripts" "${STAGE}/sddm"
+          cp target/release/evoker "${STAGE}/evoker"
+          cp README.md "${STAGE}/README.md"
+          test -f README.es.md && cp README.es.md "${STAGE}/README.es.md" || true
+          test -f LICENSE && cp LICENSE "${STAGE}/LICENSE" || true
+          cp config/config.example.toml "${STAGE}/config/"
+          test -f config/niri-shell-switcher-evoker.fish && cp config/niri-shell-switcher-evoker.fish "${STAGE}/config/" || true
+          cp scripts/install.sh "${STAGE}/scripts/"
+          cp scripts/uninstall.sh "${STAGE}/scripts/"
+          cp scripts/install-sddm.sh "${STAGE}/scripts/"
+          test -f scripts/install.fish && cp scripts/install.fish "${STAGE}/scripts/" || true
+          cp -r sddm/evoker "${STAGE}/sddm/"
+          tar -czf "evoker-${TAG}-linux-x86_64.tar.gz" -C dist "evoker-${TAG}-linux-x86_64"
+          sha256sum "evoker-${TAG}-linux-x86_64.tar.gz" > SHA256SUMS.txt
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: Evoker Shell ${{ github.ref_name }}
           generate_release_notes: true
