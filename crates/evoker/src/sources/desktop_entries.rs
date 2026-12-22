@@ -1,6 +1,7 @@
 //! Freedesktop `.desktop` entry scanner/parser and decoupled (`setsid`) process launcher.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -32,23 +33,41 @@ pub enum SpawnError {
     },
 }
 
-/// Returns standard XDG application directories in priority order (user overrides system):
+/// Returns XDG application directories in priority order (user overrides system),
+/// deduplicated while preserving precedence:
 /// 1. `$XDG_DATA_HOME/applications` (fallback `$HOME/.local/share/applications`)
-/// 2. `/usr/local/share/applications`
-/// 3. `/usr/share/applications`
+/// 2. Each absolute directory in `$XDG_DATA_DIRS` (e.g. Flatpak exports) + `/applications`
+/// 3. Fallback `/usr/local/share/applications` and `/usr/share/applications`
 #[must_use]
-pub fn standard_application_dirs(
+pub fn application_dirs_with_xdg(
     xdg_data_home: Option<&Path>,
     home_dir: Option<&Path>,
+    xdg_data_dirs: Option<&OsStr>,
 ) -> Vec<PathBuf> {
-    let mut dirs = Vec::with_capacity(3);
+    let mut dirs = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push_unique = |path: PathBuf| {
+        if seen.insert(path.clone()) {
+            dirs.push(path);
+        }
+    };
+
     if let Some(data_home) = xdg_data_home.filter(|p| !p.as_os_str().is_empty()) {
-        dirs.push(data_home.join("applications"));
+        push_unique(data_home.join("applications"));
     } else if let Some(home) = home_dir.filter(|p| !p.as_os_str().is_empty()) {
-        dirs.push(home.join(".local/share/applications"));
+        push_unique(home.join(".local/share/applications"));
     }
-    dirs.push(PathBuf::from("/usr/local/share/applications"));
-    dirs.push(PathBuf::from("/usr/share/applications"));
+
+    if let Some(raw_dirs) = xdg_data_dirs.filter(|s| !s.is_empty()) {
+        for base in std::env::split_paths(raw_dirs) {
+            if !base.as_os_str().is_empty() && base.is_absolute() {
+                push_unique(base.join("applications"));
+            }
+        }
+    }
+
+    push_unique(PathBuf::from("/usr/local/share/applications"));
+    push_unique(PathBuf::from("/usr/share/applications"));
     dirs
 }
 
@@ -56,7 +75,9 @@ pub fn standard_application_dirs(
 #[must_use]
 pub fn scan_desktop_entries(home_dir: Option<&Path>) -> Vec<DesktopEntry> {
     let xdg_data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let dirs = standard_application_dirs(xdg_data_home.as_deref(), home_dir);
+    let xdg_data_dirs = std::env::var_os("XDG_DATA_DIRS");
+    let dirs =
+        application_dirs_with_xdg(xdg_data_home.as_deref(), home_dir, xdg_data_dirs.as_deref());
     scan_desktop_entries_in(&dirs)
 }
 
@@ -265,11 +286,33 @@ fn unescape_desktop_string(value: &str) -> String {
 pub fn parse_exec_line(exec: &str, app_name: &str, desktop_file: Option<&Path>) -> Vec<String> {
     let raw_tokens = split_exec_tokens(exec);
     let mut argv = Vec::with_capacity(raw_tokens.len());
+    let mut i = 0;
 
-    for token in raw_tokens {
-        if let Some(expanded) = expand_field_codes(&token, app_name, desktop_file) {
+    while i < raw_tokens.len() {
+        let token = &raw_tokens[i];
+        // Flatpak `--file-forwarding` wraps file/URI placeholders in `@@ ... @@` or `@@u ... @@`.
+        // Drop the marker pair when every enclosed token expanded to nothing (e.g. `@@u %U @@`).
+        if (token == "@@" || token == "@@u")
+            && let Some(rel_end) = raw_tokens[i + 1..].iter().position(|t| t == "@@")
+        {
+            let close_idx = i + 1 + rel_end;
+            let inner: Vec<String> = raw_tokens[i + 1..close_idx]
+                .iter()
+                .filter_map(|t| expand_field_codes(t, app_name, desktop_file))
+                .collect();
+            if !inner.is_empty() {
+                argv.push(token.clone());
+                argv.extend(inner);
+                argv.push(raw_tokens[close_idx].clone());
+            }
+            i = close_idx + 1;
+            continue;
+        }
+
+        if let Some(expanded) = expand_field_codes(token, app_name, desktop_file) {
             argv.push(expanded);
         }
+        i += 1;
     }
 
     argv
@@ -674,5 +717,73 @@ mod tests {
         let argv = vec!["/nonexistent-evoker-binary-for-test".to_owned()];
         let err = spawn_detached(&argv, None);
         assert!(matches!(err, Err(SpawnError::Io { .. })));
+    }
+
+    #[test]
+    fn application_dirs_includes_xdg_flatpak_deduplicates_and_keeps_fallback() {
+        let home = Path::new("/home/tester");
+        let raw = std::ffi::OsStr::new(
+            "/home/tester/.local/share/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/share:/var/lib/flatpak/exports/share:relative/skip",
+        );
+        let dirs = super::application_dirs_with_xdg(None, Some(home), Some(raw));
+        assert_eq!(
+            dirs,
+            vec![
+                PathBuf::from("/home/tester/.local/share/applications"),
+                PathBuf::from("/home/tester/.local/share/flatpak/exports/share/applications"),
+                PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+                PathBuf::from("/usr/share/applications"),
+                PathBuf::from("/usr/local/share/applications"),
+            ]
+        );
+        let fallback =
+            super::application_dirs_with_xdg(None, Some(home), Some(std::ffi::OsStr::new("")));
+        assert_eq!(
+            fallback,
+            vec![
+                PathBuf::from("/home/tester/.local/share/applications"),
+                PathBuf::from("/usr/local/share/applications"),
+                PathBuf::from("/usr/share/applications"),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_exec_drops_empty_flatpak_forwarding_markers_and_keeps_non_empty() {
+        let empty_pair = parse_exec_line(
+            "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=mcpelauncher-ui-qt --file-forwarding io.mrarm.mcpelauncher @@u %U @@",
+            "Minecraft Bedrock Launcher",
+            None,
+        );
+        assert_eq!(
+            empty_pair,
+            vec![
+                "/usr/bin/flatpak",
+                "run",
+                "--branch=stable",
+                "--arch=x86_64",
+                "--command=mcpelauncher-ui-qt",
+                "--file-forwarding",
+                "io.mrarm.mcpelauncher",
+            ]
+        );
+
+        let non_empty_pair = parse_exec_line(
+            "/usr/bin/flatpak run --file-forwarding org.example.App @@ sample.txt @@",
+            "Example",
+            None,
+        );
+        assert_eq!(
+            non_empty_pair,
+            vec![
+                "/usr/bin/flatpak",
+                "run",
+                "--file-forwarding",
+                "org.example.App",
+                "@@",
+                "sample.txt",
+                "@@",
+            ]
+        );
     }
 }
