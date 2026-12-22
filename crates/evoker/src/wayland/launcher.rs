@@ -1,0 +1,343 @@
+//! `evoker:launcher` (`APPS`/`ASCII`/`CLIP`) overlay lifecycle, clipboard reads, and IPC.
+
+use super::*;
+
+impl WaylandState {
+    pub(super) fn draw_launcher_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut launcher) = self.launcher else {
+            return Ok(());
+        };
+        let Some((logical_w, logical_h)) = launcher.surface.redraw.take() else {
+            return Ok(());
+        };
+        if logical_w == 0 || logical_h == 0 {
+            return Ok(());
+        }
+        let Some(ref layer) = launcher.surface.layer else {
+            return Ok(());
+        };
+        let wl_surface = layer.wl_surface();
+
+        if let Ok(region) = Region::new(&self.compositor) {
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                region.add(0, 0, lw, lh);
+            }
+            wl_surface.set_opaque_region(Some(region.wl_region()));
+        }
+
+        let render_scale = if let Some(ref viewport) = launcher.surface.viewport {
+            wl_surface.set_buffer_scale(1);
+            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                viewport.set_destination(lw, lh);
+            }
+            launcher.surface.scale
+        } else {
+            let buf_scale = launcher.surface.scale.fallback_buffer_scale();
+            wl_surface.set_buffer_scale(buf_scale);
+            ScaleFactor::from_integer(buf_scale)
+        };
+
+        let (physical_w, physical_h) = render_scale.physical_size(logical_w, logical_h);
+        let needs_alloc = launcher
+            .surface
+            .pixmap
+            .as_ref()
+            .is_none_or(|p| p.width() != physical_w || p.height() != physical_h);
+        if needs_alloc {
+            launcher.surface.pixmap =
+                Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
+        }
+        if let Some(ref mut pixmap) = launcher.surface.pixmap {
+            launcher.layout = draw_launcher(
+                pixmap,
+                &mut self.text_engine,
+                &launcher.state,
+                &self.palette,
+                render_scale,
+            );
+            launcher.surface.canvas.paint_pixmap(wl_surface, pixmap)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn handle_launcher_ipc(
+        &mut self,
+        action: LauncherAction,
+        tab: Option<LauncherTab>,
+    ) -> IpcResponse {
+        match action {
+            LauncherAction::Toggle => {
+                if let Some(ref mut launcher) = self.launcher {
+                    if let Some(target_tab) = tab
+                        && launcher.state.tab() != target_tab
+                    {
+                        launcher.state.set_tab(target_tab);
+                        launcher.surface.redraw.mark_dirty();
+                        return IpcResponse::visible(true);
+                    }
+                    self.close_launcher();
+                    IpcResponse::visible(false)
+                } else {
+                    match self.open_launcher(tab.unwrap_or(LauncherTab::Apps)) {
+                        Ok(()) => IpcResponse::visible(true),
+                        Err(err) => IpcResponse::error(err),
+                    }
+                }
+            }
+            LauncherAction::Close => {
+                self.close_launcher();
+                IpcResponse::visible(false)
+            }
+        }
+    }
+
+    pub(super) fn open_launcher(&mut self, tab: LauncherTab) -> Result<(), String> {
+        // Mutual exclusion with gallery, tray popup, power popup, quick panel and power modal.
+        self.close_gallery();
+        self.close_tray_popup();
+        self.close_power_popup();
+        self.close_quick_panel();
+        self.close_power_menu();
+        self.close_settings();
+        self.close_media_popup();
+        self.close_lyrics_popup();
+        self.close_t20_t25_popups();
+        self.close_launcher();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for launcher".to_owned())?;
+        let output = self
+            .wl_outputs
+            .get(&output_id)
+            .cloned()
+            .ok_or_else(|| "active Wayland output proxy unavailable".to_owned())?;
+
+        let scale = self
+            .tracker
+            .get(output_id)
+            .map(|o| o.scale)
+            .unwrap_or_default();
+        let requested_size = (LAUNCHER_WIDTH, LAUNCHER_HEIGHT);
+
+        let qh = self.qh.clone();
+        // Dedicated wl_shm SlotPool created exclusively for this launcher session.
+        let canvas = ShmCanvas::new(&self.shm).map_err(|err| err.to_string())?;
+        let wl_surface = self.compositor.create_surface(&qh);
+        let (fractional_scale, viewport) =
+            if let Some((ref frac_mgr, ref viewporter)) = self.fractional_scaling {
+                let frac = frac_mgr.get_fractional_scale(&wl_surface, &qh, output_id);
+                let vp = viewporter.get_viewport(&wl_surface, &qh, ());
+                (Some(frac), Some(vp))
+            } else {
+                (None, None)
+            };
+
+        let layer = self.layer_shell.create_layer_surface(
+            &qh,
+            wl_surface,
+            Layer::Overlay,
+            Some(evoker_core::namespace("launcher")),
+            Some(&output),
+        );
+        // Anchored to BOTTOM centered horizontally over the bottom bar `[ APPS ]` button.
+        let bottom_margin = i32::from(self.config.bars.height).saturating_add(8);
+        layer.set_anchor(Anchor::BOTTOM);
+        layer.set_margin(0, 0, bottom_margin, 0);
+        layer.set_size(requested_size.0, requested_size.1);
+        layer.set_exclusive_zone(0);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        layer.commit();
+
+        let apps = scan_desktop_entries(self.home_dir.as_deref());
+        let state = LauncherState::new(tab, apps, self.clipboard_history.snapshot());
+
+        self.launcher = Some(LauncherOverlay {
+            output_id,
+            requested_size,
+            surface: OutputSurface {
+                fractional_scale,
+                viewport,
+                layer: Some(layer),
+                canvas,
+                pixmap: None,
+                scale,
+                redraw: Redraw::default(),
+            },
+            state,
+            layout: LauncherLayout::default(),
+        });
+        self.mark_all_bars_dirty();
+
+        Ok(())
+    }
+
+    pub(super) fn handle_clip_ipc(&mut self, action: ClipAction) -> IpcResponse {
+        match action {
+            ClipAction::Clear => {
+                self.cancel_clipboard_read();
+                if self.clipboard_history.clear() {
+                    self.sync_open_launcher_clipboard();
+                }
+                IpcResponse::ok()
+            }
+        }
+    }
+
+    pub(super) fn sync_open_launcher_clipboard(&mut self) {
+        if let Some(ref mut launcher) = self.launcher {
+            launcher
+                .state
+                .set_clipboard_entries(self.clipboard_history.snapshot());
+            launcher.surface.redraw.mark_dirty();
+        }
+    }
+
+    pub(super) fn cancel_clipboard_read(&mut self) {
+        if let Some(ref handle) = self.loop_handle {
+            if let Some(token) = self.clipboard_read_token.take() {
+                handle.remove(token);
+            }
+            if let Some(token) = self.clipboard_read_timer.take() {
+                handle.remove(token);
+            }
+        }
+        self.clipboard_read_token = None;
+        self.clipboard_read_timer = None;
+        self.clipboard_read_buf = None;
+    }
+
+    pub(super) fn start_clipboard_read(&mut self, read_fd: OwnedFd) {
+        self.cancel_clipboard_read();
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let max_bytes = self.clipboard_history.max_entry_bytes();
+        self.clipboard_read_buf = Some(PipeReadBuffer::new(max_bytes));
+
+        let file = File::from(read_fd);
+        let source = Generic::new(file, Interest::READ, Mode::Level);
+        let token = handle
+            .insert_source(source, |_ready, file, state| {
+                let step = {
+                    let Some(ref mut buf) = state.clipboard_read_buf else {
+                        return Ok(PostAction::Remove);
+                    };
+                    let mut reader: &File = file;
+                    buf.read_available(&mut reader)
+                };
+                match step {
+                    PipeReadStep::Pending => Ok(PostAction::Continue),
+                    PipeReadStep::Complete(bytes) => {
+                        if let (Some(lh), Some(timer)) =
+                            (&state.loop_handle, state.clipboard_read_timer.take())
+                        {
+                            lh.remove(timer);
+                        }
+                        state.clipboard_read_token = None;
+                        state.clipboard_read_buf = None;
+                        if state.clipboard_history.push_bytes(&bytes) {
+                            state.sync_open_launcher_clipboard();
+                        }
+                        Ok(PostAction::Remove)
+                    }
+                    PipeReadStep::Oversized | PipeReadStep::Error => {
+                        if let (Some(lh), Some(timer)) =
+                            (&state.loop_handle, state.clipboard_read_timer.take())
+                        {
+                            lh.remove(timer);
+                        }
+                        state.clipboard_read_token = None;
+                        state.clipboard_read_buf = None;
+                        Ok(PostAction::Remove)
+                    }
+                }
+            })
+            .ok();
+
+        let Some(read_token) = token else {
+            self.clipboard_read_buf = None;
+            return;
+        };
+        self.clipboard_read_token = Some(read_token);
+
+        if let Ok(timer_token) = handle.insert_source(
+            Timer::from_duration(CLIPBOARD_PIPE_TIMEOUT),
+            |_, _, state| {
+                state.clipboard_read_timer = None;
+                state.cancel_clipboard_read();
+                TimeoutAction::Drop
+            },
+        ) {
+            self.clipboard_read_timer = Some(timer_token);
+        }
+    }
+
+    /// Closes `evoker:launcher` and immediately destroys its dedicated `wl_shm` `SlotPool`,
+    /// `LayerSurface`, `WpViewport`, `WpFractionalScaleV1`, and temporary app entry list.
+    ///
+    /// Note: `self.clipboard` is intentionally NOT cleared here so any copied ASCII emoticon
+    /// remains pasteable until cancelled by the compositor or replaced.
+    pub(super) fn close_launcher(&mut self) {
+        if self.launcher.take().is_some() {
+            self.mark_all_bars_dirty();
+        }
+    }
+
+    pub(super) fn execute_launcher_selection(
+        &mut self,
+        selection: Option<LauncherSelection>,
+        seat_id: Option<&ObjectId>,
+        serial: u32,
+    ) {
+        self.close_launcher();
+        match selection {
+            Some(LauncherSelection::LaunchApp(entry)) => {
+                let argv = build_launch_argv(&entry, &self.config.general.terminal);
+                if let Err(err) = spawn_detached(&argv, entry.path.as_deref()) {
+                    let mut stderr = io::stderr();
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: launcher failed spawning `{}`: {err}",
+                        evoker_core::APP_ID,
+                        entry.name
+                    );
+                }
+            }
+            Some(LauncherSelection::CopyAscii(glyph)) => {
+                let text = glyph.to_owned();
+                let _ = self.clipboard_history.push_text(&text);
+                let _ = self.clipboard.copy_text(&self.qh, seat_id, text, serial);
+            }
+            Some(LauncherSelection::CopyClip(text)) => {
+                let _ = self.clipboard_history.push_text(&text);
+                let _ = self.clipboard.copy_text(&self.qh, seat_id, text, serial);
+            }
+            Some(LauncherSelection::ShellCommand(cmd)) => {
+                let argv = ["sh".to_owned(), "-c".to_owned(), cmd];
+                if let Err(err) = spawn_detached(&argv, None) {
+                    let mut stderr = io::stderr();
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: launcher failed spawning shell command: {err}",
+                        evoker_core::APP_ID,
+                    );
+                }
+            }
+            Some(LauncherSelection::WebSearch(query)) => {
+                let url = build_web_search_url(&query);
+                let argv = ["xdg-open".to_owned(), url];
+                if let Err(err) = spawn_detached(&argv, None) {
+                    let mut stderr = io::stderr();
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: launcher failed opening web search: {err}",
+                        evoker_core::APP_ID,
+                    );
+                }
+            }
+            None => {}
+        }
+    }
+}
