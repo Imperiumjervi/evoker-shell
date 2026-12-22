@@ -29,7 +29,8 @@ COMMANDS:
     ctl         Control a running Evoker daemon (use `evoker ctl --help`)
 
 OPTIONS:
-    -h, --help  Show this help message
+    -h, --help     Show this help message
+    -V, --version  Show version information
 ";
 
 const DAEMON_HELP: &str = "\
@@ -92,6 +93,7 @@ enum Command {
     MainHelp,
     DaemonHelp,
     CtlHelp,
+    Version,
 }
 
 fn parse_args<I, S>(args: I) -> Result<Command, String>
@@ -105,6 +107,7 @@ where
     match slices.as_slice() {
         [] | ["daemon"] => Ok(Command::Daemon),
         ["--help"] | ["-h"] => Ok(Command::MainHelp),
+        ["--version"] | ["-V"] => Ok(Command::Version),
         ["daemon", "--help"] | ["daemon", "-h"] => Ok(Command::DaemonHelp),
         ["ctl", "--help"] | ["ctl", "-h"] => Ok(Command::CtlHelp),
         ["ctl", rest @ ..] => ipc_client::parse_ctl_subcommand(rest).map(Command::Ctl),
@@ -291,6 +294,15 @@ fn main() -> ExitCode {
             let _ = write!(stdout, "{CTL_HELP}");
             ExitCode::from(0)
         }
+        Ok(Command::Version) => {
+            let _ = writeln!(
+                stdout,
+                "{} {}",
+                evoker_core::APP_ID,
+                env!("CARGO_PKG_VERSION")
+            );
+            ExitCode::from(0)
+        }
         Ok(Command::Ctl(request)) => {
             let xdg_runtime = env::var_os("XDG_RUNTIME_DIR")
                 .filter(|v| !v.is_empty())
@@ -392,6 +404,8 @@ mod tests {
         assert_eq!(parse_args(["daemon"]), Ok(Command::Daemon));
         assert_eq!(parse_args(["--help"]), Ok(Command::MainHelp));
         assert_eq!(parse_args(["-h"]), Ok(Command::MainHelp));
+        assert_eq!(parse_args(["--version"]), Ok(Command::Version));
+        assert_eq!(parse_args(["-V"]), Ok(Command::Version));
         assert_eq!(parse_args(["daemon", "--help"]), Ok(Command::DaemonHelp));
         assert_eq!(parse_args(["ctl", "--help"]), Ok(Command::CtlHelp));
         assert_eq!(parse_args(["ctl", "-h"]), Ok(Command::CtlHelp));

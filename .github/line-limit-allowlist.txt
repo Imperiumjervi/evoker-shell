@@ -1,0 +1,26 @@
+# Legacy Rust files currently above the 800-line limit.
+# Existing files listed here do not block bugfixes, but no new file may be added.
+# Remove entries as files are refactored down to <= 800 lines.
+crates/evoker-core/src/config.rs
+crates/evoker-core/src/ipc.rs
+crates/evoker/src/main.rs
+crates/evoker/src/modules/bar_top.rs
+crates/evoker/src/modules/gallery.rs
+crates/evoker/src/modules/launcher.rs
+crates/evoker/src/modules/lock.rs
+crates/evoker/src/modules/media_popup.rs
+crates/evoker/src/modules/notifications.rs
+crates/evoker/src/modules/power_menu.rs
+crates/evoker/src/modules/quick_panel.rs
+crates/evoker/src/modules/settings.rs
+crates/evoker/src/modules/tray_popup.rs
+crates/evoker/src/modules/wallpaper.rs
+crates/evoker/src/modules/widgets.rs
+crates/evoker/src/sources/audio.rs
+crates/evoker/src/sources/capture.rs
+crates/evoker/src/sources/metrics.rs
+crates/evoker/src/sources/mpris.rs
+crates/evoker/src/sources/session_bus.rs
+crates/evoker/src/sources/system_bus.rs
+crates/evoker/src/sources/tray.rs
+crates/evoker/src/wayland/mod.rs

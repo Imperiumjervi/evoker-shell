@@ -16,24 +16,25 @@ permissions:
 
 jobs:
   check:
-    name: Quality Gates (fmt, clippy, test, POSIX)
+    name: Quality Gates (fmt, clippy, test, POSIX, line-limit)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Linux/Wayland build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libpam0g-dev libpulse-dev fonts-jetbrains-mono fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libpam0g-dev libpulse-dev fonts-jetbrains-mono fonts-noto-cjk shellcheck
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Gate 1 — cargo fmt
         run: cargo fmt --all -- --check
@@ -47,8 +48,27 @@ jobs:
       - name: Gate 4 — cargo clippy (no default features)
         run: cargo clippy --workspace --no-default-features -- -D warnings
 
-      - name: Gate 5 — POSIX installer syntax
+      - name: Gate 5 — CLI smoke test (--version)
+        run: cargo run --quiet -p evoker -- --version
+
+      - name: Gate 6 — POSIX scripts, shellcheck & Python hooks
         run: |
           sh -n scripts/install.sh
           sh -n scripts/install-sddm.sh
-          python3 -m py_compile config/hooks/render-themes.py
+          shellcheck scripts/install.sh scripts/install-sddm.sh
+          python3 -m py_compile config/hooks/render-themes.py scripts/check-line-limits.py
+
+      - name: Gate 7 — Rust file line limit (<= 800 lines)
+        run: python3 scripts/check-line-limits.py
+
+  audit:
+    name: Security Audit (cargo-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Run RustSec audit check
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
