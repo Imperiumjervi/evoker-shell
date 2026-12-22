@@ -1,0 +1,181 @@
+use super::*;
+use crate::render::new_opaque_pixmap;
+
+fn engine() -> Option<TextEngine> {
+    TextEngine::load_default(&mut std::io::sink()).ok()
+}
+
+fn assert_opaque(pixmap: &Pixmap) {
+    for px in pixmap.pixels() {
+        assert_eq!(px.alpha(), 255, "settings pixmap must be 100% opaque");
+    }
+}
+
+#[test]
+fn navigation_tabs_and_rows_work() {
+    let mut st = SettingsState::new(Config::default());
+    assert_eq!(st.tab(), SettingsTab::General);
+    assert_eq!(st.selected(), 0);
+    assert_eq!(st.move_up(), SettingsOutcome::None);
+    assert_eq!(st.move_down(), SettingsOutcome::Redraw);
+    assert_eq!(st.selected(), 1);
+
+    assert_eq!(st.select_tab(SettingsTab::Bars), SettingsOutcome::Redraw);
+    assert_eq!(st.tab(), SettingsTab::Bars);
+    assert_eq!(st.selected(), 0);
+
+    assert_eq!(st.select_tab(SettingsTab::Capture), SettingsOutcome::Redraw);
+    assert_eq!(st.move_down(), SettingsOutcome::Redraw);
+    assert_eq!(st.move_down(), SettingsOutcome::Redraw);
+    assert_eq!(st.move_down(), SettingsOutcome::None);
+}
+
+#[test]
+fn toggles_preserve_deterministic_order() {
+    let mut st = SettingsState::new(Config::default());
+    st.select_tab(SettingsTab::Bars);
+    // Toggle bars.always_visible (row 1).
+    st.move_down();
+    assert!(st.draft().bars.always_visible);
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert!(!st.draft().bars.always_visible);
+
+    // Toggle Workspaces off then on in bars.top (row 2).
+    st.move_down();
+    assert!(st.draft().bars.top.contains(&BarModule::Workspaces));
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert!(!st.draft().bars.top.contains(&BarModule::Workspaces));
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.top.first(), Some(&BarModule::Workspaces));
+
+    // Toggle widgets.enabled: now_playing (row 4), ping (row 3), then pomodoro (row 0)
+    // -> deterministic order [Pomodoro, Ping, NowPlaying].
+    st.select_tab(SettingsTab::Widgets);
+    assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+    assert_eq!(st.click(SettingsHit::Row(2)), SettingsOutcome::Redraw);
+    assert_eq!(st.click(SettingsHit::Row(0)), SettingsOutcome::Redraw);
+    assert_eq!(
+        st.draft().widgets.enabled,
+        vec![
+            WidgetKind::Pomodoro,
+            WidgetKind::Ping,
+            WidgetKind::NowPlaying
+        ]
+    );
+}
+
+#[test]
+fn steppers_clamp_to_config_bounds() {
+    let mut st = SettingsState::new(Config::default());
+    // General -> font_size (row 4)
+    for _ in 0..40 {
+        assert_eq!(st.click(SettingsHit::StepDec(4)), SettingsOutcome::Redraw);
+    }
+    assert_eq!(st.draft().general.font_size, FONT_SIZE_MIN);
+    for _ in 0..40 {
+        assert_eq!(st.click(SettingsHit::StepInc(4)), SettingsOutcome::Redraw);
+    }
+    assert_eq!(st.draft().general.font_size, FONT_SIZE_MAX);
+
+    // Bars -> height (row 0)
+    st.select_tab(SettingsTab::Bars);
+    for _ in 0..40 {
+        st.click(SettingsHit::StepDec(0));
+    }
+    assert_eq!(st.draft().bars.height, BAR_HEIGHT_MIN);
+    for _ in 0..40 {
+        st.click(SettingsHit::StepInc(0));
+    }
+    assert_eq!(st.draft().bars.height, BAR_HEIGHT_MAX);
+
+    // Widgets -> ping_interval_ms (row 8, step 1000)
+    st.select_tab(SettingsTab::Widgets);
+    let initial = st.draft().widgets.ping_interval_ms;
+    st.click(SettingsHit::StepInc(7));
+    assert_eq!(
+        st.draft().widgets.ping_interval_ms,
+        initial + PING_INTERVAL_STEP_MS
+    );
+    for _ in 0..100 {
+        st.click(SettingsHit::StepDec(7));
+    }
+    assert_eq!(
+        st.draft().widgets.ping_interval_ms,
+        WIDGET_PING_INTERVAL_MIN_MS
+    );
+    for _ in 0..100 {
+        st.click(SettingsHit::StepInc(7));
+    }
+    assert_eq!(
+        st.draft().widgets.ping_interval_ms,
+        WIDGET_PING_INTERVAL_MAX_MS
+    );
+}
+
+#[test]
+fn text_editing_and_discard_and_save() {
+    let mut st = SettingsState::new(Config::default());
+    // Row 0 is wallpaper.dir
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert!(st.is_editing_text());
+    assert_eq!(st.push_text("/extra\n\0"), SettingsOutcome::Redraw);
+    assert!(st.draft().wallpaper.dir.ends_with("/extra"));
+    assert_eq!(st.backspace(), SettingsOutcome::Redraw);
+    assert!(st.draft().wallpaper.dir.ends_with("/extr"));
+    // Escape exits editing without closing modal.
+    assert_eq!(st.press_escape(), SettingsOutcome::Redraw);
+    assert!(!st.is_editing_text());
+    // Second Escape closes modal.
+    assert_eq!(st.press_escape(), SettingsOutcome::Close);
+    // Discard restores baseline.
+    assert!(st.has_unsaved_changes());
+    assert_eq!(st.click(SettingsHit::Discard), SettingsOutcome::Redraw);
+    assert!(!st.has_unsaved_changes());
+    // Ctrl+S triggers SaveAndApply.
+    assert_eq!(st.press_save(), SettingsOutcome::SaveAndApply);
+    // Refresh palette action row (General row 2).
+    assert_eq!(
+        st.click(SettingsHit::Row(2)),
+        SettingsOutcome::RefreshPalette
+    );
+}
+
+#[test]
+fn draw_all_four_tabs_opaque_with_valid_hit_testing() {
+    let Some(mut text) = engine() else {
+        return;
+    };
+    let palette = Palette::default();
+    let scale = ScaleFactor::default();
+    let (w, h) = scale.physical_size(SETTINGS_WIDTH, SETTINGS_HEIGHT);
+    let mut st = SettingsState::new(Config::default());
+    st.set_status("Listo");
+
+    for tab in SettingsTab::ALL {
+        st.select_tab(tab);
+        let Ok(mut pixmap) = new_opaque_pixmap(w, h, palette.bg) else {
+            return;
+        };
+        let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
+        assert_opaque(&pixmap);
+
+        // Every tab must expose all 4 tab buttons and all 3 footer buttons within bounds.
+        for expected in [
+            SettingsHit::Tab(SettingsTab::General),
+            SettingsHit::Tab(SettingsTab::Bars),
+            SettingsHit::Tab(SettingsTab::Widgets),
+            SettingsHit::Tab(SettingsTab::Capture),
+            SettingsHit::SaveApply,
+            SettingsHit::Discard,
+            SettingsHit::Close,
+        ] {
+            let region = layout
+                .regions
+                .iter()
+                .find(|r| r.target == expected)
+                .expect("expected hit region");
+            assert!(i64::from(region.y) + i64::from(region.h) <= i64::from(h));
+            assert_eq!(layout.hit_test(region.x + 2, region.y + 2), Some(expected));
+        }
+    }
+}
