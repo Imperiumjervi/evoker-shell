@@ -23,4 +23,3 @@ crates/evoker/src/sources/mpris.rs
 crates/evoker/src/sources/session_bus.rs
 crates/evoker/src/sources/system_bus.rs
 crates/evoker/src/sources/tray.rs
-crates/evoker/src/wayland/mod.rs
