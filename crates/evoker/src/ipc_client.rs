@@ -11,10 +11,10 @@ use evoker_core::{
     ipc::{
         AudioAction, BarTarget, CalendarAction, CapAction, ClipAction, GalleryAction, IpcError,
         IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction, MediaAction,
-        MetricsAction, NotesAction, NotificationsAction, OsdAction, OsdKind, PomodoroAction,
-        PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, RecAction, SettingsAction,
-        ToggleAction, WeatherAction, WidgetAction, WidgetKind, WidgetTarget, decode_response,
-        encode_request, encode_response,
+        MetricsAction, NotesAction, NotificationsAction, OsdAction, OsdKind, PaletteSchemeAction,
+        PomodoroAction, PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, RecAction,
+        SettingsAction, ToggleAction, WeatherAction, WidgetAction, WidgetKind, WidgetTarget,
+        decode_response, encode_request, encode_response,
     },
 };
 use thiserror::Error;
@@ -60,6 +60,21 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
             path: (*path).to_owned(),
         },
         ["palette", "refresh"] => IpcRequest::PaletteRefresh,
+        ["palette", "scheme"] | ["palette", "scheme", "status"] => IpcRequest::PaletteScheme {
+            action: PaletteSchemeAction::Status,
+        },
+        ["palette", "scheme", "auto"] | ["palette", "auto"] => IpcRequest::PaletteScheme {
+            action: PaletteSchemeAction::Auto,
+        },
+        ["palette", "scheme", "dark"] | ["palette", "dark"] => IpcRequest::PaletteScheme {
+            action: PaletteSchemeAction::Dark,
+        },
+        ["palette", "scheme", "light"] | ["palette", "light"] => IpcRequest::PaletteScheme {
+            action: PaletteSchemeAction::Light,
+        },
+        ["palette", "scheme", "toggle"] | ["palette", "toggle"] => IpcRequest::PaletteScheme {
+            action: PaletteSchemeAction::Toggle,
+        },
         ["bar"] | ["bar", "toggle"] => IpcRequest::BarToggle { target: None },
         ["bar", "top"] | ["bar", "toggle", "top"] => IpcRequest::BarToggle {
             target: Some(BarTarget::Top),

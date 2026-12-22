@@ -46,6 +46,7 @@ impl WaylandState {
             }
             IpcRequest::WallpaperSet { path } => self.handle_wallpaper_set(&path, stderr),
             IpcRequest::PaletteRefresh => self.handle_palette_refresh(),
+            IpcRequest::PaletteScheme { action } => self.handle_palette_scheme_ipc(action, stderr),
             IpcRequest::Reload => self.handle_reload(stderr),
             IpcRequest::BarToggle { target } => self.handle_bar_toggle(target),
             IpcRequest::Gallery { action } => self.handle_gallery_ipc(action),
@@ -108,7 +109,10 @@ impl WaylandState {
         let decoded = decode_image(&resolved_path).map_err(|err| err.to_string())?;
 
         let auto_palette = if self.config.palette.mode == PaletteMode::Auto {
-            Some(extract_palette_from_decoded(&decoded).map_err(|err| err.to_string())?)
+            Some(
+                extract_palette_from_decoded_with_scheme(&decoded, self.config.palette.scheme)
+                    .map_err(|err| err.to_string())?,
+            )
         } else {
             None
         };
@@ -156,6 +160,7 @@ impl WaylandState {
             let persisted = ShellState {
                 last_wallpaper,
                 dnd: self.dnd,
+                palette_scheme: self.palette_scheme_override,
             };
             if let Err(err) = persisted.save(paths) {
                 let _ = writeln!(
@@ -168,26 +173,77 @@ impl WaylandState {
         }
     }
 
-    pub(super) fn handle_palette_refresh(&mut self) -> IpcResponse {
+    pub(super) fn effective_palette_is_light(&self) -> bool {
+        self.palette_transition
+            .as_ref()
+            .map_or_else(|| self.palette.is_light(), |tr| tr.to.is_light())
+    }
+
+    pub(super) fn resolve_active_palette(&self) -> Result<Palette, String> {
+        let scheme = self.config.palette.scheme;
         match self.config.palette.mode {
-            PaletteMode::Fixed => {
-                self.start_palette_transition(self.config.palette.fixed);
-                IpcResponse::ok()
-            }
+            PaletteMode::Fixed => Ok(Palette::fixed_for_scheme(self.config.palette.fixed, scheme)),
             PaletteMode::Auto => {
                 if let Some(path) = self.wallpaper.current_path().map(Path::to_path_buf) {
-                    match decode_image(&path).and_then(|img| extract_palette_from_decoded(&img)) {
-                        Ok(next_palette) => {
-                            self.start_palette_transition(next_palette);
-                            IpcResponse::ok()
-                        }
-                        Err(err) => IpcResponse::error(err.to_string()),
-                    }
+                    decode_image(&path)
+                        .and_then(|img| extract_palette_from_decoded_with_scheme(&img, scheme))
+                        .map_err(|err| err.to_string())
                 } else {
-                    self.start_palette_transition(Palette::default_fixed());
-                    IpcResponse::ok()
+                    Ok(Palette::fallback_accessible_for_scheme(scheme))
                 }
             }
+        }
+    }
+
+    pub(super) fn set_palette_scheme(
+        &mut self,
+        scheme: PaletteScheme,
+        stderr: &mut dyn io::Write,
+    ) -> IpcResponse {
+        self.config.palette.scheme = scheme;
+        self.palette_scheme_override = Some(scheme);
+        self.save_shell_state(None, stderr);
+        match self.resolve_active_palette() {
+            Ok(next_palette) => {
+                self.start_palette_transition(next_palette);
+                self.sync_quick_panel();
+                IpcResponse::palette_scheme(scheme)
+            }
+            Err(err) => IpcResponse::error(err),
+        }
+    }
+
+    pub(super) fn toggle_palette_scheme(&mut self, stderr: &mut dyn io::Write) -> IpcResponse {
+        let next = if self.effective_palette_is_light() {
+            PaletteScheme::Dark
+        } else {
+            PaletteScheme::Light
+        };
+        self.set_palette_scheme(next, stderr)
+    }
+
+    pub(super) fn handle_palette_scheme_ipc(
+        &mut self,
+        action: PaletteSchemeAction,
+        stderr: &mut dyn io::Write,
+    ) -> IpcResponse {
+        match action {
+            PaletteSchemeAction::Status => IpcResponse::palette_scheme(self.config.palette.scheme),
+            PaletteSchemeAction::Auto => self.set_palette_scheme(PaletteScheme::Auto, stderr),
+            PaletteSchemeAction::Dark => self.set_palette_scheme(PaletteScheme::Dark, stderr),
+            PaletteSchemeAction::Light => self.set_palette_scheme(PaletteScheme::Light, stderr),
+            PaletteSchemeAction::Toggle => self.toggle_palette_scheme(stderr),
+        }
+    }
+
+    pub(super) fn handle_palette_refresh(&mut self) -> IpcResponse {
+        match self.resolve_active_palette() {
+            Ok(next_palette) => {
+                self.start_palette_transition(next_palette);
+                self.sync_quick_panel();
+                IpcResponse::ok()
+            }
+            Err(err) => IpcResponse::error(err),
         }
     }
 
@@ -208,6 +264,9 @@ impl WaylandState {
         };
 
         self.config = new_cfg;
+        if self.palette_scheme_override.take().is_some() {
+            self.save_shell_state(None, stderr);
+        }
         if self.clipboard_history.reconfigure(
             self.config.clipboard.max_entries,
             self.config.clipboard.max_entry_bytes,
@@ -357,16 +416,9 @@ impl WaylandState {
             }
         }
 
-        match self.config.palette.mode {
-            PaletteMode::Fixed => self.start_palette_transition(self.config.palette.fixed),
-            PaletteMode::Auto => {
-                if let Some(path) = self.wallpaper.current_path().map(Path::to_path_buf)
-                    && let Ok(img) = decode_image(&path)
-                    && let Ok(next_palette) = extract_palette_from_decoded(&img)
-                {
-                    self.start_palette_transition(next_palette);
-                }
-            }
+        if let Ok(next_palette) = self.resolve_active_palette() {
+            self.start_palette_transition(next_palette);
+            self.sync_quick_panel();
         }
 
         IpcResponse::ok()

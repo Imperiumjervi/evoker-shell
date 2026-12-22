@@ -14,6 +14,31 @@ pub const WCAG_AA_UI_RATIO: f64 = 3.0;
 
 const FORBIDDEN_STATIC_CHIP_BG: Rgb = Rgb::new(0x07, 0x0A, 0x0E);
 
+/// Preferred light/dark polarity for dynamic palette extraction and fixed fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaletteScheme {
+    /// Detect light vs dark automatically from wallpaper luminance (`mean_lum >= 0.42`).
+    #[default]
+    Auto,
+    /// Force a WCAG AA dark palette preserving the wallpaper's dominant/secondary hues.
+    Dark,
+    /// Force a WCAG AA light palette preserving the wallpaper's dominant/secondary hues.
+    Light,
+}
+
+impl PaletteScheme {
+    /// Canonical lowercase identifier (`"auto"`, `"dark"`, `"light"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+}
+
 /// Errors returned when parsing hex colors or extracting a palette from an RGB buffer.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PaletteError {
@@ -162,7 +187,7 @@ impl Default for Palette {
 }
 
 impl Palette {
-    /// Default fixed palette defined in Section 3.1 of the Etapa 1 specification.
+    /// Default fixed dark palette defined in Section 3.1 of the Etapa 1 specification.
     #[must_use]
     pub const fn default_fixed() -> Self {
         Self {
@@ -177,7 +202,22 @@ impl Palette {
         }
     }
 
-    /// Deterministic fallback palette that strictly satisfies every WCAG AA threshold.
+    /// Default fixed light WCAG AA palette matching Evoker's cyan/emerald identity.
+    #[must_use]
+    pub const fn default_fixed_light() -> Self {
+        Self {
+            bg: Rgb::new(0xF0, 0xF4, 0xF8),
+            surface: Rgb::new(0xE3, 0xEA, 0xF1),
+            chip_bg: Rgb::new(0xD5, 0xE0, 0xEA),
+            border: Rgb::new(0x6C, 0x7E, 0x90),
+            fg: Rgb::new(0x13, 0x1A, 0x22),
+            muted: Rgb::new(0x4C, 0x5E, 0x70),
+            accent1: Rgb::new(0x0E, 0x6F, 0x86),
+            accent2: Rgb::new(0x13, 0x7A, 0x5B),
+        }
+    }
+
+    /// Deterministic dark fallback palette that strictly satisfies every WCAG AA threshold.
     #[must_use]
     pub const fn fallback_accessible() -> Self {
         Self {
@@ -189,6 +229,39 @@ impl Palette {
             muted: Rgb::new(0x88, 0x9E, 0xB4),
             accent1: Rgb::new(0x5F, 0xC3, 0xD9),
             accent2: Rgb::new(0x5C, 0xC9, 0xA7),
+        }
+    }
+
+    /// Deterministic fallback palette honoring a requested [`PaletteScheme`].
+    #[must_use]
+    pub const fn fallback_accessible_for_scheme(scheme: PaletteScheme) -> Self {
+        match scheme {
+            PaletteScheme::Light => Self::default_fixed_light(),
+            PaletteScheme::Auto | PaletteScheme::Dark => Self::fallback_accessible(),
+        }
+    }
+
+    /// Resolves a fixed palette against `scheme`: keeps `fixed` as-is when `scheme == Auto`
+    /// or when `fixed` already matches the requested polarity, otherwise falls back to the
+    /// built-in light/dark counterpart.
+    #[must_use]
+    pub fn fixed_for_scheme(fixed: Self, scheme: PaletteScheme) -> Self {
+        match scheme {
+            PaletteScheme::Auto => fixed,
+            PaletteScheme::Dark => {
+                if fixed.is_light() {
+                    Self::default_fixed()
+                } else {
+                    fixed
+                }
+            }
+            PaletteScheme::Light => {
+                if fixed.is_light() {
+                    fixed
+                } else {
+                    Self::default_fixed_light()
+                }
+            }
         }
     }
 
@@ -225,10 +298,22 @@ impl Palette {
             && self.muted.contrast_ratio(self.surface) >= WCAG_AA_UI_RATIO
     }
 
-    /// Extracts an adaptive light or dark WCAG AA palette from a flat RGB thumbnail buffer.
+    /// Extracts an adaptive light or dark WCAG AA palette from a flat RGB thumbnail buffer
+    /// using [`PaletteScheme::Auto`].
+    pub fn from_rgb_buffer(rgb: &[u8], width: usize, height: usize) -> Result<Self, PaletteError> {
+        Self::from_rgb_buffer_with_scheme(rgb, width, height, PaletteScheme::Auto)
+    }
+
+    /// Extracts a WCAG AA palette from a flat RGB thumbnail buffer honoring `scheme`
+    /// (`Auto`, forced `Dark`, or forced `Light`) while preserving wallpaper hues.
     ///
     /// Expects `rgb.len() == width * height * 3` with `width > 0` and `height > 0`.
-    pub fn from_rgb_buffer(rgb: &[u8], width: usize, height: usize) -> Result<Self, PaletteError> {
+    pub fn from_rgb_buffer_with_scheme(
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        scheme: PaletteScheme,
+    ) -> Result<Self, PaletteError> {
         if width == 0 || height == 0 {
             return Err(PaletteError::EmptyBuffer { width, height });
         }
@@ -246,14 +331,27 @@ impl Palette {
         }
 
         let stats = analyze_rgb_buffer(rgb);
-        Ok(build_accessible_palette(&stats))
+        Ok(build_accessible_palette(&stats, scheme))
     }
 
     /// Extracts a palette from `rgb`, falling back deterministically to
     /// [`Palette::fallback_accessible`] if the buffer is empty or malformed.
     #[must_use]
     pub fn from_rgb_buffer_or_fallback(rgb: &[u8], width: usize, height: usize) -> Self {
-        Self::from_rgb_buffer(rgb, width, height).unwrap_or_else(|_| Self::fallback_accessible())
+        Self::from_rgb_buffer_or_fallback_with_scheme(rgb, width, height, PaletteScheme::Auto)
+    }
+
+    /// Extracts a palette from `rgb` honoring `scheme`, falling back deterministically to
+    /// [`Palette::fallback_accessible_for_scheme`] on empty/malformed input.
+    #[must_use]
+    pub fn from_rgb_buffer_or_fallback_with_scheme(
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        scheme: PaletteScheme,
+    ) -> Self {
+        Self::from_rgb_buffer_with_scheme(rgb, width, height, scheme)
+            .unwrap_or_else(|_| Self::fallback_accessible_for_scheme(scheme))
     }
 }
 
@@ -400,9 +498,12 @@ fn analyze_rgb_buffer(rgb: &[u8]) -> BufferStats {
     }
 }
 
-fn build_accessible_palette(stats: &BufferStats) -> Palette {
-    // Full switch between light and dark base according to wallpaper luminance.
-    let is_light = stats.mean_lum >= 0.42;
+fn build_accessible_palette(stats: &BufferStats, scheme: PaletteScheme) -> Palette {
+    let is_light = match scheme {
+        PaletteScheme::Auto => stats.mean_lum >= 0.42,
+        PaletteScheme::Dark => false,
+        PaletteScheme::Light => true,
+    };
     let base_sat = if stats.mean_sat < 0.03 {
         0.0
     } else {
@@ -631,170 +732,4 @@ fn hsl_to_rgb(hue_deg: f64, sat: f64, lightness: f64) -> Rgb {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{
-        FORBIDDEN_STATIC_CHIP_BG, Palette, PaletteError, Rgb, WCAG_AA_TEXT_RATIO, WCAG_AA_UI_RATIO,
-    };
-
-    fn solid_buffer(color: Rgb, width: usize, height: usize) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(width * height * 3);
-        for _ in 0..(width * height) {
-            buf.push(color.r);
-            buf.push(color.g);
-            buf.push(color.b);
-        }
-        buf
-    }
-
-    fn assert_wcag_aa(label: &str, palette: &Palette) {
-        assert!(
-            palette.fg.contrast_ratio(palette.bg) >= WCAG_AA_TEXT_RATIO,
-            "{label}: fg/bg contrast < 4.5"
-        );
-        assert!(
-            palette.fg.contrast_ratio(palette.surface) >= WCAG_AA_TEXT_RATIO,
-            "{label}: fg/surface contrast < 4.5"
-        );
-        assert!(
-            palette.fg.contrast_ratio(palette.chip_bg) >= WCAG_AA_TEXT_RATIO,
-            "{label}: fg/chip_bg contrast < 4.5"
-        );
-        assert!(
-            palette.border.contrast_ratio(palette.bg) >= WCAG_AA_UI_RATIO,
-            "{label}: border/bg contrast < 3.0"
-        );
-        assert!(
-            palette.accent1.contrast_ratio(palette.bg) >= WCAG_AA_UI_RATIO,
-            "{label}: accent1/bg contrast < 3.0"
-        );
-        assert!(
-            palette.muted.contrast_ratio(palette.bg) >= WCAG_AA_UI_RATIO,
-            "{label}: muted/bg contrast < 3.0"
-        );
-        assert!(
-            palette.muted.contrast_ratio(palette.surface) >= WCAG_AA_UI_RATIO,
-            "{label}: muted/surface contrast < 3.0"
-        );
-        assert!(palette.meets_wcag_aa(), "{label}: meets_wcag_aa was false");
-        assert_ne!(
-            palette.chip_bg, FORBIDDEN_STATIC_CHIP_BG,
-            "{label}: chip_bg must never be hardcoded #070A0E"
-        );
-    }
-
-    #[test]
-    fn rgb_hex_parsing_formatting_and_contrast_extremes() -> Result<(), PaletteError> {
-        let black = Rgb::from_hex("#000000")?;
-        let white = Rgb::from_hex("#ffffff")?;
-        assert_eq!(black.to_hex(), "#000000");
-        assert_eq!(white.to_hex(), "#FFFFFF");
-        assert!((black.contrast_ratio(white) - 21.0).abs() < 0.01);
-        assert!((black.contrast_ratio(black) - 1.0).abs() < 0.001);
-
-        assert!(Rgb::from_hex("000000").is_err());
-        assert!(Rgb::from_hex("#FFF").is_err());
-        assert!(Rgb::from_hex("#GGGGGG").is_err());
-        assert!(Rgb::from_hex("#12345678").is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn rgb_and_palette_lerp_work_and_clamp() -> Result<(), PaletteError> {
-        let a = Rgb::new(0, 100, 200);
-        let b = Rgb::new(100, 200, 0);
-        assert_eq!(a.lerp(b, 0.0), a);
-        assert_eq!(a.lerp(b, 1.0), b);
-        assert_eq!(a.lerp(b, 0.5), Rgb::new(50, 150, 100));
-        assert_eq!(a.lerp(b, -5.0), a);
-        assert_eq!(a.lerp(b, 5.0), b);
-        assert_eq!(a.lerp(b, f32::NAN), a);
-
-        let dark = Palette::from_rgb_buffer(&solid_buffer(Rgb::new(0, 0, 0), 4, 4), 4, 4)?;
-        let light = Palette::from_rgb_buffer(&solid_buffer(Rgb::new(255, 255, 255), 4, 4), 4, 4)?;
-        assert_eq!(dark.lerp(&light, 0.0), dark);
-        assert_eq!(dark.lerp(&light, 1.0), light);
-        let mid = dark.lerp(&light, 0.5);
-        assert_ne!(mid.bg, dark.bg);
-        assert_ne!(mid.bg, light.bg);
-        Ok(())
-    }
-
-    #[test]
-    fn palette_extraction_meets_wcag_aa_across_extreme_inputs() -> Result<(), PaletteError> {
-        let cases = [
-            ("pure_black", Rgb::new(0x00, 0x00, 0x00), false),
-            ("pure_white", Rgb::new(0xFF, 0xFF, 0xFF), true),
-            ("mid_gray", Rgb::new(0x80, 0x80, 0x80), false),
-            ("saturated_red", Rgb::new(0xFF, 0x00, 0x00), false),
-            ("saturated_green", Rgb::new(0x00, 0xFF, 0x00), true),
-            ("saturated_blue", Rgb::new(0x00, 0x00, 0xFF), false),
-        ];
-
-        let mut extracted = Vec::new();
-        for (name, color, expected_light) in cases {
-            let buf = solid_buffer(color, 8, 8);
-            let palette = Palette::from_rgb_buffer(&buf, 8, 8)?;
-            assert_eq!(
-                palette.is_light(),
-                expected_light,
-                "{name}: unexpected light/dark polarity"
-            );
-            assert_wcag_aa(name, &palette);
-            extracted.push((name, palette));
-        }
-
-        // Mixed gradient (dark blue to bright warm amber).
-        let width = 16;
-        let height = 16;
-        let mut gradient = Vec::with_capacity(width * height * 3);
-        for y in 0..height {
-            for x in 0..width {
-                let r = ((x * 255) / (width - 1)) as u8;
-                let g = ((y * 200) / (height - 1)) as u8;
-                let b = (255 - ((x * 220) / (width - 1))) as u8;
-                gradient.extend_from_slice(&[r, g, b]);
-            }
-        }
-        let gradient_palette = Palette::from_rgb_buffer(&gradient, width, height)?;
-        assert_wcag_aa("mixed_gradient", &gradient_palette);
-
-        // Verify chip_bg varies dynamically across distinct palettes.
-        let black_chip = extracted[0].1.chip_bg;
-        let white_chip = extracted[1].1.chip_bg;
-        let red_chip = extracted[3].1.chip_bg;
-        let blue_chip = extracted[5].1.chip_bg;
-        assert_ne!(black_chip, white_chip);
-        assert_ne!(red_chip, blue_chip);
-        assert_ne!(black_chip, red_chip);
-        Ok(())
-    }
-
-    #[test]
-    fn empty_or_invalid_rgb_buffers_return_typed_errors_and_accessible_fallback() {
-        assert_eq!(
-            Palette::from_rgb_buffer(&[], 0, 0),
-            Err(PaletteError::EmptyBuffer {
-                width: 0,
-                height: 0
-            })
-        );
-        assert_eq!(
-            Palette::from_rgb_buffer(&[1, 2], 1, 1),
-            Err(PaletteError::InvalidBufferLength {
-                expected: 3,
-                actual: 2
-            })
-        );
-        assert_eq!(
-            Palette::from_rgb_buffer(&[], usize::MAX, 2),
-            Err(PaletteError::DimensionsOverflow {
-                width: usize::MAX,
-                height: 2
-            })
-        );
-
-        let fallback = Palette::from_rgb_buffer_or_fallback(&[1, 2], 1, 1);
-        assert_eq!(fallback, Palette::fallback_accessible());
-        assert_wcag_aa("fallback_accessible", &fallback);
-    }
-}
+mod tests;

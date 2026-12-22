@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::palette::Palette;
+use crate::palette::{Palette, PaletteScheme};
 use crate::theme::BAR_HEIGHT_DEFAULT_PX;
 use crate::{APP_ID, CRASH_LOG_FILENAME};
 
@@ -268,6 +268,7 @@ impl Default for WallpaperConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct PaletteConfig {
     pub mode: PaletteMode,
+    pub scheme: PaletteScheme,
     pub fixed: Palette,
 }
 
@@ -275,6 +276,7 @@ impl Default for PaletteConfig {
     fn default() -> Self {
         Self {
             mode: PaletteMode::Auto,
+            scheme: PaletteScheme::Auto,
             fixed: Palette::default_fixed(),
         }
     }

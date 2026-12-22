@@ -18,6 +18,7 @@ current = ""                    # opcional; si vacio usa ultimo state.toml o 1a 
 
 [palette]
 mode = "auto"                   # "auto" (WCAG AA sobre miniatura) | "fixed"
+scheme = "auto"                 # "auto" (segun luminancia) | "dark" | "light"
 fixed = { bg = "#11161D", surface = "#171F29", chip_bg = "#0A0E14", border = "#2C3B4B", fg = "#E6EDF3", muted = "#7D93A8", accent1 = "#5FC3D9", accent2 = "#5CC9A7" }
 
 [bars]

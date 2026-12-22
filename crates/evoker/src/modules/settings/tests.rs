@@ -67,15 +67,24 @@ fn toggles_preserve_deterministic_order() {
 #[test]
 fn steppers_clamp_to_config_bounds() {
     let mut st = SettingsState::new(Config::default());
-    // General -> font_size (row 4)
+    // General -> font_size (row 5)
     for _ in 0..40 {
-        assert_eq!(st.click(SettingsHit::StepDec(4)), SettingsOutcome::Redraw);
+        assert_eq!(st.click(SettingsHit::StepDec(5)), SettingsOutcome::Redraw);
     }
     assert_eq!(st.draft().general.font_size, FONT_SIZE_MIN);
     for _ in 0..40 {
-        assert_eq!(st.click(SettingsHit::StepInc(4)), SettingsOutcome::Redraw);
+        assert_eq!(st.click(SettingsHit::StepInc(5)), SettingsOutcome::Redraw);
     }
     assert_eq!(st.draft().general.font_size, FONT_SIZE_MAX);
+
+    // General -> palette.scheme (row 2) cycles Auto -> Dark -> Light -> Auto
+    assert_eq!(st.draft().palette.scheme, PaletteScheme::Auto);
+    assert_eq!(st.click(SettingsHit::Row(2)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().palette.scheme, PaletteScheme::Dark);
+    assert_eq!(st.click(SettingsHit::Row(2)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().palette.scheme, PaletteScheme::Light);
+    assert_eq!(st.click(SettingsHit::Row(2)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().palette.scheme, PaletteScheme::Auto);
 
     // Bars -> height (row 0)
     st.select_tab(SettingsTab::Bars);
@@ -133,9 +142,9 @@ fn text_editing_and_discard_and_save() {
     assert!(!st.has_unsaved_changes());
     // Ctrl+S triggers SaveAndApply.
     assert_eq!(st.press_save(), SettingsOutcome::SaveAndApply);
-    // Refresh palette action row (General row 2).
+    // Refresh palette action row (General row 3).
     assert_eq!(
-        st.click(SettingsHit::Row(2)),
+        st.click(SettingsHit::Row(3)),
         SettingsOutcome::RefreshPalette
     );
 }
