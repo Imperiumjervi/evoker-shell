@@ -40,8 +40,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 BIN_DST="$PREFIX/bin/evoker"
 CFG_DIR="$CONFIG_HOME/evoker"
 CFG_DST="$CFG_DIR/config.toml"
@@ -140,7 +140,16 @@ check_bin swayidle "optional: auto lock/idle"
 check_bin python3 "optional: dynamic app theming hooks"
 
 FONT_FOUND=""
-for fp in \n    /usr/share/fonts/TTF/JetBrainsMono-Regular.ttf \n    /usr/share/fonts/TTF/JetBrainsMonoNL-Regular.ttf \n    /usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf \n    /usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf \n    /usr/share/fonts/jetbrains-mono-fonts-all/JetBrainsMono-Regular.ttf \n    /usr/share/fonts/jetbrains-mono-fonts/JetBrainsMono-Regular.ttf \n    /usr/share/fonts/TTF/DejaVuSansMono.ttf \n    /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf \n    /usr/share/fonts/dejavu/DejaVuSansMono.ttf; do
+for fp in \
+    /usr/share/fonts/TTF/JetBrainsMono-Regular.ttf \
+    /usr/share/fonts/TTF/JetBrainsMonoNL-Regular.ttf \
+    /usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf \
+    /usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf \
+    /usr/share/fonts/jetbrains-mono-fonts-all/JetBrainsMono-Regular.ttf \
+    /usr/share/fonts/jetbrains-mono-fonts/JetBrainsMono-Regular.ttf \
+    /usr/share/fonts/TTF/DejaVuSansMono.ttf \
+    /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf \
+    /usr/share/fonts/dejavu/DejaVuSansMono.ttf; do
     if [ -f "$fp" ]; then
         FONT_FOUND=$fp
         break
