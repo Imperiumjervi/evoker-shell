@@ -396,7 +396,9 @@ struct BufferStats {
     mean_lum: f64,
     mean_sat: f64,
     dominant_hue: f64,
+    dominant_sat: f64,
     secondary_hue: f64,
+    secondary_sat: f64,
 }
 
 fn analyze_rgb_buffer(rgb: &[u8]) -> BufferStats {
@@ -410,6 +412,7 @@ fn analyze_rgb_buffer(rgb: &[u8]) -> BufferStats {
     let mut bucket_weight = [0.0_f64; BUCKETS];
     let mut bucket_sin = [0.0_f64; BUCKETS];
     let mut bucket_cos = [0.0_f64; BUCKETS];
+    let mut bucket_sat_sum = [0.0_f64; BUCKETS];
     let mut count = 0_usize;
 
     let (pixels, _) = rgb.as_chunks::<3>();
@@ -433,6 +436,7 @@ fn analyze_rgb_buffer(rgb: &[u8]) -> BufferStats {
             bucket_weight[bucket] += weight;
             bucket_sin[bucket] += rad.sin() * weight;
             bucket_cos[bucket] += rad.cos() * weight;
+            bucket_sat_sum[bucket] += s * weight;
         }
     }
 
@@ -453,11 +457,14 @@ fn analyze_rgb_buffer(rgb: &[u8]) -> BufferStats {
         }
     }
 
-    let dominant_hue = if best_weight > 0.0 {
+    let (dominant_hue, dominant_sat) = if best_weight > 0.0 {
         let angle = bucket_sin[best_bucket]
             .atan2(bucket_cos[best_bucket])
             .to_degrees();
-        angle.rem_euclid(360.0)
+        (
+            angle.rem_euclid(360.0),
+            bucket_sat_sum[best_bucket] / best_weight,
+        )
     } else {
         let mean_rgb = Rgb::new(
             (sum_r * inv_count).round().clamp(0.0, 255.0) as u8,
@@ -465,7 +472,7 @@ fn analyze_rgb_buffer(rgb: &[u8]) -> BufferStats {
             (sum_b * inv_count).round().clamp(0.0, 255.0) as u8,
         );
         let (h, s, _) = rgb_to_hsl(mean_rgb);
-        if s > 0.02 { h } else { 205.0 }
+        if s > 0.02 { (h, s) } else { (205.0, 0.0) }
     };
 
     let mut second_bucket = None;
@@ -484,17 +491,20 @@ fn analyze_rgb_buffer(rgb: &[u8]) -> BufferStats {
         };
         if angular_distance_deg(dominant_hue, candidate_hue) >= 55.0 {
             second_weight = weight;
-            second_bucket = Some(candidate_hue);
+            second_bucket = Some((candidate_hue, bucket_sat_sum[idx] / weight));
         }
     }
 
-    let secondary_hue = second_bucket.unwrap_or_else(|| (dominant_hue + 45.0).rem_euclid(360.0));
+    let (secondary_hue, secondary_sat) =
+        second_bucket.unwrap_or_else(|| ((dominant_hue + 45.0).rem_euclid(360.0), dominant_sat));
 
     BufferStats {
         mean_lum,
         mean_sat,
         dominant_hue,
+        dominant_sat,
         secondary_hue,
+        secondary_sat,
     }
 }
 
@@ -504,47 +514,34 @@ fn build_accessible_palette(stats: &BufferStats, scheme: PaletteScheme) -> Palet
         PaletteScheme::Dark => false,
         PaletteScheme::Light => true,
     };
+
+    let prefer_lighter = !is_light;
+    let text_target = WCAG_AA_TEXT_RATIO + 0.1;
+    let ui_target = WCAG_AA_UI_RATIO + 0.1;
+
+    if is_light {
+        return build_light_palette(stats, text_target, ui_target);
+    }
+
     let base_sat = if stats.mean_sat < 0.03 {
         0.0
     } else {
         (stats.mean_sat * 0.34).clamp(0.06, 0.28)
     };
 
-    let (bg, surface, mut chip_bg) = if is_light {
-        let lum_norm = ((stats.mean_lum - 0.42) / 0.58).clamp(0.0, 1.0);
-        let bg_l = 0.90 + lum_norm * 0.06;
-        let surface_l = (bg_l - 0.045).max(0.83);
-        let chip_l = (bg_l - 0.09).max(0.78);
-        (
-            hsl_to_rgb(stats.dominant_hue, base_sat * 0.70, bg_l),
-            hsl_to_rgb(stats.dominant_hue, base_sat * 0.85, surface_l),
-            hsl_to_rgb(stats.dominant_hue, (base_sat * 1.05).min(0.32), chip_l),
-        )
-    } else {
-        let lum_norm = (stats.mean_lum / 0.42).clamp(0.0, 1.0);
-        let bg_l = 0.065 + lum_norm * 0.055;
-        let surface_l = bg_l + 0.045;
-        let chip_l = (bg_l - 0.03).max(0.025);
-        (
-            hsl_to_rgb(stats.dominant_hue, base_sat, bg_l),
-            hsl_to_rgb(stats.dominant_hue, (base_sat * 1.05).min(0.30), surface_l),
-            hsl_to_rgb(stats.dominant_hue, (base_sat * 1.15).min(0.34), chip_l),
-        )
-    };
+    let lum_norm = (stats.mean_lum / 0.42).clamp(0.0, 1.0);
+    let bg_l = 0.065 + lum_norm * 0.055;
+    let surface_l = bg_l + 0.045;
+    let chip_l = (bg_l - 0.03).max(0.025);
+    let bg = hsl_to_rgb(stats.dominant_hue, base_sat, bg_l);
+    let surface = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.05).min(0.30), surface_l);
+    let mut chip_bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.15).min(0.34), chip_l);
 
     if chip_bg == FORBIDDEN_STATIC_CHIP_BG {
         chip_bg = Rgb::new(chip_bg.r, chip_bg.g.saturating_add(1), chip_bg.b);
     }
 
-    let prefer_lighter = !is_light;
-    let text_target = WCAG_AA_TEXT_RATIO + 0.1;
-    let ui_target = WCAG_AA_UI_RATIO + 0.1;
-
-    let fg_seed = hsl_to_rgb(
-        stats.dominant_hue,
-        (base_sat * 0.45).min(0.14),
-        if is_light { 0.12 } else { 0.91 },
-    );
+    let fg_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.45).min(0.14), 0.91);
     let fg = ensure_contrast_against(
         fg_seed,
         &[bg, surface, chip_bg],
@@ -552,18 +549,10 @@ fn build_accessible_palette(stats: &BufferStats, scheme: PaletteScheme) -> Palet
         prefer_lighter,
     );
 
-    let muted_seed = hsl_to_rgb(
-        stats.dominant_hue,
-        (base_sat * 0.65).min(0.18),
-        if is_light { 0.36 } else { 0.63 },
-    );
+    let muted_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.65).min(0.18), 0.63);
     let muted = ensure_contrast_against(muted_seed, &[bg, surface], ui_target, prefer_lighter);
 
-    let border_seed = hsl_to_rgb(
-        stats.dominant_hue,
-        (base_sat * 0.90).min(0.24),
-        if is_light { 0.46 } else { 0.44 },
-    );
+    let border_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.90).min(0.24), 0.44);
     let border = ensure_contrast_against(border_seed, &[bg], ui_target, prefer_lighter);
 
     let accent_sat = if stats.mean_sat < 0.05 {
@@ -571,19 +560,86 @@ fn build_accessible_palette(stats: &BufferStats, scheme: PaletteScheme) -> Palet
     } else {
         stats.mean_sat.clamp(0.45, 0.80)
     };
-    let accent1_seed = hsl_to_rgb(
-        stats.dominant_hue,
-        accent_sat,
-        if is_light { 0.34 } else { 0.64 },
-    );
+    let accent1_seed = hsl_to_rgb(stats.dominant_hue, accent_sat, 0.64);
     let accent1 = ensure_contrast_against(accent1_seed, &[bg], ui_target, prefer_lighter);
 
     let accent2_seed = hsl_to_rgb(
         stats.secondary_hue,
         (accent_sat * 0.92).clamp(0.40, 0.76),
-        if is_light { 0.36 } else { 0.66 },
+        0.66,
     );
     let accent2 = ensure_contrast_against(accent2_seed, &[bg], ui_target, prefer_lighter);
+
+    Palette {
+        bg,
+        surface,
+        chip_bg,
+        border,
+        fg,
+        muted,
+        accent1,
+        accent2,
+    }
+}
+
+/// Builds a crisp, high-contrast light WCAG AA palette tinted with the wallpaper's dominant
+/// and secondary hues (brighter paper surfaces, deeper ink, richer saturated accents).
+fn build_light_palette(stats: &BufferStats, text_target: f64, ui_target: f64) -> Palette {
+    let has_chroma = stats.dominant_sat >= 0.05 || stats.mean_sat >= 0.03;
+    let chroma_ref = stats.dominant_sat.max(stats.mean_sat);
+    let base_sat = if has_chroma {
+        (chroma_ref * 0.42).clamp(0.14, 0.34)
+    } else {
+        0.0
+    };
+
+    let lum_norm = ((stats.mean_lum - 0.42) / 0.58).clamp(0.0, 1.0);
+    let bg_l = 0.945 + lum_norm * 0.025;
+    let surface_l = bg_l - 0.055;
+    let chip_l = bg_l - 0.115;
+
+    let bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.65).min(0.24), bg_l);
+    let surface = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.95).min(0.32), surface_l);
+    let mut chip_bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.25).min(0.42), chip_l);
+
+    if chip_bg == FORBIDDEN_STATIC_CHIP_BG {
+        chip_bg = Rgb::new(chip_bg.r, chip_bg.g.saturating_add(1), chip_bg.b);
+    }
+
+    // Crisp AAA-grade dark ink subtly tinted with dominant hue.
+    let fg_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.65).min(0.22), 0.10);
+    let fg = ensure_contrast_against(fg_seed, &[bg, surface, chip_bg], 7.0, false);
+
+    // Clear secondary text readable on both `bg` and `surface` (>= 4.6:1).
+    let muted_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.85).min(0.26), 0.33);
+    let muted = ensure_contrast_against(muted_seed, &[bg, surface], text_target, false);
+
+    // Distinct tinted 1 px borders (>= 3.5:1 against `bg`, crisp against `surface`).
+    let border_sat = if has_chroma {
+        (base_sat * 1.35).clamp(0.22, 0.42)
+    } else {
+        0.0
+    };
+    let border_seed = hsl_to_rgb(stats.dominant_hue, border_sat, 0.43);
+    let border = ensure_contrast_against(border_seed, &[bg], ui_target + 0.4, false);
+
+    // Vivid, rich accents derived from the dominant and secondary hue buckets, guaranteed
+    // >= 4.6:1 against both `bg` and `surface` so active tabs/chips/text pop sharply.
+    let accent1_sat = if has_chroma {
+        (stats.dominant_sat * 1.15).clamp(0.64, 0.88)
+    } else {
+        0.52
+    };
+    let accent1_seed = hsl_to_rgb(stats.dominant_hue, accent1_sat, 0.36);
+    let accent1 = ensure_contrast_against(accent1_seed, &[bg, surface], text_target, false);
+
+    let accent2_sat = if has_chroma {
+        (stats.secondary_sat * 1.12).clamp(0.60, 0.86)
+    } else {
+        0.50
+    };
+    let accent2_seed = hsl_to_rgb(stats.secondary_hue, accent2_sat, 0.36);
+    let accent2 = ensure_contrast_against(accent2_seed, &[bg, surface], text_target, false);
 
     Palette {
         bg,

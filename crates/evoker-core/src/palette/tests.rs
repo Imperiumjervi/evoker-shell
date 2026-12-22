@@ -141,12 +141,17 @@ fn forced_light_and_dark_schemes_preserve_hues_and_meet_wcag_aa() -> Result<(), 
     assert!(Palette::default_fixed_light().is_light());
     assert_wcag_aa("default_fixed_light", &Palette::default_fixed_light());
 
-    // Forced light on a pure dark blue image must produce a light WCAG AA palette.
+    // Forced light on a pure dark blue image must produce a crisp, high-contrast light palette.
     let dark_blue = solid_buffer(Rgb::new(0x0B, 0x1E, 0x4A), 8, 8);
     let forced_light =
         Palette::from_rgb_buffer_with_scheme(&dark_blue, 8, 8, PaletteScheme::Light)?;
     assert!(forced_light.is_light());
     assert_wcag_aa("dark_blue_forced_light", &forced_light);
+    assert!(forced_light.fg.contrast_ratio(forced_light.bg) >= 7.0);
+    assert!(forced_light.accent1.contrast_ratio(forced_light.bg) >= WCAG_AA_TEXT_RATIO);
+    assert!(forced_light.accent1.contrast_ratio(forced_light.surface) >= WCAG_AA_TEXT_RATIO);
+    assert!(forced_light.accent2.contrast_ratio(forced_light.surface) >= WCAG_AA_TEXT_RATIO);
+    assert!(forced_light.muted.contrast_ratio(forced_light.surface) >= WCAG_AA_TEXT_RATIO);
 
     // Forced dark on a bright warm cream image must produce a dark WCAG AA palette.
     let bright_cream = solid_buffer(Rgb::new(0xFC, 0xF3, 0xD9), 8, 8);
