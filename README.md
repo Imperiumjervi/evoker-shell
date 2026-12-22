@@ -9,13 +9,11 @@ A lightweight, self-contained TUI-inspired Wayland desktop shell for [Niri](http
 ![Rust](https://img.shields.io/badge/Rust-2024_edition-orange?style=flat-square)
 ![Wayland / Niri](https://img.shields.io/badge/Wayland-Niri-blue?style=flat-square)
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green?style=flat-square)
-![Release](https://img.shields.io/badge/release-v0.2.0-informational?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.2.1-informational?style=flat-square)
 
 </div>
 
-
 https://github.com/user-attachments/assets/5eeb9902-6eff-4f16-b3a7-c0166e4a7118
-
 
 ---
 
@@ -87,16 +85,16 @@ Then add the keybinds from [`config/niri-binds.example.kdl`](config/niri-binds.e
 
 <table>
 <tr>
-<td align="center"><img src="assets/preview/widgets/widget-pomodoro.png" width="280"><br><sub><b>Pomodoro</b></sub></td>
-<td align="center"><img src="assets/preview/widgets/widget-notes.png" width="280"><br><sub><b>Notes / Todo</b></sub></td>
-<td align="center"><img src="assets/preview/widgets/widget-command.png" width="280"><br><sub><b>Command / Snippet</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-pomodoro.png" width="320"><br><sub><b>Pomodoro</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-notes.png" width="320"><br><sub><b>Notes / Todo</b></sub></td>
 </tr>
 <tr>
-<td align="center"><img src="assets/preview/widgets/widget-ping.png" width="280"><br><sub><b>Ping / Latency</b></sub></td>
-<td align="center"><img src="assets/preview/widgets/widget-now-playing.png" width="280"><br><sub><b>Now playing widget</b></sub></td>
-<td align="center"><sub>Draggable 1:1 on the desktop,<br>snapped inside bar insets,<br>persisted across restarts.</sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-ping.png" width="320"><br><sub><b>Ping / Latency</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-now-playing.png" width="320"><br><sub><b>Now playing widget</b></sub></td>
 </tr>
 </table>
+
+<sub>Draggable 1:1 on the desktop, snapped inside bar insets, and persisted across restarts.</sub>
 
 ### Optional Isolated App Themes
 
@@ -110,7 +108,7 @@ Then add the keybinds from [`config/niri-binds.example.kdl`](config/niri-binds.e
 
 ## Resource usage
 
-Measured on CachyOS / Arch Linux (`x86_64`, Intel N100) with the `v0.2.0` release binary (`opt-level = 3`, `lto = "thin"`, `strip = "debuginfo"` to keep readable backtraces in `crash.log`).
+Measured on CachyOS / Arch Linux (`x86_64`, Intel N100) with the `v0.2.1` release binary (`opt-level = 3`, `lto = "thin"`, `strip = "debuginfo"` to keep readable backtraces in `crash.log`).
 
 | Metric | Value |
 | --- | --- |
@@ -200,7 +198,7 @@ GPL-3.0-only. See [`LICENSE`](LICENSE).
 ## Credits & copyright
 
 - **Wallpapers.** Screenshots and demo video show third-party wallpapers, some sourced from Wallhaven and Moe Walls and installed via [iNiR-Walls](https://github.com/snowarch/iNiR-Walls). Evoker Shell does not bundle or redistribute any wallpaper. All artwork belongs to its respective authors; open an issue if you are an author and want an image removed from the previews.
-- **Music.** Demo video features *"Before I Die"* by **BoyWithUke**. All rights belong to the artist and copyright holders; used solely for demonstration purposes.
+- **Music.** Demo video features *"Luminestorm"* by **まんぼう二等兵** ([OpenTracks](https://opentracks.com/bgm/detail/24170), royalty-free BGM).
 - **Font.** [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL OFL 1.1), not bundled.
 - **Name.** "Evoker" is a reference to *Persona 3*. Independent fan project, not affiliated with or endorsed by Atlus or SEGA.
 - **Built with** [Niri](https://github.com/YaLTeR/niri), `smithay-client-toolkit`, `tiny-skia`, `cosmic-text`, `calloop`, and `zbus`.

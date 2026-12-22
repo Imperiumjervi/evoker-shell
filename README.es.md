@@ -9,11 +9,11 @@ Shell de escritorio Wayland ligera, autocontenida y de estética TUI para [Niri]
 ![Rust](https://img.shields.io/badge/Rust-2024_edition-orange?style=flat-square)
 ![Wayland / Niri](https://img.shields.io/badge/Wayland-Niri-blue?style=flat-square)
 ![Licencia: GPL-3.0](https://img.shields.io/badge/Licencia-GPL--3.0-green?style=flat-square)
-![Release](https://img.shields.io/badge/release-v0.2.0-informational?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.2.1-informational?style=flat-square)
 
 </div>
 
-https://github.com/user-attachments/assets/2b3b0e30-4686-4e4a-87e5-2bc62df216ab
+https://github.com/user-attachments/assets/5eeb9902-6eff-4f16-b3a7-c0166e4a7118
 
 ---
 
@@ -85,16 +85,16 @@ Luego añade los atajos desde [`config/niri-binds.example.kdl`](config/niri-bind
 
 <table>
 <tr>
-<td align="center"><img src="assets/preview/widgets/widget-pomodoro.png" width="280"><br><sub><b>Pomodoro</b></sub></td>
-<td align="center"><img src="assets/preview/widgets/widget-notes.png" width="280"><br><sub><b>Notas / Tareas</b></sub></td>
-<td align="center"><img src="assets/preview/widgets/widget-command.png" width="280"><br><sub><b>Comando / Snippet</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-pomodoro.png" width="320"><br><sub><b>Pomodoro</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-notes.png" width="320"><br><sub><b>Notas / Tareas</b></sub></td>
 </tr>
 <tr>
-<td align="center"><img src="assets/preview/widgets/widget-ping.png" width="280"><br><sub><b>Ping / Latencia</b></sub></td>
-<td align="center"><img src="assets/preview/widgets/widget-now-playing.png" width="280"><br><sub><b>Widget Now Playing</b></sub></td>
-<td align="center"><sub>Arrastrables 1:1 en el escritorio,<br>ajustados dentro de las barras<br>y persistentes entre reinicios.</sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-ping.png" width="320"><br><sub><b>Ping / Latencia</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-now-playing.png" width="320"><br><sub><b>Widget Now Playing</b></sub></td>
 </tr>
 </table>
+
+<sub>Arrastrables 1:1 en el escritorio, ajustados dentro de las barras y persistentes entre reinicios.</sub>
 
 ### Temas Opcionales y Aislados para Apps
 
@@ -108,7 +108,7 @@ Luego añade los atajos desde [`config/niri-binds.example.kdl`](config/niri-bind
 
 ## Uso de recursos
 
-Medido en CachyOS / Arch Linux (`x86_64`, Intel N100) con el binario release `v0.2.0` (`opt-level = 3`, `lto = "thin"`, `strip = "debuginfo"` para conservar backtraces legibles en `crash.log`).
+Medido en CachyOS / Arch Linux (`x86_64`, Intel N100) con el binario release `v0.2.1` (`opt-level = 3`, `lto = "thin"`, `strip = "debuginfo"` para conservar backtraces legibles en `crash.log`).
 
 | Métrica | Valor |
 | --- | --- |
@@ -198,7 +198,7 @@ GPL-3.0-only. Consulta [`LICENSE`](LICENSE).
 ## Créditos y derechos de autor
 
 - **Wallpapers.** Las capturas y el video de demostración muestran wallpapers de terceros, algunos procedentes de Wallhaven y Moe Walls e instalados mediante [iNiR-Walls](https://github.com/snowarch/iNiR-Walls). Evoker Shell no incluye ni redistribuye ningún wallpaper. Todo el arte pertenece a sus respectivos autores; si eres autor y deseas retirar alguna imagen de las vistas previas, abre un issue.
-- **Música.** El video de demostración incluye *"Before I Die"* de **BoyWithUke**. Todos los derechos pertenecen al artista y a sus titulares; usada únicamente con fines demostrativos.
+- **Música.** El video de demostración incluye *"Luminestorm"* de **まんぼう二等兵** ([OpenTracks](https://opentracks.com/bgm/detail/24170), BGM libre de derechos).
 - **Tipografía.** [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL OFL 1.1), no incluida en el binario.
 - **Nombre.** "Evoker" es una referencia a *Persona 3*. Proyecto independiente hecho por fans, sin afiliación ni respaldo de Atlus o SEGA.
 - **Construido con** [Niri](https://github.com/YaLTeR/niri), `smithay-client-toolkit`, `tiny-skia`, `cosmic-text`, `calloop` y `zbus`.
