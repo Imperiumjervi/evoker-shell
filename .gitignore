@@ -22,3 +22,5 @@ scratch/
 *.tmp
 *.bak
 *.swp
+__pycache__/
+sddm/preview/preview-palette.json

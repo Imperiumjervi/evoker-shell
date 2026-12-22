@@ -155,7 +155,23 @@ sh scripts/install.sh --skip-build        # instala un target/release/evoker ya 
 sh scripts/install.sh --prefix DIR        # prefijo personalizado
 sh scripts/install.sh --with-app-themes   # instala temas aislados sin pregunta interactiva
 sh scripts/install.sh --no-app-themes     # omite los hooks de tematización
+sh scripts/install.sh --with-sddm         # instala además el tema SDDM de Evoker (pide sudo)
 sh scripts/install.sh --uninstall         # restaura temas respaldados, borra binario y hooks, conserva config.toml
+```
+
+### Tema SDDM (pantalla de inicio sincronizada con la paleta de Evoker)
+
+Tema TUI 100 % opaco ([`sddm/evoker/`](sddm/README.md)) adaptado directamente de la pantalla de bloqueo de Evoker (`QtQuick` puro, compatible con SDDM Qt6/Qt5). Al instalarlo crea `/usr/share/sddm/themes/evoker/theme.conf.user` con permisos del usuario para que cada cambio de wallpaper actualice los colores de SDDM automáticamente sin `sudo`.
+
+<p align="center"><img src="sddm/evoker/preview.png" alt="Evoker SDDM" width="520"></p>
+
+```sh
+sh scripts/install-sddm.sh                  # instala el tema, lo activa en /etc/sddm.conf.d/10-evoker.conf y sincroniza paleta
+sh scripts/install-sddm.sh --enable-service # instala y además habilita sddm.service como gestor de inicio (systemd)
+sh scripts/install-sddm.sh --preview        # vista previa interactiva (sddm-greeter-qt6 o qml6) con tu paleta actual
+sh scripts/install-sddm.sh --sync-only      # sincroniza manualmente la paleta activa (sin sudo)
+sh scripts/install-sddm.sh --test           # ejecuta pruebas automatizadas QtTest en modo offscreen
+sh scripts/install-sddm.sh --uninstall      # elimina /etc/sddm.conf.d/10-evoker.conf y /usr/share/sddm/themes/evoker
 ```
 
 ### Instalador en Fish

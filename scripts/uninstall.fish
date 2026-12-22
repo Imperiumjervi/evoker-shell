@@ -206,6 +206,7 @@ _safe_rm_file "$state_dir/state.toml" "$HOME" "$dry_run"
 _safe_rm_file "$state_dir/crash.log" "$HOME" "$dry_run"
 _safe_rm_file "$data_dir/swayidle-evoker.example" "$HOME" "$dry_run"
 _safe_rm_file "$state_dir/80-layer-rules.kdl.bak" "$HOME" "$dry_run"
+_safe_rm_file "$cache_dir/sddm-theme.conf" "$HOME" "$dry_run"
 for csub in http lyrics
     if test -d "$cache_dir/$csub"
         for f in "$cache_dir/$csub/"*

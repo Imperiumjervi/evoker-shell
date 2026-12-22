@@ -1,0 +1,17 @@
+[SddmGreeterTheme]
+Name=Evoker Shell
+Description=Tema SDDM TUI 100 % opaco adaptado de la pantalla de bloqueo de Evoker Shell con paleta dinámica WCAG AA
+Author=Evoker Shell Contributors
+Copyright=(c) 2026 Evoker Shell Contributors
+License=GPL-3.0-only
+Type=sddm-theme
+Version=0.2.1
+Website=https://github.com/Imperiumjervi/evoker-shell
+Screenshot=preview.png
+MainScript=Main.qml
+ConfigFile=theme.conf
+TranslationsDirectory=
+Email=
+Theme-Id=evoker
+Theme-API=2.0
+QtVersion=6

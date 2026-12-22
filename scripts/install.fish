@@ -4,6 +4,7 @@
 set -l skip_build 0
 set -l install_switcher 1
 set -l app_themes "ask"
+set -l install_sddm 0
 for arg in $argv
     switch "$arg"
         case "--skip-build"
@@ -14,8 +15,10 @@ for arg in $argv
             set app_themes "yes"
         case "--no-app-themes"
             set app_themes "no"
+        case "--with-sddm"
+            set install_sddm 1
         case "-h" "--help"
-            echo "Uso: install.fish [--skip-build] [--no-switcher] [--with-app-themes | --no-app-themes]"
+            echo "Uso: install.fish [--skip-build] [--no-switcher] [--with-app-themes | --no-app-themes] [--with-sddm]"
             exit 0
         case "*"
             echo "Argumento desconocido: $arg" >&2
@@ -163,6 +166,11 @@ if test "$app_themes" = "yes"; and test -f "$repo_root/config/hooks/render-theme
     set -a installed_files "file:$cfg_dir/hooks/on-palette-change.sh"
     set -a installed_files "file:$cfg_dir/hooks/on-palette-change.fish"
     echo "Hooks de tematizacion aislada instalados en $cfg_dir/hooks"
+end
+
+if test $install_sddm -eq 1; and test -f "$repo_root/scripts/install-sddm.sh"
+    echo "Instalando tema SDDM de Evoker..."
+    sh "$repo_root/scripts/install-sddm.sh"
 end
 
 set -l tmp_manifest "$manifest.tmp."(echo %self)

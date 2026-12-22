@@ -36,6 +36,8 @@ jobs:
           cargo test --workspace
           cargo clippy --workspace --no-default-features -- -D warnings
           sh -n scripts/install.sh
+          sh -n scripts/install-sddm.sh
+          python3 -m py_compile config/hooks/render-themes.py
 
       - name: Build release binary
         run: cargo build --release -p evoker
@@ -46,14 +48,16 @@ jobs:
           set -euo pipefail
           TAG=${GITHUB_REF_NAME}
           STAGE=dist/evoker-${TAG}-linux-x86_64
-          mkdir -p ${STAGE}/config ${STAGE}/scripts
+          mkdir -p ${STAGE}/config ${STAGE}/scripts ${STAGE}/sddm
           cp target/release/evoker ${STAGE}/evoker
           cp README.md ${STAGE}/README.md
           test -f LICENSE && cp LICENSE ${STAGE}/LICENSE || true
           cp config/config.example.toml ${STAGE}/config/
           test -f config/niri-shell-switcher-evoker.fish && cp config/niri-shell-switcher-evoker.fish ${STAGE}/config/ || true
           cp scripts/install.sh ${STAGE}/scripts/
+          cp scripts/install-sddm.sh ${STAGE}/scripts/
           test -f scripts/install.fish && cp scripts/install.fish ${STAGE}/scripts/ || true
+          cp -r sddm/evoker ${STAGE}/sddm/
           tar -czf evoker-${TAG}-linux-x86_64.tar.gz -C dist evoker-${TAG}-linux-x86_64
           sha256sum evoker-${TAG}-linux-x86_64.tar.gz > SHA256SUMS.txt
 
