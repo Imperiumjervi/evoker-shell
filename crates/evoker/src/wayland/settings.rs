@@ -1,0 +1,173 @@
+//! `evoker:settings` TUI modal lifecycle, drawing, and outcome application.
+
+use super::*;
+
+impl WaylandState {
+    pub(super) fn draw_settings_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref mut settings) = self.settings else {
+            return Ok(());
+        };
+        Self::paint_overlay_surface(
+            &self.compositor,
+            &mut settings.surface,
+            self.palette.bg,
+            |pixmap, scale| {
+                settings.layout = draw_settings(
+                    pixmap,
+                    &mut self.text_engine,
+                    &settings.state,
+                    &self.palette,
+                    scale,
+                );
+            },
+        )
+    }
+
+    pub(super) fn handle_settings_ipc(&mut self, action: SettingsAction) -> IpcResponse {
+        match action {
+            SettingsAction::Open => {
+                if let Some(ref mut settings) = self.settings {
+                    settings.surface.redraw.mark_dirty();
+                    return IpcResponse::visible(true);
+                }
+                match self.open_settings() {
+                    Ok(()) => IpcResponse::visible(true),
+                    Err(err) => IpcResponse::error(err),
+                }
+            }
+            SettingsAction::Close => {
+                self.close_settings();
+                IpcResponse::visible(false)
+            }
+            SettingsAction::Toggle => {
+                if self.settings.is_some() {
+                    self.close_settings();
+                    return IpcResponse::visible(false);
+                }
+                match self.open_settings() {
+                    Ok(()) => IpcResponse::visible(true),
+                    Err(err) => IpcResponse::error(err),
+                }
+            }
+            SettingsAction::Status => IpcResponse::visible(self.settings.is_some()),
+        }
+    }
+
+    pub(super) fn open_settings(&mut self) -> Result<(), String> {
+        // Mutual exclusion with launcher, gallery, popups, and the power modal.
+        self.close_launcher();
+        self.close_gallery();
+        self.close_tray_popup();
+        self.close_power_popup();
+        self.close_power_menu();
+        self.close_media_popup();
+        self.close_lyrics_popup();
+        self.close_t20_t25_popups();
+        self.close_quick_panel();
+        self.close_settings();
+
+        let output_id = self
+            .tracker
+            .active_overlay_output()
+            .ok_or_else(|| "no active Wayland output available for settings".to_owned())?;
+        let requested_size = (SETTINGS_WIDTH, SETTINGS_HEIGHT);
+        let surface = self.create_overlay_surface(
+            output_id,
+            "settings",
+            Anchor::empty(),
+            (0, 0, 0, 0),
+            requested_size,
+        )?;
+        self.settings = Some(SettingsOverlay {
+            output_id,
+            requested_size,
+            surface,
+            state: SettingsState::new(self.config.clone()),
+            layout: SettingsLayout::default(),
+        });
+        Ok(())
+    }
+
+    /// Destroys `evoker:settings` and its dedicated `SlotPool`.
+    pub(super) fn close_settings(&mut self) {
+        let _ = self.settings.take();
+    }
+
+    pub(super) fn apply_settings_outcome(&mut self, outcome: SettingsOutcome) {
+        match outcome {
+            SettingsOutcome::None => {}
+            SettingsOutcome::Redraw => {
+                if let Some(ref mut settings) = self.settings {
+                    settings.surface.redraw.mark_dirty();
+                }
+            }
+            SettingsOutcome::Close => self.close_settings(),
+            SettingsOutcome::RefreshPalette => {
+                let resp = self.handle_palette_refresh();
+                if let Some(ref mut settings) = self.settings {
+                    if resp.ok {
+                        settings.state.set_status("Paleta refrescada");
+                    } else {
+                        settings.state.set_error(
+                            resp.error
+                                .unwrap_or_else(|| "error al refrescar paleta".to_owned()),
+                        );
+                    }
+                    settings.surface.redraw.mark_dirty();
+                }
+            }
+            SettingsOutcome::SaveAndApply => {
+                let Some(draft) = self.settings.as_ref().map(|s| s.state.draft().clone()) else {
+                    return;
+                };
+                if let Err(err) = draft.validate() {
+                    if let Some(ref mut settings) = self.settings {
+                        settings.state.set_error(err.to_string());
+                        settings.surface.redraw.mark_dirty();
+                    }
+                    return;
+                }
+                let Some(config_path) = self.paths.as_ref().map(EvokerPaths::config_file) else {
+                    if let Some(ref mut settings) = self.settings {
+                        settings
+                            .state
+                            .set_error("ruta de config.toml no disponible");
+                        settings.surface.redraw.mark_dirty();
+                    }
+                    return;
+                };
+                if let Err(err) = draft.save_atomic(&config_path) {
+                    if let Some(ref mut settings) = self.settings {
+                        settings.state.set_error(err.to_string());
+                        settings.surface.redraw.mark_dirty();
+                    }
+                    return;
+                }
+                let mut stderr = io::stderr();
+                let resp = self.handle_reload(&mut stderr);
+                if !resp.ok {
+                    if let Some(ref mut settings) = self.settings {
+                        settings.state.set_error(
+                            resp.error
+                                .unwrap_or_else(|| "error al recargar configuración".to_owned()),
+                        );
+                        settings.surface.redraw.mark_dirty();
+                    }
+                    return;
+                }
+                for kind in WidgetKind::ALL {
+                    if self.config.widgets.enabled.contains(&kind) {
+                        let _ = self.show_widget(kind);
+                    } else {
+                        self.hide_widget(kind);
+                    }
+                }
+                let applied = self.config.clone();
+                if let Some(ref mut settings) = self.settings {
+                    settings.state.mark_saved(applied);
+                    settings.surface.redraw.mark_dirty();
+                }
+            }
+        }
+    }
+}
