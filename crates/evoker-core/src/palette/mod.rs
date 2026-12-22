@@ -202,18 +202,19 @@ impl Palette {
         }
     }
 
-    /// Default fixed light WCAG AA palette matching Evoker's cyan/emerald identity.
+    /// Default fixed light WCAG AA palette matching Evoker's cyan/emerald identity
+    /// with a soft cool paper base (avoiding harsh pure-white bars).
     #[must_use]
     pub const fn default_fixed_light() -> Self {
         Self {
-            bg: Rgb::new(0xF0, 0xF4, 0xF8),
-            surface: Rgb::new(0xE3, 0xEA, 0xF1),
-            chip_bg: Rgb::new(0xD5, 0xE0, 0xEA),
-            border: Rgb::new(0x6C, 0x7E, 0x90),
-            fg: Rgb::new(0x13, 0x1A, 0x22),
-            muted: Rgb::new(0x4C, 0x5E, 0x70),
-            accent1: Rgb::new(0x0E, 0x6F, 0x86),
-            accent2: Rgb::new(0x13, 0x7A, 0x5B),
+            bg: Rgb::new(0xDC, 0xE6, 0xF0),
+            surface: Rgb::new(0xCC, 0xD9, 0xE6),
+            chip_bg: Rgb::new(0xBC, 0xCC, 0xDD),
+            border: Rgb::new(0x52, 0x67, 0x7D),
+            fg: Rgb::new(0x11, 0x18, 0x20),
+            muted: Rgb::new(0x3B, 0x4E, 0x62),
+            accent1: Rgb::new(0x0A, 0x5E, 0x74),
+            accent2: Rgb::new(0x10, 0x69, 0x4D),
         }
     }
 
@@ -583,62 +584,62 @@ fn build_accessible_palette(stats: &BufferStats, scheme: PaletteScheme) -> Palet
 }
 
 /// Builds a crisp, high-contrast light WCAG AA palette tinted with the wallpaper's dominant
-/// and secondary hues (brighter paper surfaces, deeper ink, richer saturated accents).
+/// and secondary hues (rich tinted paper surfaces instead of stark white, deep ink, vivid accents).
 fn build_light_palette(stats: &BufferStats, text_target: f64, ui_target: f64) -> Palette {
     let has_chroma = stats.dominant_sat >= 0.05 || stats.mean_sat >= 0.03;
     let chroma_ref = stats.dominant_sat.max(stats.mean_sat);
     let base_sat = if has_chroma {
-        (chroma_ref * 0.42).clamp(0.14, 0.34)
+        (chroma_ref * 0.62).clamp(0.26, 0.44)
     } else {
         0.0
     };
 
     let lum_norm = ((stats.mean_lum - 0.42) / 0.58).clamp(0.0, 1.0);
-    let bg_l = 0.945 + lum_norm * 0.025;
+    let bg_l = 0.865 + lum_norm * 0.030;
     let surface_l = bg_l - 0.055;
-    let chip_l = bg_l - 0.115;
+    let chip_l = bg_l - 0.110;
 
-    let bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.65).min(0.24), bg_l);
-    let surface = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.95).min(0.32), surface_l);
-    let mut chip_bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.25).min(0.42), chip_l);
+    let bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.90).min(0.40), bg_l);
+    let surface = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.12).min(0.48), surface_l);
+    let mut chip_bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.32).min(0.55), chip_l);
 
     if chip_bg == FORBIDDEN_STATIC_CHIP_BG {
         chip_bg = Rgb::new(chip_bg.r, chip_bg.g.saturating_add(1), chip_bg.b);
     }
 
     // Crisp AAA-grade dark ink subtly tinted with dominant hue.
-    let fg_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.65).min(0.22), 0.10);
+    let fg_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.60).min(0.24), 0.09);
     let fg = ensure_contrast_against(fg_seed, &[bg, surface, chip_bg], 7.0, false);
 
     // Clear secondary text readable on both `bg` and `surface` (>= 4.6:1).
-    let muted_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.85).min(0.26), 0.33);
+    let muted_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.85).min(0.30), 0.29);
     let muted = ensure_contrast_against(muted_seed, &[bg, surface], text_target, false);
 
     // Distinct tinted 1 px borders (>= 3.5:1 against `bg`, crisp against `surface`).
     let border_sat = if has_chroma {
-        (base_sat * 1.35).clamp(0.22, 0.42)
+        (base_sat * 1.25).clamp(0.28, 0.50)
     } else {
         0.0
     };
-    let border_seed = hsl_to_rgb(stats.dominant_hue, border_sat, 0.43);
+    let border_seed = hsl_to_rgb(stats.dominant_hue, border_sat, 0.39);
     let border = ensure_contrast_against(border_seed, &[bg], ui_target + 0.4, false);
 
     // Vivid, rich accents derived from the dominant and secondary hue buckets, guaranteed
     // >= 4.6:1 against both `bg` and `surface` so active tabs/chips/text pop sharply.
     let accent1_sat = if has_chroma {
-        (stats.dominant_sat * 1.15).clamp(0.64, 0.88)
+        (stats.dominant_sat * 1.20).clamp(0.66, 0.90)
     } else {
         0.52
     };
-    let accent1_seed = hsl_to_rgb(stats.dominant_hue, accent1_sat, 0.36);
+    let accent1_seed = hsl_to_rgb(stats.dominant_hue, accent1_sat, 0.33);
     let accent1 = ensure_contrast_against(accent1_seed, &[bg, surface], text_target, false);
 
     let accent2_sat = if has_chroma {
-        (stats.secondary_sat * 1.12).clamp(0.60, 0.86)
+        (stats.secondary_sat * 1.16).clamp(0.62, 0.88)
     } else {
         0.50
     };
-    let accent2_seed = hsl_to_rgb(stats.secondary_hue, accent2_sat, 0.36);
+    let accent2_seed = hsl_to_rgb(stats.secondary_hue, accent2_sat, 0.33);
     let accent2 = ensure_contrast_against(accent2_seed, &[bg, surface], text_target, false);
 
     Palette {

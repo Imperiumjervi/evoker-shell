@@ -152,6 +152,22 @@ fn forced_light_and_dark_schemes_preserve_hues_and_meet_wcag_aa() -> Result<(), 
     assert!(forced_light.accent1.contrast_ratio(forced_light.surface) >= WCAG_AA_TEXT_RATIO);
     assert!(forced_light.accent2.contrast_ratio(forced_light.surface) >= WCAG_AA_TEXT_RATIO);
     assert!(forced_light.muted.contrast_ratio(forced_light.surface) >= WCAG_AA_TEXT_RATIO);
+    // Chromatic light base must carry visible tint (never stark pure white #FFFFFF).
+    let max_c = forced_light
+        .bg
+        .r
+        .max(forced_light.bg.g)
+        .max(forced_light.bg.b);
+    let min_c = forced_light
+        .bg
+        .r
+        .min(forced_light.bg.g)
+        .min(forced_light.bg.b);
+    assert!(
+        max_c - min_c >= 16,
+        "light bg {:?} should carry visible wallpaper tint",
+        forced_light.bg
+    );
 
     // Forced dark on a bright warm cream image must produce a dark WCAG AA palette.
     let bright_cream = solid_buffer(Rgb::new(0xFC, 0xF3, 0xD9), 8, 8);
