@@ -13,10 +13,3 @@ crates/evoker/src/modules/settings.rs
 crates/evoker/src/modules/tray_popup.rs
 crates/evoker/src/modules/wallpaper.rs
 crates/evoker/src/modules/widgets.rs
-crates/evoker/src/sources/audio.rs
-crates/evoker/src/sources/capture.rs
-crates/evoker/src/sources/metrics.rs
-crates/evoker/src/sources/mpris.rs
-crates/evoker/src/sources/session_bus.rs
-crates/evoker/src/sources/system_bus.rs
-crates/evoker/src/sources/tray.rs
