@@ -8,6 +8,7 @@ DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 SKIP_BUILD=0
 UNINSTALL=0
 APP_THEMES=ask
+INSTALL_SDDM=0
 
 usage() {
     cat <<USAGE
@@ -18,6 +19,7 @@ Options:
   --prefix DIR         Install prefix (default: ~/.local)
   --with-app-themes    Install optional isolated app theming hooks (kitty/foot/alacritty/btop/GTK/Qt/Vesktop/Spicetify)
   --no-app-themes      Skip optional app theming hooks
+  --with-sddm          Also install & configure the Evoker SDDM login theme (prompts for sudo)
   --uninstall          Restore any Evoker app themes and remove installed binary (keeps user config)
   -h, --help           Show this help
 USAGE
@@ -29,6 +31,7 @@ while [ $# -gt 0 ]; do
         --uninstall)       UNINSTALL=1 ;;
         --with-app-themes) APP_THEMES=yes ;;
         --no-app-themes)   APP_THEMES=no ;;
+        --with-sddm)       INSTALL_SDDM=1 ;;
         --prefix)
             shift
             [ $# -gt 0 ] || { echo "error: --prefix requires a path" >&2; exit 1; }
@@ -119,6 +122,11 @@ if [ "$APP_THEMES" = "yes" ] && [ -f "$REPO_ROOT/config/hooks/render-themes.py" 
     install -m 755 "$REPO_ROOT/config/hooks/render-themes.py" "$HOOKS_DIR/render-themes.py"
     install -m 755 "$REPO_ROOT/config/hooks/on-palette-change.sh" "$HOOKS_DIR/on-palette-change.sh"
     echo "==> Installed isolated app theming hooks in $HOOKS_DIR"
+fi
+
+if [ "$INSTALL_SDDM" -eq 1 ] && [ -f "$REPO_ROOT/scripts/install-sddm.sh" ]; then
+    echo "==> Installing Evoker SDDM theme..."
+    sh "$REPO_ROOT/scripts/install-sddm.sh"
 fi
 
 echo "==> Runtime dependency & font check:"

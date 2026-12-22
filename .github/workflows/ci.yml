@@ -48,4 +48,7 @@ jobs:
         run: cargo clippy --workspace --no-default-features -- -D warnings
 
       - name: Gate 5 — POSIX installer syntax
-        run: sh -n scripts/install.sh
+        run: |
+          sh -n scripts/install.sh
+          sh -n scripts/install-sddm.sh
+          python3 -m py_compile config/hooks/render-themes.py

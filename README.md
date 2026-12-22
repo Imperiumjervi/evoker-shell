@@ -155,7 +155,23 @@ sh scripts/install.sh --skip-build        # install an already-built target/rele
 sh scripts/install.sh --prefix DIR        # custom prefix
 sh scripts/install.sh --with-app-themes   # non-interactive opt-in for isolated app themes
 sh scripts/install.sh --no-app-themes     # skip app theming hooks
+sh scripts/install.sh --with-sddm         # also install & enable the Evoker SDDM login theme (prompts for sudo)
 sh scripts/install.sh --uninstall         # restore app themes, remove binary & hooks, keep config.toml
+```
+
+### SDDM login theme (live Evoker palette sync)
+
+100 % opaque TUI SDDM theme ([`sddm/evoker/`](sddm/README.md)) adapted directly from Evoker's native lockscreen (pure `QtQuick`, Qt6/Qt5 compatible). Installing sets `/usr/share/sddm/themes/evoker/theme.conf.user` writable by the installing user so Evoker's palette hook automatically keeps SDDM colors in sync with your active wallpaper without `sudo`.
+
+<p align="center"><img src="sddm/evoker/preview.png" alt="Evoker SDDM" width="520"></p>
+
+```sh
+sh scripts/install-sddm.sh                  # install theme, enable via /etc/sddm.conf.d/10-evoker.conf, and sync palette
+sh scripts/install-sddm.sh --enable-service # install and also enable sddm.service as default display manager (systemd)
+sh scripts/install-sddm.sh --preview        # interactive preview (sddm-greeter-qt6 or qml6) with your active palette
+sh scripts/install-sddm.sh --sync-only      # manually sync the active Evoker palette (no sudo)
+sh scripts/install-sddm.sh --test           # run headless QtTest suite
+sh scripts/install-sddm.sh --uninstall      # cleanly remove /etc/sddm.conf.d/10-evoker.conf and /usr/share/sddm/themes/evoker
 ```
 
 ### Fish installer

@@ -27,6 +27,8 @@ BRAVE_POLICY = pathlib.Path("/etc/brave/policies/managed/ii-theme.json")
 QT_SCHEME_EVOKER = HOME / ".local/share/color-schemes/Evoker-qtct.conf"
 QT6CT_CONF = HOME / ".config/qt6ct/qt6ct.conf"
 QT5CT_CONF = HOME / ".config/qt5ct/qt5ct.conf"
+SDDM_THEME_CONF_USER = pathlib.Path("/usr/share/sddm/themes/evoker/theme.conf.user")
+SDDM_CACHE_CONF = CACHE_DIR / "sddm-theme.conf"
 
 Q = chr(34)
 NL = chr(10)
@@ -199,10 +201,56 @@ def ansi_table(pal):
         acc1, "#D493EB", acc1, "#FFFFFF",
     ]
 
+def is_light_hex(hex_col):
+    clean = hex_col.lstrip("#")
+    if len(clean) != 6:
+        return False
+    r = int(clean[0:2], 16) / 255.0
+    g = int(clean[2:4], 16) / 255.0
+    b = int(clean[4:6], 16) / 255.0
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.5
+
+def render_sddm_theme_conf(pal):
+    bg, surf, chip, brd, fg, muted, acc1, acc2 = unpack_pal(pal)
+    light = is_light_hex(bg)
+    err_border = "#B42318" if light else "#E5534B"
+    err_fg = "#912018" if light else "#F28B94"
+    lines = [
+        "[General]",
+        "# Sincronizado automáticamente desde la paleta activa de Evoker Shell",
+        f"bg={bg}",
+        f"surface={surf}",
+        f"chip_bg={chip}",
+        f"border={brd}",
+        f"fg={fg}",
+        f"muted={muted}",
+        f"accent1={acc1}",
+        f"accent2={acc2}",
+        f"error_border={err_border}",
+        f"error_fg={err_fg}",
+        "font_family=JetBrains Mono",
+        "font_size=11",
+        "preferred_session=niri",
+    ]
+    return NL.join(lines) + NL
+
+def sync_sddm_theme(pal):
+    content = render_sddm_theme_conf(pal)
+    SDDM_CACHE_CONF.parent.mkdir(parents=True, exist_ok=True)
+    SDDM_CACHE_CONF.write_text(content)
+    if SDDM_THEME_CONF_USER.is_file():
+        try:
+            SDDM_THEME_CONF_USER.write_text(content)
+        except OSError:
+            pass
+
 def write_standalone_themes(pal):
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     bg, surf, chip, brd, fg, muted, acc1, acc2 = unpack_pal(pal)
     ansi = ansi_table(pal)
+
+    # 0. Evoker SDDM (si theme.conf.user es escribible por el usuario, sincroniza sin sudo)
+    sync_sddm_theme(pal)
 
     # 1. palette.fish y palette.css
     (CACHE_DIR / "palette.fish").write_text(
@@ -554,6 +602,11 @@ def disable_and_restore():
             pass
     restore_backup(QT6CT_CONF, "qt6ct.conf")
     restore_backup(QT5CT_CONF, "qt5ct.conf")
+    if SDDM_THEME_CONF_USER.is_file():
+        try:
+            SDDM_THEME_CONF_USER.write_text(render_sddm_theme_conf(DEFAULT_PALETTE))
+        except OSError:
+            pass
 
     b_bak = BACKUP_DIR / "btop-prev.json"
     if b_bak.is_file() and BTOP_CONF.is_file():
