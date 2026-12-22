@@ -13,7 +13,9 @@ A lightweight, self-contained TUI-inspired Wayland desktop shell for [Niri](http
 
 </div>
 
-https://github.com/user-attachments/assets/2b3b0e30-4686-4e4a-87e5-2bc62df216ab
+
+https://github.com/user-attachments/assets/5eeb9902-6eff-4f16-b3a7-c0166e4a7118
+
 
 ---
 
