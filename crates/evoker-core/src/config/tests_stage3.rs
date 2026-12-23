@@ -331,6 +331,7 @@ fn save_atomic_round_trip_and_rejects_invalid_without_modifying_file() {
     custom.general.animations = AnimationsMode::Off;
     custom.general.terminal = "kitty".to_owned();
     custom.palette.mode = PaletteMode::Fixed;
+    custom.palette.scheme = PaletteScheme::Light;
     custom.bars.height = 30;
     custom.bars.always_visible = false;
     custom.widgets.enabled = vec![super::WidgetKind::Pomodoro, super::WidgetKind::Ping];
@@ -363,6 +364,24 @@ fn save_atomic_round_trip_and_rejects_invalid_without_modifying_file() {
     );
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn palette_scheme_defaults_custom_and_rejects_unknown_value() -> Result<(), ConfigError> {
+    let defaults = Config::from_toml_str("")?;
+    assert_eq!(defaults.palette.scheme, PaletteScheme::Auto);
+
+    let light = Config::from_toml_str("[palette]\nscheme = \"light\"\n")?;
+    assert_eq!(light.palette.scheme, PaletteScheme::Light);
+
+    let dark = Config::from_toml_str("[palette]\nscheme = \"dark\"\n")?;
+    assert_eq!(dark.palette.scheme, PaletteScheme::Dark);
+
+    assert!(matches!(
+        Config::from_toml_str("[palette]\nscheme = \"sepia\"\n"),
+        Err(ConfigError::Toml(_))
+    ));
+    Ok(())
 }
 
 #[test]

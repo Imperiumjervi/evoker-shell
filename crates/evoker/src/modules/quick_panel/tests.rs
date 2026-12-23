@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use evoker_core::ipc::PowerProfileKind;
-use evoker_core::palette::Palette;
+use evoker_core::palette::{Palette, PaletteScheme};
 
 use super::{
     QUICK_PANEL_WIDTH, QuickActionKind, QuickPanelData, QuickPanelState, caffeine_marker_path,
@@ -41,6 +41,8 @@ fn hides_unavailable_sections_cleanly() {
     let state = QuickPanelState::from_data(&QuickPanelData {
         dnd: false,
         caffeine: false,
+        theme_scheme: PaletteScheme::Auto,
+        theme_is_light: false,
         power_profiles: &profiles,
         wifi: &wifi,
         bluetooth: &bt,
@@ -48,8 +50,8 @@ fn hides_unavailable_sections_cleanly() {
 
     assert!(!state.has_section("WI-FI"));
     assert!(!state.has_section("BLUETOOTH"));
-    // Only DND and Caffeine are present when all optional daemons are absent.
-    assert_eq!(state.action_count(), 2);
+    // DND, Caffeine, and Light/Dark theme toggle are always present.
+    assert_eq!(state.action_count(), 3);
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleDnd));
 }
 
@@ -106,6 +108,8 @@ fn keyboard_navigation_and_pointer_hit_testing_and_opaque_render() {
     let mut state = QuickPanelState::from_data(&QuickPanelData {
         dnd: true,
         caffeine: false,
+        theme_scheme: PaletteScheme::Dark,
+        theme_is_light: false,
         power_profiles: &profiles,
         wifi: &wifi,
         bluetooth: &bt,
@@ -118,12 +122,16 @@ fn keyboard_navigation_and_pointer_hit_testing_and_opaque_render() {
     assert!(state.move_down());
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleCaffeine));
     assert!(state.move_down());
+    assert_eq!(state.activate(), Some(QuickActionKind::ToggleThemeScheme));
+    assert!(state.move_down());
     assert_eq!(
         state.activate(),
         Some(QuickActionKind::CyclePowerProfile(
             PowerProfileKind::Performance
         ))
     );
+    assert!(state.move_up());
+    assert_eq!(state.activate(), Some(QuickActionKind::ToggleThemeScheme));
     assert!(state.move_up());
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleCaffeine));
 

@@ -321,5 +321,6 @@ pub struct StartupContext {
     pub home_dir: Option<PathBuf>,
     pub initial_wallpaper: Option<(PathBuf, DecodedImage)>,
     pub initial_dnd: bool,
+    pub initial_palette_scheme_override: Option<PaletteScheme>,
     pub palette: Palette,
 }

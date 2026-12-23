@@ -653,3 +653,29 @@ fn settings_request_round_trip() -> Result<(), IpcError> {
     }
     Ok(())
 }
+
+#[test]
+fn palette_scheme_request_and_response_round_trip() -> Result<(), IpcError> {
+    for action in [
+        super::PaletteSchemeAction::Auto,
+        super::PaletteSchemeAction::Dark,
+        super::PaletteSchemeAction::Light,
+        super::PaletteSchemeAction::Toggle,
+        super::PaletteSchemeAction::Status,
+    ] {
+        let req = IpcRequest::PaletteScheme { action };
+        let encoded = encode_request(&req)?;
+        assert!(encoded.contains("\"cmd\":\"palette_scheme\""));
+        assert_eq!(decode_request(&encoded)?, req);
+    }
+    for scheme in [
+        crate::palette::PaletteScheme::Auto,
+        crate::palette::PaletteScheme::Dark,
+        crate::palette::PaletteScheme::Light,
+    ] {
+        let resp = IpcResponse::palette_scheme(scheme);
+        let encoded = encode_response(&resp)?;
+        assert_eq!(decode_response(&encoded)?, resp);
+    }
+    Ok(())
+}

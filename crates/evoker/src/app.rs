@@ -21,7 +21,9 @@ use smithay_client_toolkit::reexports::{
 };
 
 use crate::ipc_server::{IpcServer, IpcServerError};
-use crate::modules::wallpaper::{extract_palette_from_decoded, resolve_initial_wallpaper};
+use crate::modules::wallpaper::{
+    extract_palette_from_decoded_with_scheme, resolve_initial_wallpaper,
+};
 use crate::render::{FontError, TextEngine};
 use crate::wayland::{StartupContext, WaylandError, WaylandState};
 
@@ -101,7 +103,7 @@ fn load_startup_config(env_snap: &EnvSnapshot) -> Result<Config, AppError> {
 pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
     let env_snap = EnvSnapshot::capture();
     let paths = env_snap.resolve_paths();
-    let cfg = load_startup_config(&env_snap)?;
+    let mut cfg = load_startup_config(&env_snap)?;
 
     // Initialize text engine before opening any Wayland connection or surfaces so
     // missing fonts fail cleanly upfront.
@@ -133,15 +135,21 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
         None => ShellState::default(),
     };
 
+    let initial_palette_scheme_override = shell_state.palette_scheme;
+    if let Some(scheme_override) = initial_palette_scheme_override {
+        cfg.palette.scheme = scheme_override;
+    }
+
     let initial_wallpaper =
         resolve_initial_wallpaper(&cfg, &shell_state, env_snap.home.as_deref(), stderr);
     let initial_palette = match cfg.palette.mode {
-        PaletteMode::Fixed => cfg.palette.fixed,
+        PaletteMode::Fixed => Palette::fixed_for_scheme(cfg.palette.fixed, cfg.palette.scheme),
         PaletteMode::Auto => match initial_wallpaper.as_ref() {
             Some((_, decoded)) => {
-                extract_palette_from_decoded(decoded).unwrap_or_else(|_| Palette::default_fixed())
+                extract_palette_from_decoded_with_scheme(decoded, cfg.palette.scheme)
+                    .unwrap_or_else(|_| Palette::fallback_accessible_for_scheme(cfg.palette.scheme))
             }
-            None => Palette::default_fixed(),
+            None => Palette::fallback_accessible_for_scheme(cfg.palette.scheme),
         },
     };
 
@@ -159,6 +167,7 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
             home_dir: env_snap.home,
             initial_wallpaper,
             initial_dnd: shell_state.dnd,
+            initial_palette_scheme_override,
             palette: initial_palette,
         },
     )?;

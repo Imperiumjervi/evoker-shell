@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 use crate::config::PaletteMode;
+use crate::palette::PaletteScheme;
 
 /// Errors returned while encoding, decoding, or validating line-delimited IPC payloads.
 #[derive(Debug, Error)]
@@ -253,6 +254,17 @@ pub enum WidgetAction {
     PingNow,
 }
 
+/// Action for `evoker ctl palette scheme <auto|dark|light|toggle|status>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaletteSchemeAction {
+    Auto,
+    Dark,
+    Light,
+    Toggle,
+    Status,
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -273,6 +285,9 @@ pub enum IpcRequest {
         path: String,
     },
     PaletteRefresh,
+    PaletteScheme {
+        action: PaletteSchemeAction,
+    },
     BarToggle {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<BarTarget>,
@@ -464,6 +479,8 @@ pub struct IpcResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette: Option<PaletteMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<PaletteScheme>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caches: Option<CacheSizesBytes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
@@ -489,6 +506,7 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            scheme: None,
             caches: None,
             visible: None,
             enabled: None,
@@ -508,6 +526,7 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            scheme: None,
             caches: None,
             visible: None,
             enabled: None,
@@ -552,6 +571,7 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            scheme: None,
             caches: None,
             visible: Some(visible),
             enabled: None,
@@ -571,6 +591,7 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            scheme: None,
             caches: None,
             visible: None,
             enabled: Some(enabled),
@@ -590,6 +611,7 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            scheme: None,
             caches: None,
             visible: None,
             enabled: None,
@@ -609,11 +631,32 @@ impl IpcResponse {
             outputs: None,
             wallpaper: None,
             palette: None,
+            scheme: None,
             caches: None,
             visible: None,
             enabled: None,
             recording: None,
             palette_updated: Some(palette_updated),
+            widgets: None,
+            error: None,
+        }
+    }
+
+    /// Palette scheme response (`{"ok":true,"scheme":"auto"|"dark"|"light"}`).
+    #[must_use]
+    pub const fn palette_scheme(scheme: PaletteScheme) -> Self {
+        Self {
+            ok: true,
+            pong: None,
+            outputs: None,
+            wallpaper: None,
+            palette: None,
+            scheme: Some(scheme),
+            caches: None,
+            visible: None,
+            enabled: None,
+            recording: None,
+            palette_updated: None,
             widgets: None,
             error: None,
         }

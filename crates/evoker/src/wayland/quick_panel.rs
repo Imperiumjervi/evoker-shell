@@ -187,6 +187,8 @@ impl WaylandState {
         let state = QuickPanelState::from_data(&QuickPanelData {
             dnd: self.dnd,
             caffeine: self.caffeine,
+            theme_scheme: self.config.palette.scheme,
+            theme_is_light: self.effective_palette_is_light(),
             power_profiles: &self.power_profiles,
             wifi: &self.wifi,
             bluetooth: &self.bluetooth,
@@ -229,12 +231,15 @@ impl WaylandState {
     }
 
     pub(super) fn sync_quick_panel(&mut self) {
+        let theme_is_light = self.effective_palette_is_light();
         let Some(ref mut popup) = self.quick_panel else {
             return;
         };
         let changed = popup.state.sync(&QuickPanelData {
             dnd: self.dnd,
             caffeine: self.caffeine,
+            theme_scheme: self.config.palette.scheme,
+            theme_is_light,
             power_profiles: &self.power_profiles,
             wifi: &self.wifi,
             bluetooth: &self.bluetooth,
@@ -269,6 +274,9 @@ impl WaylandState {
                         evoker_core::APP_ID
                     );
                 }
+            }
+            QuickActionKind::ToggleThemeScheme => {
+                let _ = self.toggle_palette_scheme(&mut stderr);
             }
             QuickActionKind::CyclePowerProfile(next_profile) => {
                 let _ = self.send_system_command(SystemBusCommand::SetPowerProfile(next_profile));

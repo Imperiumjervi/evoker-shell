@@ -11,7 +11,7 @@ use evoker_core::config::{
     WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,
     WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
-use evoker_core::palette::Palette;
+use evoker_core::palette::{Palette, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
 use tiny_skia::Pixmap;
 
@@ -87,8 +87,8 @@ impl SettingsTab {
     #[must_use]
     pub const fn row_count(self) -> usize {
         match self {
-            // wallpaper.dir, palette.mode, [REFRESCAR PALETA], font_primary, font_size, animations, terminal, lock_on_startup
-            Self::General => 8,
+            // wallpaper.dir, palette.mode, palette.scheme, [REFRESCAR PALETA], font_primary, font_size, animations, terminal, lock_on_startup
+            Self::General => 9,
             // bars.height, bars.always_visible, 10 top modules, 10 bottom modules
             Self::Bars => 2 + ALL_BAR_MODULES.len() * 2,
             // 4 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
@@ -423,7 +423,7 @@ impl SettingsState {
     fn is_text_row(&self, idx: usize) -> bool {
         matches!(
             (self.tab, idx),
-            (SettingsTab::General, 0 | 3 | 6)
+            (SettingsTab::General, 0 | 4 | 7)
                 | (SettingsTab::Widgets, 6)
                 | (SettingsTab::Capture, 0)
         )
@@ -432,8 +432,8 @@ impl SettingsState {
     fn active_text_mut(&mut self) -> Option<&mut String> {
         match (self.tab, self.selected) {
             (SettingsTab::General, 0) => Some(&mut self.draft.wallpaper.dir),
-            (SettingsTab::General, 3) => Some(&mut self.draft.general.font_primary),
-            (SettingsTab::General, 6) => Some(&mut self.draft.general.terminal),
+            (SettingsTab::General, 4) => Some(&mut self.draft.general.font_primary),
+            (SettingsTab::General, 7) => Some(&mut self.draft.general.terminal),
             (SettingsTab::Widgets, 6) => Some(&mut self.draft.widgets.ping_host),
             (SettingsTab::Capture, 0) => Some(&mut self.draft.capture.rec_dir),
             _ => None,
@@ -443,7 +443,7 @@ impl SettingsState {
     fn activate_row(&mut self, idx: usize) -> SettingsOutcome {
         self.banner = None;
         match (self.tab, idx) {
-            (SettingsTab::General, 0 | 3 | 6)
+            (SettingsTab::General, 0 | 4 | 7)
             | (SettingsTab::Widgets, 6)
             | (SettingsTab::Capture, 0) => {
                 self.editing_text = true;
@@ -456,15 +456,19 @@ impl SettingsState {
                 };
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::General, 2) => SettingsOutcome::RefreshPalette,
-            (SettingsTab::General, 5) => {
+            (SettingsTab::General, 2) => {
+                self.draft.palette.scheme = cycle_palette_scheme(self.draft.palette.scheme, 1);
+                SettingsOutcome::Redraw
+            }
+            (SettingsTab::General, 3) => SettingsOutcome::RefreshPalette,
+            (SettingsTab::General, 6) => {
                 self.draft.general.animations = match self.draft.general.animations {
                     AnimationsMode::Short => AnimationsMode::Off,
                     AnimationsMode::Off => AnimationsMode::Short,
                 };
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::General, 7) => {
+            (SettingsTab::General, 8) => {
                 self.draft.general.lock_on_startup = !self.draft.general.lock_on_startup;
                 SettingsOutcome::Redraw
             }
@@ -515,7 +519,12 @@ impl SettingsState {
                 self.banner = None;
                 true
             }
-            (SettingsTab::General, 4) => {
+            (SettingsTab::General, 2) => {
+                self.draft.palette.scheme = cycle_palette_scheme(self.draft.palette.scheme, dir);
+                self.banner = None;
+                true
+            }
+            (SettingsTab::General, 5) => {
                 let next = step_u16(
                     self.draft.general.font_size,
                     dir,
@@ -528,7 +537,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::General, 5) => {
+            (SettingsTab::General, 6) => {
                 self.draft.general.animations = match self.draft.general.animations {
                     AnimationsMode::Short => AnimationsMode::Off,
                     AnimationsMode::Off => AnimationsMode::Short,
@@ -652,6 +661,21 @@ fn step_u64(value: u64, dir: i32, step: u64, min: u64, max: u64) -> u64 {
     }
 }
 
+fn cycle_palette_scheme(current: PaletteScheme, dir: i32) -> PaletteScheme {
+    const ALL: [PaletteScheme; 3] = [
+        PaletteScheme::Auto,
+        PaletteScheme::Dark,
+        PaletteScheme::Light,
+    ];
+    let pos = ALL.iter().position(|&s| s == current).unwrap_or(0);
+    let next = if dir < 0 {
+        (pos + ALL.len() - 1) % ALL.len()
+    } else {
+        (pos + 1) % ALL.len()
+    };
+    ALL[next]
+}
+
 fn step_u32(value: u32, dir: i32, step: u32, min: u32, max: u32) -> u32 {
     if dir < 0 {
         value.saturating_sub(step).clamp(min, max)
@@ -736,6 +760,15 @@ const fn palette_mode_label(mode: PaletteMode) -> &'static str {
     match mode {
         PaletteMode::Auto => "auto",
         PaletteMode::Fixed => "fixed",
+    }
+}
+
+#[must_use]
+const fn palette_scheme_label(scheme: PaletteScheme) -> &'static str {
+    match scheme {
+        PaletteScheme::Auto => "auto",
+        PaletteScheme::Dark => "oscuro",
+        PaletteScheme::Light => "claro",
     }
 }
 

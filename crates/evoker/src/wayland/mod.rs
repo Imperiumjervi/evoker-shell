@@ -54,12 +54,12 @@ use evoker_core::{
         AudioAction, BarTarget, CacheSizesBytes, CalendarAction, CapAction, ClipAction,
         GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction,
         MediaAction, MetricsAction, NotesAction, NotificationsAction, OsdAction, OsdKind,
-        PomodoroAction, PowerAction, PowerProfileAction, PowerProfileKind, QuickAction, RecAction,
-        SettingsAction, ToggleAction, WeatherAction, WidgetAction, WidgetKind, WidgetTarget,
-        WidgetsStatus,
+        PaletteSchemeAction, PomodoroAction, PowerAction, PowerProfileAction, PowerProfileKind,
+        QuickAction, RecAction, SettingsAction, ToggleAction, WeatherAction, WidgetAction,
+        WidgetKind, WidgetTarget, WidgetsStatus,
     },
     lrc::synced_line_at,
-    palette::{Palette, Rgb},
+    palette::{Palette, PaletteScheme, Rgb},
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
@@ -200,7 +200,7 @@ use crate::modules::tray_popup::{
 };
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
-    WallpaperSurfaceContext, extract_palette_from_decoded,
+    WallpaperSurfaceContext, extract_palette_from_decoded_with_scheme,
 };
 use crate::modules::widgets::{
     NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget, NotesWidgetState, NowPlayingHitTarget,
@@ -356,6 +356,7 @@ pub struct WaylandState {
     paths: Option<EvokerPaths>,
     home_dir: Option<PathBuf>,
     palette: Palette,
+    palette_scheme_override: Option<PaletteScheme>,
     last_exported_palette: Option<Palette>,
     palette_transition: Option<PaletteTransition>,
     loop_handle: Option<LoopHandle<'static, Self>>,
@@ -546,6 +547,7 @@ impl WaylandState {
             paths: ctx.paths,
             home_dir: ctx.home_dir,
             palette: ctx.palette,
+            palette_scheme_override: ctx.initial_palette_scheme_override,
             last_exported_palette: None,
             palette_transition: None,
             loop_handle: None,

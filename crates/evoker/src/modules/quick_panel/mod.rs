@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use evoker_core::ipc::PowerProfileKind;
-use evoker_core::palette::Palette;
+use evoker_core::palette::{Palette, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
 use tiny_skia::Pixmap;
 
@@ -109,6 +109,7 @@ pub fn terminal_tool_argv(terminal: &str, tool: &str) -> Option<Vec<String>> {
 pub enum QuickActionKind {
     ToggleDnd,
     ToggleCaffeine,
+    ToggleThemeScheme,
     CyclePowerProfile(PowerProfileKind),
     WifiToggle(bool),
     WifiConnect {
@@ -156,6 +157,8 @@ enum QuickRow {
 pub struct QuickPanelData<'a> {
     pub dnd: bool,
     pub caffeine: bool,
+    pub theme_scheme: PaletteScheme,
+    pub theme_is_light: bool,
     pub power_profiles: &'a PowerProfilesState,
     pub wifi: &'a WifiState,
     pub bluetooth: &'a BluetoothState,
@@ -349,6 +352,19 @@ fn build_rows(data: &QuickPanelData<'_>) -> Vec<QuickRow> {
         tag: Some(if data.caffeine { "ON" } else { "OFF" }.to_owned()),
         active: data.caffeine,
         action: QuickActionKind::ToggleCaffeine,
+    });
+    let theme_tag = match (data.theme_scheme, data.theme_is_light) {
+        (PaletteScheme::Auto, true) => "AUTO (CLARO)",
+        (PaletteScheme::Auto, false) => "AUTO (OSCURO)",
+        (PaletteScheme::Light, _) => "CLARO",
+        (PaletteScheme::Dark, _) => "OSCURO",
+    };
+    rows.push(QuickRow::Action {
+        id: "theme_scheme".to_owned(),
+        label: "Tema (claro / oscuro)".to_owned(),
+        tag: Some(theme_tag.to_owned()),
+        active: data.theme_is_light,
+        action: QuickActionKind::ToggleThemeScheme,
     });
 
     if data.power_profiles.is_present()

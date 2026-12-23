@@ -101,6 +101,30 @@ fn cli_parses_supported_arguments() {
         Ok(Command::Ctl(IpcRequest::PaletteRefresh))
     );
     assert_eq!(
+        parse_args(["ctl", "palette", "scheme"]),
+        Ok(Command::Ctl(IpcRequest::PaletteScheme {
+            action: evoker_core::ipc::PaletteSchemeAction::Status,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "palette", "scheme", "light"]),
+        Ok(Command::Ctl(IpcRequest::PaletteScheme {
+            action: evoker_core::ipc::PaletteSchemeAction::Light,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "palette", "dark"]),
+        Ok(Command::Ctl(IpcRequest::PaletteScheme {
+            action: evoker_core::ipc::PaletteSchemeAction::Dark,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "palette", "toggle"]),
+        Ok(Command::Ctl(IpcRequest::PaletteScheme {
+            action: evoker_core::ipc::PaletteSchemeAction::Toggle,
+        }))
+    );
+    assert_eq!(
         parse_args(["ctl", "bar", "toggle"]),
         Ok(Command::Ctl(IpcRequest::BarToggle { target: None }))
     );
