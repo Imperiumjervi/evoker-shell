@@ -253,7 +253,7 @@ dependencies = [
 
 [[package]]
 name = "evoker"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "calloop",
  "chrono",
@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "evoker-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",

@@ -9,7 +9,7 @@ Shell de escritorio Wayland ligera, autocontenida y de estética TUI para [Niri]
 ![Rust](https://img.shields.io/badge/Rust-2024_edition-orange?style=flat-square)
 ![Wayland / Niri](https://img.shields.io/badge/Wayland-Niri-blue?style=flat-square)
 ![Licencia: GPL-3.0](https://img.shields.io/badge/Licencia-GPL--3.0-green?style=flat-square)
-![Release](https://img.shields.io/badge/release-v0.2.1-informational?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.2.2-informational?style=flat-square)
 
 </div>
 
@@ -19,11 +19,11 @@ https://github.com/user-attachments/assets/5eeb9902-6eff-4f16-b3a7-c0166e4a7118
 
 ## Lo principal
 
-- **Pantalla de bloqueo nativa (experimental).** `ext-session-lock-v1` integrado con autenticación PAM, bloqueo opcional una vez por sesión al iniciar (`general.lock_on_startup`) y soporte para `swayidle`.
+- **Pantalla de bloqueo nativa.** `ext-session-lock-v1` integrado con autenticación PAM, reinicio automático de `pam_faillock` al desbloquear, detección de bloqueo PAM del sistema, refresco del reloj al despertar, bloqueo opcional al iniciar (`general.lock_on_startup`) y tiempos de inactividad configurables (`[idle]` / pestaña `5:ENERGÍA` vía `swayidle`).
 - **Shell totalmente autocontenida.** Daemon propio, superficies `evoker:*`, atajos aislados y archivos en espacio de usuario diseñados para no interferir con otras shells. Cambia limpio entre Evoker, iNiR o Noctalia con [niri-shell-switcher](https://github.com/Imperiumjervi/niri-shell-switcher).
-- **Temas dinámicos opcionales y aislados para apps.** La paleta WCAG AA extraída de tu wallpaper puede tematizar Kitty, Foot, Alacritty, `btop`, GTK 3/4, Qt 5/6, Vesktop y Spicetify. Es opcional al instalar, crea respaldos automáticos y restaura todo al cambiar de shell o desinstalar.
+- **Modo claro/oscuro adaptativo y temas aislados para apps.** Paleta WCAG AA extraída de tu wallpaper con selector `auto`/`dark`/`light` (`palette.scheme`, botón rápido en el Panel Rápido y superficies claras tintadas desde el fondo). Puede tematizar opcionalmente Kitty, Foot, Alacritty, `btop`, `rmpc`, GTK 3/4, Qt 5/6, Vesktop y Spicetify con respaldos automáticos y restauración limpia.
 - **Bajo consumo de memoria.** `~20.6 MiB` PSS (`~10.1 MiB` private dirty) en sesión activa ([detalles](#uso-de-recursos)).
-- **Todo en un solo binario de `9.5 MiB`.** Barras, lanzador (`APPS`/`ASCII`/`CLIP`), galería de wallpapers, notificaciones, OSD, bandeja del sistema, panel rápido, MPRIS y letras sincronizadas, calendario y clima, widgets arrastrables, grabación de pantalla y ajustes GUI. Sin webview, sin Electron y sin QML.
+- **Todo en un solo binario de `9.5 MiB`.** Barras, lanzador (`APPS` con soporte Flatpak y `$XDG_DATA_DIRS`, `ASCII`, `CLIP`), galería de wallpapers, notificaciones, OSD, bandeja del sistema, panel rápido, MPRIS y letras sincronizadas, calendario y clima, widgets arrastrables, grabación de pantalla y ajustes GUI. Sin webview, sin Electron y sin QML.
 
 ## Inicio rápido
 
@@ -41,8 +41,9 @@ Luego añade los atajos desde [`config/niri-binds.example.kdl`](config/niri-bind
 
 <table>
 <tr>
-<td align="center"><img src="assets/preview/desktop/desktop-preview.png" width="430"><br><sub><b>Escritorio completo y barras</b></sub></td>
-<td align="center"><img src="assets/preview/desktop/overview-wallpaper.png" width="430"><br><sub><b>Overview de Niri y fondo</b></sub></td>
+<td align="center"><img src="assets/preview/desktop/desktop-preview.png" width="280"><br><sub><b>Escritorio completo (modo oscuro)</b></sub></td>
+<td align="center"><img src="assets/preview/desktop/preview-light-mode.png" width="280"><br><sub><b>Modo claro adaptativo</b></sub></td>
+<td align="center"><img src="assets/preview/desktop/overview-wallpaper.png" width="280"><br><sub><b>Overview de Niri y fondo</b></sub></td>
 </tr>
 </table>
 
@@ -108,14 +109,15 @@ Luego añade los atajos desde [`config/niri-binds.example.kdl`](config/niri-bind
 
 ## Uso de recursos
 
-Medido en CachyOS / Arch Linux (`x86_64`, Intel N100) con el binario release `v0.2.1` (`opt-level = 3`, `lto = "thin"`, `strip = "debuginfo"` para conservar backtraces legibles en `crash.log`).
+Medido en CachyOS / Arch Linux (`x86_64`, Intel N100) con el binario release `v0.2.2` (`opt-level = 3`, `lto = "thin"`, `strip = "debuginfo"` para conservar backtraces legibles en `crash.log`).
 
 | Métrica | Valor |
 | --- | --- |
 | Binario release | `9.5 MiB` |
 | Sesión activa (`smaps_rollup`: barras, wallpaper, tray, MPRIS) | `~20.6 MiB` PSS / `~29.9 MiB` RSS / `~10.1 MiB` Private Dirty |
 | Tras abrir y cerrar la galería (`~250` wallpapers, ventana `±6` + `malloc_trim`, 5 s post-cierre) | `~24.0 MiB` PSS / `~32.7 MiB` RSS / `~12.3 MiB` Private Dirty |
-| Pruebas automatizadas (`evoker` + `evoker-core`) | `264` pasando |
+| Pruebas automatizadas (`evoker` + `evoker-core`) | `281` pasando (`236` + `45`) |
+| Modularidad del workspace (gate CI) | `0` archivos `.rs` > 800 líneas |
 
 <table>
 <tr>
@@ -189,10 +191,12 @@ Controla el daemon activo con `evoker ctl <comando>` (`status`, `reload`, `launc
 
 | Comando | Descripción |
 | --- | --- |
+| `evoker --version` / `-V` | Imprime la versión del binario |
 | `evoker ctl status \| ping \| reload \| quit` | Estado JSON del daemon, ping, recarga de config y cierre limpio |
 | `evoker ctl launcher toggle [apps\|ascii\|clip]` | Alterna el lanzador en una pestaña (`launcher close` para cerrar) |
 | `evoker ctl gallery toggle` | Alterna la galería de wallpapers |
 | `evoker ctl wallpaper set <ruta>` | Aplica un wallpaper y recalcula la paleta adaptativa |
+| `evoker ctl palette [auto\|dark\|light\|toggle\|refresh]` | Cambia el esquema claro/oscuro/auto o recalcula la paleta (`palette scheme status` consulta el estado) |
 | `evoker ctl bar toggle [top\|bottom]` | Alterna barra superior, inferior o ambas |
 | `evoker ctl quick toggle` | Alterna el Panel Rápido (`dnd`, `caffeine`, `wifi`, `bluetooth` aceptan `on\|off\|toggle\|status`) |
 | `evoker ctl calendar toggle` / `weather refresh` | Alterna calendario/clima o fuerza actualización del clima |
