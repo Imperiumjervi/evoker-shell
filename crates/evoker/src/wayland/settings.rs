@@ -117,7 +117,11 @@ impl WaylandState {
                 }
             }
             SettingsOutcome::SaveAndApply => {
-                let Some(draft) = self.settings.as_ref().map(|s| s.state.draft().clone()) else {
+                let Some((draft, on_idle_tab)) = self
+                    .settings
+                    .as_ref()
+                    .map(|s| (s.state.draft().clone(), s.state.tab() == SettingsTab::Idle))
+                else {
                     return;
                 };
                 if let Err(err) = draft.validate() {
@@ -143,8 +147,9 @@ impl WaylandState {
                     }
                     return;
                 }
+                let idle_changed = self.config.idle != draft.idle;
                 let mut stderr = io::stderr();
-                let resp = self.handle_reload(&mut stderr);
+                let resp = self.reload_config_inner(&mut stderr, false);
                 if !resp.ok {
                     if let Some(ref mut settings) = self.settings {
                         settings.state.set_error(
@@ -162,9 +167,42 @@ impl WaylandState {
                         self.hide_widget(kind);
                     }
                 }
+                let idle_sync = if (idle_changed || on_idle_tab)
+                    && let Some(ref paths) = self.paths
+                {
+                    Some(crate::sources::idle::sync_swayidle(
+                        &self.config.idle,
+                        paths,
+                    ))
+                } else {
+                    None
+                };
                 let applied = self.config.clone();
                 if let Some(ref mut settings) = self.settings {
                     settings.state.mark_saved(applied);
+                    match idle_sync {
+                        Some(Ok(crate::sources::idle::IdleSyncStatus::Reloaded)) => {
+                            settings
+                                .state
+                                .set_status("Guardado y aplicado (swayidle actualizado)");
+                        }
+                        Some(Ok(crate::sources::idle::IdleSyncStatus::Stopped)) => {
+                            settings
+                                .state
+                                .set_status("Guardado (inactividad automática desactivada)");
+                        }
+                        Some(Ok(crate::sources::idle::IdleSyncStatus::BinaryMissing)) => {
+                            settings.state.set_status(
+                                "Guardado (swayidle.conf listo; swayidle no instalado)",
+                            );
+                        }
+                        Some(Err(err)) => {
+                            settings
+                                .state
+                                .set_error(format!("config.toml guardado, fallo swayidle: {err}"));
+                        }
+                        None => {}
+                    }
                     settings.surface.redraw.mark_dirty();
                 }
             }

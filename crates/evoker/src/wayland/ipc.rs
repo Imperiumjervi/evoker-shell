@@ -192,6 +192,14 @@ impl WaylandState {
     }
 
     pub(super) fn handle_reload(&mut self, stderr: &mut dyn io::Write) -> IpcResponse {
+        self.reload_config_inner(stderr, true)
+    }
+
+    pub(super) fn reload_config_inner(
+        &mut self,
+        stderr: &mut dyn io::Write,
+        sync_idle_if_changed: bool,
+    ) -> IpcResponse {
         let new_cfg = match self.paths.as_ref().map(EvokerPaths::config_file) {
             Some(cfg_file) if cfg_file.is_file() => match Config::from_file(&cfg_file) {
                 Ok(cfg) => cfg,
@@ -207,6 +215,7 @@ impl WaylandState {
             _ => Config::default(),
         };
 
+        let idle_changed = self.config.idle != new_cfg.idle;
         self.config = new_cfg;
         if self.clipboard_history.reconfigure(
             self.config.clipboard.max_entries,
@@ -319,6 +328,17 @@ impl WaylandState {
                 self.config.lyrics.cache_max_entries,
             )
         });
+        if sync_idle_if_changed
+            && idle_changed
+            && let Some(ref paths) = self.paths
+            && let Err(err) = crate::sources::idle::sync_swayidle(&self.config.idle, paths)
+        {
+            let _ = writeln!(
+                stderr,
+                "{}: warning: failed to sync swayidle.conf: {err}",
+                evoker_core::APP_ID
+            );
+        }
 
         let configured_wp = self.config.wallpaper.current.trim().to_owned();
         if !configured_wp.is_empty() {

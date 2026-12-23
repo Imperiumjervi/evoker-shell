@@ -44,6 +44,12 @@ impl EvokerPaths {
         self.config_dir.join("config.toml")
     }
 
+    /// `$XDG_CONFIG_HOME/evoker/swayidle.conf`
+    #[must_use]
+    pub fn swayidle_config_file(&self) -> PathBuf {
+        self.config_dir.join("swayidle.conf")
+    }
+
     /// `$XDG_CACHE_HOME/evoker/thumbs`
     #[must_use]
     pub fn thumbs_dir(&self) -> PathBuf {
@@ -90,6 +96,14 @@ impl EvokerPaths {
     #[must_use]
     pub fn pid_file(&self) -> Option<PathBuf> {
         self.runtime_dir.as_ref().map(|dir| dir.join("pid"))
+    }
+
+    /// `$XDG_RUNTIME_DIR/evoker/swayidle.pid`, when runtime dir is available.
+    #[must_use]
+    pub fn swayidle_pid_file(&self) -> Option<PathBuf> {
+        self.runtime_dir
+            .as_ref()
+            .map(|dir| dir.join("swayidle.pid"))
     }
 }
 

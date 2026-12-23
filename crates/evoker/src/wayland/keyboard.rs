@@ -51,6 +51,7 @@ impl WaylandState {
                             Some("2") => s.state.select_tab(SettingsTab::Bars),
                             Some("3") => s.state.select_tab(SettingsTab::Widgets),
                             Some("4") => s.state.select_tab(SettingsTab::Capture),
+                            Some("5") => s.state.select_tab(SettingsTab::Idle),
                             _ => SettingsOutcome::None,
                         },
                         _ => SettingsOutcome::None,

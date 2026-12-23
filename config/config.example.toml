@@ -71,3 +71,11 @@ ping_host = "1.1.1.1"           # host o IP a sondear (solo activo mientras el w
 ping_interval_ms = 5000         # rango 1000..60000
 margin_x = 12                   # margen horizontal desde bordes de pantalla (0..256)
 margin_y = 12                   # margen vertical fuera de las barras (0..256)
+
+[idle]
+# Tiempos de inactividad sincronizados con swayidle.conf (0 = desactivado, max 86400 s).
+# Respeta el marcador caffeine ($XDG_RUNTIME_DIR/evoker/caffeine).
+lock_timeout_secs = 300         # bloqueo automatico (5 min)
+dpms_timeout_secs = 420         # apagar monitores (7 min)
+suspend_timeout_secs = 0        # suspender equipo por inactividad (0 = desactivado)
+lock_before_sleep = true        # bloquear sesion PAM antes de suspender/cerrar tapa

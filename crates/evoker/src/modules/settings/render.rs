@@ -1,4 +1,4 @@
-//! Centered `evoker:settings` 4-tab TUI modal renderer.
+//! Centered `evoker:settings` 5-tab TUI modal renderer.
 
 use super::*;
 
@@ -78,7 +78,7 @@ pub fn draw_settings(
     } else if state.has_unsaved_changes() {
         "* MODIFICADO  CTRL+S"
     } else {
-        "1-4 TABS  CTRL+S GUARDAR"
+        "1-5 TABS  CTRL+S GUARDAR"
     };
     let hint_w = i32::try_from(text_engine.shape_line(hint).width_px).unwrap_or(0);
     let hint_x = content_x
@@ -94,14 +94,16 @@ pub fn draw_settings(
         palette.fg,
     );
 
-    // Tab bar (4 clickable tabs).
+    // Tab bar (5 clickable tabs).
     let tab_y = header_div_y.saturating_add(border_i);
-    let tab_w = inner_w / 4;
+    let tab_count = u32::try_from(SettingsTab::ALL.len()).unwrap_or(5);
+    let last_tab_idx = SettingsTab::ALL.len().saturating_sub(1);
+    let tab_w = inner_w / tab_count;
     let tab_w_i = i32::try_from(tab_w).unwrap_or(100);
     for (idx, tab) in SettingsTab::ALL.iter().copied().enumerate() {
         let tx = border_i.saturating_add(i32::try_from(idx).unwrap_or(0) * tab_w_i);
-        let tw = if idx == 3 {
-            inner_w.saturating_sub(tab_w.saturating_mul(3))
+        let tw = if idx == last_tab_idx {
+            inner_w.saturating_sub(tab_w.saturating_mul(u32::try_from(last_tab_idx).unwrap_or(0)))
         } else {
             tab_w
         };
@@ -496,6 +498,79 @@ pub fn draw_settings(
                 sel == 2,
                 hov == Some(SettingsHit::Row(2)),
                 false,
+            );
+        }
+        SettingsTab::Idle => {
+            draw_stepper_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                0,
+                y,
+                "idle.lock_timeout_secs",
+                &format_idle_timeout_label(draft.idle.lock_timeout_secs),
+                sel == 0,
+                hov,
+            );
+            y = y.saturating_add(row_step);
+
+            draw_stepper_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                1,
+                y,
+                "idle.dpms_timeout_secs",
+                &format_idle_timeout_label(draft.idle.dpms_timeout_secs),
+                sel == 1,
+                hov,
+            );
+            y = y.saturating_add(row_step);
+
+            draw_stepper_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                2,
+                y,
+                "idle.suspend_timeout_secs",
+                &format_idle_timeout_label(draft.idle.suspend_timeout_secs),
+                sel == 2,
+                hov,
+            );
+            y = y.saturating_add(row_step);
+
+            let before_sleep_str = if draft.idle.lock_before_sleep {
+                "[ON]"
+            } else {
+                "[OFF]"
+            };
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                3,
+                y,
+                "idle.lock_before_sleep",
+                before_sleep_str,
+                sel == 3,
+                hov == Some(SettingsHit::Row(3)),
+                false,
+            );
+            y = y.saturating_add(row_step).saturating_add(gap_i);
+
+            let _ = draw_text_in_band(
+                pixmap,
+                text_engine,
+                content_x,
+                y,
+                section_h,
+                "OFF desactiva la regla. Guardar sincroniza swayidle.conf (respeta caffeine).",
+                palette.muted,
             );
         }
     }

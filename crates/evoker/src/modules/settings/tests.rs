@@ -141,7 +141,7 @@ fn text_editing_and_discard_and_save() {
 }
 
 #[test]
-fn draw_all_four_tabs_opaque_with_valid_hit_testing() {
+fn draw_all_five_tabs_opaque_with_valid_hit_testing() {
     let Some(mut text) = engine() else {
         return;
     };
@@ -159,12 +159,13 @@ fn draw_all_four_tabs_opaque_with_valid_hit_testing() {
         let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
         assert_opaque(&pixmap);
 
-        // Every tab must expose all 4 tab buttons and all 3 footer buttons within bounds.
+        // Every tab must expose all 5 tab buttons and all 3 footer buttons within bounds.
         for expected in [
             SettingsHit::Tab(SettingsTab::General),
             SettingsHit::Tab(SettingsTab::Bars),
             SettingsHit::Tab(SettingsTab::Widgets),
             SettingsHit::Tab(SettingsTab::Capture),
+            SettingsHit::Tab(SettingsTab::Idle),
             SettingsHit::SaveApply,
             SettingsHit::Discard,
             SettingsHit::Close,
@@ -178,4 +179,38 @@ fn draw_all_four_tabs_opaque_with_valid_hit_testing() {
             assert_eq!(layout.hit_test(region.x + 2, region.y + 2), Some(expected));
         }
     }
+}
+
+#[test]
+fn idle_tab_steppers_toggle_and_label_formatting() {
+    assert_eq!(format_idle_timeout_label(0), "OFF");
+    assert_eq!(format_idle_timeout_label(45), "45 s");
+    assert_eq!(format_idle_timeout_label(300), "5 min");
+    assert_eq!(format_idle_timeout_label(3600), "1 h");
+    assert_eq!(format_idle_timeout_label(90), "1m 30s");
+
+    let mut st = SettingsState::new(Config::default());
+    assert_eq!(st.select_tab(SettingsTab::Idle), SettingsOutcome::Redraw);
+    assert_eq!(st.tab(), SettingsTab::Idle);
+    assert_eq!(st.tab().prev(), SettingsTab::Capture);
+    assert_eq!(st.tab().next(), SettingsTab::General);
+
+    // Row 0: lock_timeout_secs (default 300, step 60)
+    assert_eq!(st.click(SettingsHit::StepInc(0)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().idle.lock_timeout_secs, 360);
+    for _ in 0..10 {
+        st.click(SettingsHit::StepDec(0));
+    }
+    assert_eq!(st.draft().idle.lock_timeout_secs, 0);
+
+    // Row 2: suspend_timeout_secs (default 0 -> +60 -> -60 -> 0)
+    assert_eq!(st.click(SettingsHit::StepInc(2)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().idle.suspend_timeout_secs, 60);
+    assert_eq!(st.click(SettingsHit::StepDec(2)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().idle.suspend_timeout_secs, 0);
+
+    // Row 3: lock_before_sleep toggle
+    assert!(st.draft().idle.lock_before_sleep);
+    assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+    assert!(!st.draft().idle.lock_before_sleep);
 }
