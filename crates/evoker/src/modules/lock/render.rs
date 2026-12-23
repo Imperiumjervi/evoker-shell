@@ -268,10 +268,14 @@ pub fn draw_lock_screen(
             );
         }
         LockVisualState::Faillock => {
-            let msg = format!(
-                "ESPERA {remaining_secs}s ({} FALLOS)",
-                state.failed_attempts()
-            );
+            let msg = if state.is_system_locked() {
+                format!("BLOQUEO PAM · ESPERA {remaining_secs}s")
+            } else {
+                format!(
+                    "ESPERA {remaining_secs}s ({} FALLOS)",
+                    state.failed_attempts()
+                )
+            };
             let _ = draw_text_in_band(
                 pixmap,
                 text_engine,
@@ -352,10 +356,14 @@ pub fn draw_lock_screen(
             error.fg,
         ),
         LockVisualState::Faillock => (
-            format!(
-                "BLOQUEO TEMPORAL · ESPERA {remaining_secs}s ({} FALLOS)",
-                state.failed_attempts()
-            ),
+            if state.is_system_locked() {
+                "CUENTA BLOQUEADA POR PAM (FAILLOCK DEL SISTEMA)".to_owned()
+            } else {
+                format!(
+                    "BLOQUEO TEMPORAL · ESPERA {remaining_secs}s ({} FALLOS)",
+                    state.failed_attempts()
+                )
+            },
             error.fg,
         ),
         LockVisualState::CapsLock => ("BLOQ MAYÚS ACTIVO".to_owned(), palette.accent2),

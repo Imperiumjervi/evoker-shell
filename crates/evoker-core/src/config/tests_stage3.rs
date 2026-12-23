@@ -338,6 +338,10 @@ fn save_atomic_round_trip_and_rejects_invalid_without_modifying_file() {
     custom.widgets.ping_interval_ms = 7000;
     custom.capture.rec_audio = super::RecAudioMode::System;
     custom.capture.rec_remux_mp4 = true;
+    custom.idle.lock_timeout_secs = 600;
+    custom.idle.dpms_timeout_secs = 900;
+    custom.idle.suspend_timeout_secs = 1800;
+    custom.idle.lock_before_sleep = false;
 
     custom.save_atomic(&cfg_path).expect("save_atomic");
     let reloaded = Config::from_file(&cfg_path).expect("from_file");
@@ -375,6 +379,74 @@ fn palette_scheme_defaults_custom_and_rejects_unknown_value() -> Result<(), Conf
 
     assert!(matches!(
         Config::from_toml_str("[palette]\nscheme = \"sepia\"\n"),
+        Err(ConfigError::Toml(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn idle_section_defaults_custom_and_rejects_out_of_range() -> Result<(), ConfigError> {
+    // Backwards-compatible: existing configs without `[idle]` inherit safe defaults.
+    let defaults = Config::from_toml_str("")?;
+    assert_eq!(defaults.idle.lock_timeout_secs, IDLE_LOCK_DEFAULT_SECS);
+    assert_eq!(defaults.idle.dpms_timeout_secs, IDLE_DPMS_DEFAULT_SECS);
+    assert_eq!(
+        defaults.idle.suspend_timeout_secs,
+        IDLE_SUSPEND_DEFAULT_SECS
+    );
+    assert!(defaults.idle.lock_before_sleep);
+    assert!(defaults.idle.has_any_rule());
+
+    let custom = Config::from_toml_str(
+        r#"
+[idle]
+lock_timeout_secs = 180
+dpms_timeout_secs = 0
+suspend_timeout_secs = 900
+lock_before_sleep = false
+"#,
+    )?;
+    assert_eq!(custom.idle.lock_timeout_secs, 180);
+    assert_eq!(custom.idle.dpms_timeout_secs, 0);
+    assert_eq!(custom.idle.suspend_timeout_secs, 900);
+    assert!(!custom.idle.lock_before_sleep);
+    assert!(custom.idle.has_any_rule());
+
+    let all_off = Config::from_toml_str(
+        r#"
+[idle]
+lock_timeout_secs = 0
+dpms_timeout_secs = 0
+suspend_timeout_secs = 0
+lock_before_sleep = false
+"#,
+    )?;
+    assert!(!all_off.idle.has_any_rule());
+
+    let over = IDLE_TIMEOUT_MAX_SECS + 1;
+    assert!(matches!(
+        Config::from_toml_str(&format!("[idle]\nlock_timeout_secs = {over}\n")),
+        Err(ConfigError::OutOfRange {
+            field: "idle.lock_timeout_secs",
+            ..
+        })
+    ));
+    assert!(matches!(
+        Config::from_toml_str(&format!("[idle]\ndpms_timeout_secs = {over}\n")),
+        Err(ConfigError::OutOfRange {
+            field: "idle.dpms_timeout_secs",
+            ..
+        })
+    ));
+    assert!(matches!(
+        Config::from_toml_str(&format!("[idle]\nsuspend_timeout_secs = {over}\n")),
+        Err(ConfigError::OutOfRange {
+            field: "idle.suspend_timeout_secs",
+            ..
+        })
+    ));
+    assert!(matches!(
+        Config::from_toml_str("[idle]\nunknown_key = 10\n"),
         Err(ConfigError::Toml(_))
     ));
     Ok(())

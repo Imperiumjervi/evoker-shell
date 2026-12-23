@@ -1,15 +1,15 @@
 //! Centered TUI Settings GUI modal (`evoker:settings` — `Ajustes de Evoker Shell`).
 //!
 //! 100 % opaque (`r = 0`, `1 px` border, `JetBrains Mono`, zero idle timers), `680x460`
-//! logical pixels (fits cleanly on `1366x768`), 4 tabs (`GENERAL`, `BARRAS`, `WIDGETS`,
-//! `CAPTURA`), full mouse + keyboard navigation, inline text editing, atomic save/reload
-//! delegation, and zero timers in rest.
+//! logical pixels (fits cleanly on `1366x768`), 5 tabs (`GENERAL`, `BARRAS`, `WIDGETS`,
+//! `CAPTURA`, `ENERGÍA`), full mouse + keyboard navigation, inline text editing, atomic
+//! save/reload delegation, and zero timers in rest.
 
 use evoker_core::config::{
     AnimationsMode, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BarModule, Config, FONT_SIZE_MAX,
-    FONT_SIZE_MIN, PaletteMode, RecAudioMode, WIDGET_PING_INTERVAL_MAX_MS,
-    WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX, WIDGET_POMODORO_BREAK_MIN,
-    WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
+    FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, PaletteMode, RecAudioMode,
+    WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,
+    WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
 use evoker_core::palette::{Palette, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
@@ -54,17 +54,24 @@ const GAP: f32 = 6.0;
 const STEP_BTN_W: f32 = 24.0;
 const TEXT_MAX_CHARS: usize = 256;
 
-/// The 4 top-level tabs of `Ajustes de Evoker Shell`.
+/// The 5 top-level tabs of `Ajustes de Evoker Shell`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
     Bars,
     Widgets,
     Capture,
+    Idle,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 4] = [Self::General, Self::Bars, Self::Widgets, Self::Capture];
+    pub const ALL: [Self; 5] = [
+        Self::General,
+        Self::Bars,
+        Self::Widgets,
+        Self::Capture,
+        Self::Idle,
+    ];
 
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -73,6 +80,7 @@ impl SettingsTab {
             Self::Bars => "2:BARRAS",
             Self::Widgets => "3:WIDGETS",
             Self::Capture => "4:CAPTURA",
+            Self::Idle => "5:ENERGÍA",
         }
     }
 
@@ -87,16 +95,19 @@ impl SettingsTab {
             Self::Widgets => WidgetKind::ALL.len() + 4,
             // rec_dir, rec_audio, rec_remux_mp4
             Self::Capture => 3,
+            // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep
+            Self::Idle => 4,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::General => Self::Capture,
+            Self::General => Self::Idle,
             Self::Bars => Self::General,
             Self::Widgets => Self::Bars,
             Self::Capture => Self::Widgets,
+            Self::Idle => Self::Capture,
         }
     }
 
@@ -106,7 +117,8 @@ impl SettingsTab {
             Self::General => Self::Bars,
             Self::Bars => Self::Widgets,
             Self::Widgets => Self::Capture,
-            Self::Capture => Self::General,
+            Self::Capture => Self::Idle,
+            Self::Idle => Self::General,
         }
     }
 }
@@ -489,6 +501,10 @@ impl SettingsState {
                 self.draft.capture.rec_remux_mp4 = !self.draft.capture.rec_remux_mp4;
                 SettingsOutcome::Redraw
             }
+            (SettingsTab::Idle, 3) => {
+                self.draft.idle.lock_before_sleep = !self.draft.idle.lock_before_sleep;
+                SettingsOutcome::Redraw
+            }
             _ => SettingsOutcome::None,
         }
     }
@@ -582,6 +598,48 @@ impl SettingsState {
                 self.banner = None;
                 true
             }
+            (SettingsTab::Idle, 0) => {
+                let next = step_u32(
+                    self.draft.idle.lock_timeout_secs,
+                    dir,
+                    IDLE_TIMEOUT_STEP_SECS,
+                    0,
+                    IDLE_TIMEOUT_MAX_SECS,
+                );
+                if next != self.draft.idle.lock_timeout_secs {
+                    self.draft.idle.lock_timeout_secs = next;
+                    self.banner = None;
+                }
+                true
+            }
+            (SettingsTab::Idle, 1) => {
+                let next = step_u32(
+                    self.draft.idle.dpms_timeout_secs,
+                    dir,
+                    IDLE_TIMEOUT_STEP_SECS,
+                    0,
+                    IDLE_TIMEOUT_MAX_SECS,
+                );
+                if next != self.draft.idle.dpms_timeout_secs {
+                    self.draft.idle.dpms_timeout_secs = next;
+                    self.banner = None;
+                }
+                true
+            }
+            (SettingsTab::Idle, 2) => {
+                let next = step_u32(
+                    self.draft.idle.suspend_timeout_secs,
+                    dir,
+                    IDLE_TIMEOUT_STEP_SECS,
+                    0,
+                    IDLE_TIMEOUT_MAX_SECS,
+                );
+                if next != self.draft.idle.suspend_timeout_secs {
+                    self.draft.idle.suspend_timeout_secs = next;
+                    self.banner = None;
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -616,6 +674,30 @@ fn cycle_palette_scheme(current: PaletteScheme, dir: i32) -> PaletteScheme {
         (pos + 1) % ALL.len()
     };
     ALL[next]
+}
+
+fn step_u32(value: u32, dir: i32, step: u32, min: u32, max: u32) -> u32 {
+    if dir < 0 {
+        value.saturating_sub(step).clamp(min, max)
+    } else {
+        value.saturating_add(step).clamp(min, max)
+    }
+}
+
+/// Formats an idle timeout in seconds for the `5:ENERGÍA` tab (`0` -> `"OFF"`).
+#[must_use]
+pub fn format_idle_timeout_label(secs: u32) -> String {
+    if secs == 0 {
+        "OFF".to_owned()
+    } else if secs < 60 {
+        format!("{secs} s")
+    } else if secs.is_multiple_of(3600) {
+        format!("{} h", secs / 3600)
+    } else if secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
 }
 
 fn cycle_rec_audio(current: RecAudioMode, dir: i32) -> RecAudioMode {

@@ -121,6 +121,17 @@ pub const WIDGET_MARGIN_MAX_PX: i32 = 256;
 /// Default desktop widget screen edge margin in logical pixels.
 pub const WIDGET_MARGIN_DEFAULT_PX: i32 = 12;
 
+/// Maximum allowed idle timeout in seconds (`24 h`). `0` disables a timeout.
+pub const IDLE_TIMEOUT_MAX_SECS: u32 = 86_400;
+/// Default idle screen-lock timeout in seconds (`5 min`).
+pub const IDLE_LOCK_DEFAULT_SECS: u32 = 300;
+/// Default idle monitor power-off (DPMS) timeout in seconds (`7 min`).
+pub const IDLE_DPMS_DEFAULT_SECS: u32 = 420;
+/// Default idle automatic suspend timeout in seconds (`0` = disabled).
+pub const IDLE_SUSPEND_DEFAULT_SECS: u32 = 0;
+/// Step size in seconds for idle timeout controls in `evoker:settings` (`1 min`).
+pub const IDLE_TIMEOUT_STEP_SECS: u32 = 60;
+
 /// Errors returned while loading, validating, or resolving Evoker configuration and paths.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -604,6 +615,41 @@ impl Default for WidgetsConfig {
     }
 }
 
+/// `[idle]` automatic lock, monitor DPMS, and suspend timeouts (`swayidle.conf`).
+///
+/// A value of `0` disables the corresponding timeout. `lock_before_sleep = true`
+/// locks the session right before the system enters suspend or hibernation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IdleConfig {
+    pub lock_timeout_secs: u32,
+    pub dpms_timeout_secs: u32,
+    pub suspend_timeout_secs: u32,
+    pub lock_before_sleep: bool,
+}
+
+impl IdleConfig {
+    /// Returns `true` when at least one `swayidle` rule is active.
+    #[must_use]
+    pub const fn has_any_rule(&self) -> bool {
+        self.lock_timeout_secs > 0
+            || self.dpms_timeout_secs > 0
+            || self.suspend_timeout_secs > 0
+            || self.lock_before_sleep
+    }
+}
+
+impl Default for IdleConfig {
+    fn default() -> Self {
+        Self {
+            lock_timeout_secs: IDLE_LOCK_DEFAULT_SECS,
+            dpms_timeout_secs: IDLE_DPMS_DEFAULT_SECS,
+            suspend_timeout_secs: IDLE_SUSPEND_DEFAULT_SECS,
+            lock_before_sleep: true,
+        }
+    }
+}
+
 /// Root Evoker Shell configuration (`$XDG_CONFIG_HOME/evoker/config.toml`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -622,6 +668,7 @@ pub struct Config {
     pub capture: CaptureConfig,
     pub popups: PopupsConfig,
     pub widgets: WidgetsConfig,
+    pub idle: IdleConfig,
 }
 
 mod paths;

@@ -277,6 +277,22 @@ impl Config {
             });
         }
 
+        // `[idle]` timeouts (`0` disables each rule; upper bound `IDLE_TIMEOUT_MAX_SECS`).
+        for (field, value) in [
+            ("idle.lock_timeout_secs", self.idle.lock_timeout_secs),
+            ("idle.dpms_timeout_secs", self.idle.dpms_timeout_secs),
+            ("idle.suspend_timeout_secs", self.idle.suspend_timeout_secs),
+        ] {
+            if value > IDLE_TIMEOUT_MAX_SECS {
+                return Err(ConfigError::OutOfRange {
+                    field,
+                    value: u64::from(value),
+                    min: 0,
+                    max: u64::from(IDLE_TIMEOUT_MAX_SECS),
+                });
+            }
+        }
+
         Ok(())
     }
 }
