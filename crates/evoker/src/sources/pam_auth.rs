@@ -78,6 +78,7 @@ unsafe extern "C" {
         pamh: *mut *mut PamHandle,
     ) -> c_int;
     fn pam_authenticate(pamh: *mut PamHandle, flags: c_int) -> c_int;
+    fn pam_acct_mgmt(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_end(pamh: *mut PamHandle, pam_status: c_int) -> c_int;
 }
 
@@ -142,6 +143,8 @@ pub enum PamAuthResult {
     Authenticated,
     InvalidCredentials,
     MaxTries,
+    /// Account rejected by OS-level PAM lockout (`pam_faillock`), with optional remaining seconds.
+    SystemLocked(Option<u64>),
     Error(String),
 }
 
@@ -252,6 +255,62 @@ pub fn map_pam_status(status: c_int) -> PamAuthResult {
     }
 }
 
+/// Parses optional remaining lockout seconds from PAM error/info messages such as
+/// `"(10 minutes left to unlock)"` or `"(45 seconds left to unlock)"`.
+#[must_use]
+pub fn parse_pam_lockout_secs(messages: &[String]) -> Option<u64> {
+    for msg in messages {
+        let lower = msg.to_ascii_lowercase();
+        let tokens: Vec<&str> = lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .collect();
+        for pair in tokens.windows(2) {
+            let Ok(val) = pair[0].parse::<u64>() else {
+                continue;
+            };
+            if val == 0 {
+                continue;
+            }
+            if pair[1].starts_with("min") {
+                return Some(val.saturating_mul(60));
+            }
+            if pair[1].starts_with("sec") || pair[1].starts_with("seg") {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+/// Classifies a PAM failure code combined with any `PAM_ERROR_MSG` / `PAM_TEXT_INFO` notices.
+#[must_use]
+pub fn classify_pam_failure(status: c_int, messages: &[String]) -> PamAuthResult {
+    let base = map_pam_status(status);
+    if matches!(base, PamAuthResult::Authenticated) {
+        return base;
+    }
+    let locked_hint = messages.iter().any(|m| {
+        let lower = m.to_ascii_lowercase();
+        lower.contains("account is locked")
+            || lower.contains("temporarily locked")
+            || lower.contains("faillock")
+            || lower.contains("failed logins")
+            || lower.contains("bloquead")
+    });
+    if locked_hint {
+        return PamAuthResult::SystemLocked(parse_pam_lockout_secs(messages));
+    }
+    base
+}
+
+struct ConvContext<'a> {
+    secret: &'a SecretBuffer,
+    messages: Vec<String>,
+}
+
+const MAX_CAPTURED_PAM_MESSAGES: usize = 8;
+
 unsafe extern "C" fn pam_conversation(
     num_msg: c_int,
     msg: *const *const PamMessage,
@@ -271,9 +330,9 @@ unsafe extern "C" fn pam_conversation(
         return PAM_CONV_ERR;
     };
 
-    // SAFETY: `appdata_ptr` points to a live `&SecretBuffer` for the duration of `pam_authenticate`.
-    let secret = unsafe { &*appdata_ptr.cast::<SecretBuffer>() };
-    let secret_bytes = secret.as_bytes();
+    // SAFETY: `appdata_ptr` points to a live `&mut ConvContext` for the duration of `pam_authenticate`.
+    let ctx = unsafe { &mut *appdata_ptr.cast::<ConvContext<'_>>() };
+    let secret_bytes = ctx.secret.as_bytes();
 
     // SAFETY: Linux-PAM frees the returned `pam_response` array via `free()`.
     let responses = unsafe { libc::calloc(count, size_of::<PamResponse>()).cast::<PamResponse>() };
@@ -313,6 +372,20 @@ unsafe extern "C" fn pam_conversation(
                 }
             }
             PAM_TEXT_INFO | PAM_ERROR_MSG => {
+                // SAFETY: `message_ptr` is non-null; capture PAM notice if present.
+                let msg_cstr = unsafe { (*message_ptr).msg };
+                if !msg_cstr.is_null() && ctx.messages.len() < MAX_CAPTURED_PAM_MESSAGES {
+                    // SAFETY: PAM guarantees NUL-terminated C strings in `pam_message.msg`.
+                    let text = unsafe { CStr::from_ptr(msg_cstr) }
+                        .to_string_lossy()
+                        .trim()
+                        .chars()
+                        .take(256)
+                        .collect::<String>();
+                    if !text.is_empty() {
+                        ctx.messages.push(text);
+                    }
+                }
                 // SAFETY: `responses` was zero-initialized by `calloc`.
                 unsafe {
                     (*responses.add(i)).resp = ptr::null_mut();
@@ -353,28 +426,39 @@ unsafe fn free_responses(responses: *mut PamResponse, initialized: usize) {
     }
 }
 
-/// Performs synchronous PAM authentication for `(service, username, password)`.
-///
-/// Consumes and zeroizes `password` before returning (even on error).
-#[must_use]
-pub fn authenticate_pam(service: &str, username: &str, password: SecretBuffer) -> PamAuthResult {
+/// Runs PAM authentication, invokes `on_result` immediately after `pam_authenticate` (so screen
+/// unlock never waits on slow `account` modules), and then performs best-effort `pam_acct_mgmt`
+/// so `pam_faillock.so` resets the OS failure counter on successful unlock.
+fn authenticate_pam_and_notify<F>(
+    service: &str,
+    username: &str,
+    password: SecretBuffer,
+    on_result: F,
+) -> bool
+where
+    F: FnOnce(PamAuthResult) -> bool,
+{
     if password.as_bytes().contains(&0) {
         drop(password);
-        return PamAuthResult::InvalidCredentials;
+        return on_result(PamAuthResult::InvalidCredentials);
     }
 
     let Ok(c_service) = CString::new(service) else {
         drop(password);
-        return PamAuthResult::Error("invalid PAM service name".to_owned());
+        return on_result(PamAuthResult::Error("invalid PAM service name".to_owned()));
     };
     let Ok(c_user) = CString::new(username) else {
         drop(password);
-        return PamAuthResult::Error("invalid PAM username".to_owned());
+        return on_result(PamAuthResult::Error("invalid PAM username".to_owned()));
     };
 
+    let mut conv_ctx = ConvContext {
+        secret: &password,
+        messages: Vec::new(),
+    };
     let conv = PamConv {
         conv: Some(pam_conversation),
-        appdata_ptr: (&raw const password).cast::<c_void>().cast_mut(),
+        appdata_ptr: (&raw mut conv_ctx).cast::<c_void>(),
     };
 
     let mut pamh: *mut PamHandle = ptr::null_mut();
@@ -389,26 +473,36 @@ pub fn authenticate_pam(service: &str, username: &str, password: SecretBuffer) -
     };
     if start_rc != PAM_SUCCESS || pamh.is_null() {
         drop(password);
-        return PamAuthResult::Error(format!("pam_start failed ({start_rc})"));
+        return on_result(PamAuthResult::Error(format!(
+            "pam_start failed ({start_rc})"
+        )));
     }
 
-    // SAFETY: `pamh` is valid and `password` remains alive for the entire `pam_authenticate` call.
+    // SAFETY: `pamh` is valid and `conv_ctx` / `password` remain alive during `pam_authenticate`.
     let auth_rc = unsafe { pam_authenticate(pamh, PAM_SILENT) };
+    let captured_messages = std::mem::take(&mut conv_ctx.messages);
 
     // Drop and zeroize the password buffer immediately once `pam_authenticate` finishes.
     drop(password);
 
-    // Unprivileged screen lockers authenticate an already-active user session; skipping
-    // `pam_acct_mgmt` avoids non-root `setuid` failures in `pam_unix(login:account)` and
-    // extra `pam_systemd_home` IPC stalls right after suspend/resume.
-    let final_rc = auth_rc;
+    let result = classify_pam_failure(auth_rc, &captured_messages);
+    let authenticated = matches!(result, PamAuthResult::Authenticated);
+    let keep_running = on_result(result);
+
+    // Best-effort `pam_acct_mgmt` AFTER delivering unlock so `pam_faillock.so` in the `account`
+    // stack clears `/run/faillock/<user>` across successful unlocks without ever blocking or
+    // rejecting unlock on non-root `pam_unix(login:account)` / `pam_systemd_home` quirks.
+    if authenticated {
+        // SAFETY: `pamh` is still open and owned exclusively by this worker thread.
+        let _ = unsafe { pam_acct_mgmt(pamh, PAM_SILENT) };
+    }
 
     // SAFETY: `pamh` was created by `pam_start` and is closed exactly once here.
     unsafe {
-        let _ = pam_end(pamh, final_rc);
+        let _ = pam_end(pamh, auth_rc);
     }
 
-    map_pam_status(final_rc)
+    keep_running
 }
 
 struct PamJob {
@@ -434,14 +528,20 @@ impl PamAuthWorker {
             .name("evoker-pam".to_owned())
             .spawn(move || {
                 while let Ok(job) = job_rx.recv() {
-                    let result = authenticate_pam(job.service, &job.username, job.password);
-                    if event_tx
-                        .send(PamAuthEvent {
-                            request_id: job.request_id,
-                            result,
-                        })
-                        .is_err()
-                    {
+                    let keep = authenticate_pam_and_notify(
+                        job.service,
+                        &job.username,
+                        job.password,
+                        |result| {
+                            event_tx
+                                .send(PamAuthEvent {
+                                    request_id: job.request_id,
+                                    result,
+                                })
+                                .is_ok()
+                        },
+                    );
+                    if !keep {
                         break;
                     }
                 }
@@ -484,8 +584,9 @@ mod tests {
 
     use super::{
         PAM_ACCT_EXPIRED, PAM_AUTH_ERR, PAM_MAXTRIES, PAM_NEW_AUTHTOK_REQD, PAM_SUCCESS,
-        PamAuthResult, SecretBuffer, current_hostname, current_username, map_pam_status,
-        resolve_pam_service_in, zeroize_bytes, zeroize_string,
+        PamAuthResult, SecretBuffer, classify_pam_failure, current_hostname, current_username,
+        map_pam_status, parse_pam_lockout_secs, resolve_pam_service_in, zeroize_bytes,
+        zeroize_string,
     };
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -562,5 +663,29 @@ mod tests {
     fn resolves_non_empty_username_and_hostname() {
         assert!(!current_username().is_empty());
         assert!(!current_hostname().is_empty());
+    }
+
+    #[test]
+    fn detects_os_pam_faillock_messages_and_remaining_time() {
+        let msgs = vec![
+            "The account is locked due to 3 failed logins.".to_owned(),
+            "(10 minutes left to unlock)".to_owned(),
+        ];
+        assert_eq!(parse_pam_lockout_secs(&msgs), Some(600));
+        assert_eq!(
+            classify_pam_failure(PAM_AUTH_ERR, &msgs),
+            PamAuthResult::SystemLocked(Some(600))
+        );
+
+        let secs_msgs = vec!["Account temporarily locked (45 seconds left)".to_owned()];
+        assert_eq!(
+            classify_pam_failure(PAM_AUTH_ERR, &secs_msgs),
+            PamAuthResult::SystemLocked(Some(45))
+        );
+
+        assert_eq!(
+            classify_pam_failure(PAM_AUTH_ERR, &[]),
+            PamAuthResult::InvalidCredentials
+        );
     }
 }

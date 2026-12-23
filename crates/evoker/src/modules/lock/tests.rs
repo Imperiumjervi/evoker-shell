@@ -295,3 +295,28 @@ fn auth_timeout_and_worker_disconnect_recover_without_faillock() {
     assert_eq!(st.failed_attempts(), 0);
     assert!(!st.on_worker_disconnected());
 }
+
+#[test]
+fn system_pam_faillock_surfaces_distinct_state_without_escalating_local_failures() {
+    let now = Instant::now();
+    let mut st = make_state();
+    assert!(st.push_text("good-pass", now));
+    let req_id = match st.submit(now) {
+        LockSubmitOutcome::Authenticate { request_id, .. } => request_id,
+        LockSubmitOutcome::Ignored => panic!("expected submit"),
+    };
+    assert_eq!(
+        st.on_auth_result(req_id, PamAuthResult::SystemLocked(Some(600)), now),
+        LockAuthOutcome::LockoutStarted
+    );
+    assert!(st.is_system_locked());
+    assert_eq!(st.failed_attempts(), 0);
+    assert_eq!(st.visual_state(now), LockVisualState::Faillock);
+    assert_eq!(st.remaining_lockout_secs(now), 600);
+    assert!(st.tick_lockout(now + Duration::from_secs(601)));
+    assert!(!st.is_system_locked());
+    assert_eq!(
+        st.visual_state(now + Duration::from_secs(601)),
+        LockVisualState::Idle
+    );
+}

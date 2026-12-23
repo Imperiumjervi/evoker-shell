@@ -292,6 +292,12 @@ impl WaylandState {
         let mut redraw_primary = false;
 
         if let Some(ref mut session) = self.session_lock {
+            let (lock_time, lock_date) = sample_lock_clock();
+            if session.state.update_clock(lock_time, lock_date) {
+                for entry in session.surfaces.values_mut() {
+                    entry.redraw.mark_dirty();
+                }
+            }
             match event.keysym {
                 Keysym::Return | Keysym::KP_Enter => {
                     if let LockSubmitOutcome::Authenticate {

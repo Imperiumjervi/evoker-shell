@@ -167,6 +167,7 @@ pub struct LockState {
     authenticating: bool,
     active_request_id: u64,
     failed_attempts: u32,
+    system_locked: bool,
     error_message: Option<String>,
     lockout_until: Option<Instant>,
 }
@@ -214,6 +215,7 @@ impl LockState {
             authenticating: false,
             active_request_id: 0,
             failed_attempts: 0,
+            system_locked: false,
             error_message: None,
             lockout_until: None,
         }
@@ -255,6 +257,11 @@ impl LockState {
     #[must_use]
     pub const fn failed_attempts(&self) -> u32 {
         self.failed_attempts
+    }
+
+    #[must_use]
+    pub const fn is_system_locked(&self) -> bool {
+        self.system_locked
     }
 
     #[must_use]
@@ -402,11 +409,13 @@ impl LockState {
         match result {
             PamAuthResult::Authenticated => {
                 self.failed_attempts = 0;
+                self.system_locked = false;
                 self.lockout_until = None;
                 self.error_message = None;
                 LockAuthOutcome::Unlock
             }
             PamAuthResult::InvalidCredentials => {
+                self.system_locked = false;
                 self.failed_attempts = self.failed_attempts.saturating_add(1);
                 if self.failed_attempts >= FAILLOCK_THRESHOLD {
                     let dur = faillock_duration(self.failed_attempts);
@@ -419,6 +428,7 @@ impl LockState {
                 }
             }
             PamAuthResult::MaxTries => {
+                self.system_locked = false;
                 self.failed_attempts = self
                     .failed_attempts
                     .saturating_add(1)
@@ -428,7 +438,20 @@ impl LockState {
                 self.error_message = None;
                 LockAuthOutcome::LockoutStarted
             }
+            PamAuthResult::SystemLocked(maybe_secs) => {
+                // OS-level `pam_faillock` rejected auth before verifying password; do not escalate
+                // local backoff into a fake wrong-password loop.
+                self.system_locked = true;
+                let secs = maybe_secs
+                    .unwrap_or(FAILLOCK_BASE_SECS)
+                    .clamp(FAILLOCK_BASE_SECS, 3600);
+                self.lockout_until = Some(now + Duration::from_secs(secs));
+                self.error_message =
+                    Some("CUENTA BLOQUEADA POR PAM (FAILLOCK DEL SISTEMA)".to_owned());
+                LockAuthOutcome::LockoutStarted
+            }
             PamAuthResult::Error(msg) => {
+                self.system_locked = false;
                 self.error_message = Some(format!("ERROR PAM: {msg}"));
                 LockAuthOutcome::Failed
             }
@@ -467,6 +490,10 @@ impl LockState {
         };
         if now >= until {
             self.lockout_until = None;
+            if self.system_locked {
+                self.system_locked = false;
+                self.error_message = None;
+            }
             return true;
         }
         true
