@@ -51,7 +51,10 @@ use calloop::{
 use evoker_core::{
     ShellState,
     calendar::CalendarDate,
-    config::{AnimationsMode, Config, EvokerPaths, MetricsMode, PaletteMode, expand_tilde},
+    config::{
+        AnimationsMode, BarLayout, BarsConfig, Config, EvokerPaths, MetricsMode, PaletteMode,
+        expand_tilde,
+    },
     ipc::{
         AudioAction, BarTarget, CacheSizesBytes, CalendarAction, CapAction, ClipAction,
         GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction,
@@ -217,6 +220,7 @@ use crate::modules::widgets::{
 };
 use crate::modules::{
     bar_bottom::{self, BottomHitTarget, BottomLayout},
+    bar_rail,
     bar_top::{self, TopHitTarget, TopLayout},
 };
 use crate::render::{

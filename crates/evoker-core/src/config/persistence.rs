@@ -88,6 +88,64 @@ impl Config {
                 max: u64::from(BAR_HEIGHT_MAX),
             });
         }
+        if self.bars.margin_x > BAR_MARGIN_X_MAX {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.margin_x",
+                value: u64::from(self.bars.margin_x),
+                min: 0,
+                max: u64::from(BAR_MARGIN_X_MAX),
+            });
+        }
+        if self.bars.margin_y > BAR_MARGIN_Y_MAX {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.margin_y",
+                value: u64::from(self.bars.margin_y),
+                min: 0,
+                max: u64::from(BAR_MARGIN_Y_MAX),
+            });
+        }
+        if self.bars.module_gap > BAR_MODULE_GAP_MAX {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.module_gap",
+                value: u64::from(self.bars.module_gap),
+                min: 0,
+                max: u64::from(BAR_MODULE_GAP_MAX),
+            });
+        }
+        if !(BAR_PADDING_X_MIN..=BAR_PADDING_X_MAX).contains(&self.bars.padding_x) {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.padding_x",
+                value: u64::from(self.bars.padding_x),
+                min: u64::from(BAR_PADDING_X_MIN),
+                max: u64::from(BAR_PADDING_X_MAX),
+            });
+        }
+        if !(BAR_RAIL_WIDTH_MIN..=BAR_RAIL_WIDTH_MAX).contains(&self.bars.rail_width) {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.rail_width",
+                value: u64::from(self.bars.rail_width),
+                min: u64::from(BAR_RAIL_WIDTH_MIN),
+                max: u64::from(BAR_RAIL_WIDTH_MAX),
+            });
+        }
+        if !(BAR_COMPACT_WIDTH_PCT_MIN..=BAR_COMPACT_WIDTH_PCT_MAX)
+            .contains(&self.bars.compact_width_pct)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.compact_width_pct",
+                value: u64::from(self.bars.compact_width_pct),
+                min: u64::from(BAR_COMPACT_WIDTH_PCT_MIN),
+                max: u64::from(BAR_COMPACT_WIDTH_PCT_MAX),
+            });
+        }
+        if !(BAR_BORDER_WIDTH_MIN..=BAR_BORDER_WIDTH_MAX).contains(&self.bars.border_width) {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.border_width",
+                value: u64::from(self.bars.border_width),
+                min: u64::from(BAR_BORDER_WIDTH_MIN),
+                max: u64::from(BAR_BORDER_WIDTH_MAX),
+            });
+        }
 
         if !(METRICS_INTERVAL_MIN_MS..=METRICS_INTERVAL_MAX_MS)
             .contains(&self.modules.metrics_interval_ms)

@@ -510,22 +510,36 @@ impl LayerShellHandler for WaylandState {
             return;
         }
         if let Some((id, kind)) = self.find_bar_output_by_surface(wl_surface) {
-            let (mut w, h) = configure.new_size;
-            if w == 0 {
-                w = self
-                    .tracker
-                    .get(id)
-                    .and_then(|o| o.logical_size)
-                    .map_or(0, |(lw, _)| lw);
+            let output_size = self.tracker.get(id).and_then(|o| o.logical_size);
+            let geom = super::sources::compute_bar_geometry(
+                &self.config.bars,
+                kind,
+                output_size.map(|(lw, _)| lw),
+            );
+            let (mut w, mut h) = configure.new_size;
+            if self.config.bars.layout.is_vertical() {
+                if w == 0 {
+                    w = geom.size.0;
+                }
+                if h == 0 {
+                    let my2 = u32::from(self.config.bars.margin_y).saturating_mul(2);
+                    h = output_size.map_or(0, |(_, lh)| lh.saturating_sub(my2));
+                }
+            } else {
+                if w == 0 {
+                    w = if geom.size.0 > 0 {
+                        geom.size.0
+                    } else {
+                        output_size.map_or(0, |(lw, _)| lw)
+                    };
+                }
+                if h == 0 {
+                    h = geom.size.1;
+                }
             }
-            if w == 0 {
+            if w == 0 || h == 0 {
                 return;
             }
-            let h = if h == 0 {
-                u32::from(self.config.bars.height)
-            } else {
-                h
-            };
             if let Some(entry) = self.surfaces.get_mut(&(id, kind)) {
                 entry.redraw.configure(w, h);
             }

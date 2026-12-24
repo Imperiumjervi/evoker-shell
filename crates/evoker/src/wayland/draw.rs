@@ -57,47 +57,115 @@ impl WaylandState {
             }
             if let Some(ref mut pixmap) = entry.pixmap {
                 let out_name = self.tracker.get(id).and_then(|o| o.name.as_deref());
-                let mut painter =
-                    Painter::new(pixmap, &mut self.text_engine, &self.palette, render_scale);
                 match kind {
                     BarKind::Top => {
                         let workspaces = self.niri.state.workspaces_for(out_name);
                         let apps = self.niri.state.apps_for(out_name);
                         let hovered = self.bar_top_hover.get(&id).copied();
                         let weather_label = self.weather.bar_label(&self.config.weather);
-                        let layout = bar_top::draw(
-                            &mut painter,
-                            &bar_top::TopView {
-                                modules: &self.config.bars.top,
-                                style: self.config.bars.style,
-                                workspaces: &workspaces,
-                                apps: &apps,
-                                clock: self.clock.text(),
-                                weather: weather_label.as_deref(),
-                                calendar_open: self.calendar_popup.is_some(),
-                                battery: self.battery.label(),
-                                tray_items: self.tray.visible_items(),
-                                tray_hidden_count: self.tray.hidden_count(),
-                                tray_open_item: self
-                                    .tray_popup
-                                    .as_ref()
-                                    .and_then(|p| p.state.open_menu_key()),
-                                tray_hidden_open: self
-                                    .tray_popup
-                                    .as_ref()
-                                    .is_some_and(|p| p.state.is_hidden_mode()),
-                                power_profile: self.power_profiles.bar_label(),
-                                power_profile_open: self.power_popup.is_some(),
-                                dnd_active: self.dnd,
-                                caffeine_active: self.caffeine,
-                                quick_panel_open: self.quick_panel.is_some(),
-                                power_open: self.power_menu.is_some(),
-                                hovered,
-                            },
+                        let clock_text = bar_top::clock_display_text(
+                            self.clock.text(),
+                            self.config.bars.show_date,
                         );
+                        let top_view = bar_top::TopView {
+                            modules: &self.config.bars.top,
+                            style: self.config.bars.style,
+                            workspaces: &workspaces,
+                            apps: &apps,
+                            clock: if self.config.bars.layout.is_vertical() {
+                                self.clock.text()
+                            } else {
+                                clock_text
+                            },
+                            weather: weather_label.as_deref(),
+                            calendar_open: self.calendar_popup.is_some(),
+                            battery: self.battery.label(),
+                            tray_items: self.tray.visible_items(),
+                            tray_hidden_count: self.tray.hidden_count(),
+                            tray_open_item: self
+                                .tray_popup
+                                .as_ref()
+                                .and_then(|p| p.state.open_menu_key()),
+                            tray_hidden_open: self
+                                .tray_popup
+                                .as_ref()
+                                .is_some_and(|p| p.state.is_hidden_mode()),
+                            power_profile: self.power_profiles.bar_label(),
+                            power_profile_open: self.power_popup.is_some(),
+                            dnd_active: self.dnd,
+                            caffeine_active: self.caffeine,
+                            quick_panel_open: self.quick_panel.is_some(),
+                            power_open: self.power_menu.is_some(),
+                            hovered,
+                        };
+                        let gap = f32::from(self.config.bars.module_gap);
+                        let pad_x = f32::from(self.config.bars.padding_x);
+                        let show_border = self.config.bars.show_border;
+                        let accent_border = self.config.bars.accent_border;
+                        let border_width = self.config.bars.border_width;
+                        let layout = if self.config.bars.layout.is_vertical() {
+                            let active_player = self.mpris.active_player();
+                            bar_rail::draw(
+                                pixmap,
+                                &mut self.text_engine,
+                                &self.palette,
+                                render_scale,
+                                bar_rail::RailOptions {
+                                    item_gap_logical: gap,
+                                    padding_x_logical: pad_x,
+                                    show_border,
+                                    accent_border,
+                                    border_width_logical: border_width,
+                                    right_side: self.config.bars.layout == BarLayout::RightRail,
+                                    rail_width_logical: self.config.bars.rail_width,
+                                    show_date: self.config.bars.show_date,
+                                    compact: self.config.bars.rail_compact,
+                                },
+                                &top_view,
+                                &bar_rail::RailExtras {
+                                    bottom_modules: &self.config.bars.bottom,
+                                    volume: self.audio.label(),
+                                    metrics_enabled: self.config.modules.metrics_mode
+                                        != MetricsMode::Off,
+                                    metrics: self.metrics.label(),
+                                    media_active: active_player.is_some(),
+                                    media_playing: active_player
+                                        .is_some_and(|p| p.status == PlaybackStatus::Playing),
+                                    recording: self.capture.is_recording(),
+                                    launcher_open: self.launcher.is_some(),
+                                    audio_open: self.audio_popup.is_some(),
+                                    metrics_open: self.metrics_popup.is_some(),
+                                    media_open: self.media_popup.is_some(),
+                                },
+                            )
+                        } else {
+                            let mut painter = Painter::new(
+                                pixmap,
+                                &mut self.text_engine,
+                                &self.palette,
+                                render_scale,
+                            );
+                            painter.set_cell_gap(gap);
+                            painter.set_padding_x(pad_x);
+                            painter.set_show_border(show_border);
+                            painter.set_accent_border(accent_border);
+                            painter.set_border_width(border_width);
+                            bar_top::draw(&mut painter, &top_view)
+                        };
                         self.bar_top_layouts.insert(id, layout);
                     }
                     BarKind::Bottom => {
+                        let mut painter = Painter::new(
+                            pixmap,
+                            &mut self.text_engine,
+                            &self.palette,
+                            render_scale,
+                        );
+                        painter.set_cell_gap(f32::from(self.config.bars.module_gap));
+                        painter.set_padding_x(f32::from(self.config.bars.padding_x));
+                        painter.set_show_border(self.config.bars.show_border);
+                        painter.set_accent_border(self.config.bars.accent_border);
+                        painter.set_border_width(self.config.bars.border_width);
                         let hovered = self.bar_bottom_hover.get(&id).copied();
                         let media_label = self.mpris.bar_label(30);
                         let rec_label = self.capture.rec_bar_label(Instant::now());

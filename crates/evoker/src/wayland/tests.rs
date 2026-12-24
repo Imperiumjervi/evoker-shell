@@ -185,3 +185,62 @@ fn write_palette_json_atomic_writes_exact_8_hex_keys() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn compute_bar_geometry_covers_all_seven_layouts() {
+    use evoker_core::config::{BAR_RAIL_WIDTH_PX, BarLayout, BarsConfig};
+    use smithay_client_toolkit::shell::wlr_layer::Anchor;
+
+    use crate::modules::bar_common::BarKind;
+
+    let mut bars = BarsConfig::default();
+    let edge_top = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    assert_eq!(edge_top.anchor, Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+    assert_eq!(edge_top.margin, (0, 0, 0, 0));
+    assert_eq!(edge_top.size, (0, 28));
+    assert_eq!(edge_top.exclusive_zone, 28);
+
+    bars.layout = BarLayout::Floating;
+    let flt = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    assert_eq!(flt.margin, (8, 12, 0, 12));
+    assert_eq!(flt.exclusive_zone, 36);
+
+    bars.layout = BarLayout::Compact;
+    bars.compact_width_pct = 50;
+    let cmp = super::sources::compute_bar_geometry(&bars, BarKind::Bottom, Some(1920));
+    assert_eq!(cmp.anchor, Anchor::BOTTOM);
+    assert_eq!(cmp.size.0, 960);
+    assert_eq!(cmp.margin, (0, 0, 8, 0));
+
+    assert!(BarLayout::TopOnly.shows_top() && !BarLayout::TopOnly.shows_bottom());
+    assert!(!BarLayout::BottomOnly.shows_top() && BarLayout::BottomOnly.shows_bottom());
+    assert!(BarLayout::LeftRail.shows_top() && !BarLayout::LeftRail.shows_bottom());
+
+    bars.layout = BarLayout::LeftRail;
+    bars.rail_width = 64;
+    bars.margin_x = 10;
+    bars.margin_y = 6;
+    let rail = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    assert_eq!(rail.anchor, Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM);
+    assert_eq!(rail.margin, (6, 0, 6, 10));
+    assert_eq!(rail.size, (64, 0));
+    assert_eq!(rail.exclusive_zone, 74);
+    assert_eq!(BarLayout::LeftRail.left_inset_px(64, 10), 74);
+
+    bars.layout = BarLayout::RightRail;
+    let rrail = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    assert_eq!(rrail.anchor, Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM);
+    assert_eq!(rrail.margin, (6, 10, 6, 0));
+    assert_eq!(rrail.size, (64, 0));
+    assert_eq!(rrail.exclusive_zone, 74);
+    assert_eq!(BarLayout::RightRail.right_inset_px(64, 10), 74);
+    assert!(BarLayout::RightRail.is_vertical());
+    const { assert!(BAR_RAIL_WIDTH_PX == 52) };
+
+    bars.layout = BarLayout::Custom;
+    bars.margin_x = 120;
+    bars.margin_y = 14;
+    let custom = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    assert_eq!(custom.margin, (14, 120, 0, 120));
+    assert_eq!(custom.exclusive_zone, 42);
+}

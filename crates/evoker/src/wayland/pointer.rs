@@ -483,6 +483,10 @@ impl WaylandState {
                         .get(&output_id)
                         .and_then(|l| l.hit_test(px, py));
                     let action = match target {
+                        Some(TopHitTarget::Launcher) => {
+                            let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None);
+                            None
+                        }
                         Some(TopHitTarget::Workspace(id)) => {
                             Some(NiriAction::FocusWorkspace { id })
                         }
@@ -497,6 +501,18 @@ impl WaylandState {
                         }
                         Some(TopHitTarget::TrayOverflow) => {
                             self.toggle_tray_hidden_popup();
+                            None
+                        }
+                        Some(TopHitTarget::Media) => {
+                            let _ = self.handle_media_ipc(MediaAction::Toggle);
+                            None
+                        }
+                        Some(TopHitTarget::Metrics) => {
+                            let _ = self.handle_metrics_ipc(MetricsAction::Toggle);
+                            None
+                        }
+                        Some(TopHitTarget::Volume) => {
+                            let _ = self.handle_audio_ipc(AudioAction::Toggle);
                             None
                         }
                         Some(TopHitTarget::PowerProfile) => {
@@ -521,6 +537,33 @@ impl WaylandState {
                             "{}: warning: failed sending niri IPC action ({action:?}): {err}",
                             evoker_core::APP_ID
                         );
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_MIDDLE => {
+                    let target = self
+                        .bar_top_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    if target == Some(TopHitTarget::Volume)
+                        && let Some(ref audio) = self.audio_handle
+                    {
+                        audio.toggle_mute();
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let target = self
+                        .bar_top_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    if target == Some(TopHitTarget::Volume) {
+                        let step = axis_step(vertical.discrete, vertical.absolute);
+                        if let Some(ref audio) = self.audio_handle {
+                            if step < 0 {
+                                audio.adjust_volume(VOLUME_SCROLL_STEP_PERCENT);
+                            } else if step > 0 {
+                                audio.adjust_volume(-VOLUME_SCROLL_STEP_PERCENT);
+                            }
+                        }
                     }
                 }
                 PointerEventKind::Press { button, .. } if button == BTN_RIGHT => {
