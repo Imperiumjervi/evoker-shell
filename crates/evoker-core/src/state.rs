@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::config::EvokerPaths;
-use crate::palette::PaletteScheme;
+use crate::palette::{PaletteProfile, PaletteScheme};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -51,6 +51,9 @@ pub struct ShellState {
     /// Optional Quick Panel / CLI light-or-dark override persisted across daemon restarts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_scheme: Option<PaletteScheme>,
+    /// Optional CLI palette profile override persisted across daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette_profile: Option<PaletteProfile>,
 }
 
 impl ShellState {
@@ -234,6 +237,7 @@ mod tests {
             last_wallpaper: Some(PathBuf::from("/tmp/wallpapers/forest.webp")),
             dnd: true,
             palette_scheme: Some(crate::palette::PaletteScheme::Light),
+            palette_profile: Some(crate::palette::PaletteProfile::Wide),
         };
         saved.save(&paths)?;
         assert!(paths.state_file().is_file());
@@ -246,6 +250,7 @@ mod tests {
             last_wallpaper: None,
             dnd: false,
             palette_scheme: None,
+            palette_profile: None,
         };
         cleared.save(&paths)?;
         assert_eq!(ShellState::load(&paths)?, cleared);
@@ -299,6 +304,7 @@ mod tests {
                 last_wallpaper: Some(PathBuf::from("/tmp/wallpapers/legacy.png")),
                 dnd: false,
                 palette_scheme: None,
+                palette_profile: None,
             }
         );
 

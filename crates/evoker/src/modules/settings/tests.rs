@@ -67,13 +67,13 @@ fn toggles_preserve_deterministic_order() {
 #[test]
 fn steppers_clamp_to_config_bounds() {
     let mut st = SettingsState::new(Config::default());
-    // General -> font_size (row 5)
+    // General -> font_size (row 6)
     for _ in 0..40 {
-        assert_eq!(st.click(SettingsHit::StepDec(5)), SettingsOutcome::Redraw);
+        assert_eq!(st.click(SettingsHit::StepDec(6)), SettingsOutcome::Redraw);
     }
     assert_eq!(st.draft().general.font_size, FONT_SIZE_MIN);
     for _ in 0..40 {
-        assert_eq!(st.click(SettingsHit::StepInc(5)), SettingsOutcome::Redraw);
+        assert_eq!(st.click(SettingsHit::StepInc(6)), SettingsOutcome::Redraw);
     }
     assert_eq!(st.draft().general.font_size, FONT_SIZE_MAX);
 
@@ -85,6 +85,17 @@ fn steppers_clamp_to_config_bounds() {
     assert_eq!(st.draft().palette.scheme, PaletteScheme::Light);
     assert_eq!(st.click(SettingsHit::Row(2)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.scheme, PaletteScheme::Auto);
+
+    // General -> palette.profile (row 3) cycles Auto -> Vivid -> Wide -> Monochrome -> Auto
+    assert_eq!(st.draft().palette.profile, PaletteProfile::Auto);
+    assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().palette.profile, PaletteProfile::Vivid);
+    assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().palette.profile, PaletteProfile::Wide);
+    assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().palette.profile, PaletteProfile::Monochrome);
+    assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().palette.profile, PaletteProfile::Auto);
 
     // Bars -> height (row 0)
     st.select_tab(SettingsTab::Bars);
@@ -142,9 +153,9 @@ fn text_editing_and_discard_and_save() {
     assert!(!st.has_unsaved_changes());
     // Ctrl+S triggers SaveAndApply.
     assert_eq!(st.press_save(), SettingsOutcome::SaveAndApply);
-    // Refresh palette action row (General row 3).
+    // Refresh palette action row (General row 4).
     assert_eq!(
-        st.click(SettingsHit::Row(3)),
+        st.click(SettingsHit::Row(4)),
         SettingsOutcome::RefreshPalette
     );
 }

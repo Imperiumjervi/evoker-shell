@@ -1,6 +1,7 @@
+use super::extract::{angular_distance_deg, rgb_to_hsl};
 use super::{
-    FORBIDDEN_STATIC_CHIP_BG, Palette, PaletteError, PaletteScheme, Rgb, WCAG_AA_TEXT_RATIO,
-    WCAG_AA_UI_RATIO,
+    FORBIDDEN_STATIC_CHIP_BG, Palette, PaletteError, PaletteProfile, PaletteScheme, Rgb,
+    WCAG_AA_TEXT_RATIO, WCAG_AA_UI_RATIO,
 };
 
 fn solid_buffer(color: Rgb, width: usize, height: usize) -> Vec<u8> {
@@ -236,4 +237,133 @@ fn empty_or_invalid_rgb_buffers_return_typed_errors_and_accessible_fallback() {
         Palette::from_rgb_buffer_or_fallback_with_scheme(&[1, 2], 1, 1, PaletteScheme::Light);
     assert_eq!(light_fallback, Palette::default_fixed_light());
     assert_wcag_aa("light_fallback", &light_fallback);
+
+    let mono_dark_fallback = Palette::from_rgb_buffer_or_fallback_with_options(
+        &[1, 2],
+        1,
+        1,
+        PaletteScheme::Dark,
+        PaletteProfile::Monochrome,
+    );
+    assert_eq!(mono_dark_fallback, Palette::default_monochrome_dark());
+    assert_wcag_aa("mono_dark_fallback", &mono_dark_fallback);
+}
+
+fn assert_achromatic(label: &str, palette: &Palette) {
+    for (name, c) in [
+        ("bg", palette.bg),
+        ("surface", palette.surface),
+        ("chip_bg", palette.chip_bg),
+        ("border", palette.border),
+        ("fg", palette.fg),
+        ("muted", palette.muted),
+        ("accent1", palette.accent1),
+        ("accent2", palette.accent2),
+    ] {
+        assert!(
+            c.r == c.g && c.g == c.b,
+            "{label}: token `{name}` ({c}) must be pure grayscale without blue/chromatic tint"
+        );
+    }
+}
+
+#[test]
+fn grayscale_wallpapers_stay_monochrome_and_extra_profiles_meet_wcag_aa() -> Result<(), PaletteError>
+{
+    // B&N wallpapers must never pick up a fake blue hue even under `PaletteProfile::Auto`.
+    for (label, color) in [
+        ("bn_dark_gray", Rgb::new(0x28, 0x28, 0x28)),
+        ("bn_mid_gray", Rgb::new(0x80, 0x80, 0x80)),
+        ("bn_bright_white", Rgb::new(0xEC, 0xEC, 0xEC)),
+    ] {
+        let buf = solid_buffer(color, 8, 8);
+        for scheme in [
+            PaletteScheme::Auto,
+            PaletteScheme::Dark,
+            PaletteScheme::Light,
+        ] {
+            let pal =
+                Palette::from_rgb_buffer_with_options(&buf, 8, 8, scheme, PaletteProfile::Auto)?;
+            assert_wcag_aa(label, &pal);
+            assert_achromatic(label, &pal);
+        }
+    }
+
+    // `Monochrome` forces pure grayscale even on saturated colorful wallpapers.
+    let colorful = solid_buffer(Rgb::new(0x1E, 0x7A, 0xC8), 8, 8);
+    for scheme in [PaletteScheme::Dark, PaletteScheme::Light] {
+        let mono = Palette::from_rgb_buffer_with_options(
+            &colorful,
+            8,
+            8,
+            scheme,
+            PaletteProfile::Monochrome,
+        )?;
+        assert_wcag_aa("colorful_monochrome", &mono);
+        assert_achromatic("colorful_monochrome", &mono);
+    }
+
+    // `Vivid` increases saturation over `Auto`, and `Wide` widens accent1/accent2 hue distance.
+    let auto_dark = Palette::from_rgb_buffer_with_options(
+        &colorful,
+        8,
+        8,
+        PaletteScheme::Dark,
+        PaletteProfile::Auto,
+    )?;
+    let vivid_dark = Palette::from_rgb_buffer_with_options(
+        &colorful,
+        8,
+        8,
+        PaletteScheme::Dark,
+        PaletteProfile::Vivid,
+    )?;
+    let wide_dark = Palette::from_rgb_buffer_with_options(
+        &colorful,
+        8,
+        8,
+        PaletteScheme::Dark,
+        PaletteProfile::Wide,
+    )?;
+    assert_wcag_aa("vivid_dark", &vivid_dark);
+    assert_wcag_aa("wide_dark", &wide_dark);
+
+    let (_, auto_bg_sat, _) = rgb_to_hsl(auto_dark.bg);
+    let (_, vivid_bg_sat, _) = rgb_to_hsl(vivid_dark.bg);
+    assert!(
+        vivid_bg_sat > auto_bg_sat,
+        "vivid bg sat ({vivid_bg_sat}) should exceed auto ({auto_bg_sat})"
+    );
+
+    let (auto_h1, _, _) = rgb_to_hsl(auto_dark.accent1);
+    let (auto_h2, _, _) = rgb_to_hsl(auto_dark.accent2);
+    let (wide_h1, _, _) = rgb_to_hsl(wide_dark.accent1);
+    let (wide_h2, _, _) = rgb_to_hsl(wide_dark.accent2);
+    assert!(
+        angular_distance_deg(wide_h1, wide_h2) > angular_distance_deg(auto_h1, auto_h2),
+        "wide profile should separate accent1/accent2 hues further than auto"
+    );
+
+    // Every profile × scheme combination on light & dark colorful input must pass WCAG AA.
+    for profile in PaletteProfile::ALL {
+        for scheme in [
+            PaletteScheme::Auto,
+            PaletteScheme::Dark,
+            PaletteScheme::Light,
+        ] {
+            let pal = Palette::from_rgb_buffer_with_options(&colorful, 8, 8, scheme, profile)?;
+            assert_wcag_aa(profile.as_str(), &pal);
+        }
+    }
+
+    // Fixed helper honors Monochrome profile cleanly.
+    let mono_fixed = Palette::fixed_for_options(
+        Palette::default_fixed(),
+        PaletteScheme::Dark,
+        PaletteProfile::Monochrome,
+    );
+    assert_achromatic("mono_fixed_dark", &mono_fixed);
+    assert_wcag_aa("mono_fixed_dark", &mono_fixed);
+
+    Ok(())
 }

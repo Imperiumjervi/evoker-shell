@@ -332,6 +332,7 @@ fn save_atomic_round_trip_and_rejects_invalid_without_modifying_file() {
     custom.general.terminal = "kitty".to_owned();
     custom.palette.mode = PaletteMode::Fixed;
     custom.palette.scheme = PaletteScheme::Light;
+    custom.palette.profile = PaletteProfile::Vivid;
     custom.bars.height = 30;
     custom.bars.always_visible = false;
     custom.widgets.enabled = vec![super::WidgetKind::Pomodoro, super::WidgetKind::Ping];
@@ -379,6 +380,29 @@ fn palette_scheme_defaults_custom_and_rejects_unknown_value() -> Result<(), Conf
 
     assert!(matches!(
         Config::from_toml_str("[palette]\nscheme = \"sepia\"\n"),
+        Err(ConfigError::Toml(_))
+    ));
+    assert_eq!(defaults.palette.profile, PaletteProfile::Auto);
+    assert_eq!(
+        Config::from_toml_str("[palette]\nprofile = \"vivid\"\n")?
+            .palette
+            .profile,
+        PaletteProfile::Vivid
+    );
+    assert_eq!(
+        Config::from_toml_str("[palette]\nprofile = \"wide\"\n")?
+            .palette
+            .profile,
+        PaletteProfile::Wide
+    );
+    assert_eq!(
+        Config::from_toml_str("[palette]\nprofile = \"monochrome\"\n")?
+            .palette
+            .profile,
+        PaletteProfile::Monochrome
+    );
+    assert!(matches!(
+        Config::from_toml_str("[palette]\nprofile = \"neon\"\n"),
         Err(ConfigError::Toml(_))
     ));
     Ok(())
