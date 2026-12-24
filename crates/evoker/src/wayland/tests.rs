@@ -244,3 +244,59 @@ fn compute_bar_geometry_covers_all_seven_layouts() {
     assert_eq!(custom.margin, (14, 120, 0, 120));
     assert_eq!(custom.exclusive_zone, 42);
 }
+
+#[test]
+fn bars_geometry_changed_distinguishes_in_place_module_reload_from_geometry_rebuilds() {
+    use evoker_core::config::{BarLayout, BarModule, BarStyle, BarsConfig};
+
+    let base = BarsConfig::default();
+
+    // Toggling modules, style, spacing, borders, or clock date must repaint in place (no flicker).
+    let mut modules_only = base.clone();
+    modules_only.top.push(BarModule::Volume);
+    modules_only.bottom.push(BarModule::Clock);
+    modules_only.style = BarStyle::Modern;
+    modules_only.module_gap = 8;
+    modules_only.padding_x = 10;
+    modules_only.show_border = false;
+    modules_only.accent_border = true;
+    modules_only.border_width = 2;
+    modules_only.show_date = false;
+    modules_only.rail_compact = true;
+    assert!(!super::sources::bars_geometry_changed(&base, &modules_only));
+
+    // Geometry/visibility changes require rebuilding layer-shell surfaces.
+    let mut changed_height = base.clone();
+    changed_height.height = 32;
+    assert!(super::sources::bars_geometry_changed(
+        &base,
+        &changed_height
+    ));
+
+    let mut changed_layout = base.clone();
+    changed_layout.layout = BarLayout::Floating;
+    assert!(super::sources::bars_geometry_changed(
+        &base,
+        &changed_layout
+    ));
+
+    let mut changed_vis = base.clone();
+    changed_vis.always_visible = false;
+    assert!(super::sources::bars_geometry_changed(&base, &changed_vis));
+
+    // In Custom layout, emptying or repopulating a bar toggles its surface presence.
+    let mut custom_non_empty = base;
+    custom_non_empty.layout = BarLayout::Custom;
+    let mut custom_still_non_empty = custom_non_empty.clone();
+    custom_still_non_empty.top.push(BarModule::Launcher);
+    assert!(!super::sources::bars_geometry_changed(
+        &custom_non_empty,
+        &custom_still_non_empty
+    ));
+    let mut custom_empty_bottom = custom_non_empty.clone();
+    custom_empty_bottom.bottom.clear();
+    assert!(super::sources::bars_geometry_changed(
+        &custom_non_empty,
+        &custom_empty_bottom
+    ));
+}

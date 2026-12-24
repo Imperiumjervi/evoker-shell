@@ -44,6 +44,7 @@ fn renders_opaque_with_expected_dimensions() {
             media_open: false,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         };
         let mut painter = Painter::new(&mut pm, &mut text, &palette, scale);
         draw(&mut painter, &view);
@@ -78,6 +79,7 @@ fn empty_module_list_and_metrics_off_do_not_panic() {
         media_open: false,
         audio_open: false,
         metrics_open: false,
+        ..Default::default()
     };
     let mut painter = Painter::new(&mut pm, &mut text, &palette, ScaleFactor::default());
     draw(&mut painter, &view);
@@ -115,6 +117,7 @@ fn modern_and_classic_styles_render_opaque_and_distinct() {
             media_open: false,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         },
     );
 
@@ -141,6 +144,7 @@ fn modern_and_classic_styles_render_opaque_and_distinct() {
             media_open: false,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         },
     );
 
@@ -180,6 +184,7 @@ fn metrics_some_vs_none_and_live_volume_render_distinct_frames() {
             media_open: false,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         },
     );
 
@@ -206,6 +211,7 @@ fn metrics_some_vs_none_and_live_volume_render_distinct_frames() {
             media_open: false,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         },
     );
 
@@ -245,6 +251,7 @@ fn hit_test_resolves_launcher_volume_and_hover_states() {
             media_open: false,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         },
     );
     assert_eq!(layout.regions.len(), 5);
@@ -302,6 +309,7 @@ fn hit_test_resolves_launcher_volume_and_hover_states() {
             media_open: false,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         },
     );
     assert_opaque(&pm_hover);
@@ -330,6 +338,7 @@ fn hit_test_resolves_launcher_volume_and_hover_states() {
             media_open: true,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         },
     );
     assert_opaque(&pm_media);
@@ -378,6 +387,7 @@ fn cap_and_rec_hit_test_and_render_opaque_idle_vs_recording() {
             media_open: false,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         },
     );
     assert_opaque(&pm_idle);
@@ -427,6 +437,7 @@ fn cap_and_rec_hit_test_and_render_opaque_idle_vs_recording() {
             media_open: false,
             audio_open: false,
             metrics_open: false,
+            ..Default::default()
         },
     );
     assert_opaque(&pm_rec);
@@ -444,5 +455,98 @@ fn cap_and_rec_hit_test_and_render_opaque_idle_vs_recording() {
             rec_layout.hit_test(active_r.x + 2, 10),
             Some(BottomHitTarget::Rec)
         );
+    }
+}
+
+#[test]
+fn bottom_bar_renders_all_cross_bar_modules_with_hit_regions() {
+    use crate::sources::niri::{AppView, WorkspaceView};
+    use crate::sources::tray::{TrayItem, TrayStatus};
+
+    let Some(mut text) = engine() else {
+        return;
+    };
+    let palette = Palette::default();
+    let Ok(mut pm) = new_opaque_pixmap(1280, 28, palette.surface) else {
+        return;
+    };
+    let modules = [
+        BarModule::Workspaces,
+        BarModule::Apps,
+        BarModule::Launcher,
+        BarModule::Metrics,
+        BarModule::Clock,
+        BarModule::Battery,
+        BarModule::Tray,
+        BarModule::PowerProfile,
+        BarModule::Power,
+        BarModule::Volume,
+    ];
+    let ws = [WorkspaceView {
+        id: 7,
+        label: "1".to_owned(),
+        active: true,
+        focused: true,
+        urgent: false,
+    }];
+    let apps = [AppView {
+        id: 42,
+        label: "foot".to_owned(),
+        focused: true,
+        urgent: false,
+    }];
+    let tray = [TrayItem {
+        key: "svc/1".to_owned(),
+        bus_name: "org.example.Tray".to_owned(),
+        object_path: "/StatusNotifierItem".to_owned(),
+        id: "obs".to_owned(),
+        title: "OBS".to_owned(),
+        badge: "OB".to_owned(),
+        status: TrayStatus::Active,
+        icon: None,
+        menu_path: Some("/MenuBar".to_owned()),
+        item_is_menu: false,
+    }];
+    let view = BottomView {
+        modules: &modules,
+        style: BarStyle::Classic,
+        metrics_enabled: true,
+        metrics: Some("CPU 9%"),
+        volume: "VOL 50%",
+        cap_available: true,
+        rec_available: true,
+        rec_label: REC_LABEL,
+        workspaces: &ws,
+        apps: &apps,
+        clock: "10:15",
+        weather: Some("21°C"),
+        battery: Some("BAT 90%"),
+        tray_items: &tray,
+        tray_hidden_count: 1,
+        power_profile: Some("BAL"),
+        ..Default::default()
+    };
+    let mut painter = Painter::new(&mut pm, &mut text, &palette, ScaleFactor::default());
+    let layout = draw(&mut painter, &view);
+    assert_opaque(&pm);
+    for expected in [
+        BottomHitTarget::Workspace(7),
+        BottomHitTarget::App(42),
+        BottomHitTarget::Metrics,
+        BottomHitTarget::Launcher,
+        BottomHitTarget::Volume,
+        BottomHitTarget::Clock,
+        BottomHitTarget::TrayItem(0),
+        BottomHitTarget::TrayOverflow,
+        BottomHitTarget::PowerProfile,
+        BottomHitTarget::QuickPanel,
+        BottomHitTarget::Power,
+    ] {
+        let region = layout
+            .regions
+            .iter()
+            .find(|r| r.target == expected)
+            .unwrap_or_else(|| panic!("missing bottom bar region for {expected:?}"));
+        assert_eq!(layout.hit_test(region.x + 2, 10), Some(expected));
     }
 }

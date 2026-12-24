@@ -224,6 +224,11 @@ impl SettingsState {
     }
 
     #[must_use]
+    pub const fn baseline(&self) -> &Config {
+        &self.baseline
+    }
+
+    #[must_use]
     pub const fn draft(&self) -> &Config {
         &self.draft
     }
