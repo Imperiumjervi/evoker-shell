@@ -2,6 +2,7 @@
 # Copiar a: $XDG_CONFIG_HOME/evoker/config.toml (por defecto ~/.config/evoker/config.toml)
 
 [general]
+language = "auto"               # "auto" (del sistema) | "es" | "en" | "pt" | "fr" | "de" | "it" | "ru" | "pl" | "nl" | "tr" | "ja" | "zh"
 # Rutas fijas verificadas para JetBrains Mono (sin escaneo del sistema):
 #   1. Principal:  /usr/share/fonts/TTF/JetBrainsMono-Regular.ttf
 #   2. Respaldo 1: /usr/share/fonts/TTF/JetBrainsMonoNL-Regular.ttf

@@ -9,6 +9,7 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use evoker_core::i18n::{TextKey, tr};
 use evoker_core::ipc::PowerProfileKind;
 use evoker_core::palette::{Palette, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
@@ -346,34 +347,34 @@ fn build_rows(data: &QuickPanelData<'_>) -> Vec<QuickRow> {
     // Base toggles: DND + Caffeine + optional Power Profile.
     rows.push(QuickRow::Action {
         id: "dnd".to_owned(),
-        label: "No Molestar (DND)".to_owned(),
+        label: tr(TextKey::QuickDnd).to_owned(),
         tag: Some(if data.dnd { "ON" } else { "OFF" }.to_owned()),
         active: data.dnd,
         action: QuickActionKind::ToggleDnd,
     });
     rows.push(QuickRow::Action {
         id: "caffeine".to_owned(),
-        label: "Caffeine (sin bloqueo)".to_owned(),
+        label: tr(TextKey::QuickCaffeine).to_owned(),
         tag: Some(if data.caffeine { "ON" } else { "OFF" }.to_owned()),
         active: data.caffeine,
         action: QuickActionKind::ToggleCaffeine,
     });
     let theme_tag = match (data.theme_scheme, data.theme_is_light) {
-        (PaletteScheme::Auto, true) => "AUTO (CLARO)",
-        (PaletteScheme::Auto, false) => "AUTO (OSCURO)",
-        (PaletteScheme::Light, _) => "CLARO",
-        (PaletteScheme::Dark, _) => "OSCURO",
+        (PaletteScheme::Auto, true) => format!("AUTO ({})", tr(TextKey::ValLight)),
+        (PaletteScheme::Auto, false) => format!("AUTO ({})", tr(TextKey::ValDark)),
+        (PaletteScheme::Light, _) => tr(TextKey::ValLight).to_owned(),
+        (PaletteScheme::Dark, _) => tr(TextKey::ValDark).to_owned(),
     };
     rows.push(QuickRow::Action {
         id: "theme_scheme".to_owned(),
-        label: "Tema (claro / oscuro)".to_owned(),
-        tag: Some(theme_tag.to_owned()),
+        label: tr(TextKey::QuickTheme).to_owned(),
+        tag: Some(theme_tag),
         active: data.theme_is_light,
         action: QuickActionKind::ToggleThemeScheme,
     });
     rows.push(QuickRow::Action {
         id: "night_light".to_owned(),
-        label: "Descanso visual".to_owned(),
+        label: tr(TextKey::QuickNightLight).to_owned(),
         tag: Some(if data.night_light_enabled {
             format!("{}K", data.night_light_temp)
         } else {
@@ -384,11 +385,11 @@ fn build_rows(data: &QuickPanelData<'_>) -> Vec<QuickRow> {
     });
     rows.push(QuickRow::Action {
         id: "themed_apps".to_owned(),
-        label: "Apps tematizadas".to_owned(),
+        label: tr(TextKey::QuickThemedApps).to_owned(),
         tag: Some(if data.themed_apps_active > 0 {
             format!("{}/9", data.themed_apps_active)
         } else {
-            "ABRIR".to_owned()
+            tr(TextKey::QuickOpen).to_owned()
         }),
         active: data.themed_apps_active > 0,
         action: QuickActionKind::OpenThemedApps,
@@ -400,7 +401,7 @@ fn build_rows(data: &QuickPanelData<'_>) -> Vec<QuickRow> {
     {
         rows.push(QuickRow::Action {
             id: "power_profile".to_owned(),
-            label: "Perfil de energía".to_owned(),
+            label: tr(TextKey::QuickPowerProfile).to_owned(),
             tag: Some(profile_label(active).to_owned()),
             active: true,
             action: QuickActionKind::CyclePowerProfile(next),

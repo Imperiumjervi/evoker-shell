@@ -12,6 +12,7 @@ use evoker_core::config::{
     WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX, WIDGET_POMODORO_BREAK_MIN,
     WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
+use evoker_core::i18n::{TextKey, tr};
 use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
 use tiny_skia::Pixmap;
@@ -77,14 +78,14 @@ impl SettingsTab {
     ];
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::General => "1:GENERAL",
-            Self::Bars => "2:BARRAS",
-            Self::Widgets => "3:WIDGETS",
-            Self::Capture => "4:CAPTURA",
-            Self::Idle => "5:ENERGÍA",
-            Self::Effects => "6:EFECTOS",
+            Self::General => tr(TextKey::TabGeneral),
+            Self::Bars => tr(TextKey::TabBars),
+            Self::Widgets => tr(TextKey::TabWidgets),
+            Self::Capture => tr(TextKey::TabCapture),
+            Self::Idle => tr(TextKey::TabIdle),
+            Self::Effects => tr(TextKey::TabEffects),
         }
     }
 
@@ -92,8 +93,8 @@ impl SettingsTab {
     pub const fn row_count(self) -> usize {
         match self {
             // wallpaper.dir, palette.mode, palette.scheme, palette.profile, [REFRESCAR PALETA],
-            // font_primary, font_size, animations, terminal, lock_on_startup, [APPS TEMATIZADAS]
-            Self::General => 11,
+            // font_primary, font_size, animations, terminal, lock_on_startup, language, [APPS TEMATIZADAS]
+            Self::General => 12,
             // layout, style, height, rail_width, margin_x, margin_y, module_gap, padding_x, compact_width_pct,
             // border_width, always_visible, show_border, accent_border, show_date, rail_compact + 20 modules
             Self::Bars => bars_tab::BARS_FIXED_ROWS + ALL_BAR_MODULES.len() * 2,
@@ -250,7 +251,7 @@ impl SettingsState {
         self.baseline = applied.clone();
         self.draft = applied;
         self.editing_text = false;
-        self.set_status("Configuración guardada y aplicada");
+        self.set_status(tr(TextKey::BannerSaved));
     }
 
     /// Updates pointer hover; returns `true` when it changed.
@@ -423,7 +424,7 @@ impl SettingsState {
             SettingsHit::Discard => {
                 self.draft = self.baseline.clone();
                 self.editing_text = false;
-                self.set_status("Cambios descartados");
+                self.set_status(tr(TextKey::BannerDiscarded));
                 SettingsOutcome::Redraw
             }
             SettingsHit::Close => {
@@ -494,7 +495,11 @@ impl SettingsState {
                 self.draft.general.lock_on_startup = !self.draft.general.lock_on_startup;
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::General, 10) => SettingsOutcome::OpenThemedApps,
+            (SettingsTab::General, 10) => {
+                self.draft.general.language = self.draft.general.language.cycle(1);
+                SettingsOutcome::Redraw
+            }
+            (SettingsTab::General, 11) => SettingsOutcome::OpenThemedApps,
             (SettingsTab::Bars, i) => bars_tab::activate_bars_row(&mut self.draft.bars, i),
             (SettingsTab::Widgets, i) if i < WidgetKind::ALL.len() => {
                 let kind = WidgetKind::ALL[i];
@@ -562,6 +567,11 @@ impl SettingsState {
                     AnimationsMode::Short => AnimationsMode::Off,
                     AnimationsMode::Off => AnimationsMode::Short,
                 };
+                self.banner = None;
+                true
+            }
+            (SettingsTab::General, 10) => {
+                self.draft.general.language = self.draft.general.language.cycle(dir);
                 self.banner = None;
                 true
             }

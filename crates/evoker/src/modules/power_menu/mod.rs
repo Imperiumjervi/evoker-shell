@@ -11,6 +11,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
+use evoker_core::i18n::{TextKey, tr};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
 use tiny_skia::Pixmap;
@@ -59,13 +60,13 @@ impl PowerMenuAction {
     ];
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Lock => "Bloquear sesión",
-            Self::Logout => "Cerrar sesión (niri)",
-            Self::Suspend => "Suspender equipo",
-            Self::Reboot => "Reiniciar equipo",
-            Self::PowerOff => "Apagar equipo",
+            Self::Lock => tr(TextKey::PowerLock),
+            Self::Logout => tr(TextKey::PowerLogout),
+            Self::Suspend => tr(TextKey::PowerSuspend),
+            Self::Reboot => tr(TextKey::PowerReboot),
+            Self::PowerOff => tr(TextKey::PowerOff),
         }
     }
 
@@ -77,11 +78,11 @@ impl PowerMenuAction {
 
     /// Static confirmation prompt shown in the inline confirmation panel.
     #[must_use]
-    pub const fn confirm_prompt(self) -> &'static str {
+    pub fn confirm_prompt(self) -> &'static str {
         match self {
-            Self::Logout => "¿CERRAR SESIÓN?",
-            Self::Reboot => "¿REINICIAR EQUIPO?",
-            Self::PowerOff => "¿CONFIRMAR APAGADO?",
+            Self::Logout => tr(TextKey::ConfirmLogout),
+            Self::Reboot => tr(TextKey::ConfirmReboot),
+            Self::PowerOff => tr(TextKey::ConfirmPowerOff),
             Self::Lock | Self::Suspend => "",
         }
     }

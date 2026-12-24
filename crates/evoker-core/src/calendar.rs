@@ -145,6 +145,12 @@ impl CalendarMonth {
         }
     }
 
+    /// Uppercase month name in the currently active UI language.
+    #[must_use]
+    pub fn name_localized(self) -> &'static str {
+        crate::i18n::month_full(crate::i18n::active_lang(), u32::from(self.month))
+    }
+
     /// Uppercase Spanish month name (e.g. `"ABRIL"`).
     #[must_use]
     pub const fn name_es(self) -> &'static str {
@@ -181,7 +187,10 @@ impl MonthGrid {
             year: month.year,
             month: month.month.clamp(1, 12),
         };
-        let headers = weekday_headers(first_weekday);
+        let headers = crate::i18n::calendar_weekday_headers(
+            crate::i18n::active_lang(),
+            matches!(first_weekday, FirstWeekday::Monday),
+        );
         let first_wd =
             weekday_of_date(clamped_month.year, clamped_month.month, 1).unwrap_or(Weekday::Monday);
         let lead = first_wd.column_index(first_weekday);

@@ -69,15 +69,15 @@ pub fn draw_settings(
         content_x,
         border_i,
         header_h,
-        "[ AJUSTES DE EVOKER SHELL ]",
+        tr(TextKey::SettingsTitle),
         palette.accent1,
     );
     let hint = if state.is_editing_text() {
-        "EDITANDO: ENTER/ESC"
+        tr(TextKey::HintEditing)
     } else if state.has_unsaved_changes() {
-        "* MODIFICADO  CTRL+S"
+        tr(TextKey::HintModified)
     } else {
-        "1-6 TABS  CTRL+S GUARDAR"
+        tr(TextKey::HintDefault)
     };
     let hint_w = i32::try_from(text_engine.shape_line(hint).width_px).unwrap_or(0);
     let hint_x = content_x
@@ -167,7 +167,7 @@ pub fn draw_settings(
                 ctx,
                 0,
                 y,
-                "Carpeta de fondos",
+                tr(TextKey::RowWallpaperDir),
                 &draft.wallpaper.dir,
                 sel == 0,
                 hov == Some(SettingsHit::Row(0)),
@@ -182,7 +182,7 @@ pub fn draw_settings(
                 ctx,
                 1,
                 y,
-                "Modo de paleta",
+                tr(TextKey::RowPaletteMode),
                 palette_mode_label(draft.palette.mode),
                 sel == 1,
                 hov == Some(SettingsHit::Row(1)),
@@ -197,7 +197,7 @@ pub fn draw_settings(
                 ctx,
                 2,
                 y,
-                "Tema de color",
+                tr(TextKey::RowPaletteScheme),
                 palette_scheme_label(draft.palette.scheme),
                 sel == 2,
                 hov == Some(SettingsHit::Row(2)),
@@ -212,7 +212,7 @@ pub fn draw_settings(
                 ctx,
                 3,
                 y,
-                "Perfil de colores",
+                tr(TextKey::RowPaletteProfile),
                 palette_profile_label(draft.palette.profile),
                 sel == 3,
                 hov == Some(SettingsHit::Row(3)),
@@ -227,8 +227,8 @@ pub fn draw_settings(
                 ctx,
                 4,
                 y,
-                "Actualizar colores",
-                "[REFRESCAR PALETA]",
+                tr(TextKey::RowRefreshPalette),
+                tr(TextKey::BtnRefreshPalette),
                 sel == 4,
                 hov == Some(SettingsHit::Row(4)),
                 false,
@@ -242,7 +242,7 @@ pub fn draw_settings(
                 ctx,
                 5,
                 y,
-                "Fuente principal",
+                tr(TextKey::RowFontPrimary),
                 &draft.general.font_primary,
                 sel == 5,
                 hov == Some(SettingsHit::Row(5)),
@@ -258,7 +258,7 @@ pub fn draw_settings(
                 ctx,
                 6,
                 y,
-                "Tamaño de fuente",
+                tr(TextKey::RowFontSize),
                 &font_size_str,
                 sel == 6,
                 hov,
@@ -272,7 +272,7 @@ pub fn draw_settings(
                 ctx,
                 7,
                 y,
-                "Animaciones",
+                tr(TextKey::RowAnimations),
                 animations_mode_label(draft.general.animations),
                 sel == 7,
                 hov == Some(SettingsHit::Row(7)),
@@ -287,7 +287,7 @@ pub fn draw_settings(
                 ctx,
                 8,
                 y,
-                "Terminal predeterminada",
+                tr(TextKey::RowTerminal),
                 &draft.general.terminal,
                 sel == 8,
                 hov == Some(SettingsHit::Row(8)),
@@ -302,7 +302,7 @@ pub fn draw_settings(
                 ctx,
                 9,
                 y,
-                "Bloquear al iniciar sesión",
+                tr(TextKey::RowLockOnStartup),
                 if draft.general.lock_on_startup {
                     "[ON]"
                 } else {
@@ -314,6 +314,7 @@ pub fn draw_settings(
             );
             y = y.saturating_add(row_step);
 
+            let lang_label = draft.general.language.settings_label();
             draw_key_value_row(
                 pixmap,
                 text_engine,
@@ -321,10 +322,25 @@ pub fn draw_settings(
                 ctx,
                 10,
                 y,
-                "Apps tematizadas",
-                "[ABRIR VENTANA]",
+                tr(TextKey::RowLanguage),
+                &lang_label,
                 sel == 10,
                 hov == Some(SettingsHit::Row(10)),
+                false,
+            );
+            y = y.saturating_add(row_step);
+
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                11,
+                y,
+                tr(TextKey::RowThemedApps),
+                tr(TextKey::BtnOpenWindow),
+                sel == 11,
+                hov == Some(SettingsHit::Row(11)),
                 false,
             );
         }
@@ -590,9 +606,9 @@ pub fn draw_settings(
     let btn_w = content_w.saturating_sub(gap_u.saturating_mul(2)) / 3;
     let btn_w_i = i32::try_from(btn_w).unwrap_or(180);
     let buttons = [
-        (SettingsHit::SaveApply, "[GUARDAR Y APLICAR]", focus),
-        (SettingsHit::Discard, "[DESCARTAR]", normal),
-        (SettingsHit::Close, "[CERRAR]", normal),
+        (SettingsHit::SaveApply, tr(TextKey::BtnSaveApply), focus),
+        (SettingsHit::Discard, tr(TextKey::BtnDiscard), normal),
+        (SettingsHit::Close, tr(TextKey::BtnClose), normal),
     ];
     for (idx, (hit, label, base_colors)) in buttons.into_iter().enumerate() {
         let bx = content_x.saturating_add(i32::try_from(idx).unwrap_or(0) * (btn_w_i + gap_i));

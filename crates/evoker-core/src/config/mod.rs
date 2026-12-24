@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::i18n::Language;
 use crate::palette::{Palette, PaletteProfile, PaletteScheme};
 use crate::theme::BAR_HEIGHT_DEFAULT_PX;
 use crate::{APP_ID, CRASH_LOG_FILENAME};
@@ -259,6 +260,7 @@ pub enum BarModule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GeneralConfig {
+    pub language: Language,
     pub font_primary: String,
     pub font_size: u16,
     pub animations: AnimationsMode,
@@ -269,6 +271,7 @@ pub struct GeneralConfig {
 impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
+            language: Language::Auto,
             font_primary: FONT_PRIMARY_PATH.to_owned(),
             font_size: FONT_SIZE_DEFAULT,
             animations: AnimationsMode::Short,

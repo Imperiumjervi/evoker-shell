@@ -551,37 +551,37 @@ pub(super) const fn widget_kind_label(kind: WidgetKind) -> &'static str {
 }
 
 #[must_use]
-pub(super) const fn palette_mode_label(mode: PaletteMode) -> &'static str {
+pub(super) fn palette_mode_label(mode: PaletteMode) -> &'static str {
     match mode {
-        PaletteMode::Auto => "automático",
-        PaletteMode::Fixed => "fijo",
+        PaletteMode::Auto => tr(TextKey::ValAuto),
+        PaletteMode::Fixed => tr(TextKey::ValFixed),
     }
 }
 
 #[must_use]
-pub(super) const fn palette_scheme_label(scheme: PaletteScheme) -> &'static str {
+pub(super) fn palette_scheme_label(scheme: PaletteScheme) -> &'static str {
     match scheme {
-        PaletteScheme::Auto => "automático",
-        PaletteScheme::Dark => "oscuro",
-        PaletteScheme::Light => "claro",
+        PaletteScheme::Auto => tr(TextKey::ValAuto),
+        PaletteScheme::Dark => tr(TextKey::ValDark),
+        PaletteScheme::Light => tr(TextKey::ValLight),
     }
 }
 
 #[must_use]
-pub(super) const fn palette_profile_label(profile: PaletteProfile) -> &'static str {
+pub(super) fn palette_profile_label(profile: PaletteProfile) -> &'static str {
     match profile {
-        PaletteProfile::Auto => "auto",
-        PaletteProfile::Vivid => "vivo",
-        PaletteProfile::Wide => "amplia",
-        PaletteProfile::Monochrome => "monocromo",
+        PaletteProfile::Auto => tr(TextKey::ValAuto),
+        PaletteProfile::Vivid => tr(TextKey::ValVivid),
+        PaletteProfile::Wide => tr(TextKey::ValWide),
+        PaletteProfile::Monochrome => tr(TextKey::ValMonochrome),
     }
 }
 
 #[must_use]
-pub(super) const fn animations_mode_label(mode: AnimationsMode) -> &'static str {
+pub(super) fn animations_mode_label(mode: AnimationsMode) -> &'static str {
     match mode {
-        AnimationsMode::Short => "suaves",
-        AnimationsMode::Off => "desactivadas",
+        AnimationsMode::Short => tr(TextKey::ValShort),
+        AnimationsMode::Off => tr(TextKey::ValOff),
     }
 }
 

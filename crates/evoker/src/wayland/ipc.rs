@@ -332,6 +332,7 @@ impl WaylandState {
 
         let idle_changed = self.config.idle != new_cfg.idle;
         let effects_changed = self.config.effects != new_cfg.effects;
+        let _ = evoker_core::i18n::set_language(new_cfg.general.language);
         self.config = new_cfg;
         let cleared_scheme = self.palette_scheme_override.take().is_some();
         let cleared_profile = self.palette_profile_override.take().is_some();
