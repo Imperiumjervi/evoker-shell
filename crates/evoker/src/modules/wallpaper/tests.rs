@@ -162,3 +162,42 @@ fn gallery_live_preview_preserves_committed_path_and_restores_cleanly()
     assert_eq!(ctrl.current_path(), Some(original_path.as_path()));
     Ok(())
 }
+
+#[test]
+fn smoothstep_is_bounded_symmetric_and_strictly_increasing() {
+    use super::smoothstep;
+
+    assert!((smoothstep(-0.5) - 0.0).abs() < 1e-6);
+    assert!((smoothstep(0.0) - 0.0).abs() < 1e-6);
+    assert!((smoothstep(0.5) - 0.5).abs() < 1e-6);
+    assert!((smoothstep(1.0) - 1.0).abs() < 1e-6);
+    assert!((smoothstep(2.0) - 1.0).abs() < 1e-6);
+    assert!(smoothstep(0.25) < 0.25);
+    assert!(smoothstep(0.75) > 0.75);
+    assert!(smoothstep(0.2) < smoothstep(0.5) && smoothstep(0.5) < smoothstep(0.8));
+}
+
+#[test]
+fn commit_active_preview_promotes_path_without_redecode() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::time::Instant;
+
+    use super::WallpaperController;
+    use crate::render::image::DecodedImage;
+
+    let orig_path = PathBuf::from("/tmp/orig.png");
+    let next_path = PathBuf::from("/tmp/next.png");
+    let orig_img = DecodedImage::from_rgba_opaque(2, 2, &[10, 20, 30, 255].repeat(4))?;
+    let next_img = DecodedImage::from_rgba_opaque(2, 2, &[200, 120, 40, 255].repeat(4))?;
+
+    let mut ctrl = WallpaperController::new(Some((orig_path.clone(), orig_img)));
+    let _ = ctrl.preview_wallpaper(&next_img, false, CoreRgb::new(0, 0, 0), Instant::now())?;
+    assert!(ctrl.is_preview_active());
+    assert_eq!(ctrl.current_path(), Some(orig_path.as_path()));
+
+    let still_fading = ctrl.commit_active_preview(next_path.clone());
+    assert!(!still_fading);
+    assert!(!ctrl.is_preview_active());
+    assert_eq!(ctrl.current_path(), Some(next_path.as_path()));
+    Ok(())
+}

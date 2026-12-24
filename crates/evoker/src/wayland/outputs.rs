@@ -605,7 +605,23 @@ impl CompositorHandler for WaylandState {
         _: wl_output::Transform,
     ) {
     }
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        if self.on_gallery_surface_frame(surface) {
+            return;
+        }
+        if self.wallpaper.on_surface_frame(surface)
+            && self.wallpaper.is_crossfading()
+            && !self.wallpaper.tick_crossfade(Instant::now())
+        {
+            self.cancel_crossfade_timer();
+        }
+    }
     fn surface_enter(
         &mut self,
         _: &Connection,

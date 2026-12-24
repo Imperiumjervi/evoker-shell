@@ -70,7 +70,9 @@ fn navigation_slide_animation_progress_180ms_and_off_mode() {
     assert!(!state.tick_slide(t0));
 
     // Step right -> animates over 180 ms from 0.0 to 1.0.
+    assert!(!state.is_sliding());
     assert!(state.step_right(t0));
+    assert!(state.is_sliding());
     assert_eq!(state.selected_index(), 1);
     assert_eq!(state.selected_path(), Some(Path::new("/tmp/wall_01.png")));
     assert!(state.tick_slide(t0));
@@ -84,6 +86,7 @@ fn navigation_slide_animation_progress_180ms_and_off_mode() {
 
     let t_end = t0 + SLIDE_DURATION;
     assert!(!state.tick_slide(t_end));
+    assert!(!state.is_sliding());
     assert!((state.slide_progress(t_end) - 1.0).abs() < 0.001);
     assert!((state.slide_offset(t_end) - 0.0).abs() < 0.001);
 

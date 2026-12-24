@@ -62,6 +62,7 @@ impl DecodedImage {
 
     /// Constructs an opaque [`DecodedImage`] from packed 4-byte-per-pixel RGBA bytes
     /// (such as a cached gallery thumbnail) without touching disk.
+    #[cfg(test)]
     pub fn from_rgba_opaque(width: u32, height: u32, rgba: &[u8]) -> Result<Self, ImageError> {
         if width == 0 || height == 0 {
             return Err(ImageError::ZeroDimensions { width, height });
@@ -322,13 +323,16 @@ pub fn blend_bgra_in_place(dst_from: &mut [u8], to: &[u8], t: f32) {
 
     let weight_from = 256 - weight_to;
     for (dst, b) in dst_px[..count].iter_mut().zip(to_px[..count].iter()) {
-        let blue =
-            ((u32::from(dst[0]) * weight_from + u32::from(b[0]) * weight_to + 128) >> 8) as u8;
-        let green =
-            ((u32::from(dst[1]) * weight_from + u32::from(b[1]) * weight_to + 128) >> 8) as u8;
-        let red =
-            ((u32::from(dst[2]) * weight_from + u32::from(b[2]) * weight_to + 128) >> 8) as u8;
-        *dst = [blue, green, red, 0xFF];
+        let pa = u32::from_le_bytes(*dst);
+        let pb = u32::from_le_bytes(*b);
+        let rb =
+            (((pa & 0x00FF_00FF) * weight_from + (pb & 0x00FF_00FF) * weight_to + 0x0080_0080)
+                >> 8)
+                & 0x00FF_00FF;
+        let g = (((u32::from(dst[1]) * weight_from + u32::from(b[1]) * weight_to + 128) >> 8)
+            & 0xFF)
+            << 8;
+        *dst = (rb | g | 0xFF00_0000).to_le_bytes();
     }
 }
 
@@ -364,11 +368,15 @@ pub fn blend_bgra(from: &[u8], to: &[u8], t: f32, out: &mut [u8]) {
         .zip(from_px[..count].iter())
         .zip(to_px[..count].iter())
     {
-        let blue = ((u32::from(a[0]) * weight_from + u32::from(b[0]) * weight_to + 128) >> 8) as u8;
-        let green =
-            ((u32::from(a[1]) * weight_from + u32::from(b[1]) * weight_to + 128) >> 8) as u8;
-        let red = ((u32::from(a[2]) * weight_from + u32::from(b[2]) * weight_to + 128) >> 8) as u8;
-        *dst = [blue, green, red, 0xFF];
+        let pa = u32::from_le_bytes(*a);
+        let pb = u32::from_le_bytes(*b);
+        let rb =
+            (((pa & 0x00FF_00FF) * weight_from + (pb & 0x00FF_00FF) * weight_to + 0x0080_0080)
+                >> 8)
+                & 0x00FF_00FF;
+        let g = (((u32::from(a[1]) * weight_from + u32::from(b[1]) * weight_to + 128) >> 8) & 0xFF)
+            << 8;
+        *dst = (rb | g | 0xFF00_0000).to_le_bytes();
     }
 }
 

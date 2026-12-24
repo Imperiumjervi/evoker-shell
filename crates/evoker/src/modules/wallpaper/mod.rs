@@ -14,7 +14,7 @@ use evoker_core::{
     palette::{Palette, PaletteProfile, PaletteScheme, Rgb},
 };
 use smithay_client_toolkit::{
-    compositor::{CompositorState, Region},
+    compositor::{CompositorState, FrameCallbackData, Region},
     reexports::client::{
         QueueHandle,
         protocol::{wl_output, wl_surface},
@@ -48,14 +48,24 @@ pub const WALLPAPER_SURFACE_NAME: &str = "wallpaper";
 /// Surface name passed to `evoker_core::namespace(...)` -> `"evoker:backdrop"` (dimmed Niri overview backdrop).
 pub const BACKDROP_SURFACE_NAME: &str = "backdrop";
 
-/// Mandatory crossfade duration (`200 ms`) when `general.animations == Short`.
-pub const CROSSFADE_DURATION: Duration = Duration::from_millis(200);
+/// Mandatory crossfade duration (`260 ms`, smoothstep-eased) when `general.animations == Short`.
+pub const CROSSFADE_DURATION: Duration = Duration::from_millis(260);
 
-/// Mandatory palette transition duration (`160 ms`) when `general.animations == Short`.
-pub const PALETTE_TRANSITION_DURATION: Duration = Duration::from_millis(160);
+/// Mandatory palette transition duration (`180 ms`, smoothstep-eased) when `general.animations == Short`.
+pub const PALETTE_TRANSITION_DURATION: Duration = Duration::from_millis(180);
 
-/// Animation frame step (~60 Hz, active only while a transition is in progress; `0` timers at rest).
+/// Fallback animation frame step (~60 Hz) used when `wl_surface::frame` VSync callbacks are unavailable.
 pub const ANIMATION_FRAME_INTERVAL: Duration = Duration::from_millis(16);
+
+/// Gentle safety fallback interval when animations are VSync-paced via `wl_surface::frame`.
+pub const VSYNC_FALLBACK_INTERVAL: Duration = Duration::from_millis(48);
+
+/// Smooth cubic Hermite easing (`3t² - 2t³`) mapping `[0.0, 1.0]` -> `[0.0, 1.0]`.
+#[must_use]
+pub fn smoothstep(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
 
 /// Thumbnail maximum dimension used for dynamic WCAG AA palette extraction.
 pub const PALETTE_THUMBNAIL_MAX_DIM: u32 = 64;
@@ -291,6 +301,7 @@ struct OutputWallpaperSurface {
     backdrop_logical_size: Option<(u32, u32)>,
     dirty: bool,
     backdrop_dirty: bool,
+    frame_pending: bool,
     buffers: WallpaperBuffers,
 }
 
@@ -352,6 +363,7 @@ pub struct WallpaperSurfaceContext<'a> {
 }
 
 mod controller;
+mod prepared;
 pub use self::controller::*;
 
 #[cfg(test)]

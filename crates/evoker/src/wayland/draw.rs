@@ -66,7 +66,7 @@ impl WaylandState {
 
         self.sync_live_wallpaper(stderr);
         self.wallpaper
-            .draw_if_dirty(&self.compositor, self.palette.bg, stderr)?;
+            .draw_if_dirty(&self.compositor, &self.qh, self.palette.bg, stderr)?;
 
         let bars_opacity = self.bars_opacity();
         for (&(id, kind), entry) in &mut self.surfaces {
