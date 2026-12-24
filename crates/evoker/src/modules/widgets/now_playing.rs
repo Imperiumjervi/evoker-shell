@@ -1,4 +1,4 @@
-//! Now Playing MPRIS desktop TUI widget layout and renderer.
+//! Now Playing MPRIS desktop TUI widget layout and renderer (Bocetos 1/2/4/5 style).
 
 use super::*;
 
@@ -6,6 +6,8 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NowPlayingHitTarget {
     Header,
+    /// Clicking track title/artist opens `evoker:media` (cover art + lyrics).
+    OpenMedia,
     ProgressBar,
     Prev,
     PlayPause,
@@ -44,6 +46,10 @@ impl WidgetLayout<NowPlayingHitTarget> {
 pub struct NowPlayingView {
     pub title: String,
     pub artist: String,
+    pub album: String,
+    /// Optional formatted timestamps (`"01:24"`, `"03:45"`).
+    pub elapsed_label: Option<String>,
+    pub duration_label: Option<String>,
     pub status: PlaybackStatus,
     pub progress: f32,
     pub can_prev: bool,
@@ -58,6 +64,9 @@ impl Default for NowPlayingView {
         Self {
             title: String::new(),
             artist: String::new(),
+            album: String::new(),
+            elapsed_label: None,
+            duration_label: None,
             status: PlaybackStatus::Stopped,
             progress: 0.0,
             can_prev: false,
@@ -82,8 +91,8 @@ pub fn draw_now_playing_widget(
         "SIN MEDIA"
     } else {
         match view.status {
-            PlaybackStatus::Playing => "PLAY",
-            PlaybackStatus::Paused => "PAUSA",
+            PlaybackStatus::Playing => "> PLAY",
+            PlaybackStatus::Paused => "|| PAUSA",
             PlaybackStatus::Stopped => "STOP",
         }
     };
@@ -93,12 +102,24 @@ pub fn draw_now_playing_widget(
         text,
         palette,
         scale,
-        "[ NOW PLAYING ]",
+        "[ MUSIC ]",
         Some(badge),
         is_playing,
     );
 
     let border_i32 = i32::try_from(border_px).unwrap_or(1);
+    if is_playing {
+        let accent_h = u32::try_from(scale.snap_px(2.0).max(2)).unwrap_or(2);
+        fill_rect(
+            pixmap,
+            border_i32,
+            border_i32,
+            pixmap.width().saturating_sub(border_px.saturating_mul(2)),
+            accent_h,
+            palette.accent1,
+        );
+    }
+
     let header_hu = u32::try_from(scale.snap_px(HEADER_H).max(1)).unwrap_or(1);
     layout.regions.push(WidgetHitRegion {
         x: border_i32,
@@ -108,44 +129,69 @@ pub fn draw_now_playing_widget(
         target: NowPlayingHitTarget::Header,
     });
 
-    // Title row.
-    let title_h = scale.snap_px(18.0).max(1);
+    // Track info block (title + artist · album), clickable to open full `evoker:media` popup.
+    let info_y = y;
+    let title_h = scale.snap_px(17.0).max(1);
     let title_hu = u32::try_from(title_h).unwrap_or(1);
     let (title_text, title_fg) = if !view.has_player || view.title.trim().is_empty() {
         ("Sin reproducción".to_owned(), palette.muted)
     } else {
-        (truncate_chars(view.title.trim(), 30), palette.fg)
+        let fg = if view.hovered == Some(NowPlayingHitTarget::OpenMedia) {
+            palette.accent1
+        } else {
+            palette.fg
+        };
+        (truncate_chars(view.title.trim(), 30), fg)
     };
     let _ = draw_text_in_band(pixmap, text, inner_x, y, title_hu, &title_text, title_fg);
-    y = y.saturating_add(title_h).saturating_add(scale.snap_px(2.0));
+    y = y.saturating_add(title_h).saturating_add(scale.snap_px(1.0));
 
-    // Artist row.
-    let artist_h = scale.snap_px(16.0).max(1);
+    let artist_h = scale.snap_px(15.0).max(1);
     let artist_hu = u32::try_from(artist_h).unwrap_or(1);
-    let artist_text = if !view.has_player {
+    let subline = if !view.has_player {
         "MPRIS inactivo".to_owned()
-    } else if view.artist.trim().is_empty() {
-        "—".to_owned()
     } else {
-        truncate_chars(view.artist.trim(), 32)
+        let artist = view.artist.trim();
+        let album = view.album.trim();
+        match (artist.is_empty(), album.is_empty()) {
+            (false, false) => truncate_chars(&format!("{artist} · {album}"), 33),
+            (false, true) => truncate_chars(artist, 33),
+            (true, false) => truncate_chars(album, 33),
+            (true, true) => "—".to_owned(),
+        }
     };
-    let _ = draw_text_in_band(
-        pixmap,
-        text,
-        inner_x,
-        y,
-        artist_hu,
-        &artist_text,
-        palette.muted,
-    );
-    y = y
-        .saturating_add(artist_h)
-        .saturating_add(scale.snap_px(6.0));
+    let _ = draw_text_in_band(pixmap, text, inner_x, y, artist_hu, &subline, palette.muted);
+    y = y.saturating_add(artist_h);
 
-    // Interactive TUI progress bar (100% opaque, sharp corners).
-    let bar_h = scale.snap_px(10.0).max(4);
-    let bar_hu = u32::try_from(bar_h).unwrap_or(4);
     let inner_wu = u32::try_from(inner_w).unwrap_or(1);
+    if view.has_player {
+        let info_h = u32::try_from(y.saturating_sub(info_y).max(1)).unwrap_or(1);
+        layout.regions.push(WidgetHitRegion {
+            x: inner_x,
+            y: info_y,
+            w: inner_wu,
+            h: info_h,
+            target: NowPlayingHitTarget::OpenMedia,
+        });
+    }
+    y = y.saturating_add(scale.snap_px(4.0));
+
+    // Compact timestamps row ("01:24" left, "03:45" right) above progress bar.
+    let ts_h = scale.snap_px(13.0).max(1);
+    let ts_hu = u32::try_from(ts_h).unwrap_or(1);
+    if let Some(ref elapsed) = view.elapsed_label {
+        let _ = draw_text_in_band(pixmap, text, inner_x, y, ts_hu, elapsed, palette.accent1);
+    }
+    if let Some(ref dur) = view.duration_label {
+        let dw = i32::try_from(text.shape_line(dur).width_px).unwrap_or(0);
+        let dx = inner_x.saturating_add(inner_w).saturating_sub(dw);
+        let _ = draw_text_in_band(pixmap, text, dx, y, ts_hu, dur, palette.muted);
+    }
+    y = y.saturating_add(ts_h).saturating_add(scale.snap_px(2.0));
+
+    // Interactive TUI progress bar with crisp 2 px playhead cursor.
+    let bar_h = scale.snap_px(9.0).max(4);
+    let bar_hu = u32::try_from(bar_h).unwrap_or(4);
     let bar_hovered =
         view.has_player && view.can_seek && view.hovered == Some(NowPlayingHitTarget::ProgressBar);
     fill_rect(pixmap, inner_x, y, inner_wu, bar_hu, palette.chip_bg);
@@ -181,30 +227,45 @@ pub fn draw_now_playing_widget(
     let fill_wu = ((f64::from(track_inner_w) * f64::from(clamped_progress)).round() as u32)
         .min(track_inner_w);
     if fill_wu > 0 {
+        let inner_h = bar_hu.saturating_sub(border_px.saturating_mul(2)).max(1);
         fill_rect(
             pixmap,
             inner_x.saturating_add(border_i32),
             y.saturating_add(border_i32),
             fill_wu,
-            bar_hu.saturating_sub(border_px.saturating_mul(2)).max(1),
+            inner_h,
             palette.accent1,
         );
+        let head_w = u32::try_from(scale.snap_px(2.0).max(2))
+            .unwrap_or(2)
+            .min(fill_wu);
+        let head_x = inner_x
+            .saturating_add(border_i32)
+            .saturating_add(i32::try_from(fill_wu.saturating_sub(head_w)).unwrap_or(0));
+        fill_rect(
+            pixmap,
+            head_x,
+            y.saturating_add(border_i32),
+            head_w,
+            inner_h,
+            palette.fg,
+        );
     }
-    y = y.saturating_add(bar_h).saturating_add(scale.snap_px(8.0));
+    y = y.saturating_add(bar_h).saturating_add(scale.snap_px(7.0));
 
-    // Three clickable transport buttons: [PREV] [PLAY/PAUSE] [NEXT].
+    // Three clickable transport buttons: [ |< PREV ] [ || PAUSE / > PLAY ] [ NEXT >| ].
     let gap = scale.snap_px(4.0).max(2);
     let btn_w = (inner_w.saturating_sub(gap.saturating_mul(2)) / 3).max(1);
     let btn_h = scale.snap_px(BUTTON_H).max(1);
     let buttons = [
-        (NowPlayingHitTarget::Prev, "PREV", false, view.can_prev),
+        (NowPlayingHitTarget::Prev, "|< PREV", false, view.can_prev),
         (
             NowPlayingHitTarget::PlayPause,
-            if is_playing { "PAUSE" } else { "PLAY" },
+            if is_playing { "|| PAUSE" } else { "> PLAY" },
             is_playing,
             view.has_player,
         ),
-        (NowPlayingHitTarget::Next, "NEXT", false, view.can_next),
+        (NowPlayingHitTarget::Next, "NEXT >|", false, view.can_next),
     ];
     for (idx, (target, label, active, enabled)) in buttons.into_iter().enumerate() {
         let idx_i32 = i32::try_from(idx).unwrap_or(0);
@@ -224,7 +285,3 @@ pub fn draw_now_playing_widget(
 
     layout
 }
-
-// ============================================================================
-// Free Positioning & Atomic Layout Persistence (`widgets-layout.json`)
-// ============================================================================

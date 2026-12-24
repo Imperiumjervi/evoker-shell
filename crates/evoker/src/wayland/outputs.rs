@@ -195,6 +195,36 @@ impl WaylandState {
                     w.surface.scale = scale;
                     w.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut w) = self.clock_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut w) = self.system_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut w) = self.weather_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut w) = self.calendar_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut w) = self.clipboard_widget
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
                 if let Some(ref mut osd) = self.osd
                     && osd.output_id == id
                 {
@@ -291,6 +321,41 @@ impl WaylandState {
                     .is_some_and(|w| w.output_id == id)
                 {
                     self.hide_widget(WidgetKind::NowPlaying);
+                }
+                if self
+                    .clock_widget
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::Clock);
+                }
+                if self
+                    .system_widget
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::System);
+                }
+                if self
+                    .weather_widget
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::Weather);
+                }
+                if self
+                    .calendar_widget
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::Calendar);
+                }
+                if self
+                    .clipboard_widget
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::Clipboard);
                 }
                 if self.launcher.as_ref().is_some_and(|l| l.output_id == id) {
                     self.close_launcher();
@@ -431,6 +496,36 @@ impl WaylandState {
             })
             .or_else(|| {
                 self.now_playing_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.clock_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.system_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.weather_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.calendar_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.clipboard_widget
                     .as_ref()
                     .filter(|w| w.surface.matches_wl_surface(surface))
                     .map(|w| w.output_id)

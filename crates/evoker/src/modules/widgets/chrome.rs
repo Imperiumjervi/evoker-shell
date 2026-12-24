@@ -33,6 +33,11 @@ impl WidgetsLayoutStore {
                 "notes" => Some(WidgetKind::Notes),
                 "ping" => Some(WidgetKind::Ping),
                 "now_playing" => Some(WidgetKind::NowPlaying),
+                "clock" => Some(WidgetKind::Clock),
+                "system" => Some(WidgetKind::System),
+                "weather" => Some(WidgetKind::Weather),
+                "calendar" => Some(WidgetKind::Calendar),
+                "clipboard" => Some(WidgetKind::Clipboard),
                 _ => None,
             };
             if let Some(kind) = kind {

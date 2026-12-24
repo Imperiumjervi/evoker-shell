@@ -217,6 +217,11 @@ pub enum WidgetTarget {
     Notes,
     Ping,
     NowPlaying,
+    Clock,
+    System,
+    Weather,
+    Calendar,
+    Clipboard,
     All,
 }
 

@@ -330,80 +330,18 @@ pub fn draw_settings(
             );
         }
         SettingsTab::Widgets => {
-            for (idx, kind) in WidgetKind::ALL.iter().copied().enumerate() {
-                let enabled = draft.widgets.enabled.contains(&kind);
-                let val = if enabled { "[x]" } else { "[ ]" };
-                let label = format!("Widget: {}", widget_kind_label(kind));
-                draw_key_value_row(
-                    pixmap,
-                    text_engine,
-                    &mut layout,
-                    ctx,
-                    idx,
-                    y,
-                    &label,
-                    val,
-                    sel == idx,
-                    hov == Some(SettingsHit::Row(idx)),
-                    false,
-                );
-                y = y.saturating_add(row_step);
-            }
-
-            let work_str = format!("{} min", draft.widgets.pomodoro_work_mins);
-            draw_stepper_row(
+            widgets_tab::draw_widgets_tab(
                 pixmap,
                 text_engine,
                 &mut layout,
                 ctx,
-                4,
-                y,
-                "Pomodoro: tiempo de enfoque",
-                &work_str,
-                sel == 4,
+                scale,
+                draft,
+                sel,
                 hov,
-            );
-            y = y.saturating_add(row_step);
-            let break_str = format!("{} min", draft.widgets.pomodoro_break_mins);
-            draw_stepper_row(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                5,
+                state.is_editing_text(),
                 y,
-                "Pomodoro: tiempo de descanso",
-                &break_str,
-                sel == 5,
-                hov,
-            );
-            y = y.saturating_add(row_step);
-            draw_key_value_row(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                6,
-                y,
-                "Ping: servidor / IP",
-                &draft.widgets.ping_host,
-                sel == 6,
-                hov == Some(SettingsHit::Row(6)),
-                sel == 6 && state.is_editing_text(),
-            );
-            y = y.saturating_add(row_step);
-            let interval_str = format!("{} ms", draft.widgets.ping_interval_ms);
-            draw_stepper_row(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                7,
-                y,
-                "Ping: intervalo de sondeo",
-                &interval_str,
-                sel == 7,
-                hov,
+                row_step,
             );
         }
         SettingsTab::Capture => {

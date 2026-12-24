@@ -199,6 +199,10 @@ impl WaylandState {
                 .set_clipboard_entries(self.clipboard_history.snapshot());
             launcher.surface.redraw.mark_dirty();
         }
+        self.clipboard_copied_index = None;
+        if let Some(ref mut w) = self.clipboard_widget {
+            w.surface.redraw.mark_dirty();
+        }
     }
 
     pub(super) fn cancel_clipboard_read(&mut self) {

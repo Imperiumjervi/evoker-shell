@@ -431,20 +431,22 @@ impl SettingsState {
     }
 
     fn is_text_row(&self, idx: usize) -> bool {
+        let ping_host_row = WidgetKind::ALL.len() + 2;
         matches!(
             (self.tab, idx),
-            (SettingsTab::General, 0 | 5 | 8)
-                | (SettingsTab::Widgets, 6)
-                | (SettingsTab::Capture, 0)
-        )
+            (SettingsTab::General, 0 | 5 | 8) | (SettingsTab::Capture, 0)
+        ) || (self.tab == SettingsTab::Widgets && idx == ping_host_row)
     }
 
     fn active_text_mut(&mut self) -> Option<&mut String> {
+        let ping_host_row = WidgetKind::ALL.len() + 2;
         match (self.tab, self.selected) {
             (SettingsTab::General, 0) => Some(&mut self.draft.wallpaper.dir),
             (SettingsTab::General, 5) => Some(&mut self.draft.general.font_primary),
             (SettingsTab::General, 8) => Some(&mut self.draft.general.terminal),
-            (SettingsTab::Widgets, 6) => Some(&mut self.draft.widgets.ping_host),
+            (SettingsTab::Widgets, i) if i == ping_host_row => {
+                Some(&mut self.draft.widgets.ping_host)
+            }
             (SettingsTab::Capture, 0) => Some(&mut self.draft.capture.rec_dir),
             _ => None,
         }
@@ -452,10 +454,13 @@ impl SettingsState {
 
     fn activate_row(&mut self, idx: usize) -> SettingsOutcome {
         self.banner = None;
+        let ping_host_row = WidgetKind::ALL.len() + 2;
+        if self.tab == SettingsTab::Widgets && idx == ping_host_row {
+            self.editing_text = true;
+            return SettingsOutcome::Redraw;
+        }
         match (self.tab, idx) {
-            (SettingsTab::General, 0 | 5 | 8)
-            | (SettingsTab::Widgets, 6)
-            | (SettingsTab::Capture, 0) => {
+            (SettingsTab::General, 0 | 5 | 8) | (SettingsTab::Capture, 0) => {
                 self.editing_text = true;
                 SettingsOutcome::Redraw
             }
@@ -563,7 +568,7 @@ impl SettingsState {
                 }
                 handled
             }
-            (SettingsTab::Widgets, 4) => {
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() => {
                 let next = step_u16(
                     self.draft.widgets.pomodoro_work_mins,
                     dir,
@@ -576,7 +581,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Widgets, 5) => {
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 1 => {
                 let next = step_u16(
                     self.draft.widgets.pomodoro_break_mins,
                     dir,
@@ -589,7 +594,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Widgets, 7) => {
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 3 => {
                 let next = step_u64(
                     self.draft.widgets.ping_interval_ms,
                     dir,
@@ -683,6 +688,7 @@ use self::bars_tab::draw_bars_tab;
 mod controls;
 mod effects_tab;
 mod render;
+mod widgets_tab;
 pub use self::controls::*;
 pub use self::render::*;
 

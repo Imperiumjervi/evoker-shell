@@ -561,13 +561,28 @@ pub enum WidgetKind {
     Ping,
     #[serde(rename = "now_playing")]
     NowPlaying,
+    Clock,
+    System,
+    Weather,
+    Calendar,
+    Clipboard,
 }
 
 impl WidgetKind {
-    /// All four built-in desktop widgets in deterministic order.
-    pub const ALL: [Self; 4] = [Self::Pomodoro, Self::Notes, Self::Ping, Self::NowPlaying];
+    /// All nine built-in desktop widgets in deterministic order.
+    pub const ALL: [Self; 9] = [
+        Self::Pomodoro,
+        Self::Notes,
+        Self::Ping,
+        Self::NowPlaying,
+        Self::Clock,
+        Self::System,
+        Self::Weather,
+        Self::Calendar,
+        Self::Clipboard,
+    ];
 
-    /// Canonical lowercase identifier (`"pomodoro"`, `"notes"`, `"ping"`, `"now_playing"`).
+    /// Canonical lowercase identifier.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -575,6 +590,11 @@ impl WidgetKind {
             Self::Notes => "notes",
             Self::Ping => "ping",
             Self::NowPlaying => "now_playing",
+            Self::Clock => "clock",
+            Self::System => "system",
+            Self::Weather => "weather",
+            Self::Calendar => "calendar",
+            Self::Clipboard => "clipboard",
         }
     }
 
@@ -586,6 +606,11 @@ impl WidgetKind {
             Self::Notes => "widget-notes",
             Self::Ping => "widget-ping",
             Self::NowPlaying => "widget-now-playing",
+            Self::Clock => "widget-clock",
+            Self::System => "widget-system",
+            Self::Weather => "widget-weather",
+            Self::Calendar => "widget-calendar",
+            Self::Clipboard => "widget-clipboard",
         }
     }
 }
@@ -617,12 +642,27 @@ where
             "notes" => out.push(WidgetKind::Notes),
             "ping" => out.push(WidgetKind::Ping),
             "now_playing" => out.push(WidgetKind::NowPlaying),
+            "clock" => out.push(WidgetKind::Clock),
+            "system" => out.push(WidgetKind::System),
+            "weather" => out.push(WidgetKind::Weather),
+            "calendar" => out.push(WidgetKind::Calendar),
+            "clipboard" => out.push(WidgetKind::Clipboard),
             // Legacy v0.2.0 widget removed for security; ignore cleanly on load.
             "command" => {}
             other => {
                 return Err(serde::de::Error::unknown_variant(
                     other,
-                    &["pomodoro", "notes", "ping", "now_playing"],
+                    &[
+                        "pomodoro",
+                        "notes",
+                        "ping",
+                        "now_playing",
+                        "clock",
+                        "system",
+                        "weather",
+                        "calendar",
+                        "clipboard",
+                    ],
                 ));
             }
         }

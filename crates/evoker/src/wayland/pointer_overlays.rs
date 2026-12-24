@@ -645,6 +645,9 @@ impl WaylandState {
                                 let _ = self.send_mpris_command(MprisCommand::Next { bus_name });
                             }
                         }
+                        Some(NowPlayingHitTarget::OpenMedia) => {
+                            let _ = self.handle_media_ipc(MediaAction::Toggle);
+                        }
                         Some(NowPlayingHitTarget::Header) => {
                             self.begin_widget_drag(
                                 WidgetKind::NowPlaying,
@@ -667,6 +670,6 @@ impl WaylandState {
             return true;
         }
 
-        false
+        self.handle_pointer_on_utility_widgets(event)
     }
 }

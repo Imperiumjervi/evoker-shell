@@ -542,6 +542,11 @@ pub(super) const fn widget_kind_label(kind: WidgetKind) -> &'static str {
         WidgetKind::Notes => "Notas",
         WidgetKind::Ping => "Ping de red",
         WidgetKind::NowPlaying => "Música (MPRIS)",
+        WidgetKind::Clock => "Reloj minimalista",
+        WidgetKind::System => "Monitor de sistema",
+        WidgetKind::Weather => "Clima",
+        WidgetKind::Calendar => "Calendario",
+        WidgetKind::Clipboard => "Portapapeles",
     }
 }
 

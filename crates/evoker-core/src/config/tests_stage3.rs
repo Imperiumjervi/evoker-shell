@@ -213,6 +213,20 @@ margin_y = 20
         super::WidgetKind::NowPlaying.surface_name(),
         "widget-now-playing"
     );
+    assert_eq!(super::WidgetKind::Clock.as_str(), "clock");
+    assert_eq!(super::WidgetKind::Clock.surface_name(), "widget-clock");
+    assert_eq!(super::WidgetKind::System.as_str(), "system");
+    assert_eq!(super::WidgetKind::System.surface_name(), "widget-system");
+    let new_widgets = Config::from_toml_str(
+        r#"
+[widgets]
+enabled = ["clock", "system"]
+"#,
+    )?;
+    assert_eq!(
+        new_widgets.widgets.enabled,
+        vec![super::WidgetKind::Clock, super::WidgetKind::System]
+    );
     assert_eq!(custom.widgets.pomodoro_work_mins, 50);
     assert_eq!(custom.widgets.pomodoro_break_mins, 10);
     let legacy = Config::from_toml_str(
