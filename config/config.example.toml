@@ -16,7 +16,9 @@ lock_on_startup = false         # true = bloquear sesion PAM una vez al iniciar 
 [wallpaper]
 dir = "~/Pictures/Wallpapers"   # carpeta origen
 current = ""                    # opcional; si vacio usa ultimo state.toml o 1a imagen
+live_enabled = true             # false = pausa fondos animados en su poster (0% CPU)
 live_fps = 15                   # u16, 5..30: fps de wallpapers animados (.gif .mp4 .webm .mkv .mov)
+live_scale_pct = 75             # u8, 50..100: calidad renderizada (50% eco / 75% equilibrado / 100% nativo en GPU)
 
 [palette]
 mode = "auto"                   # "auto" (WCAG AA sobre miniatura) | "fixed"
@@ -113,3 +115,36 @@ compositor_blur = false         # genera niri-effects.kdl con layer-rule blur pa
 blur_xray = false               # modo xray en background-effect de Niri
 blur_noise_pct = 2              # grano del blur en Niri (0..15 -> 0.00..0.15)
 blur_saturation_pct = 120       # saturacion del blur en Niri (100..200 -> 1.00..2.00)
+
+[system]
+# Gestor opt-in de Niri ($XDG_CONFIG_HOME/evoker/niri-system.kdl, validado con `niri validate`).
+# Gestiona monitores (evoker ctl monitors), raton/touchpad, teclado y atajos (evoker ctl keybinds).
+enabled = false                 # activar para generar overrides en niri-system.kdl
+monitors = []                   # administrado visualmente desde Ajustes -> 7:SISTEMA -> Gestor de monitores
+mouse_speed_pct = 0             # -100..100 (-1.00..1.00)
+mouse_accel_flat = false        # true = perfil "flat", false = "adaptive"
+mouse_natural_scroll = false
+touchpad_tap = true
+touchpad_natural_scroll = true
+touchpad_speed_pct = 20         # -100..100
+focus_follows_mouse = false
+keyboard_layout = "latam,us"
+repeat_delay_ms = 300           # 150..800 ms
+repeat_rate = 35                # 10..60 Hz
+bind_launcher = "Mod+D"
+bind_quick_panel = "Mod+P"
+bind_settings = "Mod+Comma"
+bind_gallery = "Mod+W"
+bind_lock = "Mod+Alt+L"
+bind_capture = "Print"
+bind_power = "Mod+Shift+E"
+bind_apps = "Mod+Shift+A"
+bind_close_window = "Mod+Q"
+bind_toggle_floating = "Mod+V"
+bind_fullscreen = "Mod+F"
+bind_overview = "Mod+O"
+bind_terminal = "Mod+Return"
+bind_column_width = "Mod+R"
+bind_workspace_up = "Mod+Page_Up"
+bind_workspace_down = "Mod+Page_Down"
+custom_binds = []               # atajos personalizados (gestionables desde evoker ctl keybinds)
