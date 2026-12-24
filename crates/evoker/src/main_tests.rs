@@ -125,6 +125,25 @@ fn cli_parses_supported_arguments() {
         }))
     );
     assert_eq!(
+        parse_args(["ctl", "night-light"]),
+        Ok(Command::Ctl(IpcRequest::NightLight {
+            action: evoker_core::ipc::NightLightAction::Toggle,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "night-light", "on"]),
+        Ok(Command::Ctl(IpcRequest::NightLight {
+            action: evoker_core::ipc::NightLightAction::On,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "night-light", "temp", "3750K"]),
+        Ok(Command::Ctl(IpcRequest::NightLight {
+            action: evoker_core::ipc::NightLightAction::SetTemp { kelvin: 3750 },
+        }))
+    );
+    assert!(parse_args(["ctl", "night-light", "temp", "1200"]).is_err());
+    assert_eq!(
         parse_args(["ctl", "bar", "toggle"]),
         Ok(Command::Ctl(IpcRequest::BarToggle { target: None }))
     );

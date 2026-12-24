@@ -222,4 +222,22 @@ fn idle_tab_steppers_toggle_and_label_formatting() {
     assert!(st.draft().idle.lock_before_sleep);
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert!(!st.draft().idle.lock_before_sleep);
+
+    // Row 4: night_light.enabled toggle
+    assert!(!st.draft().night_light.enabled);
+    assert_eq!(st.click(SettingsHit::Row(4)), SettingsOutcome::Redraw);
+    assert!(st.draft().night_light.enabled);
+
+    // Row 5: night_light.temperature stepper (step 250 K, 2500..=6000)
+    assert_eq!(st.draft().night_light.temperature, 4000);
+    assert_eq!(st.click(SettingsHit::StepDec(5)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().night_light.temperature, 3750);
+    for _ in 0..30 {
+        st.click(SettingsHit::StepDec(5));
+    }
+    assert_eq!(st.draft().night_light.temperature, NIGHT_LIGHT_TEMP_MIN_K);
+    for _ in 0..30 {
+        st.click(SettingsHit::StepInc(5));
+    }
+    assert_eq!(st.draft().night_light.temperature, NIGHT_LIGHT_TEMP_MAX_K);
 }

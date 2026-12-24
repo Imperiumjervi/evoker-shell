@@ -110,6 +110,7 @@ pub enum QuickActionKind {
     ToggleDnd,
     ToggleCaffeine,
     ToggleThemeScheme,
+    ToggleNightLight,
     CyclePowerProfile(PowerProfileKind),
     WifiToggle(bool),
     WifiConnect {
@@ -159,6 +160,8 @@ pub struct QuickPanelData<'a> {
     pub caffeine: bool,
     pub theme_scheme: PaletteScheme,
     pub theme_is_light: bool,
+    pub night_light_enabled: bool,
+    pub night_light_temp: u16,
     pub power_profiles: &'a PowerProfilesState,
     pub wifi: &'a WifiState,
     pub bluetooth: &'a BluetoothState,
@@ -365,6 +368,17 @@ fn build_rows(data: &QuickPanelData<'_>) -> Vec<QuickRow> {
         tag: Some(theme_tag.to_owned()),
         active: data.theme_is_light,
         action: QuickActionKind::ToggleThemeScheme,
+    });
+    rows.push(QuickRow::Action {
+        id: "night_light".to_owned(),
+        label: "Descanso visual".to_owned(),
+        tag: Some(if data.night_light_enabled {
+            format!("{}K", data.night_light_temp)
+        } else {
+            "OFF".to_owned()
+        }),
+        active: data.night_light_enabled,
+        action: QuickActionKind::ToggleNightLight,
     });
 
     if data.power_profiles.is_present()

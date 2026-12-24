@@ -132,6 +132,15 @@ pub const IDLE_SUSPEND_DEFAULT_SECS: u32 = 0;
 /// Step size in seconds for idle timeout controls in `evoker:settings` (`1 min`).
 pub const IDLE_TIMEOUT_STEP_SECS: u32 = 60;
 
+/// Minimum allowed night-light color temperature in Kelvin (warm amber).
+pub const NIGHT_LIGHT_TEMP_MIN_K: u16 = 2500;
+/// Maximum allowed night-light color temperature in Kelvin (subtle warm tint below 6500 K daylight).
+pub const NIGHT_LIGHT_TEMP_MAX_K: u16 = 6000;
+/// Default night-light color temperature in Kelvin.
+pub const NIGHT_LIGHT_TEMP_DEFAULT_K: u16 = 4000;
+/// Step size in Kelvin for night-light controls in `evoker:settings`.
+pub const NIGHT_LIGHT_TEMP_STEP_K: u16 = 250;
+
 /// Errors returned while loading, validating, or resolving Evoker configuration and paths.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -650,6 +659,23 @@ impl Default for IdleConfig {
     }
 }
 
+/// `[night_light]` native Wayland warm color-temperature filter (`zwlr_gamma_control_manager_v1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NightLightConfig {
+    pub enabled: bool,
+    pub temperature: u16,
+}
+
+impl Default for NightLightConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            temperature: NIGHT_LIGHT_TEMP_DEFAULT_K,
+        }
+    }
+}
+
 /// Root Evoker Shell configuration (`$XDG_CONFIG_HOME/evoker/config.toml`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -669,6 +695,7 @@ pub struct Config {
     pub popups: PopupsConfig,
     pub widgets: WidgetsConfig,
     pub idle: IdleConfig,
+    pub night_light: NightLightConfig,
 }
 
 mod paths;

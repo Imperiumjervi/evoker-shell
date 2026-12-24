@@ -7,7 +7,8 @@
 
 use evoker_core::config::{
     AnimationsMode, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BarModule, Config, FONT_SIZE_MAX,
-    FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, PaletteMode, RecAudioMode,
+    FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K,
+    NIGHT_LIGHT_TEMP_MIN_K, NIGHT_LIGHT_TEMP_STEP_K, PaletteMode, RecAudioMode,
     WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,
     WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
@@ -95,8 +96,9 @@ impl SettingsTab {
             Self::Widgets => WidgetKind::ALL.len() + 4,
             // rec_dir, rec_audio, rec_remux_mp4
             Self::Capture => 3,
-            // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep
-            Self::Idle => 4,
+            // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep,
+            // night_light.enabled, night_light.temperature
+            Self::Idle => 6,
         }
     }
 
@@ -505,6 +507,10 @@ impl SettingsState {
                 self.draft.idle.lock_before_sleep = !self.draft.idle.lock_before_sleep;
                 SettingsOutcome::Redraw
             }
+            (SettingsTab::Idle, 4) => {
+                self.draft.night_light.enabled = !self.draft.night_light.enabled;
+                SettingsOutcome::Redraw
+            }
             _ => SettingsOutcome::None,
         }
     }
@@ -640,152 +646,22 @@ impl SettingsState {
                 }
                 true
             }
+            (SettingsTab::Idle, 5) => {
+                let next = step_u16_by(
+                    self.draft.night_light.temperature,
+                    dir,
+                    NIGHT_LIGHT_TEMP_STEP_K,
+                    NIGHT_LIGHT_TEMP_MIN_K,
+                    NIGHT_LIGHT_TEMP_MAX_K,
+                );
+                if next != self.draft.night_light.temperature {
+                    self.draft.night_light.temperature = next;
+                    self.banner = None;
+                }
+                true
+            }
             _ => false,
         }
-    }
-}
-
-fn step_u16(value: u16, dir: i32, min: u16, max: u16) -> u16 {
-    if dir < 0 {
-        value.saturating_sub(1).clamp(min, max)
-    } else {
-        value.saturating_add(1).clamp(min, max)
-    }
-}
-
-fn step_u64(value: u64, dir: i32, step: u64, min: u64, max: u64) -> u64 {
-    if dir < 0 {
-        value.saturating_sub(step).clamp(min, max)
-    } else {
-        value.saturating_add(step).clamp(min, max)
-    }
-}
-
-fn cycle_palette_scheme(current: PaletteScheme, dir: i32) -> PaletteScheme {
-    const ALL: [PaletteScheme; 3] = [
-        PaletteScheme::Auto,
-        PaletteScheme::Dark,
-        PaletteScheme::Light,
-    ];
-    let pos = ALL.iter().position(|&s| s == current).unwrap_or(0);
-    let next = if dir < 0 {
-        (pos + ALL.len() - 1) % ALL.len()
-    } else {
-        (pos + 1) % ALL.len()
-    };
-    ALL[next]
-}
-
-fn step_u32(value: u32, dir: i32, step: u32, min: u32, max: u32) -> u32 {
-    if dir < 0 {
-        value.saturating_sub(step).clamp(min, max)
-    } else {
-        value.saturating_add(step).clamp(min, max)
-    }
-}
-
-/// Formats an idle timeout in seconds for the `5:ENERGÍA` tab (`0` -> `"OFF"`).
-#[must_use]
-pub fn format_idle_timeout_label(secs: u32) -> String {
-    if secs == 0 {
-        "OFF".to_owned()
-    } else if secs < 60 {
-        format!("{secs} s")
-    } else if secs.is_multiple_of(3600) {
-        format!("{} h", secs / 3600)
-    } else if secs.is_multiple_of(60) {
-        format!("{} min", secs / 60)
-    } else {
-        format!("{}m {}s", secs / 60, secs % 60)
-    }
-}
-
-fn cycle_rec_audio(current: RecAudioMode, dir: i32) -> RecAudioMode {
-    const ALL: [RecAudioMode; 3] = [RecAudioMode::None, RecAudioMode::System, RecAudioMode::Mic];
-    let pos = ALL.iter().position(|&m| m == current).unwrap_or(0);
-    let next = if dir < 0 {
-        (pos + ALL.len() - 1) % ALL.len()
-    } else {
-        (pos + 1) % ALL.len()
-    };
-    ALL[next]
-}
-
-fn toggle_bar_module(list: &mut Vec<BarModule>, module: BarModule) {
-    if let Some(pos) = list.iter().position(|&m| m == module) {
-        list.remove(pos);
-    } else {
-        list.push(module);
-        let ordered: Vec<BarModule> = ALL_BAR_MODULES
-            .iter()
-            .copied()
-            .filter(|m| list.contains(m))
-            .collect();
-        *list = ordered;
-    }
-}
-
-fn toggle_widget_kind(list: &mut Vec<WidgetKind>, kind: WidgetKind) {
-    if let Some(pos) = list.iter().position(|&k| k == kind) {
-        list.remove(pos);
-    } else {
-        list.push(kind);
-        let ordered: Vec<WidgetKind> = WidgetKind::ALL
-            .iter()
-            .copied()
-            .filter(|k| list.contains(k))
-            .collect();
-        *list = ordered;
-    }
-}
-
-#[must_use]
-const fn bar_module_label(module: BarModule) -> &'static str {
-    match module {
-        BarModule::Workspaces => "workspaces",
-        BarModule::Apps => "apps",
-        BarModule::Clock => "clock",
-        BarModule::Battery => "battery",
-        BarModule::Launcher => "launcher",
-        BarModule::Metrics => "metrics",
-        BarModule::Volume => "volume",
-        BarModule::Tray => "tray",
-        BarModule::PowerProfile => "profile",
-        BarModule::Power => "power",
-    }
-}
-
-#[must_use]
-const fn palette_mode_label(mode: PaletteMode) -> &'static str {
-    match mode {
-        PaletteMode::Auto => "auto",
-        PaletteMode::Fixed => "fixed",
-    }
-}
-
-#[must_use]
-const fn palette_scheme_label(scheme: PaletteScheme) -> &'static str {
-    match scheme {
-        PaletteScheme::Auto => "auto",
-        PaletteScheme::Dark => "oscuro",
-        PaletteScheme::Light => "claro",
-    }
-}
-
-#[must_use]
-const fn animations_mode_label(mode: AnimationsMode) -> &'static str {
-    match mode {
-        AnimationsMode::Short => "short",
-        AnimationsMode::Off => "off",
-    }
-}
-
-#[must_use]
-const fn rec_audio_label(mode: RecAudioMode) -> &'static str {
-    match mode {
-        RecAudioMode::None => "none",
-        RecAudioMode::System => "system",
-        RecAudioMode::Mic => "mic",
     }
 }
 

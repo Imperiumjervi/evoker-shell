@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
-use crate::config::PaletteMode;
+use crate::config::{NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K, PaletteMode};
 use crate::palette::PaletteScheme;
 
 /// Errors returned while encoding, decoding, or validating line-delimited IPC payloads.
@@ -265,6 +265,17 @@ pub enum PaletteSchemeAction {
     Status,
 }
 
+/// Action for `evoker ctl night-light <on|off|toggle|status|temp <K>>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NightLightAction {
+    On,
+    Off,
+    Toggle,
+    Status,
+    SetTemp { kelvin: u16 },
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -359,6 +370,9 @@ pub enum IpcRequest {
     Settings {
         action: SettingsAction,
     },
+    NightLight {
+        action: NightLightAction,
+    },
     Lock,
 }
 
@@ -435,6 +449,13 @@ impl IpcRequest {
             } => Err(IpcError::InvalidRequest(
                 "power_profile toggle does not accept a `profile` field".to_owned(),
             )),
+            Self::NightLight {
+                action: NightLightAction::SetTemp { kelvin },
+            } if !(NIGHT_LIGHT_TEMP_MIN_K..=NIGHT_LIGHT_TEMP_MAX_K).contains(kelvin) => {
+                Err(IpcError::InvalidRequest(format!(
+                    "night_light temperature must be within {NIGHT_LIGHT_TEMP_MIN_K}..={NIGHT_LIGHT_TEMP_MAX_K}"
+                )))
+            }
             _ => Ok(()),
         }
     }
@@ -487,6 +508,8 @@ pub struct IpcResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_updated: Option<bool>,
@@ -510,6 +533,7 @@ impl IpcResponse {
             caches: None,
             visible: None,
             enabled: None,
+            temperature: None,
             recording: None,
             palette_updated: None,
             widgets: None,
@@ -520,21 +544,9 @@ impl IpcResponse {
     /// Ping response (`{"ok":true,"pong":true}`).
     #[must_use]
     pub const fn pong() -> Self {
-        Self {
-            ok: true,
-            pong: Some(true),
-            outputs: None,
-            wallpaper: None,
-            palette: None,
-            scheme: None,
-            caches: None,
-            visible: None,
-            enabled: None,
-            recording: None,
-            palette_updated: None,
-            widgets: None,
-            error: None,
-        }
+        let mut resp = Self::ok();
+        resp.pong = Some(true);
+        resp
     }
 
     /// Status response (`{"ok":true,"outputs":N,"wallpaper":"...","palette":"auto"}`).
@@ -565,101 +577,50 @@ impl IpcResponse {
     /// Visibility toggle/close response (`{"ok":true,"visible":true|false}`).
     #[must_use]
     pub const fn visible(visible: bool) -> Self {
-        Self {
-            ok: true,
-            pong: None,
-            outputs: None,
-            wallpaper: None,
-            palette: None,
-            scheme: None,
-            caches: None,
-            visible: Some(visible),
-            enabled: None,
-            recording: None,
-            palette_updated: None,
-            widgets: None,
-            error: None,
-        }
+        let mut resp = Self::ok();
+        resp.visible = Some(visible);
+        resp
     }
 
     /// Boolean toggle/status response (`{"ok":true,"enabled":true|false}`).
     #[must_use]
     pub const fn enabled(enabled: bool) -> Self {
-        Self {
-            ok: true,
-            pong: None,
-            outputs: None,
-            wallpaper: None,
-            palette: None,
-            scheme: None,
-            caches: None,
-            visible: None,
-            enabled: Some(enabled),
-            recording: None,
-            palette_updated: None,
-            widgets: None,
-            error: None,
-        }
+        let mut resp = Self::ok();
+        resp.enabled = Some(enabled);
+        resp
+    }
+
+    /// Night-light state response (`{"ok":true,"enabled":true|false,"temperature":4500}`).
+    #[must_use]
+    pub const fn night_light(enabled: bool, temperature: u16) -> Self {
+        let mut resp = Self::ok();
+        resp.enabled = Some(enabled);
+        resp.temperature = Some(temperature);
+        resp
     }
 
     /// Screen-recording state response (`{"ok":true,"recording":true|false}`).
     #[must_use]
     pub const fn recording(recording: bool) -> Self {
-        Self {
-            ok: true,
-            pong: None,
-            outputs: None,
-            wallpaper: None,
-            palette: None,
-            scheme: None,
-            caches: None,
-            visible: None,
-            enabled: None,
-            recording: Some(recording),
-            palette_updated: None,
-            widgets: None,
-            error: None,
-        }
+        let mut resp = Self::ok();
+        resp.recording = Some(recording);
+        resp
     }
 
     /// Wallpaper set response (`{"ok":true,"palette_updated":true|false}`).
     #[must_use]
     pub const fn wallpaper_set(palette_updated: bool) -> Self {
-        Self {
-            ok: true,
-            pong: None,
-            outputs: None,
-            wallpaper: None,
-            palette: None,
-            scheme: None,
-            caches: None,
-            visible: None,
-            enabled: None,
-            recording: None,
-            palette_updated: Some(palette_updated),
-            widgets: None,
-            error: None,
-        }
+        let mut resp = Self::ok();
+        resp.palette_updated = Some(palette_updated);
+        resp
     }
 
     /// Palette scheme response (`{"ok":true,"scheme":"auto"|"dark"|"light"}`).
     #[must_use]
     pub const fn palette_scheme(scheme: PaletteScheme) -> Self {
-        Self {
-            ok: true,
-            pong: None,
-            outputs: None,
-            wallpaper: None,
-            palette: None,
-            scheme: Some(scheme),
-            caches: None,
-            visible: None,
-            enabled: None,
-            recording: None,
-            palette_updated: None,
-            widgets: None,
-            error: None,
-        }
+        let mut resp = Self::ok();
+        resp.scheme = Some(scheme);
+        resp
     }
 
     /// Desktop widgets status response (`{"ok":true,"widgets":{...}}`).

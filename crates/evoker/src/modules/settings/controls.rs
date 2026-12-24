@@ -372,3 +372,155 @@ pub(super) fn draw_bar_module_grid(
     }
     y
 }
+
+pub(super) fn step_u16(value: u16, dir: i32, min: u16, max: u16) -> u16 {
+    if dir < 0 {
+        value.saturating_sub(1).clamp(min, max)
+    } else {
+        value.saturating_add(1).clamp(min, max)
+    }
+}
+
+pub(super) fn step_u16_by(value: u16, dir: i32, step: u16, min: u16, max: u16) -> u16 {
+    if dir < 0 {
+        value.saturating_sub(step).clamp(min, max)
+    } else {
+        value.saturating_add(step).clamp(min, max)
+    }
+}
+
+pub(super) fn step_u32(value: u32, dir: i32, step: u32, min: u32, max: u32) -> u32 {
+    if dir < 0 {
+        value.saturating_sub(step).clamp(min, max)
+    } else {
+        value.saturating_add(step).clamp(min, max)
+    }
+}
+
+pub(super) fn step_u64(value: u64, dir: i32, step: u64, min: u64, max: u64) -> u64 {
+    if dir < 0 {
+        value.saturating_sub(step).clamp(min, max)
+    } else {
+        value.saturating_add(step).clamp(min, max)
+    }
+}
+
+/// Formats an idle timeout in seconds for the `5:ENERGÍA` tab (`0` -> `"OFF"`).
+#[must_use]
+pub fn format_idle_timeout_label(secs: u32) -> String {
+    if secs == 0 {
+        "OFF".to_owned()
+    } else if secs < 60 {
+        format!("{secs} s")
+    } else if secs.is_multiple_of(3600) {
+        format!("{} h", secs / 3600)
+    } else if secs.is_multiple_of(60) {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
+}
+
+pub(super) fn cycle_palette_scheme(current: PaletteScheme, dir: i32) -> PaletteScheme {
+    const ALL: [PaletteScheme; 3] = [
+        PaletteScheme::Auto,
+        PaletteScheme::Dark,
+        PaletteScheme::Light,
+    ];
+    let pos = ALL.iter().position(|&s| s == current).unwrap_or(0);
+    let next = if dir < 0 {
+        (pos + ALL.len() - 1) % ALL.len()
+    } else {
+        (pos + 1) % ALL.len()
+    };
+    ALL[next]
+}
+
+pub(super) fn cycle_rec_audio(current: RecAudioMode, dir: i32) -> RecAudioMode {
+    const ALL: [RecAudioMode; 3] = [RecAudioMode::None, RecAudioMode::System, RecAudioMode::Mic];
+    let pos = ALL.iter().position(|&m| m == current).unwrap_or(0);
+    let next = if dir < 0 {
+        (pos + ALL.len() - 1) % ALL.len()
+    } else {
+        (pos + 1) % ALL.len()
+    };
+    ALL[next]
+}
+
+pub(super) fn toggle_bar_module(list: &mut Vec<BarModule>, module: BarModule) {
+    if let Some(pos) = list.iter().position(|&m| m == module) {
+        list.remove(pos);
+    } else {
+        list.push(module);
+        let ordered: Vec<BarModule> = ALL_BAR_MODULES
+            .iter()
+            .copied()
+            .filter(|m| list.contains(m))
+            .collect();
+        *list = ordered;
+    }
+}
+
+pub(super) fn toggle_widget_kind(list: &mut Vec<WidgetKind>, kind: WidgetKind) {
+    if let Some(pos) = list.iter().position(|&k| k == kind) {
+        list.remove(pos);
+    } else {
+        list.push(kind);
+        let ordered: Vec<WidgetKind> = WidgetKind::ALL
+            .iter()
+            .copied()
+            .filter(|k| list.contains(k))
+            .collect();
+        *list = ordered;
+    }
+}
+
+#[must_use]
+pub(super) const fn bar_module_label(module: BarModule) -> &'static str {
+    match module {
+        BarModule::Workspaces => "workspaces",
+        BarModule::Apps => "apps",
+        BarModule::Clock => "clock",
+        BarModule::Battery => "battery",
+        BarModule::Launcher => "launcher",
+        BarModule::Metrics => "metrics",
+        BarModule::Volume => "volume",
+        BarModule::Tray => "tray",
+        BarModule::PowerProfile => "profile",
+        BarModule::Power => "power",
+    }
+}
+
+#[must_use]
+pub(super) const fn palette_mode_label(mode: PaletteMode) -> &'static str {
+    match mode {
+        PaletteMode::Auto => "auto",
+        PaletteMode::Fixed => "fixed",
+    }
+}
+
+#[must_use]
+pub(super) const fn palette_scheme_label(scheme: PaletteScheme) -> &'static str {
+    match scheme {
+        PaletteScheme::Auto => "auto",
+        PaletteScheme::Dark => "oscuro",
+        PaletteScheme::Light => "claro",
+    }
+}
+
+#[must_use]
+pub(super) const fn animations_mode_label(mode: AnimationsMode) -> &'static str {
+    match mode {
+        AnimationsMode::Short => "short",
+        AnimationsMode::Off => "off",
+    }
+}
+
+#[must_use]
+pub(super) const fn rec_audio_label(mode: RecAudioMode) -> &'static str {
+    match mode {
+        RecAudioMode::None => "none",
+        RecAudioMode::System => "system",
+        RecAudioMode::Mic => "mic",
+    }
+}

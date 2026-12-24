@@ -43,6 +43,8 @@ fn hides_unavailable_sections_cleanly() {
         caffeine: false,
         theme_scheme: PaletteScheme::Auto,
         theme_is_light: false,
+        night_light_enabled: false,
+        night_light_temp: 4500,
         power_profiles: &profiles,
         wifi: &wifi,
         bluetooth: &bt,
@@ -50,8 +52,8 @@ fn hides_unavailable_sections_cleanly() {
 
     assert!(!state.has_section("WI-FI"));
     assert!(!state.has_section("BLUETOOTH"));
-    // DND, Caffeine, and Light/Dark theme toggle are always present.
-    assert_eq!(state.action_count(), 3);
+    // DND, Caffeine, Light/Dark theme, and Night Light toggles are always present.
+    assert_eq!(state.action_count(), 4);
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleDnd));
 }
 
@@ -110,6 +112,8 @@ fn keyboard_navigation_and_pointer_hit_testing_and_opaque_render() {
         caffeine: false,
         theme_scheme: PaletteScheme::Dark,
         theme_is_light: false,
+        night_light_enabled: true,
+        night_light_temp: 4000,
         power_profiles: &profiles,
         wifi: &wifi,
         bluetooth: &bt,
@@ -124,12 +128,16 @@ fn keyboard_navigation_and_pointer_hit_testing_and_opaque_render() {
     assert!(state.move_down());
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleThemeScheme));
     assert!(state.move_down());
+    assert_eq!(state.activate(), Some(QuickActionKind::ToggleNightLight));
+    assert!(state.move_down());
     assert_eq!(
         state.activate(),
         Some(QuickActionKind::CyclePowerProfile(
             PowerProfileKind::Performance
         ))
     );
+    assert!(state.move_up());
+    assert_eq!(state.activate(), Some(QuickActionKind::ToggleNightLight));
     assert!(state.move_up());
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleThemeScheme));
     assert!(state.move_up());

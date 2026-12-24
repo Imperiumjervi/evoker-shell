@@ -578,13 +578,48 @@ pub fn draw_settings(
             );
             y = y.saturating_add(row_step).saturating_add(gap_i);
 
+            let nl_str = if draft.night_light.enabled {
+                "[ON]"
+            } else {
+                "[OFF]"
+            };
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                4,
+                y,
+                "night_light.enabled",
+                nl_str,
+                sel == 4,
+                hov == Some(SettingsHit::Row(4)),
+                false,
+            );
+            y = y.saturating_add(row_step);
+
+            let temp_str = format!("{} K", draft.night_light.temperature);
+            draw_stepper_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                5,
+                y,
+                "night_light.temperature",
+                &temp_str,
+                sel == 5,
+                hov,
+            );
+            y = y.saturating_add(row_step).saturating_add(gap_i);
+
             let _ = draw_text_in_band(
                 pixmap,
                 text_engine,
                 content_x,
                 y,
                 section_h,
-                "OFF desactiva la regla. Guardar sincroniza swayidle.conf (respeta caffeine).",
+                "Descanso visual nativo Wayland (2500-6000 K; menor K = más cálido).",
                 palette.muted,
             );
         }

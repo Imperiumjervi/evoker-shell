@@ -51,6 +51,12 @@ pub struct ShellState {
     /// Optional Quick Panel / CLI light-or-dark override persisted across daemon restarts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_scheme: Option<PaletteScheme>,
+    /// Optional Quick Panel / CLI night-light toggle override persisted across daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_light_enabled: Option<bool>,
+    /// Optional CLI night-light temperature override (Kelvin) persisted across daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_light_temp: Option<u16>,
 }
 
 impl ShellState {
@@ -234,6 +240,8 @@ mod tests {
             last_wallpaper: Some(PathBuf::from("/tmp/wallpapers/forest.webp")),
             dnd: true,
             palette_scheme: Some(crate::palette::PaletteScheme::Light),
+            night_light_enabled: Some(true),
+            night_light_temp: Some(3750),
         };
         saved.save(&paths)?;
         assert!(paths.state_file().is_file());
@@ -246,6 +254,8 @@ mod tests {
             last_wallpaper: None,
             dnd: false,
             palette_scheme: None,
+            night_light_enabled: None,
+            night_light_temp: None,
         };
         cleared.save(&paths)?;
         assert_eq!(ShellState::load(&paths)?, cleared);
@@ -299,6 +309,8 @@ mod tests {
                 last_wallpaper: Some(PathBuf::from("/tmp/wallpapers/legacy.png")),
                 dnd: false,
                 palette_scheme: None,
+                night_light_enabled: None,
+                night_light_temp: None,
             }
         );
 

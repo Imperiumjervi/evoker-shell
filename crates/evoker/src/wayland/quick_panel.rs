@@ -189,6 +189,8 @@ impl WaylandState {
             caffeine: self.caffeine,
             theme_scheme: self.config.palette.scheme,
             theme_is_light: self.effective_palette_is_light(),
+            night_light_enabled: self.config.night_light.enabled,
+            night_light_temp: self.config.night_light.temperature,
             power_profiles: &self.power_profiles,
             wifi: &self.wifi,
             bluetooth: &self.bluetooth,
@@ -240,6 +242,8 @@ impl WaylandState {
             caffeine: self.caffeine,
             theme_scheme: self.config.palette.scheme,
             theme_is_light,
+            night_light_enabled: self.config.night_light.enabled,
+            night_light_temp: self.config.night_light.temperature,
             power_profiles: &self.power_profiles,
             wifi: &self.wifi,
             bluetooth: &self.bluetooth,
@@ -277,6 +281,9 @@ impl WaylandState {
             }
             QuickActionKind::ToggleThemeScheme => {
                 let _ = self.toggle_palette_scheme(&mut stderr);
+            }
+            QuickActionKind::ToggleNightLight => {
+                let _ = self.handle_night_light_ipc(NightLightAction::Toggle, &mut stderr);
             }
             QuickActionKind::CyclePowerProfile(next_profile) => {
                 let _ = self.send_system_command(SystemBusCommand::SetPowerProfile(next_profile));
