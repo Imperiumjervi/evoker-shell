@@ -549,6 +549,19 @@ pub fn draw_settings(
                 gap_i,
             );
         }
+        SettingsTab::System => {
+            system_tab::draw_system_tab(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                palette,
+                state,
+                scale,
+                y,
+                section_h,
+            );
+        }
     }
 
     // Footer: inline status/error banner + 3 action buttons.

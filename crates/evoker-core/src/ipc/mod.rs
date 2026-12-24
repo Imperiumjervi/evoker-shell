@@ -394,6 +394,12 @@ pub enum IpcRequest {
     ThemedApps {
         action: SettingsAction,
     },
+    Monitors {
+        action: SettingsAction,
+    },
+    Keybinds {
+        action: SettingsAction,
+    },
     NightLight {
         action: NightLightAction,
     },

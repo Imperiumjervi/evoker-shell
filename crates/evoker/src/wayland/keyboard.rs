@@ -19,6 +19,9 @@ impl WaylandState {
         if self.handle_themed_apps_key(event) {
             return;
         }
+        if self.handle_system_modals_key(event) {
+            return;
+        }
 
         if self.settings.is_some() {
             let ctrl = self.keyboard_modifiers.ctrl;
@@ -57,6 +60,7 @@ impl WaylandState {
                             Some("4") => s.state.select_tab(SettingsTab::Capture),
                             Some("5") => s.state.select_tab(SettingsTab::Idle),
                             Some("6") => s.state.select_tab(SettingsTab::Effects),
+                            Some("7") => s.state.select_tab(SettingsTab::System),
                             _ => SettingsOutcome::None,
                         },
                         _ => SettingsOutcome::None,

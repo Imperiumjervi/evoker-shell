@@ -1,0 +1,424 @@
+//! Clean, spacious renderer and input handlers for the `7:SISTEMA` tab of `evoker:settings`
+//! (Niri system toggle, links to `evoker:monitors` & `evoker:keybinds`, mouse/touchpad, and keyboard).
+
+use evoker_core::config::{
+    KEYBOARD_REPEAT_DELAY_MAX_MS, KEYBOARD_REPEAT_DELAY_MIN_MS, KEYBOARD_REPEAT_DELAY_STEP_MS,
+    KEYBOARD_REPEAT_RATE_MAX, KEYBOARD_REPEAT_RATE_MIN, KEYBOARD_REPEAT_RATE_STEP,
+    POINTER_SPEED_PCT_MAX, POINTER_SPEED_PCT_MIN, POINTER_SPEED_PCT_STEP, SystemConfig,
+};
+
+use super::*;
+
+/// Total interactive rows in `7:SISTEMA`.
+pub(super) const SYSTEM_ROW_COUNT: usize = 13;
+
+/// Returns `true` when row `idx` on `7:SISTEMA` edits an inline text field.
+#[must_use]
+pub(super) const fn is_system_text_row(idx: usize) -> bool {
+    idx == 10
+}
+
+/// Mutable reference to the editable text buffer for row `idx` on `7:SISTEMA`.
+pub(super) fn system_text_mut(sys: &mut SystemConfig, idx: usize) -> Option<&mut String> {
+    match idx {
+        10 => Some(&mut sys.keyboard_layout),
+        _ => None,
+    }
+}
+
+/// Handles Enter / Space / click activation for row `idx` on `7:SISTEMA`.
+pub(super) fn activate_system_row(sys: &mut SystemConfig, idx: usize) -> SettingsOutcome {
+    match idx {
+        0 => {
+            sys.enabled = !sys.enabled;
+            SettingsOutcome::Redraw
+        }
+        1 => SettingsOutcome::OpenMonitors,
+        2 => SettingsOutcome::OpenKeybinds,
+        4 => {
+            sys.mouse_accel_flat = !sys.mouse_accel_flat;
+            SettingsOutcome::Redraw
+        }
+        5 => {
+            sys.mouse_natural_scroll = !sys.mouse_natural_scroll;
+            SettingsOutcome::Redraw
+        }
+        6 => {
+            sys.focus_follows_mouse = !sys.focus_follows_mouse;
+            SettingsOutcome::Redraw
+        }
+        8 => {
+            sys.touchpad_tap = !sys.touchpad_tap;
+            SettingsOutcome::Redraw
+        }
+        9 => {
+            sys.touchpad_natural_scroll = !sys.touchpad_natural_scroll;
+            SettingsOutcome::Redraw
+        }
+        _ => SettingsOutcome::None,
+    }
+}
+
+fn step_i16(cur: i16, dir: i32, step: i16, min: i16, max: i16) -> i16 {
+    let delta = if dir >= 0 { step } else { -step };
+    cur.saturating_add(delta).clamp(min, max)
+}
+
+/// Handles Left/Right or `-`/`+` stepping for row `idx` on `7:SISTEMA`.
+pub(super) fn step_system_row(sys: &mut SystemConfig, idx: usize, dir: i32) -> bool {
+    match idx {
+        0 => {
+            sys.enabled = !sys.enabled;
+            true
+        }
+        3 => {
+            sys.mouse_speed_pct = step_i16(
+                sys.mouse_speed_pct,
+                dir,
+                POINTER_SPEED_PCT_STEP,
+                POINTER_SPEED_PCT_MIN,
+                POINTER_SPEED_PCT_MAX,
+            );
+            true
+        }
+        4 => {
+            sys.mouse_accel_flat = !sys.mouse_accel_flat;
+            true
+        }
+        5 => {
+            sys.mouse_natural_scroll = !sys.mouse_natural_scroll;
+            true
+        }
+        6 => {
+            sys.focus_follows_mouse = !sys.focus_follows_mouse;
+            true
+        }
+        7 => {
+            sys.touchpad_speed_pct = step_i16(
+                sys.touchpad_speed_pct,
+                dir,
+                POINTER_SPEED_PCT_STEP,
+                POINTER_SPEED_PCT_MIN,
+                POINTER_SPEED_PCT_MAX,
+            );
+            true
+        }
+        8 => {
+            sys.touchpad_tap = !sys.touchpad_tap;
+            true
+        }
+        9 => {
+            sys.touchpad_natural_scroll = !sys.touchpad_natural_scroll;
+            true
+        }
+        11 => {
+            sys.repeat_delay_ms = step_u16_by(
+                sys.repeat_delay_ms,
+                dir,
+                KEYBOARD_REPEAT_DELAY_STEP_MS,
+                KEYBOARD_REPEAT_DELAY_MIN_MS,
+                KEYBOARD_REPEAT_DELAY_MAX_MS,
+            );
+            true
+        }
+        12 => {
+            sys.repeat_rate = step_u16_by(
+                sys.repeat_rate,
+                dir,
+                KEYBOARD_REPEAT_RATE_STEP,
+                KEYBOARD_REPEAT_RATE_MIN,
+                KEYBOARD_REPEAT_RATE_MAX,
+            );
+            true
+        }
+        _ => false,
+    }
+}
+
+fn on_off(v: bool) -> &'static str {
+    if v { "[ON]" } else { "[OFF]" }
+}
+
+/// Renders the clean, sectioned `7:SISTEMA` tab.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(super) fn draw_system_tab(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    layout: &mut SettingsLayout,
+    base_ctx: DrawCtx,
+    palette: &Palette,
+    state: &SettingsState,
+    scale: ScaleFactor,
+    start_y: i32,
+    section_h: u32,
+) {
+    let sys = &state.draft().system;
+    let sel = state.selected();
+    let hov = state.hovered();
+    let editing = state.is_editing_text();
+
+    let row_h = px_u32(scale, 26.0, 20);
+    let row_gap = scale.snap_px(5.0).max(3);
+    let sec_gap = scale.snap_px(8.0).max(4);
+    let row_step = i32::try_from(row_h).unwrap_or(26).saturating_add(row_gap);
+    let sec_step = i32::try_from(section_h).unwrap_or(18).saturating_add(2);
+    let col_gap_i = scale.snap_px(10.0).max(6);
+    let col_gap_u = u32::try_from(col_gap_i).unwrap_or(10);
+    let col_w = base_ctx
+        .content_w
+        .saturating_sub(col_gap_u)
+        .saturating_div(2)
+        .max(120);
+    let right_x = base_ctx
+        .content_x
+        .saturating_add(i32::try_from(col_w).unwrap_or(300))
+        .saturating_add(col_gap_i);
+    let right_w = base_ctx
+        .content_w
+        .saturating_sub(col_w.saturating_add(col_gap_u))
+        .max(120);
+
+    let full_ctx = DrawCtx { row_h, ..base_ctx };
+    let left_ctx = DrawCtx {
+        content_w: col_w,
+        row_h,
+        ..base_ctx
+    };
+    let right_ctx = DrawCtx {
+        content_x: right_x,
+        content_w: right_w,
+        row_h,
+        ..base_ctx
+    };
+
+    let mut y = start_y;
+
+    // Row 0: master opt-in toggle
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        full_ctx,
+        0,
+        y,
+        "Gestor de sistema Niri (niri-system.kdl)",
+        on_off(sys.enabled),
+        sel == 0,
+        hov == Some(SettingsHit::Row(0)),
+        false,
+    );
+    y = y.saturating_add(row_step).saturating_add(sec_gap);
+
+    // Section 1: Dedicated visual windows
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        base_ctx.content_x,
+        y,
+        section_h,
+        "VENTANAS DEDICADAS",
+        palette.accent1,
+    );
+    y = y.saturating_add(sec_step);
+
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        left_ctx,
+        1,
+        y,
+        "Gestor de monitores",
+        "[ABRIR]",
+        sel == 1,
+        hov == Some(SettingsHit::Row(1)),
+        false,
+    );
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        right_ctx,
+        2,
+        y,
+        "Atajos y ventanas",
+        "[ABRIR]",
+        sel == 2,
+        hov == Some(SettingsHit::Row(2)),
+        false,
+    );
+    y = y.saturating_add(row_step).saturating_add(sec_gap);
+
+    // Section 2: Mouse & Touchpad
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        base_ctx.content_x,
+        y,
+        section_h,
+        "RATÓN Y TOUCHPAD",
+        palette.accent1,
+    );
+    y = y.saturating_add(sec_step);
+
+    let m_spd = format!("{:+.2}", f64::from(sys.mouse_speed_pct) / 100.0);
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        left_ctx,
+        3,
+        y,
+        "Vel. ratón",
+        &m_spd,
+        sel == 3,
+        hov,
+    );
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        right_ctx,
+        4,
+        y,
+        "Perfil ratón",
+        if sys.mouse_accel_flat {
+            "plano"
+        } else {
+            "adaptativo"
+        },
+        sel == 4,
+        hov == Some(SettingsHit::Row(4)),
+        false,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        left_ctx,
+        5,
+        y,
+        "Scroll ratón",
+        if sys.mouse_natural_scroll {
+            "natural"
+        } else {
+            "normal"
+        },
+        sel == 5,
+        hov == Some(SettingsHit::Row(5)),
+        false,
+    );
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        right_ctx,
+        6,
+        y,
+        "Foco al pasar",
+        on_off(sys.focus_follows_mouse),
+        sel == 6,
+        hov == Some(SettingsHit::Row(6)),
+        false,
+    );
+    y = y.saturating_add(row_step);
+
+    let tp_spd = format!("{:+.2}", f64::from(sys.touchpad_speed_pct) / 100.0);
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        left_ctx,
+        7,
+        y,
+        "Vel. touchpad",
+        &tp_spd,
+        sel == 7,
+        hov,
+    );
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        right_ctx,
+        8,
+        y,
+        "Touchpad tap",
+        on_off(sys.touchpad_tap),
+        sel == 8,
+        hov == Some(SettingsHit::Row(8)),
+        false,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        full_ctx,
+        9,
+        y,
+        "Scroll natural en touchpad",
+        on_off(sys.touchpad_natural_scroll),
+        sel == 9,
+        hov == Some(SettingsHit::Row(9)),
+        false,
+    );
+    y = y.saturating_add(row_step).saturating_add(sec_gap);
+
+    // Section 3: Keyboard
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        base_ctx.content_x,
+        y,
+        section_h,
+        "TECLADO",
+        palette.accent1,
+    );
+    y = y.saturating_add(sec_step);
+
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        full_ctx,
+        10,
+        y,
+        "Distribución de teclado (XKB)",
+        &sys.keyboard_layout,
+        sel == 10,
+        hov == Some(SettingsHit::Row(10)),
+        sel == 10 && editing,
+    );
+    y = y.saturating_add(row_step);
+
+    let delay_str = format!("{} ms", sys.repeat_delay_ms);
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        left_ctx,
+        11,
+        y,
+        "Retardo tecla",
+        &delay_str,
+        sel == 11,
+        hov,
+    );
+    let rate_str = format!("{} Hz", sys.repeat_rate);
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        right_ctx,
+        12,
+        y,
+        "Vel. repetición",
+        &rate_str,
+        sel == 12,
+        hov,
+    );
+}

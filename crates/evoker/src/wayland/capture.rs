@@ -44,6 +44,7 @@ impl WaylandState {
         if let Some(ref mut modal) = self.themed_apps {
             modal.surface.redraw.mark_dirty();
         }
+        self.mark_system_modals_dirty();
         if let Some(ref mut popup) = self.media_popup {
             popup.surface.redraw.mark_dirty();
         }

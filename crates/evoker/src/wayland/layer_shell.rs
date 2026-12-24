@@ -109,6 +109,8 @@ impl LayerShellHandler for WaylandState {
             .is_some_and(|m| m.surface.matches_wl_surface(wl_surface))
         {
             self.close_themed_apps();
+        } else if self.handle_system_modal_closed(wl_surface) {
+            // handled by system_modals
         } else if self
             .media_popup
             .as_ref()
@@ -579,6 +581,9 @@ impl LayerShellHandler for WaylandState {
             if w > 0 && h > 0 {
                 settings.surface.redraw.configure(w, h);
             }
+            return;
+        }
+        if self.handle_system_modal_configure(wl_surface, &configure) {
             return;
         }
         if let Some(ref mut modal) = self.themed_apps

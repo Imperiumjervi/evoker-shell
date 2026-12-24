@@ -65,16 +65,18 @@ pub enum SettingsTab {
     Capture,
     Idle,
     Effects,
+    System,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Bars,
         Self::Widgets,
         Self::Capture,
         Self::Idle,
         Self::Effects,
+        Self::System,
     ];
 
     #[must_use]
@@ -86,6 +88,7 @@ impl SettingsTab {
             Self::Capture => tr(TextKey::TabCapture),
             Self::Idle => tr(TextKey::TabIdle),
             Self::Effects => tr(TextKey::TabEffects),
+            Self::System => "7:SISTEMA",
         }
     }
 
@@ -107,18 +110,21 @@ impl SettingsTab {
             Self::Idle => 6,
             // bars/popups/widgets opacity, preserve_text, compositor_blur, xray, noise, saturation
             Self::Effects => effects_tab::EFFECTS_ROW_COUNT,
+            // Niri monitors, mouse/touchpad, keyboard XKB/repeat, and 8 Evoker shortcuts
+            Self::System => system_tab::SYSTEM_ROW_COUNT,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::General => Self::Effects,
+            Self::General => Self::System,
             Self::Bars => Self::General,
             Self::Widgets => Self::Bars,
             Self::Capture => Self::Widgets,
             Self::Idle => Self::Capture,
             Self::Effects => Self::Idle,
+            Self::System => Self::Effects,
         }
     }
 
@@ -130,7 +136,8 @@ impl SettingsTab {
             Self::Widgets => Self::Capture,
             Self::Capture => Self::Idle,
             Self::Idle => Self::Effects,
-            Self::Effects => Self::General,
+            Self::Effects => Self::System,
+            Self::System => Self::General,
         }
     }
 }
@@ -167,6 +174,10 @@ pub enum SettingsOutcome {
     RefreshPalette,
     /// Open the dedicated `evoker:apps` (`Apps tematizadas`) modal.
     OpenThemedApps,
+    /// Open the dedicated `evoker:monitors` visual drag-and-drop Monitor Manager.
+    OpenMonitors,
+    /// Open the dedicated `evoker:keybinds` Keybinds & Windows Manager.
+    OpenKeybinds,
     /// Close the modal.
     Close,
 }
@@ -440,6 +451,7 @@ impl SettingsState {
             (self.tab, idx),
             (SettingsTab::General, 0 | 5 | 8) | (SettingsTab::Capture, 0)
         ) || (self.tab == SettingsTab::Widgets && idx == ping_host_row)
+            || (self.tab == SettingsTab::System && system_tab::is_system_text_row(idx))
     }
 
     fn active_text_mut(&mut self) -> Option<&mut String> {
@@ -452,22 +464,18 @@ impl SettingsState {
                 Some(&mut self.draft.widgets.ping_host)
             }
             (SettingsTab::Capture, 0) => Some(&mut self.draft.capture.rec_dir),
+            (SettingsTab::System, i) => system_tab::system_text_mut(&mut self.draft.system, i),
             _ => None,
         }
     }
 
     fn activate_row(&mut self, idx: usize) -> SettingsOutcome {
         self.banner = None;
-        let ping_host_row = WidgetKind::ALL.len() + 2;
-        if self.tab == SettingsTab::Widgets && idx == ping_host_row {
+        if self.is_text_row(idx) {
             self.editing_text = true;
             return SettingsOutcome::Redraw;
         }
         match (self.tab, idx) {
-            (SettingsTab::General, 0 | 5 | 8) | (SettingsTab::Capture, 0) => {
-                self.editing_text = true;
-                SettingsOutcome::Redraw
-            }
             (SettingsTab::General, 1) => {
                 self.draft.palette.mode = match self.draft.palette.mode {
                     PaletteMode::Auto => PaletteMode::Fixed,
@@ -527,6 +535,7 @@ impl SettingsState {
                 &mut self.draft.wallpaper,
                 i,
             ),
+            (SettingsTab::System, i) => system_tab::activate_system_row(&mut self.draft.system, i),
             _ => SettingsOutcome::None,
         }
     }
@@ -697,6 +706,13 @@ impl SettingsState {
                 }
                 handled
             }
+            (SettingsTab::System, i) => {
+                let handled = system_tab::step_system_row(&mut self.draft.system, i, dir);
+                if handled {
+                    self.banner = None;
+                }
+                handled
+            }
             _ => false,
         }
     }
@@ -708,6 +724,7 @@ use self::bars_tab::draw_bars_tab;
 mod controls;
 mod effects_tab;
 mod render;
+mod system_tab;
 mod widgets_tab;
 pub use self::controls::*;
 pub use self::render::*;

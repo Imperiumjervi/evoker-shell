@@ -412,6 +412,8 @@ impl Config {
             });
         }
 
+        self.system.validate()?;
+
         Ok(())
     }
 }
