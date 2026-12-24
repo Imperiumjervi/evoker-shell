@@ -5,6 +5,7 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use evoker_core::i18n::{TextKey, active_lang, month_short, tr, weekday_full};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, Theme};
 use tiny_skia::Pixmap;
@@ -62,14 +63,14 @@ pub enum LockVisualState {
 
 impl LockVisualState {
     #[must_use]
-    pub const fn badge_label(self) -> &'static str {
+    pub fn badge_label(self) -> &'static str {
         match self {
-            Self::Idle => "REPOSO",
-            Self::Typing => "ESCRIBIENDO",
-            Self::CapsLock => "BLOQ MAYÚS",
-            Self::Authenticating => "AUTENTICANDO",
-            Self::Incorrect => "INCORRECTA",
-            Self::Faillock => "ESPERA",
+            Self::Idle => tr(TextKey::LockIdle),
+            Self::Typing => tr(TextKey::LockTyping),
+            Self::CapsLock => tr(TextKey::LockCapsLock),
+            Self::Authenticating => tr(TextKey::LockAuthenticating),
+            Self::Incorrect => tr(TextKey::LockIncorrect),
+            Self::Faillock => tr(TextKey::LockFaillock),
         }
     }
 }
@@ -105,33 +106,12 @@ pub fn format_lock_time(time: &LocalDateTime) -> String {
     format!("{:02}:{:02}", time.hour, time.minute)
 }
 
-/// Formats a deterministic Spanish TUI date line, e.g. `SÁBADO · 19 DIC 2026`.
+/// Formats a localized uppercase TUI date line, e.g. `SÁBADO · 19 DIC 2026` / `SATURDAY · 19 DEC 2026`.
 #[must_use]
 pub fn format_lock_date(time: &LocalDateTime) -> String {
-    let day_name = match time.weekday {
-        1 => "LUNES",
-        2 => "MARTES",
-        3 => "MIÉRCOLES",
-        4 => "JUEVES",
-        5 => "VIERNES",
-        6 => "SÁBADO",
-        _ => "DOMINGO",
-    };
-    let month_name = match time.month {
-        1 => "ENE",
-        2 => "FEB",
-        3 => "MAR",
-        4 => "ABR",
-        5 => "MAY",
-        6 => "JUN",
-        7 => "JUL",
-        8 => "AGO",
-        9 => "SEP",
-        10 => "OCT",
-        11 => "NOV",
-        12 => "DIC",
-        _ => "---",
-    };
+    let lang = active_lang();
+    let day_name = weekday_full(lang, time.weekday);
+    let month_name = month_short(lang, time.month);
     format!("{day_name} · {:02} {month_name} {}", time.day, time.year)
 }
 

@@ -80,7 +80,7 @@ pub fn draw_power_menu(
         content_x,
         border_i,
         header_h,
-        "ENERGÍA Y SESIÓN",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::PowerTitle),
         palette.fg,
     );
 

@@ -112,7 +112,9 @@ impl WaylandState {
                 let resp = self.handle_palette_refresh();
                 if let Some(ref mut settings) = self.settings {
                     if resp.ok {
-                        settings.state.set_status("Paleta refrescada");
+                        settings.state.set_status(evoker_core::i18n::tr(
+                            evoker_core::i18n::TextKey::BannerPaletteRefreshed,
+                        ));
                     } else {
                         settings.state.set_error(
                             resp.error

@@ -104,6 +104,7 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
     let env_snap = EnvSnapshot::capture();
     let paths = env_snap.resolve_paths();
     let mut cfg = load_startup_config(&env_snap)?;
+    let _ = evoker_core::i18n::set_language(cfg.general.language);
 
     // Initialize text engine before opening any Wayland connection or surfaces so
     // missing fonts fail cleanly upfront.

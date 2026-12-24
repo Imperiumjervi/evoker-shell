@@ -56,7 +56,7 @@ pub fn draw_quick_panel(
         border_i.saturating_add(pad_i),
         border_i,
         header_h,
-        "QUICK PANEL",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::QuickPanelTitle),
         palette.muted,
     );
 

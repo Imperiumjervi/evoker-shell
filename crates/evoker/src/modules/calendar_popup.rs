@@ -274,7 +274,11 @@ pub fn draw_calendar_popup(
     });
 
     let title_x = prev_x.saturating_add(btn_w).saturating_add(btn_gap);
-    let month_title = format!("{} {}", state.displayed.name_es(), state.displayed.year);
+    let month_title = format!(
+        "{} {}",
+        state.displayed.name_localized(),
+        state.displayed.year
+    );
     let _ = draw_text_in_band(pixmap, text, title_x, y, nav_hu, &month_title, palette.fg);
     y = y.saturating_add(nav_h);
 

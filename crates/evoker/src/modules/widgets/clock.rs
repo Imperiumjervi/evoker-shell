@@ -43,33 +43,12 @@ impl ClockWidgetView {
     }
 }
 
-/// Formats weekday (`0 = Sun .. 6 = Sat`) + day + month in compact Spanish Boceto 4 notation (`"SAB 19 DIC"`).
+/// Formats weekday (`0 = Sun .. 6 = Sat`) + day + month in active language (`"SAB 19 DIC"` / `"SAT 19 DEC"`).
 #[must_use]
 pub fn format_spanish_compact_date(weekday: u8, day: u32, month: u32) -> String {
-    let wd = match weekday {
-        1 => "LUN",
-        2 => "MAR",
-        3 => "MIE",
-        4 => "JUE",
-        5 => "VIE",
-        6 => "SAB",
-        _ => "DOM",
-    };
-    let mon = match month {
-        1 => "ENE",
-        2 => "FEB",
-        3 => "MAR",
-        4 => "ABR",
-        5 => "MAY",
-        6 => "JUN",
-        7 => "JUL",
-        8 => "AGO",
-        9 => "SEP",
-        10 => "OCT",
-        11 => "NOV",
-        12 => "DIC",
-        _ => "---",
-    };
+    let lang = evoker_core::i18n::active_lang();
+    let wd = evoker_core::i18n::weekday_short(lang, weekday);
+    let mon = evoker_core::i18n::month_short(lang, month);
     format!("{wd} {day:02} {mon}")
 }
 

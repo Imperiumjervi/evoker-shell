@@ -1,5 +1,7 @@
 //! 2-column grid renderer for the centered `evoker:apps` (`Apps tematizadas`) TUI modal.
 
+use evoker_core::i18n::{TextKey, tr};
+
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -83,14 +85,16 @@ pub fn draw_themed_apps(
         content_x,
         border_i,
         header_h,
-        "[ APPS TEMATIZADAS ]",
+        tr(TextKey::AppsTitle),
         palette.accent1,
     );
     let snap = state.snapshot();
     let counter = format!(
-        "ACTIVAS {}/{}  ESC CERRAR",
+        "{} {}/{}  ESC {}",
+        tr(TextKey::AppsActiveCounter),
         snap.active_count(),
-        THEMED_APPS_TOTAL
+        THEMED_APPS_TOTAL,
+        tr(TextKey::AppsClose),
     );
     let counter_w = i32::try_from(text_engine.shape_line(&counter).width_px).unwrap_or(0);
     let counter_x = content_x
@@ -117,7 +121,7 @@ pub fn draw_themed_apps(
         content_x,
         sub_y,
         subtitle_h,
-        "Activa lo que gustes · Paleta viva desde palette.json · Reversible con respaldo",
+        tr(TextKey::AppsSubtitle),
         palette.muted,
     );
 
@@ -125,71 +129,71 @@ pub fn draw_themed_apps(
     let tiles = [
         TileSpec {
             idx: 0,
-            title: "Fastfetch (distro)",
+            title: tr(TextKey::AppsTileFastfetch),
             subtitle: "evoker-fastfetch · user.json",
             badge: on_off(snap.fastfetch_enabled),
             active: snap.fastfetch_enabled,
         },
         TileSpec {
             idx: 1,
-            title: "Fastfetch · Logo",
-            subtitle: "Logo distro completo / compacto",
+            title: tr(TextKey::AppsTileFastfetchLogo),
+            subtitle: "AUTO / SMALL · user.json",
             badge: snap.fastfetch_logo.label(),
             active: snap.fastfetch_enabled,
         },
         TileSpec {
             idx: 2,
-            title: "LazyVim / Neovim",
-            subtitle: "colors + lualine · respaldo auto",
+            title: tr(TextKey::AppsTileNvim),
+            subtitle: "colors + lualine · palette.json",
             badge: on_off(snap.nvim_enabled),
             active: snap.nvim_enabled,
         },
         TileSpec {
             idx: 3,
-            title: "rmpc (MPD TUI)",
-            subtitle: "evoker-rmpc · tema aislado",
+            title: tr(TextKey::AppsTileRmpc),
+            subtitle: "evoker-rmpc · themes/evoker.ron",
             badge: on_off(snap.rmpc_enabled),
             active: snap.rmpc_enabled,
         },
         TileSpec {
             idx: 4,
-            title: "Lazygit (Git TUI)",
-            subtitle: "evoker-lazygit · bordes TUI",
+            title: tr(TextKey::AppsTileLazygit),
+            subtitle: "evoker-lazygit · config.yml",
             badge: on_off(snap.lazygit_enabled),
             active: snap.lazygit_enabled,
         },
         TileSpec {
             idx: 5,
-            title: "Yazi (Archivos TUI)",
-            subtitle: "evoker-yazi · tema aislado",
+            title: tr(TextKey::AppsTileYazi),
+            subtitle: "evoker-yazi · theme.toml",
             badge: on_off(snap.yazi_enabled),
             active: snap.yazi_enabled,
         },
         TileSpec {
             idx: 6,
-            title: "btop (Monitor TUI)",
-            subtitle: "evoker.theme · borde cuadrado",
+            title: tr(TextKey::AppsTileBtop),
+            subtitle: "evoker.theme · r = 0",
             badge: on_off(snap.btop_enabled),
             active: snap.btop_enabled,
         },
         TileSpec {
             idx: 7,
-            title: "Terminales",
-            subtitle: "Foot, Kitty y Alacritty",
+            title: tr(TextKey::AppsTileTerminals),
+            subtitle: "Foot, Kitty, Alacritty",
             badge: on_off(snap.terminals_enabled),
             active: snap.terminals_enabled,
         },
         TileSpec {
             idx: 8,
-            title: "GTK 3 & 4",
-            subtitle: "gtk.css TUI · respaldo auto",
+            title: tr(TextKey::AppsTileGtk),
+            subtitle: "gtk-3.0 & gtk-4.0 gtk.css",
             badge: on_off(snap.gtk_enabled),
             active: snap.gtk_enabled,
         },
         TileSpec {
             idx: 9,
-            title: "Vesktop / Spicetify",
-            subtitle: "Discord y Spotify TUI",
+            title: tr(TextKey::AppsTileDesktop),
+            subtitle: "Discord & Spotify TUI",
             badge: on_off(snap.desktop_apps_enabled),
             active: snap.desktop_apps_enabled,
         },
@@ -277,9 +281,9 @@ pub fn draw_themed_apps(
     let btn_w = content_w.saturating_sub(gap.saturating_mul(2)) / 3;
     let btn_w_i = i32::try_from(btn_w).unwrap_or(160);
     let buttons = [
-        ("ACTIVAR TODAS", ThemedAppsHit::EnableAll),
-        ("DESACTIVAR TODAS", ThemedAppsHit::DisableAll),
-        ("CERRAR", ThemedAppsHit::Close),
+        (tr(TextKey::AppsEnableAll), ThemedAppsHit::EnableAll),
+        (tr(TextKey::AppsDisableAll), ThemedAppsHit::DisableAll),
+        (tr(TextKey::AppsClose), ThemedAppsHit::Close),
     ];
     for (i, (label, target)) in buttons.into_iter().enumerate() {
         let bx =
