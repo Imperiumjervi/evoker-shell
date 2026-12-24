@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
 use crate::config::{NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K, PaletteMode};
-use crate::palette::PaletteScheme;
+use crate::palette::{PaletteProfile, PaletteScheme};
 
 /// Errors returned while encoding, decoding, or validating line-delimited IPC payloads.
 #[derive(Debug, Error)]
@@ -276,6 +276,18 @@ pub enum NightLightAction {
     SetTemp { kelvin: u16 },
 }
 
+/// Action for `evoker ctl palette profile <auto|vivid|wide|monochrome|cycle|status>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaletteProfileAction {
+    Auto,
+    Vivid,
+    Wide,
+    Monochrome,
+    Cycle,
+    Status,
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -298,6 +310,9 @@ pub enum IpcRequest {
     PaletteRefresh,
     PaletteScheme {
         action: PaletteSchemeAction,
+    },
+    PaletteProfile {
+        action: PaletteProfileAction,
     },
     BarToggle {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -502,6 +517,8 @@ pub struct IpcResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheme: Option<PaletteScheme>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<PaletteProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caches: Option<CacheSizesBytes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
@@ -530,6 +547,7 @@ impl IpcResponse {
             wallpaper: None,
             palette: None,
             scheme: None,
+            profile: None,
             caches: None,
             visible: None,
             enabled: None,
@@ -620,6 +638,14 @@ impl IpcResponse {
     pub const fn palette_scheme(scheme: PaletteScheme) -> Self {
         let mut resp = Self::ok();
         resp.scheme = Some(scheme);
+        resp
+    }
+
+    /// Palette profile response (`{"ok":true,"profile":"auto"|"vivid"|"wide"|"monochrome"}`).
+    #[must_use]
+    pub const fn palette_profile(profile: PaletteProfile) -> Self {
+        let mut resp = Self::ok();
+        resp.profile = Some(profile);
         resp
     }
 

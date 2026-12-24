@@ -12,7 +12,7 @@ use evoker_core::config::{
     WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,
     WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
-use evoker_core::palette::{Palette, PaletteScheme};
+use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
 use tiny_skia::Pixmap;
 
@@ -23,7 +23,7 @@ use crate::wayland::output::ScaleFactor;
 pub const SETTINGS_WIDTH: u32 = 680;
 
 /// Logical height of `evoker:settings` in pixels.
-pub const SETTINGS_HEIGHT: u32 = 460;
+pub const SETTINGS_HEIGHT: u32 = 488;
 
 /// Step size in milliseconds for `widgets.ping_interval_ms`.
 pub const PING_INTERVAL_STEP_MS: u64 = 1000;
@@ -88,8 +88,8 @@ impl SettingsTab {
     #[must_use]
     pub const fn row_count(self) -> usize {
         match self {
-            // wallpaper.dir, palette.mode, palette.scheme, [REFRESCAR PALETA], font_primary, font_size, animations, terminal, lock_on_startup
-            Self::General => 9,
+            // wallpaper.dir, palette.mode, palette.scheme, palette.profile, [REFRESCAR PALETA], font_primary, font_size, animations, terminal, lock_on_startup
+            Self::General => 10,
             // bars.height, bars.always_visible, 10 top modules, 10 bottom modules
             Self::Bars => 2 + ALL_BAR_MODULES.len() * 2,
             // 4 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
@@ -425,7 +425,7 @@ impl SettingsState {
     fn is_text_row(&self, idx: usize) -> bool {
         matches!(
             (self.tab, idx),
-            (SettingsTab::General, 0 | 4 | 7)
+            (SettingsTab::General, 0 | 5 | 8)
                 | (SettingsTab::Widgets, 6)
                 | (SettingsTab::Capture, 0)
         )
@@ -434,8 +434,8 @@ impl SettingsState {
     fn active_text_mut(&mut self) -> Option<&mut String> {
         match (self.tab, self.selected) {
             (SettingsTab::General, 0) => Some(&mut self.draft.wallpaper.dir),
-            (SettingsTab::General, 4) => Some(&mut self.draft.general.font_primary),
-            (SettingsTab::General, 7) => Some(&mut self.draft.general.terminal),
+            (SettingsTab::General, 5) => Some(&mut self.draft.general.font_primary),
+            (SettingsTab::General, 8) => Some(&mut self.draft.general.terminal),
             (SettingsTab::Widgets, 6) => Some(&mut self.draft.widgets.ping_host),
             (SettingsTab::Capture, 0) => Some(&mut self.draft.capture.rec_dir),
             _ => None,
@@ -445,7 +445,7 @@ impl SettingsState {
     fn activate_row(&mut self, idx: usize) -> SettingsOutcome {
         self.banner = None;
         match (self.tab, idx) {
-            (SettingsTab::General, 0 | 4 | 7)
+            (SettingsTab::General, 0 | 5 | 8)
             | (SettingsTab::Widgets, 6)
             | (SettingsTab::Capture, 0) => {
                 self.editing_text = true;
@@ -462,15 +462,19 @@ impl SettingsState {
                 self.draft.palette.scheme = cycle_palette_scheme(self.draft.palette.scheme, 1);
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::General, 3) => SettingsOutcome::RefreshPalette,
-            (SettingsTab::General, 6) => {
+            (SettingsTab::General, 3) => {
+                self.draft.palette.profile = cycle_palette_profile(self.draft.palette.profile, 1);
+                SettingsOutcome::Redraw
+            }
+            (SettingsTab::General, 4) => SettingsOutcome::RefreshPalette,
+            (SettingsTab::General, 7) => {
                 self.draft.general.animations = match self.draft.general.animations {
                     AnimationsMode::Short => AnimationsMode::Off,
                     AnimationsMode::Off => AnimationsMode::Short,
                 };
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::General, 8) => {
+            (SettingsTab::General, 9) => {
                 self.draft.general.lock_on_startup = !self.draft.general.lock_on_startup;
                 SettingsOutcome::Redraw
             }
@@ -530,7 +534,12 @@ impl SettingsState {
                 self.banner = None;
                 true
             }
-            (SettingsTab::General, 5) => {
+            (SettingsTab::General, 3) => {
+                self.draft.palette.profile = cycle_palette_profile(self.draft.palette.profile, dir);
+                self.banner = None;
+                true
+            }
+            (SettingsTab::General, 6) => {
                 let next = step_u16(
                     self.draft.general.font_size,
                     dir,
@@ -543,7 +552,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::General, 6) => {
+            (SettingsTab::General, 7) => {
                 self.draft.general.animations = match self.draft.general.animations {
                     AnimationsMode::Short => AnimationsMode::Off,
                     AnimationsMode::Off => AnimationsMode::Short,

@@ -47,6 +47,9 @@ impl WaylandState {
             IpcRequest::WallpaperSet { path } => self.handle_wallpaper_set(&path, stderr),
             IpcRequest::PaletteRefresh => self.handle_palette_refresh(),
             IpcRequest::PaletteScheme { action } => self.handle_palette_scheme_ipc(action, stderr),
+            IpcRequest::PaletteProfile { action } => {
+                self.handle_palette_profile_ipc(action, stderr)
+            }
             IpcRequest::Reload => self.handle_reload(stderr),
             IpcRequest::BarToggle { target } => self.handle_bar_toggle(target),
             IpcRequest::Gallery { action } => self.handle_gallery_ipc(action),
@@ -111,8 +114,12 @@ impl WaylandState {
 
         let auto_palette = if self.config.palette.mode == PaletteMode::Auto {
             Some(
-                extract_palette_from_decoded_with_scheme(&decoded, self.config.palette.scheme)
-                    .map_err(|err| err.to_string())?,
+                extract_palette_from_decoded_with_options(
+                    &decoded,
+                    self.config.palette.scheme,
+                    self.config.palette.profile,
+                )
+                .map_err(|err| err.to_string())?,
             )
         } else {
             None
@@ -164,6 +171,7 @@ impl WaylandState {
                 palette_scheme: self.palette_scheme_override,
                 night_light_enabled: self.night_light_enabled_override,
                 night_light_temp: self.night_light_temp_override,
+                palette_profile: self.palette_profile_override,
             };
             if let Err(err) = persisted.save(paths) {
                 let _ = writeln!(
@@ -184,15 +192,22 @@ impl WaylandState {
 
     pub(super) fn resolve_active_palette(&self) -> Result<Palette, String> {
         let scheme = self.config.palette.scheme;
+        let profile = self.config.palette.profile;
         match self.config.palette.mode {
-            PaletteMode::Fixed => Ok(Palette::fixed_for_scheme(self.config.palette.fixed, scheme)),
+            PaletteMode::Fixed => Ok(Palette::fixed_for_options(
+                self.config.palette.fixed,
+                scheme,
+                profile,
+            )),
             PaletteMode::Auto => {
                 if let Some(path) = self.wallpaper.current_path().map(Path::to_path_buf) {
                     decode_image(&path)
-                        .and_then(|img| extract_palette_from_decoded_with_scheme(&img, scheme))
+                        .and_then(|img| {
+                            extract_palette_from_decoded_with_options(&img, scheme, profile)
+                        })
                         .map_err(|err| err.to_string())
                 } else {
-                    Ok(Palette::fallback_accessible_for_scheme(scheme))
+                    Ok(Palette::fallback_accessible_for_options(scheme, profile))
                 }
             }
         }
@@ -239,6 +254,45 @@ impl WaylandState {
         }
     }
 
+    pub(super) fn set_palette_profile(
+        &mut self,
+        profile: PaletteProfile,
+        stderr: &mut dyn io::Write,
+    ) -> IpcResponse {
+        self.config.palette.profile = profile;
+        self.palette_profile_override = Some(profile);
+        self.save_shell_state(None, stderr);
+        match self.resolve_active_palette() {
+            Ok(next_palette) => {
+                self.start_palette_transition(next_palette);
+                self.sync_quick_panel();
+                IpcResponse::palette_profile(profile)
+            }
+            Err(err) => IpcResponse::error(err),
+        }
+    }
+
+    pub(super) fn handle_palette_profile_ipc(
+        &mut self,
+        action: PaletteProfileAction,
+        stderr: &mut dyn io::Write,
+    ) -> IpcResponse {
+        match action {
+            PaletteProfileAction::Status => {
+                IpcResponse::palette_profile(self.config.palette.profile)
+            }
+            PaletteProfileAction::Auto => self.set_palette_profile(PaletteProfile::Auto, stderr),
+            PaletteProfileAction::Vivid => self.set_palette_profile(PaletteProfile::Vivid, stderr),
+            PaletteProfileAction::Wide => self.set_palette_profile(PaletteProfile::Wide, stderr),
+            PaletteProfileAction::Monochrome => {
+                self.set_palette_profile(PaletteProfile::Monochrome, stderr)
+            }
+            PaletteProfileAction::Cycle => {
+                self.set_palette_profile(self.config.palette.profile.next(), stderr)
+            }
+        }
+    }
+
     pub(super) fn handle_palette_refresh(&mut self) -> IpcResponse {
         match self.resolve_active_palette() {
             Ok(next_palette) => {
@@ -277,9 +331,10 @@ impl WaylandState {
         let idle_changed = self.config.idle != new_cfg.idle;
         self.config = new_cfg;
         let cleared_scheme = self.palette_scheme_override.take().is_some();
+        let cleared_profile = self.palette_profile_override.take().is_some();
         let cleared_nl_en = self.night_light_enabled_override.take().is_some();
         let cleared_nl_tmp = self.night_light_temp_override.take().is_some();
-        if cleared_scheme || cleared_nl_en || cleared_nl_tmp {
+        if cleared_scheme || cleared_profile || cleared_nl_en || cleared_nl_tmp {
             self.save_shell_state(None, stderr);
         }
         self.sync_night_light_outputs();

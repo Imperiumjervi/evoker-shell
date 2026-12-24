@@ -56,12 +56,12 @@ use evoker_core::{
         AudioAction, BarTarget, CacheSizesBytes, CalendarAction, CapAction, ClipAction,
         GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction,
         MediaAction, MetricsAction, NightLightAction, NotesAction, NotificationsAction, OsdAction,
-        OsdKind, PaletteSchemeAction, PomodoroAction, PowerAction, PowerProfileAction,
-        PowerProfileKind, QuickAction, RecAction, SettingsAction, ToggleAction, WeatherAction,
-        WidgetAction, WidgetKind, WidgetTarget, WidgetsStatus,
+        OsdKind, PaletteProfileAction, PaletteSchemeAction, PomodoroAction, PowerAction,
+        PowerProfileAction, PowerProfileKind, QuickAction, RecAction, SettingsAction, ToggleAction,
+        WeatherAction, WidgetAction, WidgetKind, WidgetTarget, WidgetsStatus,
     },
     lrc::synced_line_at,
-    palette::{Palette, PaletteScheme, Rgb},
+    palette::{Palette, PaletteProfile, PaletteScheme, Rgb},
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
@@ -205,7 +205,7 @@ use crate::modules::tray_popup::{
 };
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
-    WallpaperSurfaceContext, extract_palette_from_decoded_with_scheme,
+    WallpaperSurfaceContext, extract_palette_from_decoded_with_options,
 };
 use crate::modules::widgets::{
     NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget, NotesWidgetState, NowPlayingHitTarget,
@@ -366,6 +366,7 @@ pub struct WaylandState {
     home_dir: Option<PathBuf>,
     palette: Palette,
     palette_scheme_override: Option<PaletteScheme>,
+    palette_profile_override: Option<PaletteProfile>,
     last_exported_palette: Option<Palette>,
     palette_transition: Option<PaletteTransition>,
     loop_handle: Option<LoopHandle<'static, Self>>,
@@ -564,6 +565,7 @@ impl WaylandState {
             home_dir: ctx.home_dir,
             palette: ctx.palette,
             palette_scheme_override: ctx.initial_palette_scheme_override,
+            palette_profile_override: ctx.initial_palette_profile_override,
             last_exported_palette: None,
             palette_transition: None,
             loop_handle: None,

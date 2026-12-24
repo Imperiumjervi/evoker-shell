@@ -677,6 +677,24 @@ fn palette_scheme_request_and_response_round_trip() -> Result<(), IpcError> {
         let encoded = encode_response(&resp)?;
         assert_eq!(decode_response(&encoded)?, resp);
     }
+    for action in [
+        super::PaletteProfileAction::Auto,
+        super::PaletteProfileAction::Vivid,
+        super::PaletteProfileAction::Wide,
+        super::PaletteProfileAction::Monochrome,
+        super::PaletteProfileAction::Cycle,
+        super::PaletteProfileAction::Status,
+    ] {
+        let req = IpcRequest::PaletteProfile { action };
+        let encoded = encode_request(&req)?;
+        assert!(encoded.contains("\"cmd\":\"palette_profile\""));
+        assert_eq!(decode_request(&encoded)?, req);
+    }
+    for profile in crate::palette::PaletteProfile::ALL {
+        let resp = IpcResponse::palette_profile(profile);
+        let encoded = encode_response(&resp)?;
+        assert_eq!(decode_response(&encoded)?, resp);
+    }
     Ok(())
 }
 

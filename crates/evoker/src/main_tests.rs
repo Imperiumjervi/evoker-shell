@@ -144,6 +144,30 @@ fn cli_parses_supported_arguments() {
     );
     assert!(parse_args(["ctl", "night-light", "temp", "1200"]).is_err());
     assert_eq!(
+        parse_args(["ctl", "palette", "profile"]),
+        Ok(Command::Ctl(IpcRequest::PaletteProfile {
+            action: evoker_core::ipc::PaletteProfileAction::Status,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "palette", "vivid"]),
+        Ok(Command::Ctl(IpcRequest::PaletteProfile {
+            action: evoker_core::ipc::PaletteProfileAction::Vivid,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "palette", "profile", "wide"]),
+        Ok(Command::Ctl(IpcRequest::PaletteProfile {
+            action: evoker_core::ipc::PaletteProfileAction::Wide,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "palette", "monochrome"]),
+        Ok(Command::Ctl(IpcRequest::PaletteProfile {
+            action: evoker_core::ipc::PaletteProfileAction::Monochrome,
+        }))
+    );
+    assert_eq!(
         parse_args(["ctl", "bar", "toggle"]),
         Ok(Command::Ctl(IpcRequest::BarToggle { target: None }))
     );
@@ -650,4 +674,68 @@ fn parses_media_and_lyrics_ctl_subcommands() {
     );
     assert!(parse_args(["ctl", "media", "unknown"]).is_err());
     assert!(parse_args(["ctl", "lyrics", "unknown"]).is_err());
+}
+
+#[test]
+fn parses_maintenance_cli_subcommands() {
+    use crate::cli::{
+        FixerArgs, RestartArgs, UpdateArgs, parse_switcher_active_state,
+        parse_switcher_current_file,
+    };
+
+    assert_eq!(
+        parse_args(["restart"]),
+        Ok(Command::Restart(RestartArgs { force: false }))
+    );
+    assert_eq!(
+        parse_args(["restart", "--force"]),
+        Ok(Command::Restart(RestartArgs { force: true }))
+    );
+    assert_eq!(parse_args(["restart", "--help"]), Ok(Command::RestartHelp));
+    assert!(parse_args(["restart", "--unknown"]).is_err());
+
+    assert_eq!(
+        parse_args(["update"]),
+        Ok(Command::Update(UpdateArgs {
+            check_only: false,
+            assume_yes: false,
+        }))
+    );
+    assert_eq!(
+        parse_args(["update", "--check"]),
+        Ok(Command::Update(UpdateArgs {
+            check_only: true,
+            assume_yes: false,
+        }))
+    );
+    assert_eq!(
+        parse_args(["update", "-y"]),
+        Ok(Command::Update(UpdateArgs {
+            check_only: false,
+            assume_yes: true,
+        }))
+    );
+    assert_eq!(parse_args(["update", "-h"]), Ok(Command::UpdateHelp));
+    assert!(parse_args(["update", "--bad"]).is_err());
+
+    assert_eq!(
+        parse_args(["fixer"]),
+        Ok(Command::Fixer(FixerArgs { json: false }))
+    );
+    assert_eq!(
+        parse_args(["fixer", "--json"]),
+        Ok(Command::Fixer(FixerArgs { json: true }))
+    );
+    assert_eq!(parse_args(["fixer", "--help"]), Ok(Command::FixerHelp));
+    assert!(parse_args(["fixer", "--bad"]).is_err());
+
+    assert_eq!(
+        parse_switcher_active_state("ACTIVE_SHELL=evoker\nPID=123\n"),
+        Some("evoker".to_owned())
+    );
+    assert_eq!(parse_switcher_active_state("ACTIVE_SHELL=../bad\n"), None);
+    assert_eq!(
+        parse_switcher_current_file("inir\n"),
+        Some("inir".to_owned())
+    );
 }

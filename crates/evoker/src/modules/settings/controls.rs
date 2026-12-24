@@ -436,6 +436,17 @@ pub(super) fn cycle_palette_scheme(current: PaletteScheme, dir: i32) -> PaletteS
     ALL[next]
 }
 
+pub(super) fn cycle_palette_profile(current: PaletteProfile, dir: i32) -> PaletteProfile {
+    let all = PaletteProfile::ALL;
+    let pos = all.iter().position(|&p| p == current).unwrap_or(0);
+    let next = if dir < 0 {
+        (pos + all.len() - 1) % all.len()
+    } else {
+        (pos + 1) % all.len()
+    };
+    all[next]
+}
+
 pub(super) fn cycle_rec_audio(current: RecAudioMode, dir: i32) -> RecAudioMode {
     const ALL: [RecAudioMode; 3] = [RecAudioMode::None, RecAudioMode::System, RecAudioMode::Mic];
     let pos = ALL.iter().position(|&m| m == current).unwrap_or(0);
@@ -505,6 +516,16 @@ pub(super) const fn palette_scheme_label(scheme: PaletteScheme) -> &'static str 
         PaletteScheme::Auto => "auto",
         PaletteScheme::Dark => "oscuro",
         PaletteScheme::Light => "claro",
+    }
+}
+
+#[must_use]
+pub(super) const fn palette_profile_label(profile: PaletteProfile) -> &'static str {
+    match profile {
+        PaletteProfile::Auto => "auto",
+        PaletteProfile::Vivid => "vivo",
+        PaletteProfile::Wide => "amplia",
+        PaletteProfile::Monochrome => "monocromo",
     }
 }
 

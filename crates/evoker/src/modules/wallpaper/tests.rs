@@ -63,6 +63,7 @@ fn startup_resolution_honors_config_then_state_then_dir_then_solid()
         palette_scheme: None,
         night_light_enabled: None,
         night_light_temp: None,
+        palette_profile: None,
     };
 
     let mut log = Vec::new();

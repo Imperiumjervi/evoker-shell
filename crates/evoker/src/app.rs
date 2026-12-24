@@ -22,7 +22,7 @@ use smithay_client_toolkit::reexports::{
 
 use crate::ipc_server::{IpcServer, IpcServerError};
 use crate::modules::wallpaper::{
-    extract_palette_from_decoded_with_scheme, resolve_initial_wallpaper,
+    extract_palette_from_decoded_with_options, resolve_initial_wallpaper,
 };
 use crate::render::{FontError, TextEngine};
 use crate::wayland::{StartupContext, WaylandError, WaylandState};
@@ -150,17 +150,29 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
             evoker_core::config::NIGHT_LIGHT_TEMP_MAX_K,
         );
     }
+    let initial_palette_profile_override = shell_state.palette_profile;
+    if let Some(profile_override) = initial_palette_profile_override {
+        cfg.palette.profile = profile_override;
+    }
 
     let initial_wallpaper =
         resolve_initial_wallpaper(&cfg, &shell_state, env_snap.home.as_deref(), stderr);
     let initial_palette = match cfg.palette.mode {
-        PaletteMode::Fixed => Palette::fixed_for_scheme(cfg.palette.fixed, cfg.palette.scheme),
+        PaletteMode::Fixed => {
+            Palette::fixed_for_options(cfg.palette.fixed, cfg.palette.scheme, cfg.palette.profile)
+        }
         PaletteMode::Auto => match initial_wallpaper.as_ref() {
-            Some((_, decoded)) => {
-                extract_palette_from_decoded_with_scheme(decoded, cfg.palette.scheme)
-                    .unwrap_or_else(|_| Palette::fallback_accessible_for_scheme(cfg.palette.scheme))
+            Some((_, decoded)) => extract_palette_from_decoded_with_options(
+                decoded,
+                cfg.palette.scheme,
+                cfg.palette.profile,
+            )
+            .unwrap_or_else(|_| {
+                Palette::fallback_accessible_for_options(cfg.palette.scheme, cfg.palette.profile)
+            }),
+            None => {
+                Palette::fallback_accessible_for_options(cfg.palette.scheme, cfg.palette.profile)
             }
-            None => Palette::fallback_accessible_for_scheme(cfg.palette.scheme),
         },
     };
 
@@ -181,6 +193,7 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
             initial_palette_scheme_override,
             initial_night_light_enabled_override,
             initial_night_light_temp_override,
+            initial_palette_profile_override,
             palette: initial_palette,
         },
     )?;

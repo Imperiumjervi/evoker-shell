@@ -12,9 +12,9 @@ use evoker_core::{
         AudioAction, BarTarget, CalendarAction, CapAction, ClipAction, GalleryAction, IpcError,
         IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction, MediaAction,
         MetricsAction, NightLightAction, NotesAction, NotificationsAction, OsdAction, OsdKind,
-        PaletteSchemeAction, PomodoroAction, PowerAction, PowerProfileAction, PowerProfileKind,
-        QuickAction, RecAction, SettingsAction, ToggleAction, WeatherAction, WidgetAction,
-        WidgetKind, WidgetTarget, decode_response, encode_request, encode_response,
+        PaletteProfileAction, PaletteSchemeAction, PomodoroAction, PowerAction, PowerProfileAction,
+        PowerProfileKind, QuickAction, RecAction, SettingsAction, ToggleAction, WeatherAction,
+        WidgetAction, WidgetKind, WidgetTarget, decode_response, encode_request, encode_response,
     },
 };
 use thiserror::Error;
@@ -74,6 +74,27 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         },
         ["palette", "scheme", "toggle"] | ["palette", "toggle"] => IpcRequest::PaletteScheme {
             action: PaletteSchemeAction::Toggle,
+        },
+        ["palette", "profile"] | ["palette", "profile", "status"] => IpcRequest::PaletteProfile {
+            action: PaletteProfileAction::Status,
+        },
+        ["palette", "profile", "auto"] => IpcRequest::PaletteProfile {
+            action: PaletteProfileAction::Auto,
+        },
+        ["palette", "profile", "vivid"] | ["palette", "vivid"] => IpcRequest::PaletteProfile {
+            action: PaletteProfileAction::Vivid,
+        },
+        ["palette", "profile", "wide"] | ["palette", "wide"] => IpcRequest::PaletteProfile {
+            action: PaletteProfileAction::Wide,
+        },
+        ["palette", "profile", "monochrome"]
+        | ["palette", "profile", "mono"]
+        | ["palette", "monochrome"]
+        | ["palette", "mono"] => IpcRequest::PaletteProfile {
+            action: PaletteProfileAction::Monochrome,
+        },
+        ["palette", "profile", "cycle"] => IpcRequest::PaletteProfile {
+            action: PaletteProfileAction::Cycle,
         },
         ["bar"] | ["bar", "toggle"] => IpcRequest::BarToggle { target: None },
         ["bar", "top"] | ["bar", "toggle", "top"] => IpcRequest::BarToggle {

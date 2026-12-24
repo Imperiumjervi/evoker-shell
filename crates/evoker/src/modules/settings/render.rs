@@ -213,8 +213,8 @@ pub fn draw_settings(
                 ctx,
                 3,
                 y,
-                "palette.refresh",
-                "[REFRESCAR PALETA]",
+                "palette.profile",
+                palette_profile_label(draft.palette.profile),
                 sel == 3,
                 hov == Some(SettingsHit::Row(3)),
                 false,
@@ -228,11 +228,26 @@ pub fn draw_settings(
                 ctx,
                 4,
                 y,
-                "general.font_primary",
-                &draft.general.font_primary,
+                "palette.refresh",
+                "[REFRESCAR PALETA]",
                 sel == 4,
                 hov == Some(SettingsHit::Row(4)),
-                sel == 4 && state.is_editing_text(),
+                false,
+            );
+            y = y.saturating_add(row_step);
+
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                5,
+                y,
+                "general.font_primary",
+                &draft.general.font_primary,
+                sel == 5,
+                hov == Some(SettingsHit::Row(5)),
+                sel == 5 && state.is_editing_text(),
             );
             y = y.saturating_add(row_step);
 
@@ -242,27 +257,12 @@ pub fn draw_settings(
                 text_engine,
                 &mut layout,
                 ctx,
-                5,
+                6,
                 y,
                 "general.font_size",
                 &font_size_str,
-                sel == 5,
-                hov,
-            );
-            y = y.saturating_add(row_step);
-
-            draw_key_value_row(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                6,
-                y,
-                "general.animations",
-                animations_mode_label(draft.general.animations),
                 sel == 6,
-                hov == Some(SettingsHit::Row(6)),
-                false,
+                hov,
             );
             y = y.saturating_add(row_step);
 
@@ -273,11 +273,11 @@ pub fn draw_settings(
                 ctx,
                 7,
                 y,
-                "general.terminal",
-                &draft.general.terminal,
+                "general.animations",
+                animations_mode_label(draft.general.animations),
                 sel == 7,
                 hov == Some(SettingsHit::Row(7)),
-                sel == 7 && state.is_editing_text(),
+                false,
             );
             y = y.saturating_add(row_step);
 
@@ -288,14 +288,29 @@ pub fn draw_settings(
                 ctx,
                 8,
                 y,
+                "general.terminal",
+                &draft.general.terminal,
+                sel == 8,
+                hov == Some(SettingsHit::Row(8)),
+                sel == 8 && state.is_editing_text(),
+            );
+            y = y.saturating_add(row_step);
+
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                9,
+                y,
                 "general.lock_on_startup",
                 if draft.general.lock_on_startup {
                     "SI"
                 } else {
                     "NO"
                 },
-                sel == 8,
-                hov == Some(SettingsHit::Row(8)),
+                sel == 9,
+                hov == Some(SettingsHit::Row(9)),
                 false,
             );
         }

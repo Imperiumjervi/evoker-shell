@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::config::EvokerPaths;
-use crate::palette::PaletteScheme;
+use crate::palette::{PaletteProfile, PaletteScheme};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -57,6 +57,9 @@ pub struct ShellState {
     /// Optional CLI night-light temperature override (Kelvin) persisted across daemon restarts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub night_light_temp: Option<u16>,
+    /// Optional CLI palette profile override persisted across daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette_profile: Option<PaletteProfile>,
 }
 
 impl ShellState {
@@ -242,6 +245,7 @@ mod tests {
             palette_scheme: Some(crate::palette::PaletteScheme::Light),
             night_light_enabled: Some(true),
             night_light_temp: Some(3750),
+            palette_profile: Some(crate::palette::PaletteProfile::Wide),
         };
         saved.save(&paths)?;
         assert!(paths.state_file().is_file());
@@ -256,6 +260,7 @@ mod tests {
             palette_scheme: None,
             night_light_enabled: None,
             night_light_temp: None,
+            palette_profile: None,
         };
         cleared.save(&paths)?;
         assert_eq!(ShellState::load(&paths)?, cleared);
@@ -311,6 +316,7 @@ mod tests {
                 palette_scheme: None,
                 night_light_enabled: None,
                 night_light_temp: None,
+                palette_profile: None,
             }
         );
 
