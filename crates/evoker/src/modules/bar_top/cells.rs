@@ -366,12 +366,13 @@ pub(crate) fn push_group<'a, T>(
     items_out.extend(group);
 }
 
-pub(crate) fn measure_group_row<T>(
+pub(crate) fn measure_group_row_widths<T>(
     p: &mut Painter<'_>,
     items: &[(BarCell<'_>, Option<T>)],
     gap: i32,
-) -> i32 {
+) -> (i32, Vec<i32>) {
     let mut total = 0i32;
+    let mut widths = Vec::with_capacity(items.len());
     for (i, (cell, _)) in items.iter().enumerate() {
         if i > 0
             && !matches!(cell, BarCell::Separator)
@@ -379,7 +380,9 @@ pub(crate) fn measure_group_row<T>(
         {
             total = total.saturating_add(gap);
         }
-        total = total.saturating_add(measure_bar_cell(p, cell));
+        let w = measure_bar_cell(p, cell);
+        widths.push(w);
+        total = total.saturating_add(w);
     }
-    total
+    (total, widths)
 }

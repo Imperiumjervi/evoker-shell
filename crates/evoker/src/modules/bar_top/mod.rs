@@ -11,8 +11,7 @@ use evoker_core::{
 use self::cells::{
     APP_MIN_W, BarCell, FlushStyle, TRAY_CELL_W, WORKSPACE_MIN_W, accent_button_style,
     battery_indicator_color, clock_weather_cell, draw_bar_cell_item, interactive_flush_style,
-    measure_bar_cell, measure_group_row, metrics_segments, push_group, volume_segments,
-    workspace_flush_style,
+    measure_group_row_widths, metrics_segments, push_group, volume_segments, workspace_flush_style,
 };
 use super::bar_bottom::{LAUNCHER_LABEL, LAUNCHER_LABEL_CLASSIC};
 use super::bar_common::{AccentEdge, Painter};
@@ -398,7 +397,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
             _ => {}
         }
     }
-    let right_w = measure_group_row(p, &right, gap);
+    let (right_w, right_widths) = measure_group_row_widths(p, &right, gap);
     let right_x = if right.is_empty() {
         p.width().saturating_sub(edge)
     } else {
@@ -566,8 +565,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     // Right-aligned row painted left-to-right; stops at the first cell that overflows.
     let mut rx = right_x.max(edge);
     let width = p.width();
-    for (i, (cell, target)) in right.iter().enumerate() {
-        let w = measure_bar_cell(p, cell);
+    for (i, ((cell, target), &w)) in right.iter().zip(right_widths.iter()).enumerate() {
         if rx.saturating_add(w) > width {
             break;
         }

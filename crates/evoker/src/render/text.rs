@@ -157,6 +157,8 @@ pub struct ShapedLine {
 pub struct TextEngine {
     font_system: FontSystem,
     swash_cache: SwashCache,
+    measure_buf: Buffer,
+    no_ligatures: FontFeatures,
     loaded_path: PathBuf,
     family_name: String,
     font_size_px: f32,
@@ -220,9 +222,15 @@ impl TextEngine {
         };
         let line_height_px = (sanitized_size * 1.25).ceil();
 
+        let mut measure_buf = Buffer::new_empty(Metrics::new(sanitized_size, line_height_px));
+        measure_buf.set_wrap(Wrap::None);
+        measure_buf.set_size(None, None);
+
         let engine = Self {
             font_system,
             swash_cache: SwashCache::new(),
+            measure_buf,
+            no_ligatures: no_ligature_features(),
             loaded_path,
             family_name,
             font_size_px: sanitized_size,
@@ -244,6 +252,27 @@ impl TextEngine {
     #[must_use]
     pub fn loaded_path(&self) -> &Path {
         &self.loaded_path
+    }
+
+    /// Measures the shaped pixel width of `text` reusing an internal scratch `Buffer`
+    /// (avoids allocating a new `cosmic_text::Buffer` on every layout/truncation query).
+    pub fn measure_line_width(&mut self, text: &str) -> u32 {
+        if text.is_empty() {
+            return 0;
+        }
+        let attrs = Attrs::new()
+            .family(Family::Name(&self.family_name))
+            .font_features(self.no_ligatures.clone());
+        self.measure_buf
+            .set_text(text, &attrs, Shaping::Advanced, None);
+        self.measure_buf
+            .shape_until_scroll(&mut self.font_system, false);
+        let max_run_w = self
+            .measure_buf
+            .layout_runs()
+            .map(|run| run.line_w)
+            .fold(0.0_f32, f32::max);
+        float_to_u32_ceil(max_run_w)
     }
 
     /// Shapes a single unwrapped line of text with ligatures disabled (`calt=0`, `liga=0`).
@@ -270,7 +299,7 @@ impl TextEngine {
 
         let attrs = Attrs::new()
             .family(Family::Name(&self.family_name))
-            .font_features(no_ligature_features());
+            .font_features(self.no_ligatures.clone());
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.font_system, false);
 
