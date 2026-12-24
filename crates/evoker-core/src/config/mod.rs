@@ -763,11 +763,13 @@ pub struct Config {
     pub idle: IdleConfig,
     pub night_light: NightLightConfig,
     pub effects: EffectsConfig,
+    pub system: SystemConfig,
 }
 
 mod effects;
 mod paths;
 mod persistence;
+mod system;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -775,6 +777,7 @@ mod tests_stage3;
 mod wallpaper;
 
 pub use self::effects::*;
+pub use self::system::*;
 pub use self::wallpaper::*;
 
 pub use self::paths::{

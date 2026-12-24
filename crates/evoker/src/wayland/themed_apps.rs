@@ -72,6 +72,7 @@ impl WaylandState {
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
         self.close_quick_panel();
+        self.close_system_modals();
         self.close_themed_apps();
 
         let output_id = self

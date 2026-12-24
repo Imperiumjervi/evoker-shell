@@ -67,6 +67,7 @@ impl WaylandState {
         self.close_t20_t25_popups();
         self.close_quick_panel();
         self.close_themed_apps();
+        self.close_system_modals();
         self.close_settings();
 
         let output_id = self
@@ -108,6 +109,12 @@ impl WaylandState {
             SettingsOutcome::OpenThemedApps => {
                 let _ = self.open_themed_apps();
             }
+            SettingsOutcome::OpenMonitors => {
+                let _ = self.open_monitors_modal();
+            }
+            SettingsOutcome::OpenKeybinds => {
+                let _ = self.open_keybinds_modal();
+            }
             SettingsOutcome::RefreshPalette => {
                 let resp = self.handle_palette_refresh();
                 if let Some(ref mut settings) = self.settings {
@@ -125,13 +132,16 @@ impl WaylandState {
                 }
             }
             SettingsOutcome::SaveAndApply => {
-                let Some((draft, on_idle_tab, on_effects_tab)) = self.settings.as_ref().map(|s| {
-                    (
-                        s.state.draft().clone(),
-                        s.state.tab() == SettingsTab::Idle,
-                        s.state.tab() == SettingsTab::Effects,
-                    )
-                }) else {
+                let Some((draft, on_idle_tab, on_effects_tab, on_system_tab)) =
+                    self.settings.as_ref().map(|s| {
+                        (
+                            s.state.draft().clone(),
+                            s.state.tab() == SettingsTab::Idle,
+                            s.state.tab() == SettingsTab::Effects,
+                            s.state.tab() == SettingsTab::System,
+                        )
+                    })
+                else {
                     return;
                 };
                 if let Err(err) = draft.validate() {
@@ -159,6 +169,7 @@ impl WaylandState {
                 }
                 let idle_changed = self.config.idle != draft.idle;
                 let effects_changed = self.config.effects != draft.effects;
+                let system_changed = self.config.system != draft.system;
                 let mut stderr = io::stderr();
                 let resp = self.reload_config_inner(&mut stderr, false);
                 if !resp.ok {
@@ -193,6 +204,17 @@ impl WaylandState {
                 {
                     Some(crate::sources::effects::sync_niri_effects(
                         &self.config.effects,
+                        paths,
+                    ))
+                } else {
+                    None
+                };
+                let system_sync = if (system_changed || on_system_tab)
+                    && let Some(ref paths) = self.paths
+                {
+                    Some(crate::sources::system_manager::sync_niri_system(
+                        &self.config.system,
+                        &self.config.general.terminal,
                         paths,
                     ))
                 } else {
@@ -243,7 +265,35 @@ impl WaylandState {
                                     "config.toml guardado, fallo niri-effects.kdl: {err}"
                                 ));
                             }
-                            None => {}
+                            None => match system_sync {
+                                Some(Ok(
+                                    crate::sources::system_manager::SystemSyncStatus::ActiveInNiri,
+                                )) => {
+                                    settings
+                                        .state
+                                        .set_status("Sistema aplicado (niri-system.kdl activo)");
+                                }
+                                Some(Ok(
+                                    crate::sources::system_manager::SystemSyncStatus::NeedsNiriInclude,
+                                )) => {
+                                    settings.state.set_status(
+                                        "Guardado · añade include \"../evoker/niri-system.kdl\" en Niri",
+                                    );
+                                }
+                                Some(Ok(
+                                    crate::sources::system_manager::SystemSyncStatus::Disabled,
+                                )) => {
+                                    settings
+                                        .state
+                                        .set_status("Gestor de sistema Niri desactivado");
+                                }
+                                Some(Err(err)) => {
+                                    settings.state.set_error(format!(
+                                        "config.toml guardado, fallo niri-system.kdl: {err}"
+                                    ));
+                                }
+                                None => {}
+                            },
                         },
                     }
                     settings.surface.redraw.mark_dirty();

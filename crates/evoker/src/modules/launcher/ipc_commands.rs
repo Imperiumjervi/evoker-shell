@@ -23,6 +23,14 @@ pub const IPC_COMMAND_PRESETS: &[IpcCommandPreset] = &[
         description: "Apps tematizadas (opt-in)",
     },
     IpcCommandPreset {
+        command: "monitors",
+        description: "Gestor de monitores",
+    },
+    IpcCommandPreset {
+        command: "keybinds",
+        description: "Atajos de teclado y ventanas",
+    },
+    IpcCommandPreset {
         command: "gallery",
         description: "Galería de fondos",
     },

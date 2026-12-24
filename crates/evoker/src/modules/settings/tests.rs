@@ -345,7 +345,7 @@ fn effects_tab_steppers_and_toggles_clamp_cleanly() {
     let mut st = SettingsState::new(Config::default());
     assert_eq!(st.select_tab(SettingsTab::Effects), SettingsOutcome::Redraw);
     assert_eq!(st.tab().prev(), SettingsTab::Idle);
-    assert_eq!(st.tab().next(), SettingsTab::General);
+    assert_eq!(st.tab().next(), SettingsTab::System);
 
     // Bars opacity (row 0): 100 -> 95 -> clamp 30 -> clamp 100
     assert_eq!(st.click(SettingsHit::StepDec(0)), SettingsOutcome::Redraw);
@@ -386,4 +386,16 @@ fn effects_tab_steppers_and_toggles_clamp_cleanly() {
     assert_eq!(st.draft().wallpaper.live_fps, 20);
     assert_eq!(st.click(SettingsHit::StepDec(10)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().wallpaper.live_scale_pct, 50);
+}
+
+#[test]
+fn system_tab_opens_dedicated_windows_and_edits_input() {
+    let mut st = SettingsState::new(Config::default());
+    assert_eq!(st.select_tab(SettingsTab::System), SettingsOutcome::Redraw);
+    assert_eq!(st.click(SettingsHit::Row(1)), SettingsOutcome::OpenMonitors);
+    assert_eq!(st.click(SettingsHit::Row(2)), SettingsOutcome::OpenKeybinds);
+    assert_eq!(st.click(SettingsHit::StepInc(3)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().system.mouse_speed_pct, 10);
+    assert_eq!(st.click(SettingsHit::Row(10)), SettingsOutcome::Redraw);
+    assert!(st.is_editing_text());
 }

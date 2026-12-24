@@ -147,6 +147,7 @@ impl WaylandState {
                     modal.surface.scale = scale;
                     modal.surface.redraw.mark_dirty();
                 }
+                self.update_system_modals_scale(id, scale);
                 if let Some(ref mut popup) = self.media_popup
                     && popup.output_id == id
                 {
@@ -280,6 +281,7 @@ impl WaylandState {
                 if self.themed_apps.as_ref().is_some_and(|m| m.output_id == id) {
                     self.close_themed_apps();
                 }
+                self.close_system_modals_for_output(id);
                 if self.media_popup.as_ref().is_some_and(|p| p.output_id == id) {
                     self.close_media_popup();
                 }
@@ -461,6 +463,7 @@ impl WaylandState {
                     .filter(|m| m.surface.matches_wl_surface(surface))
                     .map(|m| m.output_id)
             })
+            .or_else(|| self.find_system_modal_output(surface))
             .or_else(|| {
                 self.media_popup
                     .as_ref()

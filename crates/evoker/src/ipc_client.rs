@@ -347,6 +347,30 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["apps", "status"] => IpcRequest::ThemedApps {
             action: SettingsAction::Status,
         },
+        ["monitors"] | ["monitors", "toggle"] => IpcRequest::Monitors {
+            action: SettingsAction::Toggle,
+        },
+        ["monitors", "open"] => IpcRequest::Monitors {
+            action: SettingsAction::Open,
+        },
+        ["monitors", "close"] => IpcRequest::Monitors {
+            action: SettingsAction::Close,
+        },
+        ["monitors", "status"] => IpcRequest::Monitors {
+            action: SettingsAction::Status,
+        },
+        ["keybinds"] | ["keybinds", "toggle"] => IpcRequest::Keybinds {
+            action: SettingsAction::Toggle,
+        },
+        ["keybinds", "open"] => IpcRequest::Keybinds {
+            action: SettingsAction::Open,
+        },
+        ["keybinds", "close"] => IpcRequest::Keybinds {
+            action: SettingsAction::Close,
+        },
+        ["keybinds", "status"] => IpcRequest::Keybinds {
+            action: SettingsAction::Status,
+        },
         ["night-light"]
         | ["night-light", "toggle"]
         | ["night_light"]
@@ -730,6 +754,18 @@ mod tests {
             parse_ctl_subcommand(&["settings", "status"])?,
             IpcRequest::Settings {
                 action: SettingsAction::Status,
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["monitors"])?,
+            IpcRequest::Monitors {
+                action: SettingsAction::Toggle,
+            }
+        );
+        assert_eq!(
+            parse_ctl_subcommand(&["keybinds", "open"])?,
+            IpcRequest::Keybinds {
+                action: SettingsAction::Open,
             }
         );
         assert!(parse_ctl_subcommand(&["settings", "invalid"]).is_err());

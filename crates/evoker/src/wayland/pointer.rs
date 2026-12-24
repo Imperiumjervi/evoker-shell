@@ -205,6 +205,9 @@ impl WaylandState {
         if self.handle_themed_apps_pointer(surface, event) {
             return;
         }
+        if self.handle_system_modals_pointer(surface, event) {
+            return;
+        }
 
         if self
             .settings
@@ -683,6 +686,7 @@ impl PointerHandler for WaylandState {
             if matches!(event.kind, PointerEventKind::Release { button, .. } if button == BTN_LEFT)
             {
                 self.finish_widget_drag();
+                self.finish_monitors_drag();
             }
             self.handle_pointer_event(pointer, event);
         }

@@ -26,6 +26,7 @@ mod quick_panel;
 mod settings;
 pub mod shm;
 mod sources;
+mod system_modals;
 mod themed_apps;
 mod tray;
 mod types;
@@ -57,14 +58,7 @@ use evoker_core::{
         AnimationsMode, BarLayout, BarsConfig, Config, EvokerPaths, MetricsMode, PaletteMode,
         expand_tilde,
     },
-    ipc::{
-        AudioAction, BarTarget, CacheSizesBytes, CalendarAction, CapAction, ClipAction,
-        GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction,
-        MediaAction, MetricsAction, NightLightAction, NotesAction, NotificationsAction, OsdAction,
-        OsdKind, PaletteProfileAction, PaletteSchemeAction, PomodoroAction, PowerAction,
-        PowerProfileAction, PowerProfileKind, QuickAction, RecAction, SettingsAction, ToggleAction,
-        WeatherAction, WidgetAction, WidgetKind, WidgetTarget, WidgetsStatus,
-    },
+    ipc::*,
     lrc::synced_line_at,
     palette::{Palette, PaletteProfile, PaletteScheme, Rgb},
 };
@@ -309,6 +303,7 @@ pub struct WaylandState {
     power_menu: Option<PowerMenuOverlay>,
     settings: Option<SettingsOverlay>,
     themed_apps: Option<ThemedAppsOverlay>,
+    system_modals: system_modals::SystemModals,
     dnd: bool,
     caffeine: bool,
     wifi: WifiState,
@@ -521,6 +516,7 @@ impl WaylandState {
             power_menu: None,
             settings: None,
             themed_apps: None,
+            system_modals: system_modals::SystemModals::default(),
             dnd: ctx.initial_dnd,
             caffeine: false,
             wifi: WifiState::default(),
@@ -667,6 +663,7 @@ impl WaylandState {
         self.close_power_menu();
         self.close_settings();
         self.close_themed_apps();
+        self.close_system_modals();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
