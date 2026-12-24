@@ -213,7 +213,7 @@ pub fn draw_launcher(
         palette.surface,
     );
     let footer_hints = match state.tab() {
-        LauncherTab::Apps => "TAB ASCII  ENTER ABRIR  ESC CERRAR",
+        LauncherTab::Apps => "TAB ASCII  ENTER ABRIR  : CMD  ESC CERRAR",
         LauncherTab::Ascii => "TAB CLIP  ENTER COPIAR  ESC CERRAR",
         LauncherTab::Clip => "TAB APPS  ENTER COPIAR  ESC CERRAR",
     };
@@ -238,7 +238,9 @@ pub fn draw_launcher(
     }
 
     if state.match_count() == 0 {
-        let empty_label = if state.tab() == LauncherTab::Clip && state.clipboard_is_empty() {
+        let empty_label = if matches!(state.prefix_action(), Some(PrefixAction::Ipc(_))) {
+            EMPTY_IPC_LABEL
+        } else if state.tab() == LauncherTab::Clip && state.clipboard_is_empty() {
             EMPTY_CLIP_LABEL
         } else {
             EMPTY_MATCHES_LABEL
@@ -266,41 +268,158 @@ pub fn draw_launcher(
             let max_rows_u32 = u32::try_from(MAX_VISIBLE_ROWS).unwrap_or(8);
             let row_h = (list_h / max_rows_u32).max(16);
             if let Some(prefix) = state.prefix_action() {
-                let row_y = list_top;
-                fill_rect(pixmap, search_x, row_y, search_w, row_h, focus_colors.bg);
-                stroke_rect_border(
-                    pixmap,
-                    search_x,
-                    row_y,
-                    search_w,
-                    row_h,
-                    border_px,
-                    focus_colors.border,
-                );
-                if let Some(bar_color) = focus_colors.focus_bar {
-                    fill_rect(pixmap, search_x, row_y, focus_bar_w, row_h, bar_color);
+                match prefix {
+                    PrefixAction::Ipc(_) => {
+                        for (vis_idx, (pos, entry)) in state.visible_ipc().into_iter().enumerate() {
+                            let row_y = list_top.saturating_add(
+                                i32::try_from(
+                                    u32::try_from(vis_idx).unwrap_or(0).saturating_mul(row_h),
+                                )
+                                .unwrap_or(0),
+                            );
+                            let is_selected = pos == state.selected_index();
+                            let is_hovered = state.hovered() == Some(LauncherHitTarget::Item(pos));
+                            if is_selected {
+                                fill_rect(
+                                    pixmap,
+                                    search_x,
+                                    row_y,
+                                    search_w,
+                                    row_h,
+                                    focus_colors.bg,
+                                );
+                                stroke_rect_border(
+                                    pixmap,
+                                    search_x,
+                                    row_y,
+                                    search_w,
+                                    row_h,
+                                    border_px,
+                                    focus_colors.border,
+                                );
+                                if let Some(bar_color) = focus_colors.focus_bar {
+                                    fill_rect(
+                                        pixmap,
+                                        search_x,
+                                        row_y,
+                                        focus_bar_w,
+                                        row_h,
+                                        bar_color,
+                                    );
+                                }
+                            } else if is_hovered {
+                                fill_rect(
+                                    pixmap,
+                                    search_x,
+                                    row_y,
+                                    search_w,
+                                    row_h,
+                                    hover_colors.bg,
+                                );
+                                stroke_rect_border(
+                                    pixmap,
+                                    search_x,
+                                    row_y,
+                                    search_w,
+                                    row_h,
+                                    border_px,
+                                    hover_colors.border,
+                                );
+                            }
+
+                            layout.regions.push(LauncherHitRegion {
+                                x: search_x,
+                                y: row_y,
+                                w: search_w,
+                                h: row_h,
+                                target: LauncherHitTarget::Item(pos),
+                            });
+
+                            let label = format!(": {}", entry.command);
+                            let fg = if is_selected {
+                                focus_colors.fg
+                            } else if is_hovered {
+                                hover_colors.fg
+                            } else {
+                                palette.fg
+                            };
+                            let cmd_w = draw_text_in_band(
+                                pixmap,
+                                text_engine,
+                                row_text_x,
+                                row_y,
+                                row_h,
+                                &label,
+                                fg,
+                            );
+
+                            let desc_x = row_text_x
+                                .saturating_add(i32::try_from(cmd_w).unwrap_or(0))
+                                .saturating_add(scale.snap_px(10.0).max(6));
+                            let max_x = search_x
+                                .saturating_add(i32::try_from(search_w).unwrap_or(0))
+                                .saturating_sub(scale.snap_px(30.0).max(16));
+                            if desc_x < max_x {
+                                let _ = draw_text_in_band(
+                                    pixmap,
+                                    text_engine,
+                                    desc_x,
+                                    row_y,
+                                    row_h,
+                                    entry.description,
+                                    palette.muted,
+                                );
+                            }
+                        }
+                    }
+                    PrefixAction::Shell(_) | PrefixAction::Web(_) => {
+                        let row_y = list_top;
+                        fill_rect(pixmap, search_x, row_y, search_w, row_h, focus_colors.bg);
+                        stroke_rect_border(
+                            pixmap,
+                            search_x,
+                            row_y,
+                            search_w,
+                            row_h,
+                            border_px,
+                            focus_colors.border,
+                        );
+                        if let Some(bar_color) = focus_colors.focus_bar {
+                            fill_rect(pixmap, search_x, row_y, focus_bar_w, row_h, bar_color);
+                        }
+                        layout.regions.push(LauncherHitRegion {
+                            x: search_x,
+                            y: row_y,
+                            w: search_w,
+                            h: row_h,
+                            target: LauncherHitTarget::Item(0),
+                        });
+                        let (label, fg) = match prefix {
+                            PrefixAction::Shell("") => {
+                                ("[ $ ] Escribe un comando...".to_owned(), palette.muted)
+                            }
+                            PrefixAction::Shell(cmd) => {
+                                (format!("[ $ ] Ejecutar: {cmd}"), focus_colors.fg)
+                            }
+                            PrefixAction::Web("") => {
+                                ("[ ? ] Escribe tu búsqueda...".to_owned(), palette.muted)
+                            }
+                            PrefixAction::Web(query) => {
+                                (format!("[ ? ] Buscar en web: {query}"), focus_colors.fg)
+                            }
+                            PrefixAction::Ipc(_) => unreachable!(),
+                        };
+                        let _ = draw_text_in_band(
+                            pixmap,
+                            text_engine,
+                            row_text_x,
+                            row_y,
+                            row_h,
+                            &label,
+                            fg,
+                        );
+                    }
                 }
-                layout.regions.push(LauncherHitRegion {
-                    x: search_x,
-                    y: row_y,
-                    w: search_w,
-                    h: row_h,
-                    target: LauncherHitTarget::Item(0),
-                });
-                let (label, fg) = match prefix {
-                    PrefixAction::Shell("") => {
-                        ("[ $ ] Escribe un comando...".to_owned(), palette.muted)
-                    }
-                    PrefixAction::Shell(cmd) => (format!("[ $ ] Ejecutar: {cmd}"), focus_colors.fg),
-                    PrefixAction::Web("") => {
-                        ("[ ? ] Escribe tu búsqueda...".to_owned(), palette.muted)
-                    }
-                    PrefixAction::Web(query) => {
-                        (format!("[ ? ] Buscar en web: {query}"), focus_colors.fg)
-                    }
-                };
-                let _ =
-                    draw_text_in_band(pixmap, text_engine, row_text_x, row_y, row_h, &label, fg);
             } else {
                 for (vis_idx, (pos, entry)) in state.visible_apps().into_iter().enumerate() {
                     let row_y = list_top.saturating_add(

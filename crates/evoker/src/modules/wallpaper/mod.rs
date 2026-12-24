@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use evoker_core::{
     ShellState,
     config::{Config, expand_tilde},
-    palette::{Palette, PaletteScheme, Rgb},
+    palette::{Palette, PaletteProfile, PaletteScheme, Rgb},
 };
 use smithay_client_toolkit::{
     compositor::{CompositorState, Region},
@@ -61,16 +61,18 @@ pub const ANIMATION_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 pub const PALETTE_THUMBNAIL_MAX_DIM: u32 = 64;
 
 /// Extracts a WCAG AA dynamic [`Palette`] from a [`DecodedImage`] honoring `scheme`
-/// (`Auto`, forced `Dark`, or forced `Light`) while preserving wallpaper hues.
-pub fn extract_palette_from_decoded_with_scheme(
+/// (`Auto`, forced `Dark`, or forced `Light`) and `profile` (`Auto`, `Vivid`, `Wide`,
+/// `Monochrome`).
+pub fn extract_palette_from_decoded_with_options(
     decoded: &DecodedImage,
     scheme: PaletteScheme,
+    profile: PaletteProfile,
 ) -> Result<Palette, ImageError> {
     let (rgb, w, h) = thumbnail_rgb(decoded, PALETTE_THUMBNAIL_MAX_DIM)?;
     let width = usize::try_from(w).unwrap_or(0);
     let height = usize::try_from(h).unwrap_or(0);
-    Ok(Palette::from_rgb_buffer_or_fallback_with_scheme(
-        &rgb, width, height, scheme,
+    Ok(Palette::from_rgb_buffer_or_fallback_with_options(
+        &rgb, width, height, scheme, profile,
     ))
 }
 

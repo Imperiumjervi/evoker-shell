@@ -213,8 +213,8 @@ pub fn draw_settings(
                 ctx,
                 3,
                 y,
-                "Actualizar colores",
-                "[REFRESCAR PALETA]",
+                "Perfil de colores",
+                palette_profile_label(draft.palette.profile),
                 sel == 3,
                 hov == Some(SettingsHit::Row(3)),
                 false,
@@ -228,11 +228,26 @@ pub fn draw_settings(
                 ctx,
                 4,
                 y,
-                "Fuente principal",
-                &draft.general.font_primary,
+                "Actualizar colores",
+                "[REFRESCAR PALETA]",
                 sel == 4,
                 hov == Some(SettingsHit::Row(4)),
-                sel == 4 && state.is_editing_text(),
+                false,
+            );
+            y = y.saturating_add(row_step);
+
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                5,
+                y,
+                "Fuente principal",
+                &draft.general.font_primary,
+                sel == 5,
+                hov == Some(SettingsHit::Row(5)),
+                sel == 5 && state.is_editing_text(),
             );
             y = y.saturating_add(row_step);
 
@@ -242,27 +257,12 @@ pub fn draw_settings(
                 text_engine,
                 &mut layout,
                 ctx,
-                5,
+                6,
                 y,
                 "Tamaño de fuente",
                 &font_size_str,
-                sel == 5,
-                hov,
-            );
-            y = y.saturating_add(row_step);
-
-            draw_key_value_row(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                6,
-                y,
-                "Animaciones",
-                animations_mode_label(draft.general.animations),
                 sel == 6,
-                hov == Some(SettingsHit::Row(6)),
-                false,
+                hov,
             );
             y = y.saturating_add(row_step);
 
@@ -273,11 +273,11 @@ pub fn draw_settings(
                 ctx,
                 7,
                 y,
-                "Terminal predeterminada",
-                &draft.general.terminal,
+                "Animaciones",
+                animations_mode_label(draft.general.animations),
                 sel == 7,
                 hov == Some(SettingsHit::Row(7)),
-                sel == 7 && state.is_editing_text(),
+                false,
             );
             y = y.saturating_add(row_step);
 
@@ -288,14 +288,29 @@ pub fn draw_settings(
                 ctx,
                 8,
                 y,
+                "Terminal predeterminada",
+                &draft.general.terminal,
+                sel == 8,
+                hov == Some(SettingsHit::Row(8)),
+                sel == 8 && state.is_editing_text(),
+            );
+            y = y.saturating_add(row_step);
+
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                9,
+                y,
                 "Bloquear al iniciar sesión",
                 if draft.general.lock_on_startup {
                     "[ON]"
                 } else {
                     "[OFF]"
                 },
-                sel == 8,
-                hov == Some(SettingsHit::Row(8)),
+                sel == 9,
+                hov == Some(SettingsHit::Row(9)),
                 false,
             );
         }
@@ -578,13 +593,48 @@ pub fn draw_settings(
             );
             y = y.saturating_add(row_step).saturating_add(gap_i);
 
+            let nl_str = if draft.night_light.enabled {
+                "[ON]"
+            } else {
+                "[OFF]"
+            };
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                4,
+                y,
+                "Descanso visual (filtro cálido)",
+                nl_str,
+                sel == 4,
+                hov == Some(SettingsHit::Row(4)),
+                false,
+            );
+            y = y.saturating_add(row_step);
+
+            let temp_str = format!("{} K", draft.night_light.temperature);
+            draw_stepper_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                5,
+                y,
+                "Temperatura de color",
+                &temp_str,
+                sel == 5,
+                hov,
+            );
+            y = y.saturating_add(row_step).saturating_add(gap_i);
+
             let _ = draw_text_in_band(
                 pixmap,
                 text_engine,
                 content_x,
                 y,
                 section_h,
-                "OFF desactiva la regla. Guardar sincroniza swayidle.conf (respeta caffeine).",
+                "Descanso visual nativo Wayland (2500-6000 K; menor K = más cálido).",
                 palette.muted,
             );
         }

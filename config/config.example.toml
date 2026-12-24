@@ -19,6 +19,7 @@ current = ""                    # opcional; si vacio usa ultimo state.toml o 1a 
 [palette]
 mode = "auto"                   # "auto" (WCAG AA sobre miniatura) | "fixed"
 scheme = "auto"                 # "auto" (segun luminancia) | "dark" | "light"
+profile = "auto"                # "auto" | "vivid" | "wide" | "monochrome"
 fixed = { bg = "#11161D", surface = "#171F29", chip_bg = "#0A0E14", border = "#2C3B4B", fg = "#E6EDF3", muted = "#7D93A8", accent1 = "#5FC3D9", accent2 = "#5CC9A7" }
 
 [bars]
@@ -80,3 +81,8 @@ lock_timeout_secs = 300         # bloqueo automatico (5 min)
 dpms_timeout_secs = 420         # apagar monitores (7 min)
 suspend_timeout_secs = 0        # suspender equipo por inactividad (0 = desactivado)
 lock_before_sleep = true        # bloquear sesion PAM antes de suspender/cerrar tapa
+
+[night_light]
+# Modo descanso visual nativo Wayland (zwlr_gamma_control_manager_v1; 0 procesos extra).
+enabled = false                 # activar filtro calido al iniciar sesion
+temperature = 4000              # temperatura en Kelvin, rango 2500..6000 (menor = mas calido)

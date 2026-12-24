@@ -677,5 +677,56 @@ fn palette_scheme_request_and_response_round_trip() -> Result<(), IpcError> {
         let encoded = encode_response(&resp)?;
         assert_eq!(decode_response(&encoded)?, resp);
     }
+    for action in [
+        super::PaletteProfileAction::Auto,
+        super::PaletteProfileAction::Vivid,
+        super::PaletteProfileAction::Wide,
+        super::PaletteProfileAction::Monochrome,
+        super::PaletteProfileAction::Cycle,
+        super::PaletteProfileAction::Status,
+    ] {
+        let req = IpcRequest::PaletteProfile { action };
+        let encoded = encode_request(&req)?;
+        assert!(encoded.contains("\"cmd\":\"palette_profile\""));
+        assert_eq!(decode_request(&encoded)?, req);
+    }
+    for profile in crate::palette::PaletteProfile::ALL {
+        let resp = IpcResponse::palette_profile(profile);
+        let encoded = encode_response(&resp)?;
+        assert_eq!(decode_response(&encoded)?, resp);
+    }
+    Ok(())
+}
+
+#[test]
+fn night_light_request_validation_and_response_round_trip() -> Result<(), IpcError> {
+    for action in [
+        super::NightLightAction::On,
+        super::NightLightAction::Off,
+        super::NightLightAction::Toggle,
+        super::NightLightAction::Status,
+        super::NightLightAction::SetTemp { kelvin: 4000 },
+    ] {
+        let req = IpcRequest::NightLight { action };
+        let encoded = encode_request(&req)?;
+        assert!(encoded.contains("\"cmd\":\"night_light\""));
+        assert_eq!(decode_request(&encoded)?, req);
+    }
+
+    let invalid_low = IpcRequest::NightLight {
+        action: super::NightLightAction::SetTemp { kelvin: 1000 },
+    };
+    assert!(matches!(
+        invalid_low.validate(),
+        Err(IpcError::InvalidRequest(_))
+    ));
+
+    let resp = IpcResponse::night_light(true, 4250);
+    let encoded = encode_response(&resp)?;
+    assert_eq!(
+        encoded,
+        "{\"ok\":true,\"enabled\":true,\"temperature\":4250}\n"
+    );
+    assert_eq!(decode_response(&encoded)?, resp);
     Ok(())
 }

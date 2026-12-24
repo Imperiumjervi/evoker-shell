@@ -293,6 +293,17 @@ impl Config {
             }
         }
 
+        if !(NIGHT_LIGHT_TEMP_MIN_K..=NIGHT_LIGHT_TEMP_MAX_K)
+            .contains(&self.night_light.temperature)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "night_light.temperature",
+                value: u64::from(self.night_light.temperature),
+                min: u64::from(NIGHT_LIGHT_TEMP_MIN_K),
+                max: u64::from(NIGHT_LIGHT_TEMP_MAX_K),
+            });
+        }
+
         Ok(())
     }
 }

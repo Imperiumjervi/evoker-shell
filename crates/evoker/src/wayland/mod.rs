@@ -11,6 +11,7 @@ mod launcher;
 mod layer_shell;
 mod lock;
 mod media;
+mod night_light;
 mod notifications;
 mod osd;
 pub mod output;
@@ -30,6 +31,7 @@ mod types;
 use self::ipc::write_palette_json_atomic;
 use self::pointer::{axis_step, logical_to_physical_point};
 mod widgets;
+use self::night_light::NightLightOutputControl;
 use self::osd::audio_change_to_osd;
 
 use std::collections::{BTreeMap, HashMap};
@@ -53,13 +55,13 @@ use evoker_core::{
     ipc::{
         AudioAction, BarTarget, CacheSizesBytes, CalendarAction, CapAction, ClipAction,
         GalleryAction, IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction,
-        MediaAction, MetricsAction, NotesAction, NotificationsAction, OsdAction, OsdKind,
-        PaletteSchemeAction, PomodoroAction, PowerAction, PowerProfileAction, PowerProfileKind,
-        QuickAction, RecAction, SettingsAction, ToggleAction, WeatherAction, WidgetAction,
-        WidgetKind, WidgetTarget, WidgetsStatus,
+        MediaAction, MetricsAction, NightLightAction, NotesAction, NotificationsAction, OsdAction,
+        OsdKind, PaletteProfileAction, PaletteSchemeAction, PomodoroAction, PowerAction,
+        PowerProfileAction, PowerProfileKind, QuickAction, RecAction, SettingsAction, ToggleAction,
+        WeatherAction, WidgetAction, WidgetKind, WidgetTarget, WidgetsStatus,
     },
     lrc::synced_line_at,
-    palette::{Palette, PaletteScheme, Rgb},
+    palette::{Palette, PaletteProfile, PaletteScheme, Rgb},
 };
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
@@ -82,10 +84,13 @@ use smithay_client_toolkit::{
                 wl_surface,
             },
         },
-        protocols_wlr::data_control::v1::client::{
-            zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
-            zwlr_data_control_manager_v1::{self, ZwlrDataControlManagerV1},
-            zwlr_data_control_offer_v1::{self, ZwlrDataControlOfferV1},
+        protocols_wlr::{
+            data_control::v1::client::{
+                zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
+                zwlr_data_control_manager_v1::{self, ZwlrDataControlManagerV1},
+                zwlr_data_control_offer_v1::{self, ZwlrDataControlOfferV1},
+            },
+            gamma_control::v1::client::zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1,
         },
     },
     registry::{ProvidesRegistryState, RegistryState},
@@ -200,7 +205,7 @@ use crate::modules::tray_popup::{
 };
 use crate::modules::wallpaper::{
     ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
-    WallpaperSurfaceContext, extract_palette_from_decoded_with_scheme,
+    WallpaperSurfaceContext, extract_palette_from_decoded_with_options,
 };
 use crate::modules::widgets::{
     NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget, NotesWidgetState, NowPlayingHitTarget,
@@ -261,6 +266,10 @@ pub struct WaylandState {
     compositor: CompositorState,
     layer_shell: LayerShell,
     session_lock_manager: Option<ExtSessionLockManagerV1>,
+    gamma_control_manager: Option<ZwlrGammaControlManagerV1>,
+    night_light_controls: HashMap<u64, NightLightOutputControl>,
+    night_light_enabled_override: Option<bool>,
+    night_light_temp_override: Option<u16>,
     fractional_scaling: Option<(WpFractionalScaleManagerV1, WpViewporter)>,
     tracker: OutputTracker,
     output_ids: HashMap<ObjectId, u64>,
@@ -357,6 +366,7 @@ pub struct WaylandState {
     home_dir: Option<PathBuf>,
     palette: Palette,
     palette_scheme_override: Option<PaletteScheme>,
+    palette_profile_override: Option<PaletteProfile>,
     last_exported_palette: Option<Palette>,
     palette_transition: Option<PaletteTransition>,
     loop_handle: Option<LoopHandle<'static, Self>>,
@@ -378,6 +388,9 @@ impl WaylandState {
         let layer_shell = LayerShell::bind(globals, qh).map_err(|e| global_err(&e))?;
         let session_lock_manager = globals
             .bind::<ExtSessionLockManagerV1, _, _>(qh, 1..=1, ())
+            .ok();
+        let gamma_control_manager = globals
+            .bind::<ZwlrGammaControlManagerV1, _, _>(qh, 1..=1, ())
             .ok();
 
         // Bind fractional scaling + viewporter only as a pair; otherwise degrade cleanly to
@@ -452,6 +465,10 @@ impl WaylandState {
             compositor,
             layer_shell,
             session_lock_manager,
+            gamma_control_manager,
+            night_light_controls: HashMap::new(),
+            night_light_enabled_override: ctx.initial_night_light_enabled_override,
+            night_light_temp_override: ctx.initial_night_light_temp_override,
             fractional_scaling,
             tracker: OutputTracker::new(),
             output_ids: HashMap::new(),
@@ -548,6 +565,7 @@ impl WaylandState {
             home_dir: ctx.home_dir,
             palette: ctx.palette,
             palette_scheme_override: ctx.initial_palette_scheme_override,
+            palette_profile_override: ctx.initial_palette_profile_override,
             last_exported_palette: None,
             palette_transition: None,
             loop_handle: None,
@@ -689,6 +707,10 @@ impl WaylandState {
         if let Some((frac_mgr, viewporter)) = self.fractional_scaling.take() {
             frac_mgr.destroy();
             viewporter.destroy();
+        }
+        self.destroy_all_night_light_controls();
+        if let Some(gamma_mgr) = self.gamma_control_manager.take() {
+            gamma_mgr.destroy();
         }
         if let Some(lock_mgr) = self.session_lock_manager.take() {
             lock_mgr.destroy();

@@ -381,6 +381,14 @@ pub(super) fn step_u16(value: u16, dir: i32, min: u16, max: u16) -> u16 {
     }
 }
 
+pub(super) fn step_u16_by(value: u16, dir: i32, step: u16, min: u16, max: u16) -> u16 {
+    if dir < 0 {
+        value.saturating_sub(step).clamp(min, max)
+    } else {
+        value.saturating_add(step).clamp(min, max)
+    }
+}
+
 pub(super) fn step_u32(value: u32, dir: i32, step: u32, min: u32, max: u32) -> u32 {
     if dir < 0 {
         value.saturating_sub(step).clamp(min, max)
@@ -426,6 +434,17 @@ pub(super) fn cycle_palette_scheme(current: PaletteScheme, dir: i32) -> PaletteS
         (pos + 1) % ALL.len()
     };
     ALL[next]
+}
+
+pub(super) fn cycle_palette_profile(current: PaletteProfile, dir: i32) -> PaletteProfile {
+    let all = PaletteProfile::ALL;
+    let pos = all.iter().position(|&p| p == current).unwrap_or(0);
+    let next = if dir < 0 {
+        (pos + all.len() - 1) % all.len()
+    } else {
+        (pos + 1) % all.len()
+    };
+    all[next]
 }
 
 pub(super) fn cycle_rec_audio(current: RecAudioMode, dir: i32) -> RecAudioMode {
@@ -507,6 +526,16 @@ pub(super) const fn palette_scheme_label(scheme: PaletteScheme) -> &'static str 
         PaletteScheme::Auto => "automático",
         PaletteScheme::Dark => "oscuro",
         PaletteScheme::Light => "claro",
+    }
+}
+
+#[must_use]
+pub(super) const fn palette_profile_label(profile: PaletteProfile) -> &'static str {
+    match profile {
+        PaletteProfile::Auto => "auto",
+        PaletteProfile::Vivid => "vivo",
+        PaletteProfile::Wide => "amplia",
+        PaletteProfile::Monochrome => "monocromo",
     }
 }
 

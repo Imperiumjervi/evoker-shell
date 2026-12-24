@@ -9,12 +9,14 @@ SKIP_BUILD=0
 UNINSTALL=0
 APP_THEMES=ask
 INSTALL_SDDM=0
+INSTALL_DEPS=0
 
 usage() {
     cat <<USAGE
 Usage: sh scripts/install.sh [OPTIONS]
 
 Options:
+  --install-deps       Install build and optional runtime dependencies for detected distro (prompts for sudo)
   --skip-build         Install existing target/release/evoker without running cargo
   --prefix DIR         Install prefix (default: ~/.local)
   --with-app-themes    Install optional isolated app theming hooks (kitty/foot/alacritty/btop/GTK/Qt/Vesktop/Spicetify)
@@ -27,6 +29,7 @@ USAGE
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --install-deps)    INSTALL_DEPS=1 ;;
         --skip-build)      SKIP_BUILD=1 ;;
         --uninstall)       UNINSTALL=1 ;;
         --with-app-themes) APP_THEMES=yes ;;
@@ -60,6 +63,45 @@ if [ "$UNINSTALL" -eq 1 ]; then
     rmdir "$HOOKS_DIR" 2>/dev/null || true
     echo "Removed $BIN_DST and Evoker hooks (kept $CFG_DIR/config.toml)"
     exit 0
+fi
+
+install_distro_deps() {
+    if command -v sudo >/dev/null 2>&1; then
+        ELEV="sudo"
+    elif [ "$(id -u)" -eq 0 ]; then
+        ELEV=""
+    else
+        echo "error: --install-deps requiere root o sudo." >&2
+        exit 1
+    fi
+
+    if command -v pacman >/dev/null 2>&1; then
+        echo "==> Instalando dependencias para Arch/CachyOS (pacman)..."
+        # shellcheck disable=SC2086
+        $ELEV pacman -S --needed pkgconf pam libpulse wireplumber brightnessctl swayidle wf-recorder ffmpeg power-profiles-daemon ttf-jetbrains-mono python
+    elif command -v emerge >/dev/null 2>&1; then
+        echo "==> Instalando dependencias para Gentoo (emerge)..."
+        # shellcheck disable=SC2086
+        $ELEV emerge --noreplace dev-util/pkgconf sys-libs/pam media-libs/libpulse media-video/wireplumber app-misc/brightnessctl gui-apps/swayidle media-video/wf-recorder media-video/ffmpeg sys-power/power-profiles-daemon media-fonts/jetbrains-mono
+    elif command -v dnf >/dev/null 2>&1; then
+        echo "==> Instalando dependencias para Fedora (dnf)..."
+        # shellcheck disable=SC2086
+        $ELEV dnf install -y pkgconf-pkg-config pam-devel pulseaudio-libs-devel wireplumber brightnessctl swayidle wf-recorder ffmpeg-free power-profiles-daemon jetbrains-mono-fonts-all python3
+    elif command -v apt-get >/dev/null 2>&1; then
+        echo "==> Instalando dependencias para Debian/Ubuntu (apt-get)..."
+        # shellcheck disable=SC2086
+        $ELEV apt-get update && $ELEV apt-get install -y pkg-config libpam0g-dev libpulse-dev wireplumber brightnessctl swayidle wf-recorder ffmpeg power-profiles-daemon fonts-jetbrains-mono python3
+    elif command -v xbps-install >/dev/null 2>&1; then
+        echo "==> Instalando dependencias para Void Linux (xbps-install)..."
+        # shellcheck disable=SC2086
+        $ELEV xbps-install -S pkg-config pam-devel pulseaudio-devel wireplumber brightnessctl swayidle wf-recorder ffmpeg power-profiles-daemon font-jetbrains-mono-ttf python3
+    else
+        echo "aviso: gestor de paquetes no reconocido; instala manualmente pkg-config, libpam, libpulse, brightnessctl, swayidle, wf-recorder, ffmpeg y JetBrains Mono." >&2
+    fi
+}
+
+if [ "$INSTALL_DEPS" -eq 1 ]; then
+    install_distro_deps
 fi
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
@@ -146,6 +188,8 @@ check_bin ffmpeg "optional: auto-remux .mkv to .mp4"
 check_bin powerprofilesctl "optional: power profiles"
 check_bin swayidle "optional: auto lock/idle"
 check_bin python3 "optional: dynamic app theming hooks"
+printf "  [INFO] %-20s (%s)\n" "night-light" "native Wayland zwlr_gamma_control_manager_v1 (0 extra deps)"
+printf "  [TIP]  Run 'sh scripts/install.sh --install-deps' to install missing system packages automatically.\n"
 
 FONT_FOUND=""
 for fp in \

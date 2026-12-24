@@ -332,6 +332,7 @@ fn save_atomic_round_trip_and_rejects_invalid_without_modifying_file() {
     custom.general.terminal = "kitty".to_owned();
     custom.palette.mode = PaletteMode::Fixed;
     custom.palette.scheme = PaletteScheme::Light;
+    custom.palette.profile = PaletteProfile::Vivid;
     custom.bars.height = 30;
     custom.bars.always_visible = false;
     custom.widgets.enabled = vec![super::WidgetKind::Pomodoro, super::WidgetKind::Ping];
@@ -342,6 +343,8 @@ fn save_atomic_round_trip_and_rejects_invalid_without_modifying_file() {
     custom.idle.dpms_timeout_secs = 900;
     custom.idle.suspend_timeout_secs = 1800;
     custom.idle.lock_before_sleep = false;
+    custom.night_light.enabled = true;
+    custom.night_light.temperature = 3500;
 
     custom.save_atomic(&cfg_path).expect("save_atomic");
     let reloaded = Config::from_file(&cfg_path).expect("from_file");
@@ -379,6 +382,29 @@ fn palette_scheme_defaults_custom_and_rejects_unknown_value() -> Result<(), Conf
 
     assert!(matches!(
         Config::from_toml_str("[palette]\nscheme = \"sepia\"\n"),
+        Err(ConfigError::Toml(_))
+    ));
+    assert_eq!(defaults.palette.profile, PaletteProfile::Auto);
+    assert_eq!(
+        Config::from_toml_str("[palette]\nprofile = \"vivid\"\n")?
+            .palette
+            .profile,
+        PaletteProfile::Vivid
+    );
+    assert_eq!(
+        Config::from_toml_str("[palette]\nprofile = \"wide\"\n")?
+            .palette
+            .profile,
+        PaletteProfile::Wide
+    );
+    assert_eq!(
+        Config::from_toml_str("[palette]\nprofile = \"monochrome\"\n")?
+            .palette
+            .profile,
+        PaletteProfile::Monochrome
+    );
+    assert!(matches!(
+        Config::from_toml_str("[palette]\nprofile = \"neon\"\n"),
         Err(ConfigError::Toml(_))
     ));
     Ok(())
@@ -447,6 +473,43 @@ lock_before_sleep = false
     ));
     assert!(matches!(
         Config::from_toml_str("[idle]\nunknown_key = 10\n"),
+        Err(ConfigError::Toml(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn night_light_section_defaults_custom_and_rejects_out_of_range() -> Result<(), ConfigError> {
+    let defaults = Config::from_toml_str("")?;
+    assert!(!defaults.night_light.enabled);
+    assert_eq!(defaults.night_light.temperature, NIGHT_LIGHT_TEMP_DEFAULT_K);
+
+    let custom = Config::from_toml_str("[night_light]\nenabled = true\ntemperature = 3750\n")?;
+    assert!(custom.night_light.enabled);
+    assert_eq!(custom.night_light.temperature, 3750);
+
+    assert!(matches!(
+        Config::from_toml_str(&format!(
+            "[night_light]\ntemperature = {}\n",
+            NIGHT_LIGHT_TEMP_MIN_K - 1
+        )),
+        Err(ConfigError::OutOfRange {
+            field: "night_light.temperature",
+            ..
+        })
+    ));
+    assert!(matches!(
+        Config::from_toml_str(&format!(
+            "[night_light]\ntemperature = {}\n",
+            NIGHT_LIGHT_TEMP_MAX_K + 1
+        )),
+        Err(ConfigError::OutOfRange {
+            field: "night_light.temperature",
+            ..
+        })
+    ));
+    assert!(matches!(
+        Config::from_toml_str("[night_light]\nunknown_key = true\n"),
         Err(ConfigError::Toml(_))
     ));
     Ok(())
