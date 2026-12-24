@@ -1,7 +1,10 @@
 //! Desktop TUI widgets (`Layer::Bottom`) drawing, layout bounds, creation, and dragging.
 
+mod ai;
 mod pointer;
 mod timers;
+
+pub(super) use self::ai::AiWidgetSlot;
 
 use super::*;
 use crate::sources::mpris::format_duration_mmss;
@@ -251,6 +254,7 @@ impl WaylandState {
                 },
             )?;
         }
+        self.draw_ai_widget_if_dirty()?;
         Ok(())
     }
 
@@ -265,6 +269,7 @@ impl WaylandState {
             WidgetKind::Weather => (WIDGET_WIDTH, WEATHER_HEIGHT),
             WidgetKind::Calendar => (WIDGET_WIDTH, CALENDAR_WIDGET_HEIGHT),
             WidgetKind::Clipboard => (WIDGET_WIDTH, CLIPBOARD_WIDGET_HEIGHT),
+            WidgetKind::Ai => (AI_WIDGET_WIDTH, AI_WIDGET_HEIGHT),
         }
     }
 
@@ -331,6 +336,7 @@ impl WaylandState {
             ),
             WidgetKind::Calendar => (right_x.saturating_sub(wi).saturating_sub(mx), top_y),
             WidgetKind::Clipboard => (left_x.saturating_add(wi).saturating_add(mx), bottom_y),
+            WidgetKind::Ai => (right_x, bottom_y),
         };
         clamp_widget_pos(raw_x, raw_y, w, h, out_w, out_h, top_inset, bottom_inset)
     }
@@ -383,7 +389,7 @@ impl WaylandState {
         layer.set_margin(pos.y, 0, 0, pos.x);
         layer.set_size(size.0, size.1);
         layer.set_exclusive_zone(0);
-        let kb_mode = if kind == WidgetKind::Notes {
+        let kb_mode = if matches!(kind, WidgetKind::Notes | WidgetKind::Ai) {
             KeyboardInteractivity::OnDemand
         } else {
             KeyboardInteractivity::None
@@ -415,6 +421,7 @@ impl WaylandState {
             WidgetKind::Weather => self.weather_widget.is_some(),
             WidgetKind::Calendar => self.calendar_widget.is_some(),
             WidgetKind::Clipboard => self.clipboard_widget.is_some(),
+            WidgetKind::Ai => self.ai_widget.surface.is_some(),
         }
     }
 
@@ -429,6 +436,7 @@ impl WaylandState {
             WidgetKind::Weather => self.weather_widget.as_ref().map(|w| w.output_id),
             WidgetKind::Calendar => self.calendar_widget.as_ref().map(|w| w.output_id),
             WidgetKind::Clipboard => self.clipboard_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Ai => self.ai_widget.surface.as_ref().map(|w| w.output_id),
         }
     }
 
@@ -521,6 +529,14 @@ impl WaylandState {
                     layout: WidgetLayout::default(),
                 });
             }
+            WidgetKind::Ai => {
+                self.ai_widget.surface = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+            }
         }
         Ok(())
     }
@@ -572,6 +588,11 @@ impl WaylandState {
                 self.clipboard_widget = None;
                 self.clipboard_hovered = None;
                 self.clipboard_copied_index = None;
+            }
+            WidgetKind::Ai => {
+                self.ai_widget.surface = None;
+                self.ai_widget.state.focused = false;
+                self.ai_widget.state.set_hovered(None);
             }
         }
     }
@@ -665,6 +686,11 @@ impl WaylandState {
                 .and_then(|s| s.surface.layer.as_ref()),
             WidgetKind::Clipboard => self
                 .clipboard_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::Ai => self
+                .ai_widget
+                .surface
                 .as_ref()
                 .and_then(|s| s.surface.layer.as_ref()),
         };

@@ -393,6 +393,6 @@ impl WaylandState {
             return true;
         }
 
-        false
+        self.handle_ai_widget_pointer(event)
     }
 }

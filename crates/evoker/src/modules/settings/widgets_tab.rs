@@ -1,9 +1,10 @@
 //! Dedicated renderer for the `3:WIDGETS` tab of `evoker:settings`.
 //!
-//! Renders all 9 desktop widget toggles in a compact 2-column grid followed by Pomodoro and
-//! Ping parameters so everything fits cleanly with zero scrolling.
+//! Renders all 10 desktop widget toggles in a compact 2-column grid followed by Pomodoro,
+//! Ping, and AI Assistant parameters so everything fits cleanly with zero scrolling.
 
 use super::*;
+use crate::sources::ai::mask_api_key;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_widgets_tab(
@@ -17,13 +18,18 @@ pub(super) fn draw_widgets_tab(
     hov: Option<SettingsHit>,
     editing_text: bool,
     start_y: i32,
-    row_step: i32,
+    _row_step: i32,
 ) {
-    let toggle_h = u32::try_from(scale.snap_px(24.0).max(18)).unwrap_or(24);
-    let toggle_gap = scale.snap_px(3.0).max(1);
+    let toggle_h = u32::try_from(scale.snap_px(22.0).max(16)).unwrap_or(22);
+    let toggle_gap = scale.snap_px(2.0).max(1);
     let toggle_step = i32::try_from(toggle_h)
-        .unwrap_or(24)
+        .unwrap_or(22)
         .saturating_add(toggle_gap);
+    let param_h = u32::try_from(scale.snap_px(24.0).max(18)).unwrap_or(24);
+    let param_gap = scale.snap_px(3.0).max(2);
+    let param_step = i32::try_from(param_h)
+        .unwrap_or(24)
+        .saturating_add(param_gap);
     let col_gap_i = scale.snap_px(6.0).max(4);
     let col_gap_u = u32::try_from(col_gap_i).unwrap_or(6);
     let col_w = base_ctx
@@ -49,6 +55,10 @@ pub(super) fn draw_widgets_tab(
         content_x: right_x,
         content_w: right_w,
         row_h: toggle_h,
+        ..base_ctx
+    };
+    let param_ctx = DrawCtx {
+        row_h: param_h,
         ..base_ctx
     };
 
@@ -105,7 +115,7 @@ pub(super) fn draw_widgets_tab(
         pixmap,
         text_engine,
         layout,
-        base_ctx,
+        param_ctx,
         wbase,
         y,
         tr_settings(SettingsKey::WidgetPomoWork),
@@ -113,14 +123,14 @@ pub(super) fn draw_widgets_tab(
         sel == wbase,
         hov,
     );
-    y = y.saturating_add(row_step);
+    y = y.saturating_add(param_step);
 
     let break_str = format!("{} min", draft.widgets.pomodoro_break_mins);
     draw_stepper_row(
         pixmap,
         text_engine,
         layout,
-        base_ctx,
+        param_ctx,
         wbase + 1,
         y,
         tr_settings(SettingsKey::WidgetPomoBreak),
@@ -128,13 +138,13 @@ pub(super) fn draw_widgets_tab(
         sel == wbase + 1,
         hov,
     );
-    y = y.saturating_add(row_step);
+    y = y.saturating_add(param_step);
 
     draw_key_value_row(
         pixmap,
         text_engine,
         layout,
-        base_ctx,
+        param_ctx,
         wbase + 2,
         y,
         tr_settings(SettingsKey::WidgetPingHost),
@@ -143,19 +153,76 @@ pub(super) fn draw_widgets_tab(
         hov == Some(SettingsHit::Row(wbase + 2)),
         sel == wbase + 2 && editing_text,
     );
-    y = y.saturating_add(row_step);
+    y = y.saturating_add(param_step);
 
     let interval_str = format!("{} ms", draft.widgets.ping_interval_ms);
     draw_stepper_row(
         pixmap,
         text_engine,
         layout,
-        base_ctx,
+        param_ctx,
         wbase + 3,
         y,
         tr_settings(SettingsKey::WidgetPingInterval),
         &interval_str,
         sel == wbase + 3,
         hov,
+    );
+    y = y.saturating_add(param_step);
+
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        param_ctx,
+        wbase + 4,
+        y,
+        tr_settings(SettingsKey::WidgetAiProvider),
+        draft.ai.provider.as_str(),
+        sel == wbase + 4,
+        hov == Some(SettingsHit::Row(wbase + 4)),
+        false,
+    );
+    y = y.saturating_add(param_step);
+
+    let model_shown = if sel == wbase + 5 && editing_text {
+        draft.ai.model.clone()
+    } else if draft.ai.model.trim().is_empty() {
+        format!("auto ({})", draft.ai.provider.default_model())
+    } else {
+        draft.ai.model.clone()
+    };
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        param_ctx,
+        wbase + 5,
+        y,
+        tr_settings(SettingsKey::WidgetAiModel),
+        &model_shown,
+        sel == wbase + 5,
+        hov == Some(SettingsHit::Row(wbase + 5)),
+        sel == wbase + 5 && editing_text,
+    );
+    y = y.saturating_add(param_step);
+
+    let key_shown = if sel == wbase + 6 && editing_text {
+        "•".repeat(draft.ai.api_key.chars().count().min(24))
+    } else {
+        mask_api_key(&draft.ai.api_key)
+    };
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        param_ctx,
+        wbase + 6,
+        y,
+        tr_settings(SettingsKey::WidgetAiApiKey),
+        &key_shown,
+        sel == wbase + 6,
+        hov == Some(SettingsHit::Row(wbase + 6)),
+        sel == wbase + 6 && editing_text,
     );
 }

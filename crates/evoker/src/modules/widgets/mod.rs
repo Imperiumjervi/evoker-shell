@@ -109,6 +109,7 @@ impl<T: Copy> WidgetLayout<T> {
 // 1. Pomodoro Widget
 // ============================================================================
 
+mod ai;
 mod calendar;
 mod chrome;
 mod clipboard;
@@ -120,6 +121,7 @@ mod pomodoro;
 mod system;
 mod weather;
 
+pub use self::ai::*;
 pub use self::calendar::*;
 pub use self::chrome::*;
 pub use self::clipboard::*;

@@ -552,11 +552,12 @@ pub enum WidgetKind {
     Weather,
     Calendar,
     Clipboard,
+    Ai,
 }
 
 impl WidgetKind {
-    /// All nine built-in desktop widgets in deterministic order.
-    pub const ALL: [Self; 9] = [
+    /// All ten built-in desktop widgets in deterministic order.
+    pub const ALL: [Self; 10] = [
         Self::Pomodoro,
         Self::Notes,
         Self::Ping,
@@ -566,6 +567,7 @@ impl WidgetKind {
         Self::Weather,
         Self::Calendar,
         Self::Clipboard,
+        Self::Ai,
     ];
 
     /// Canonical lowercase identifier.
@@ -581,6 +583,7 @@ impl WidgetKind {
             Self::Weather => "weather",
             Self::Calendar => "calendar",
             Self::Clipboard => "clipboard",
+            Self::Ai => "ai",
         }
     }
 
@@ -597,6 +600,7 @@ impl WidgetKind {
             Self::Weather => "widget-weather",
             Self::Calendar => "widget-calendar",
             Self::Clipboard => "widget-clipboard",
+            Self::Ai => "widget-ai",
         }
     }
 }
@@ -633,6 +637,7 @@ where
             "weather" => out.push(WidgetKind::Weather),
             "calendar" => out.push(WidgetKind::Calendar),
             "clipboard" => out.push(WidgetKind::Clipboard),
+            "ai" => out.push(WidgetKind::Ai),
             // Legacy v0.2.0 widget removed for security; ignore cleanly on load.
             "command" => {}
             other => {
@@ -648,6 +653,7 @@ where
                         "weather",
                         "calendar",
                         "clipboard",
+                        "ai",
                     ],
                 ));
             }
@@ -764,8 +770,10 @@ pub struct Config {
     pub night_light: NightLightConfig,
     pub effects: EffectsConfig,
     pub system: SystemConfig,
+    pub ai: AiConfig,
 }
 
+mod ai;
 mod effects;
 mod paths;
 mod persistence;
@@ -776,6 +784,7 @@ mod tests;
 mod tests_stage3;
 mod wallpaper;
 
+pub use self::ai::*;
 pub use self::effects::*;
 pub use self::system::*;
 pub use self::wallpaper::*;

@@ -101,8 +101,9 @@ impl SettingsTab {
             // layout, style, height, rail_width, margin_x, margin_y, module_gap, padding_x, compact_width_pct,
             // border_width, always_visible, show_border, accent_border, show_date, rail_compact + 20 modules
             Self::Bars => bars_tab::BARS_FIXED_ROWS + ALL_BAR_MODULES.len() * 2,
-            // 4 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
-            Self::Widgets => WidgetKind::ALL.len() + 4,
+            // 10 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
+            // + ai.provider + ai.model + ai.api_key
+            Self::Widgets => WidgetKind::ALL.len() + 7,
             // rec_dir, rec_audio, rec_remux_mp4
             Self::Capture => 3,
             // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep,
@@ -451,23 +452,24 @@ impl SettingsState {
     }
 
     fn is_text_row(&self, idx: usize) -> bool {
-        let ping_host_row = WidgetKind::ALL.len() + 2;
+        let wbase = WidgetKind::ALL.len();
         matches!(
             (self.tab, idx),
             (SettingsTab::General, 0 | 5 | 8) | (SettingsTab::Capture, 0)
-        ) || (self.tab == SettingsTab::Widgets && idx == ping_host_row)
+        ) || (self.tab == SettingsTab::Widgets
+            && (idx == wbase + 2 || idx == wbase + 5 || idx == wbase + 6))
             || (self.tab == SettingsTab::System && system_tab::is_system_text_row(idx))
     }
 
     fn active_text_mut(&mut self) -> Option<&mut String> {
-        let ping_host_row = WidgetKind::ALL.len() + 2;
+        let wbase = WidgetKind::ALL.len();
         match (self.tab, self.selected) {
             (SettingsTab::General, 0) => Some(&mut self.draft.wallpaper.dir),
             (SettingsTab::General, 5) => Some(&mut self.draft.general.font_primary),
             (SettingsTab::General, 8) => Some(&mut self.draft.general.terminal),
-            (SettingsTab::Widgets, i) if i == ping_host_row => {
-                Some(&mut self.draft.widgets.ping_host)
-            }
+            (SettingsTab::Widgets, i) if i == wbase + 2 => Some(&mut self.draft.widgets.ping_host),
+            (SettingsTab::Widgets, i) if i == wbase + 5 => Some(&mut self.draft.ai.model),
+            (SettingsTab::Widgets, i) if i == wbase + 6 => Some(&mut self.draft.ai.api_key),
             (SettingsTab::Capture, 0) => Some(&mut self.draft.capture.rec_dir),
             (SettingsTab::System, i) => system_tab::system_text_mut(&mut self.draft.system, i),
             _ => None,
@@ -517,6 +519,10 @@ impl SettingsState {
             (SettingsTab::Widgets, i) if i < WidgetKind::ALL.len() => {
                 let kind = WidgetKind::ALL[i];
                 toggle_widget_kind(&mut self.draft.widgets.enabled, kind);
+                SettingsOutcome::Redraw
+            }
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 4 => {
+                self.draft.ai.provider = self.draft.ai.provider.cycle(1);
                 SettingsOutcome::Redraw
             }
             (SettingsTab::Capture, 1) => {
@@ -636,6 +642,11 @@ impl SettingsState {
                     self.draft.widgets.ping_interval_ms = next;
                     self.banner = None;
                 }
+                true
+            }
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 4 => {
+                self.draft.ai.provider = self.draft.ai.provider.cycle(dir);
+                self.banner = None;
                 true
             }
             (SettingsTab::Capture, 1) => {

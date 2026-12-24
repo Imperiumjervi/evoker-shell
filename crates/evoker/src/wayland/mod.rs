@@ -207,6 +207,7 @@ use crate::modules::wallpaper::{
     WallpaperSurfaceContext, extract_palette_from_decoded_with_options,
 };
 use crate::modules::widgets::{
+    AI_WIDGET_HEIGHT, AI_WIDGET_WIDTH, AiHitTarget, AiWidgetMeta, AiWidgetState,
     CALENDAR_WIDGET_HEIGHT, CLIPBOARD_WIDGET_HEIGHT, CLIPBOARD_WIDGET_MAX_ITEMS, CLOCK_HEIGHT,
     CalendarWidgetHitTarget, CalendarWidgetState, ClipboardWidgetHitTarget, ClipboardWidgetView,
     ClockHitTarget, ClockWidgetView, NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget,
@@ -214,9 +215,10 @@ use crate::modules::widgets::{
     PingHitTarget, PingWidgetState, PomodoroHitTarget, PomodoroWidgetState, SYSTEM_HEIGHT,
     SystemHitTarget, SystemWidgetView, WEATHER_HEIGHT, WIDGET_WIDTH, WeatherHitTarget,
     WeatherWidgetView, WidgetBgEvent, WidgetLayout, WidgetPosition, WidgetsLayoutStore,
-    clamp_widget_pos, draw_calendar_widget, draw_clipboard_widget, draw_clock_widget,
-    draw_notes_widget, draw_now_playing_widget, draw_ping_widget, draw_pomodoro_widget,
-    draw_system_widget, draw_weather_widget, is_widget_header_y, spawn_ping_probe,
+    clamp_widget_pos, draw_ai_widget, draw_calendar_widget, draw_clipboard_widget,
+    draw_clock_widget, draw_notes_widget, draw_now_playing_widget, draw_ping_widget,
+    draw_pomodoro_widget, draw_system_widget, draw_weather_widget, is_widget_header_y,
+    spawn_ping_probe,
 };
 use crate::modules::{
     bar_bottom::{self, BottomHitTarget, BottomLayout},
@@ -335,6 +337,7 @@ pub struct WaylandState {
     clipboard_widget: Option<WidgetSurface<ClipboardWidgetHitTarget>>,
     clipboard_hovered: Option<ClipboardWidgetHitTarget>,
     clipboard_copied_index: Option<usize>,
+    ai_widget: widgets::AiWidgetSlot,
     widgets_layout: WidgetsLayoutStore,
     widget_drag: Option<(WidgetKind, WidgetPosition, f64, f64)>,
     pomodoro_state: PomodoroWidgetState,
@@ -551,6 +554,7 @@ impl WaylandState {
             clipboard_widget: None,
             clipboard_hovered: None,
             clipboard_copied_index: None,
+            ai_widget: widgets::AiWidgetSlot::default(),
             widgets_layout,
             widget_drag: None,
             pomodoro_state,
@@ -753,35 +757,6 @@ impl WaylandState {
             lock_mgr.destroy();
         }
     }
-
-    // ---- Power profile popup (`evoker:power-profile`) + modal (`evoker:power`) --------------
-
-    // ---- Quick Panel (`evoker:quick`), DND, Caffeine, Wi-Fi & Bluetooth ---------------------
-
-    // ---- System Tray popup (`evoker:tray`) --------------------------------------------------
-
-    // ---- Now Playing (`evoker:media`) + Lyrics (`evoker:lyrics`) + HTTP worker --------------
-
-    // ---- Calendar/Weather (`evoker:calendar`), Audio (`evoker:audio`), Metrics (`evoker:metrics`) ----
-
-    // ---- Stage 4A Desktop TUI Widgets (`Layer::Bottom`, `evoker:widget-*`) ----------------
-    // (implemented in `wayland/widgets/`)
-
-    // ---- native ext-session-lock-v1 lockscreen (T16) -------------------------------------
-
-    // ---- Ephemeral unified OSD (`evoker:osd`) ---------------------------------------------
-
-    // ---- Ephemeral TUI notifications (`evoker:notifications`) -----------------------------
-
-    // ---- Ephemeral launcher (`evoker:launcher`) -------------------------------------------
-
-    // ---- Ephemeral gallery (`evoker:gallery`) + keyboard dispatch -------------------------
-
-    // ---- `niri` source -------------------------------------------------------------------
-
-    // ---- clock source --------------------------------------------------------------------
-
-    // ---- system D-Bus (UPower + logind LockedHint), audio, and metrics -------------------
 }
 
 impl Drop for WaylandState {

@@ -232,6 +232,12 @@ impl WaylandState {
                     w.surface.scale = scale;
                     w.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut w) = self.ai_widget.surface
+                    && w.output_id == id
+                {
+                    w.surface.scale = scale;
+                    w.surface.redraw.mark_dirty();
+                }
                 if let Some(ref mut osd) = self.osd
                     && osd.output_id == id
                 {
@@ -367,6 +373,14 @@ impl WaylandState {
                     .is_some_and(|w| w.output_id == id)
                 {
                     self.hide_widget(WidgetKind::Clipboard);
+                }
+                if self
+                    .ai_widget
+                    .surface
+                    .as_ref()
+                    .is_some_and(|w| w.output_id == id)
+                {
+                    self.hide_widget(WidgetKind::Ai);
                 }
                 if self.launcher.as_ref().is_some_and(|l| l.output_id == id) {
                     self.close_launcher();
@@ -544,6 +558,13 @@ impl WaylandState {
             })
             .or_else(|| {
                 self.clipboard_widget
+                    .as_ref()
+                    .filter(|w| w.surface.matches_wl_surface(surface))
+                    .map(|w| w.output_id)
+            })
+            .or_else(|| {
+                self.ai_widget
+                    .surface
                     .as_ref()
                     .filter(|w| w.surface.matches_wl_surface(surface))
                     .map(|w| w.output_id)

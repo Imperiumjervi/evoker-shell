@@ -222,6 +222,7 @@ pub enum WidgetTarget {
     Weather,
     Calendar,
     Clipboard,
+    Ai,
     All,
 }
 

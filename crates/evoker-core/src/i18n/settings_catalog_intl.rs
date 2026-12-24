@@ -381,6 +381,15 @@ pub(super) const fn tr_settings_intl(lang: ResolvedLang, key: SettingsKey) -> &'
             "クリップボード",
             "剪贴板"
         ),
+        K::WidgetAi => s2!(
+            lang,
+            "ИИ-ассистент",
+            "Asystent AI",
+            "AI-assistent",
+            "AI Asistan",
+            "AIアシスタント",
+            "AI 助手"
+        ),
         K::WidgetPomoWork => s2!(
             lang,
             "Помодоро: время фокуса",

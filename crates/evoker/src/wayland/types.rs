@@ -278,6 +278,9 @@ pub(super) enum PendingHttpKind {
         expected_duration_secs: Option<u64>,
     },
     Weather,
+    AiChat {
+        provider: evoker_core::config::AiProvider,
+    },
 }
 
 /// Ephemeral `evoker:osd` overlay state (`300x72 px`); owns a dedicated `wl_shm` `SlotPool`
