@@ -32,6 +32,69 @@ impl WallpaperController {
         self.current_path.as_deref()
     }
 
+    /// Returns `(physical_size, stream_size)` for the first configured output, honoring
+    /// `scale_pct` whenever `wp_viewporter` is available for zero-CPU GPU upscaling.
+    #[must_use]
+    pub fn primary_live_target(&self, scale_pct: u8) -> Option<((u32, u32), (u32, u32))> {
+        self.outputs.values().find_map(|entry| {
+            let (pw, ph) = entry.effective_physical_size()?;
+            let stream = crate::sources::live_wallpaper::compute_live_stream_size(
+                pw,
+                ph,
+                scale_pct,
+                entry.viewport.is_some(),
+            );
+            Some(((pw, ph), stream))
+        })
+    }
+
+    /// Paints one decoded live frame onto every output matching `phys_size`, using `wp_viewporter`
+    /// GPU scaling and a bounded 2-slot SHM double-buffer (zero `memfd` growth).
+    pub fn paint_live_frame(
+        &mut self,
+        phys_w: u32,
+        phys_h: u32,
+        stream_w: u32,
+        stream_h: u32,
+        bgra: &[u8],
+    ) {
+        for entry in self.outputs.values_mut() {
+            if entry.effective_physical_size() != Some((phys_w, phys_h)) {
+                continue;
+            }
+            if stream_w != phys_w || stream_h != phys_h {
+                let Some(ref vp) = entry.viewport else {
+                    continue;
+                };
+                if let Some((lw, lh)) = entry.logical_size
+                    && let (Ok(ilw), Ok(ilh)) = (i32::try_from(lw), i32::try_from(lh))
+                {
+                    vp.set_destination(ilw, ilh);
+                }
+            }
+            if let Some(ref layer) = entry.layer {
+                let wl_surface = layer.wl_surface();
+                if entry.viewport.is_some() {
+                    wl_surface.set_buffer_scale(1);
+                }
+                let _ = entry
+                    .canvas
+                    .paint_live_bgra(wl_surface, stream_w, stream_h, bgra);
+            }
+        }
+    }
+
+    /// Releases live double-buffer SHM pools across all outputs (closing `memfd`s immediately).
+    /// When `redraw_poster == true`, marks configured outputs dirty so the static poster repaints.
+    pub fn reset_live_pools(&mut self, redraw_poster: bool) {
+        for entry in self.outputs.values_mut() {
+            entry.canvas.reset_live_buffers();
+            if redraw_poster && entry.logical_size.is_some() {
+                entry.dirty = true;
+            }
+        }
+    }
+
     /// Total heap bytes currently held by wallpaper pixel buffers (`0` at rest).
     #[must_use]
     pub fn heap_buffer_bytes(&self) -> u64 {

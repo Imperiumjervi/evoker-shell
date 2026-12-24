@@ -4,7 +4,7 @@ use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 use smithay_client_toolkit::reexports::client::protocol::{wl_shm, wl_surface::WlSurface};
 use smithay_client_toolkit::shm::{
     Shm,
-    slot::{CreateBufferError, SlotPool},
+    slot::{Buffer, CreateBufferError, SlotPool},
 };
 use tiny_skia::Pixmap;
 
@@ -124,12 +124,24 @@ impl ProvidesBoundGlobal<wl_shm::WlShm, 1> for BoundShm {
     }
 }
 
+/// Fixed 2-slot double-buffered SHM ring for live wallpapers: prevents `SlotPool` memfd growth
+/// and per-frame `wl_buffer` churn by reusing two pre-allocated buffers and skipping frames while
+/// both slots are still held by the compositor.
+struct LiveShmRing {
+    width: u32,
+    height: u32,
+    pool: SlotPool,
+    slots: [Buffer; 2],
+    next_slot: usize,
+}
+
 /// Owns the `wl_shm` pool; dropping it destroys the pool.
 /// Recreates the underlying `SlotPool` whenever physical dimensions `(width, height)` change.
 pub struct ShmCanvas {
     shm: BoundShm,
     pool: SlotPool,
     resize: PoolResizeTracker,
+    live_ring: Option<LiveShmRing>,
 }
 
 impl ShmCanvas {
@@ -141,10 +153,17 @@ impl ShmCanvas {
             shm: bound,
             pool,
             resize: PoolResizeTracker::default(),
+            live_ring: None,
         })
     }
 
+    /// Drops the live double-buffer `SlotPool` and closes its `memfd` immediately.
+    pub fn reset_live_buffers(&mut self) {
+        self.live_ring = None;
+    }
+
     fn prepare_pool(&mut self, width: u32, height: u32) -> Result<BufferLayout, ShmError> {
+        self.live_ring = None;
         let prev = self.resize;
         let (layout, action) = self.resize.prepare(width, height)?;
         if let PoolResizeAction::Recreate { initial_bytes } = action {
@@ -344,6 +363,78 @@ impl ShmCanvas {
         surface.damage_buffer(0, 0, layout.width, layout.height);
         surface.commit();
         Ok(())
+    }
+
+    /// Copies a live-wallpaper `BGRA` frame into a fixed 2-slot double-buffered `wl_shm` ring.
+    ///
+    /// Returns `Ok(true)` when painted and committed, or `Ok(false)` when both slots are still
+    /// locked by the compositor (skipping the frame with zero allocation and zero `memfd` growth).
+    pub fn paint_live_bgra(
+        &mut self,
+        surface: &WlSurface,
+        width: u32,
+        height: u32,
+        src_bgra: &[u8],
+    ) -> Result<bool, ShmError> {
+        let layout = buffer_layout(width, height)?;
+        let src = src_bgra
+            .get(..layout.len)
+            .ok_or(RenderError::DestinationTooSmall {
+                expected_bytes: layout.len,
+                actual_bytes: src_bgra.len(),
+            })?;
+
+        let needs_ring = self
+            .live_ring
+            .as_ref()
+            .is_none_or(|r| r.width != width || r.height != height);
+        if needs_ring {
+            let total_bytes = layout
+                .len
+                .checked_mul(2)
+                .ok_or(ShmError::Overflow { width, height })?
+                .max(INITIAL_POOL_BYTES);
+            let mut pool =
+                SlotPool::new(total_bytes, &self.shm).map_err(|e| ShmError::Pool(e.to_string()))?;
+            let (b0, _) = pool
+                .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
+                .map_err(|e: CreateBufferError| ShmError::Pool(e.to_string()))?;
+            let (b1, _) = pool
+                .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
+                .map_err(|e: CreateBufferError| ShmError::Pool(e.to_string()))?;
+            self.live_ring = Some(LiveShmRing {
+                width,
+                height,
+                pool,
+                slots: [b0, b1],
+                next_slot: 0,
+            });
+        }
+
+        let Some(ref mut ring) = self.live_ring else {
+            return Ok(false);
+        };
+        for offset in 0..2 {
+            let idx = (ring.next_slot + offset) % 2;
+            if let Some(canvas) = ring.slots[idx].canvas(&mut ring.pool) {
+                let canvas_len = canvas.len();
+                let dst = canvas
+                    .get_mut(..layout.len)
+                    .ok_or(RenderError::DestinationTooSmall {
+                        expected_bytes: layout.len,
+                        actual_bytes: canvas_len,
+                    })?;
+                dst.copy_from_slice(src);
+                ring.slots[idx]
+                    .attach_to(surface)
+                    .map_err(|e| ShmError::Pool(e.to_string()))?;
+                surface.damage_buffer(0, 0, layout.width, layout.height);
+                surface.commit();
+                ring.next_slot = (idx + 1) % 2;
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

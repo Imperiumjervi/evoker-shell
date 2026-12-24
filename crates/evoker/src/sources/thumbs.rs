@@ -91,7 +91,8 @@ fn is_supported_wallpaper_ext(path: &Path) -> bool {
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
         return false;
     };
-    ext.eq_ignore_ascii_case("png")
+    crate::sources::live_wallpaper::is_live_wallpaper(path)
+        || ext.eq_ignore_ascii_case("png")
         || ext.eq_ignore_ascii_case("jpg")
         || ext.eq_ignore_ascii_case("jpeg")
         || ext.eq_ignore_ascii_case("webp")

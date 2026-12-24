@@ -522,9 +522,11 @@ impl SettingsState {
                 self.draft.night_light.enabled = !self.draft.night_light.enabled;
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::Effects, i) => {
-                effects_tab::activate_effects_row(&mut self.draft.effects, i)
-            }
+            (SettingsTab::Effects, i) => effects_tab::activate_effects_row(
+                &mut self.draft.effects,
+                &mut self.draft.wallpaper,
+                i,
+            ),
             _ => SettingsOutcome::None,
         }
     }
@@ -684,8 +686,12 @@ impl SettingsState {
                 true
             }
             (SettingsTab::Effects, i) => {
-                let (handled, changed) =
-                    effects_tab::step_effects_row(&mut self.draft.effects, i, dir);
+                let (handled, changed) = effects_tab::step_effects_row(
+                    &mut self.draft.effects,
+                    &mut self.draft.wallpaper,
+                    i,
+                    dir,
+                );
                 if changed {
                     self.banner = None;
                 }

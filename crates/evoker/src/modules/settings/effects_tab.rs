@@ -1,15 +1,17 @@
-//! Dedicated renderer and input handlers for the `6:EFECTOS` tab of `evoker:settings`.
+//! Dedicated renderer and input handlers for the `6:EFECTOS` tab of `evoker:settings`
+//! (opt-in real SHM opacity, Niri compositor blur, and live wallpaper FPS / quality / pause).
 
 use evoker_core::config::{
     EFFECTS_BLUR_NOISE_MAX_PCT, EFFECTS_BLUR_NOISE_MIN_PCT, EFFECTS_BLUR_SATURATION_MAX_PCT,
     EFFECTS_BLUR_SATURATION_MIN_PCT, EFFECTS_BLUR_SATURATION_STEP_PCT, EFFECTS_OPACITY_MAX_PCT,
-    EFFECTS_OPACITY_MIN_PCT, EFFECTS_OPACITY_STEP_PCT, EffectsConfig,
+    EFFECTS_OPACITY_MIN_PCT, EFFECTS_OPACITY_STEP_PCT, EffectsConfig, LIVE_FPS_MAX, LIVE_FPS_MIN,
+    LIVE_FPS_STEP, LIVE_SCALE_PCT_MAX, LIVE_SCALE_PCT_MIN, LIVE_SCALE_PCT_STEP, WallpaperConfig,
 };
 
 use super::*;
 
-/// Number of interactive rows in the `6:EFECTOS` tab.
-pub(super) const EFFECTS_ROW_COUNT: usize = 8;
+/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 3 live wallpaper controls).
+pub(super) const EFFECTS_ROW_COUNT: usize = 11;
 
 fn step_u8_by(val: u8, dir: i32, step: u8, min: u8, max: u8) -> u8 {
     if dir > 0 {
@@ -25,8 +27,20 @@ fn on_off(flag: bool) -> &'static str {
     if flag { "[ON]" } else { "[OFF]" }
 }
 
+fn live_scale_label(pct: u8) -> String {
+    match pct {
+        ..=55 => format!("{pct}% (eco)"),
+        56..=85 => format!("{pct}% (equilibrado)"),
+        _ => format!("{pct}% (nativo)"),
+    }
+}
+
 /// Handles Enter / Space / click activation for a row on `6:EFECTOS`.
-pub(super) fn activate_effects_row(effects: &mut EffectsConfig, idx: usize) -> SettingsOutcome {
+pub(super) fn activate_effects_row(
+    effects: &mut EffectsConfig,
+    wallpaper: &mut WallpaperConfig,
+    idx: usize,
+) -> SettingsOutcome {
     match idx {
         3 => {
             effects.preserve_text_opacity = !effects.preserve_text_opacity;
@@ -40,12 +54,21 @@ pub(super) fn activate_effects_row(effects: &mut EffectsConfig, idx: usize) -> S
             effects.blur_xray = !effects.blur_xray;
             SettingsOutcome::Redraw
         }
+        8 => {
+            wallpaper.live_enabled = !wallpaper.live_enabled;
+            SettingsOutcome::Redraw
+        }
         _ => SettingsOutcome::None,
     }
 }
 
 /// Handles Left / Right / `[-]` / `[+]` stepping for a row on `6:EFECTOS`.
-pub(super) fn step_effects_row(effects: &mut EffectsConfig, idx: usize, dir: i32) -> (bool, bool) {
+pub(super) fn step_effects_row(
+    effects: &mut EffectsConfig,
+    wallpaper: &mut WallpaperConfig,
+    idx: usize,
+    dir: i32,
+) -> (bool, bool) {
     match idx {
         0 => {
             let next = step_u8_by(
@@ -107,12 +130,40 @@ pub(super) fn step_effects_row(effects: &mut EffectsConfig, idx: usize, dir: i32
             effects.blur_saturation_pct = next;
             (true, changed)
         }
+        8 => {
+            wallpaper.live_enabled = !wallpaper.live_enabled;
+            (true, true)
+        }
+        9 => {
+            let next = step_u16_by(
+                wallpaper.live_fps,
+                dir,
+                LIVE_FPS_STEP,
+                LIVE_FPS_MIN,
+                LIVE_FPS_MAX,
+            );
+            let changed = next != wallpaper.live_fps;
+            wallpaper.live_fps = next;
+            (true, changed)
+        }
+        10 => {
+            let next = step_u8_by(
+                wallpaper.live_scale_pct,
+                dir,
+                LIVE_SCALE_PCT_STEP,
+                LIVE_SCALE_PCT_MIN,
+                LIVE_SCALE_PCT_MAX,
+            );
+            let changed = next != wallpaper.live_scale_pct;
+            wallpaper.live_scale_pct = next;
+            (true, changed)
+        }
         _ => (false, false),
     }
 }
 
-/// Renders the `6:EFECTOS` tab (opt-in real SHM opacity + Niri compositor blur controls).
-#[allow(clippy::too_many_arguments)]
+/// Renders the `6:EFECTOS` tab (real SHM opacity, Niri blur, and live wallpaper FPS/quality).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn draw_effects_tab(
     pixmap: &mut Pixmap,
     text_engine: &mut TextEngine,
@@ -249,13 +300,58 @@ pub(super) fn draw_effects_tab(
     );
     y = y.saturating_add(row_step).saturating_add(gap_i);
 
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        8,
+        y,
+        "Fondo vivo animado",
+        on_off(draft.wallpaper.live_enabled),
+        sel == 8,
+        hov == Some(SettingsHit::Row(8)),
+        false,
+    );
+    y = y.saturating_add(row_step);
+
+    let fps_str = format!("{} FPS", draft.wallpaper.live_fps);
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        9,
+        y,
+        "FPS de fondo vivo",
+        &fps_str,
+        sel == 9,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    let scale_str = live_scale_label(draft.wallpaper.live_scale_pct);
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        10,
+        y,
+        "Calidad fondo vivo",
+        &scale_str,
+        sel == 10,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
     let _ = draw_text_in_band(
         pixmap,
         text_engine,
         ctx.content_x,
         y,
         section_h,
-        "100% = opaco sin costo · Niri: include \"../evoker/niri-effects.kdl\"",
+        "50-75% escala en GPU (menos CPU/RAM) · OFF pausa en póster (0% CPU)",
         palette.muted,
     );
 }
