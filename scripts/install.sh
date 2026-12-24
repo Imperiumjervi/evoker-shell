@@ -5,9 +5,11 @@ set -eu
 PREFIX=${PREFIX:-$HOME/.local}
 CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+STATE_HOME=${XDG_STATE_HOME:-$HOME/.local/state}
 SKIP_BUILD=0
 UNINSTALL=0
 APP_THEMES=ask
+SETUP_NIRI=ask
 INSTALL_SDDM=0
 INSTALL_DEPS=0
 
@@ -19,10 +21,13 @@ Options:
   --install-deps       Install build and optional runtime dependencies for detected distro (prompts for sudo)
   --skip-build         Install existing target/release/evoker without running cargo
   --prefix DIR         Install prefix (default: ~/.local)
-  --with-app-themes    Install optional isolated app theming hooks (kitty/foot/alacritty/btop/GTK/Qt/Vesktop/Spicetify)
-  --no-app-themes      Skip optional app theming hooks
+  --setup-niri         Add validated Evoker includes (niri-effects.kdl, niri-system.kdl) to ~/.config/niri/config.kdl
+  --no-setup-niri      Skip modifying ~/.config/niri/config.kdl
+  --with-app-themes    Install optional legacy Python hooks (note: all 11 themed apps including Obsidian &
+                       browsers are also built into Rust via 'evoker ctl apps' / Ajustes -> Apps tematizadas)
+  --no-app-themes      Skip optional legacy Python hooks
   --with-sddm          Also install & configure the Evoker SDDM login theme (prompts for sudo)
-  --uninstall          Restore any Evoker app themes and remove installed binary (keeps user config)
+  --uninstall          Restore backed-up hook themes and remove installed binary (keeps user config)
   -h, --help           Show this help
 USAGE
 }
@@ -32,6 +37,8 @@ while [ $# -gt 0 ]; do
         --install-deps)    INSTALL_DEPS=1 ;;
         --skip-build)      SKIP_BUILD=1 ;;
         --uninstall)       UNINSTALL=1 ;;
+        --setup-niri)      SETUP_NIRI=yes ;;
+        --no-setup-niri)   SETUP_NIRI=no ;;
         --with-app-themes) APP_THEMES=yes ;;
         --no-app-themes)   APP_THEMES=no ;;
         --with-sddm)       INSTALL_SDDM=1 ;;
@@ -53,6 +60,7 @@ CFG_DIR="$CONFIG_HOME/evoker"
 CFG_DST="$CFG_DIR/config.toml"
 DATA_DIR="$DATA_HOME/evoker"
 HOOKS_DIR="$CFG_DIR/hooks"
+NIRI_CFG="$CONFIG_HOME/niri/config.kdl"
 
 if [ "$UNINSTALL" -eq 1 ]; then
     if [ -f "$HOOKS_DIR/render-themes.py" ] && command -v python3 >/dev/null 2>&1; then
@@ -100,19 +108,98 @@ install_distro_deps() {
     fi
 }
 
+ensure_kdl_stub() {
+    stub_path=$1
+    stub_header=$2
+    if [ ! -f "$stub_path" ]; then
+        printf '%s\n' "$stub_header" > "$stub_path"
+        echo "==> Created KDL stub: $stub_path"
+    fi
+}
+
+setup_niri_includes() {
+    if [ ! -f "$NIRI_CFG" ]; then
+        return 0
+    fi
+    NEED_EFFECTS=0
+    NEED_SYSTEM=0
+    grep -Eq '^[[:space:]]*include[[:space:]]+".*niri-effects\.kdl"' "$NIRI_CFG" 2>/dev/null || NEED_EFFECTS=1
+    grep -Eq '^[[:space:]]*include[[:space:]]+".*niri-system\.kdl"' "$NIRI_CFG" 2>/dev/null || NEED_SYSTEM=1
+
+    if [ "$NEED_EFFECTS" -eq 0 ] && [ "$NEED_SYSTEM" -eq 0 ]; then
+        echo "==> Niri config already includes Evoker effects & system KDL files."
+        return 0
+    fi
+
+    if [ "$SETUP_NIRI" = "ask" ]; then
+        if [ -t 0 ]; then
+            echo ""
+            echo "==> Optional: add Evoker KDL includes to $NIRI_CFG"
+            echo "    Enables Niri compositor blur (6:EFECTOS) and Monitors/Keybinds manager (7:SISTEMA)."
+            printf "Add includes (validated with 'niri validate' + automatic backup)? [y/N]: "
+            read -r REPLY || REPLY=""
+            case "$REPLY" in
+                [yYsS]*) SETUP_NIRI=yes ;;
+                *)       SETUP_NIRI=no ;;
+            esac
+        else
+            SETUP_NIRI=no
+        fi
+    fi
+
+    if [ "$SETUP_NIRI" != "yes" ]; then
+        return 0
+    fi
+
+    BAK_DIR="$STATE_HOME/evoker/backups"
+    mkdir -p "$BAK_DIR"
+    BAK_FILE="$BAK_DIR/niri-config.kdl.bak"
+    if [ ! -f "$BAK_FILE" ]; then
+        cp "$NIRI_CFG" "$BAK_FILE"
+        echo "==> Backed up $NIRI_CFG to $BAK_FILE"
+    fi
+
+    TMP_NIRI="${NIRI_CFG}.evoker.$$.tmp"
+    cp "$NIRI_CFG" "$TMP_NIRI"
+    printf '\n' >> "$TMP_NIRI"
+    if [ "$NEED_EFFECTS" -eq 1 ]; then
+        printf 'include "../evoker/niri-effects.kdl"\n' >> "$TMP_NIRI"
+    fi
+    if [ "$NEED_SYSTEM" -eq 1 ]; then
+        printf 'include "../evoker/niri-system.kdl"\n' >> "$TMP_NIRI"
+    fi
+
+    if command -v niri >/dev/null 2>&1; then
+        if ! niri validate -c "$TMP_NIRI" >/dev/null 2>&1; then
+            rm -f "$TMP_NIRI"
+            echo "aviso: 'niri validate' rechazó la modificación; se conservó $NIRI_CFG intacto." >&2
+            return 0
+        fi
+    fi
+
+    mv "$TMP_NIRI" "$NIRI_CFG"
+    echo "==> Added Evoker KDL includes to $NIRI_CFG"
+}
+
 if [ "$INSTALL_DEPS" -eq 1 ]; then
     install_distro_deps
 fi
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
-    command -v cargo >/dev/null 2>&1 || { echo "error: cargo not found in PATH" >&2; exit 1; }
+    command -v cargo >/dev/null 2>&1 || {
+        echo "error: cargo not found in PATH (install Rust toolchain via rustup or distro packages)" >&2
+        exit 1
+    }
     echo "==> Building evoker (release)..."
     (cd "$REPO_ROOT" && cargo build --release -p evoker)
 fi
 
-BIN_SRC="$REPO_ROOT/target/release/evoker"
+TARGET_ROOT=${CARGO_TARGET_DIR:-$REPO_ROOT/target}
+BIN_SRC="$TARGET_ROOT/release/evoker"
 if [ ! -x "$BIN_SRC" ]; then
-    if [ -x "$REPO_ROOT/evoker" ]; then
+    if [ -x "$REPO_ROOT/target/release/evoker" ]; then
+        BIN_SRC="$REPO_ROOT/target/release/evoker"
+    elif [ -x "$REPO_ROOT/evoker" ]; then
         BIN_SRC="$REPO_ROOT/evoker"
     else
         echo "error: compiled binary not found at $BIN_SRC" >&2
@@ -131,6 +218,9 @@ else
     echo "==> Kept existing config: $CFG_DST"
 fi
 
+ensure_kdl_stub "$CFG_DIR/niri-effects.kdl" "// Auto-generado por Evoker Shell ([effects] en config.toml)."
+ensure_kdl_stub "$CFG_DIR/niri-system.kdl" "// Auto-generado por Evoker Shell ([system] en config.toml)."
+
 if [ -f "$REPO_ROOT/config/niri-binds.example.kdl" ]; then
     install -m 644 "$REPO_ROOT/config/niri-binds.example.kdl" "$DATA_DIR/niri-binds.example.kdl"
 fi
@@ -142,13 +232,15 @@ if [ -f "$REPO_ROOT/config/swayidle-evoker.example" ]; then
     fi
 fi
 
+setup_niri_includes
+
 if [ "$APP_THEMES" = "ask" ]; then
     if [ -t 0 ]; then
         echo ""
-        echo "==> Optional: dynamic app theming (Kitty, Foot, Alacritty, btop, GTK3/4, Qt, Vesktop, Spicetify)"
-        echo "    All changes are self-contained under Evoker with automatic backups; switching shells or"
-        echo "    uninstalling restores previous themes without interfering with other shells."
-        printf "Install optional app theming hooks? [y/N]: "
+        echo "==> Optional: legacy Python palette-change hooks (note: all 11 opt-in themed apps,"
+        echo "    including Fastfetch, LazyVim, rmpc, Lazygit, Yazi, btop, Terminals, GTK 3/4,"
+        echo "    Vesktop/Spicetify, Obsidian & Browsers, work natively in 'evoker ctl apps')"
+        printf "Install optional legacy Python hooks as well? [y/N]: "
         read -r REPLY || REPLY=""
         case "$REPLY" in
             [yYsS]*) APP_THEMES=yes ;;
@@ -184,12 +276,14 @@ check_bin wpctl "optional: volume control"
 check_bin pactl "optional: dynamic system audio sink"
 check_bin brightnessctl "optional: backlight OSD"
 check_bin wf-recorder "optional: screen recording"
-check_bin ffmpeg "optional: auto-remux .mkv to .mp4"
+check_bin ffmpeg "optional: live wallpapers (.gif/.mp4/.webm) & .mp4 remux"
 check_bin powerprofilesctl "optional: power profiles"
 check_bin swayidle "optional: auto lock/idle"
-check_bin python3 "optional: dynamic app theming hooks"
 printf "  [INFO] %-20s (%s)\n" "night-light" "native Wayland zwlr_gamma_control_manager_v1 (0 extra deps)"
-printf "  [TIP]  Run 'sh scripts/install.sh --install-deps' to install missing system packages automatically.\n"
+printf "  [INFO] %-20s (%s)\n" "i18n" "auto-detected system locale (12 languages, configurable in Ajustes)"
+printf "  [INFO] %-20s (%s)\n" "themed-apps" "11 opt-in apps incl. Obsidian & Browsers via 'evoker ctl apps'"
+printf "  [INFO] %-20s (%s)\n" "system-tools" "Monitors ('evoker ctl monitors') & Keybinds ('evoker ctl keybinds')"
+printf "  [TIP]  Run 'sh scripts/install.sh --install-deps --setup-niri' for a full guided setup.\n"
 
 FONT_FOUND=""
 for fp in \
