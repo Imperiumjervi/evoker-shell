@@ -223,3 +223,22 @@ fn idle_tab_steppers_toggle_and_label_formatting() {
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert!(!st.draft().idle.lock_before_sleep);
 }
+
+#[test]
+fn readable_spanish_labels_avoid_raw_config_keys() {
+    for module in ALL_BAR_MODULES {
+        let lbl = bar_module_label(module);
+        assert!(!lbl.is_empty() && !lbl.contains('_') && !lbl.contains('.'));
+    }
+    for kind in WidgetKind::ALL {
+        let lbl = widget_kind_label(kind);
+        assert!(!lbl.is_empty() && !lbl.contains('_') && !lbl.contains('.'));
+    }
+    assert_eq!(palette_mode_label(PaletteMode::Auto), "automático");
+    assert_eq!(palette_mode_label(PaletteMode::Fixed), "fijo");
+    assert_eq!(animations_mode_label(AnimationsMode::Short), "suaves");
+    assert_eq!(animations_mode_label(AnimationsMode::Off), "desactivadas");
+    assert_eq!(rec_audio_label(RecAudioMode::None), "ninguno");
+    assert_eq!(rec_audio_label(RecAudioMode::System), "sistema");
+    assert_eq!(rec_audio_label(RecAudioMode::Mic), "micrófono");
+}
