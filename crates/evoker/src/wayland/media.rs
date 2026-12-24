@@ -172,6 +172,9 @@ impl WaylandState {
         self.close_tray_popup();
         self.close_power_popup();
         self.close_power_menu();
+        self.close_settings();
+        self.close_themed_apps();
+        self.close_system_modals();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
         self.close_quick_panel();
@@ -454,6 +457,8 @@ impl WaylandState {
             }
             LyricsResolution::FetchHttp {
                 url,
+                fallback_search_url,
+                expected_duration_secs,
                 cache_key,
                 track_key,
             } => {
@@ -472,6 +477,8 @@ impl WaylandState {
                     PendingHttpKind::LyricsLrcLib {
                         track_key,
                         cache_key,
+                        fallback_search_url,
+                        expected_duration_secs,
                     },
                 );
                 let req = HttpRequest::json(id, url);
@@ -637,9 +644,53 @@ impl WaylandState {
             PendingHttpKind::LyricsLrcLib {
                 track_key,
                 cache_key,
+                fallback_search_url,
+                expected_duration_secs,
             } => {
                 let status =
                     apply_lrclib_http_result(event.result, self.lyrics_cache.as_ref(), &cache_key);
+                let still_wanted = self
+                    .lyrics_popup
+                    .as_ref()
+                    .is_some_and(|p| p.track_key.as_deref() == Some(track_key.as_str()));
+                if still_wanted {
+                    if status == LyricsStatus::NotFound
+                        && let Some(search_url) = fallback_search_url
+                    {
+                        let id = self.next_http_request_id();
+                        self.pending_http.insert(
+                            id,
+                            PendingHttpKind::LyricsLrcLibSearch {
+                                track_key,
+                                cache_key,
+                                expected_duration_secs,
+                            },
+                        );
+                        let req = HttpRequest::json(id, search_url);
+                        if self.submit_http_request(req) {
+                            return;
+                        }
+                        self.pending_http.remove(&id);
+                    }
+                    if let Some(ref mut popup) = self.lyrics_popup {
+                        popup.status = status;
+                        popup.state.reset_scroll();
+                        popup.surface.redraw.mark_dirty();
+                    }
+                    self.sync_lyrics_timer();
+                }
+            }
+            PendingHttpKind::LyricsLrcLibSearch {
+                track_key,
+                cache_key,
+                expected_duration_secs,
+            } => {
+                let status = crate::sources::lyrics::apply_lrclib_search_result(
+                    event.result,
+                    self.lyrics_cache.as_ref(),
+                    &cache_key,
+                    expected_duration_secs,
+                );
                 let still_wanted = self
                     .lyrics_popup
                     .as_ref()

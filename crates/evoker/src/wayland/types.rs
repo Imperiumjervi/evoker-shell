@@ -253,6 +253,13 @@ pub(super) enum PendingHttpKind {
     LyricsLrcLib {
         track_key: String,
         cache_key: String,
+        fallback_search_url: Option<String>,
+        expected_duration_secs: Option<u64>,
+    },
+    LyricsLrcLibSearch {
+        track_key: String,
+        cache_key: String,
+        expected_duration_secs: Option<u64>,
     },
     Weather,
 }

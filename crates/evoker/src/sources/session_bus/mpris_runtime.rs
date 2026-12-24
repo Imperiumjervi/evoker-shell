@@ -283,7 +283,7 @@ impl MprisRuntime {
     ) {
         match cmd {
             MprisCommand::PlayPause { bus_name } => {
-                if !call_mpris_method(conn, &bus_name, "PlayPause").await {
+                if !toggle_mpris_playback(conn, &bus_name).await {
                     return;
                 }
                 self.refresh_player(conn, dbus, &bus_name).await;
@@ -356,6 +356,59 @@ pub(super) async fn call_mpris_method(conn: &Connection, bus_name: &str, method:
     };
     let res: zbus::Result<()> = proxy.call(method, &()).await;
     should_continue_after_call(&res)
+}
+
+/// Toggles playback reliably across browsers (Brave/Chromium/Firefox), Spotify, and `mpd-mpris`:
+/// prefers explicit `Play`/`Pause` matching the live D-Bus `PlaybackStatus`, waits briefly for
+/// async browser MediaSession state transition, and falls back to `PlayPause` if status did not flip.
+async fn toggle_mpris_playback(conn: &Connection, bus_name: &str) -> bool {
+    let Some(proxy) =
+        build_dynamic_proxy(conn, bus_name, MPRIS_OBJECT_PATH, MPRIS_PLAYER_IFACE).await
+    else {
+        return false;
+    };
+    let initial = proxy
+        .get_property::<String>("PlaybackStatus")
+        .await
+        .ok()
+        .map(|s| PlaybackStatus::from_mpris_str(&s));
+
+    let primary = match initial {
+        Some(PlaybackStatus::Playing) => "Pause",
+        Some(PlaybackStatus::Paused | PlaybackStatus::Stopped) => "Play",
+        None => "PlayPause",
+    };
+
+    let first_res: zbus::Result<()> = proxy.call(primary, &()).await;
+    if !should_continue_after_call(&first_res) {
+        return false;
+    }
+
+    // Give Chromium/browser MediaSession a brief window to flip PlaybackStatus asynchronously
+    // before refreshing or trying the fallback `PlayPause` method.
+    if primary != "PlayPause" {
+        std::thread::sleep(Duration::from_millis(120));
+        let after = proxy
+            .get_property::<String>("PlaybackStatus")
+            .await
+            .ok()
+            .map(|s| PlaybackStatus::from_mpris_str(&s));
+        let flipped = match (initial, after) {
+            (Some(PlaybackStatus::Playing), Some(s)) => s != PlaybackStatus::Playing,
+            (Some(PlaybackStatus::Paused | PlaybackStatus::Stopped), Some(s)) => {
+                s == PlaybackStatus::Playing
+            }
+            _ => true,
+        };
+        if !flipped {
+            let fallback: zbus::Result<()> = proxy.call("PlayPause", &()).await;
+            if !should_continue_after_call(&fallback) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    true
 }
 
 pub(super) fn should_continue_after_call(res: &zbus::Result<()>) -> bool {
