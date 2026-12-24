@@ -5,7 +5,6 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use chrono::{Datelike, Local, Timelike, Weekday};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, Theme};
 use tiny_skia::Pixmap;
@@ -13,6 +12,7 @@ use tiny_skia::Pixmap;
 use crate::render::{
     TextEngine, draw_text_in_band, draw_text_in_band_sized, fill_rect, stroke_rect_border,
 };
+use crate::sources::clock::LocalDateTime;
 use crate::sources::pam_auth::{PamAuthResult, SecretBuffer, zeroize_bytes, zeroize_string};
 use crate::wayland::output::ScaleFactor;
 
@@ -101,23 +101,23 @@ pub enum LockAuthOutcome {
 
 /// Formats `HH:MM` for the large centered lockscreen clock.
 #[must_use]
-pub fn format_lock_time<T: Timelike>(time: &T) -> String {
-    format!("{:02}:{:02}", time.hour(), time.minute())
+pub fn format_lock_time(time: &LocalDateTime) -> String {
+    format!("{:02}:{:02}", time.hour, time.minute)
 }
 
 /// Formats a deterministic Spanish TUI date line, e.g. `SÁBADO · 19 DIC 2026`.
 #[must_use]
-pub fn format_lock_date<T: Datelike>(time: &T) -> String {
-    let day_name = match time.weekday() {
-        Weekday::Mon => "LUNES",
-        Weekday::Tue => "MARTES",
-        Weekday::Wed => "MIÉRCOLES",
-        Weekday::Thu => "JUEVES",
-        Weekday::Fri => "VIERNES",
-        Weekday::Sat => "SÁBADO",
-        Weekday::Sun => "DOMINGO",
+pub fn format_lock_date(time: &LocalDateTime) -> String {
+    let day_name = match time.weekday {
+        1 => "LUNES",
+        2 => "MARTES",
+        3 => "MIÉRCOLES",
+        4 => "JUEVES",
+        5 => "VIERNES",
+        6 => "SÁBADO",
+        _ => "DOMINGO",
     };
-    let month_name = match time.month() {
+    let month_name = match time.month {
         1 => "ENE",
         2 => "FEB",
         3 => "MAR",
@@ -132,17 +132,13 @@ pub fn format_lock_date<T: Datelike>(time: &T) -> String {
         12 => "DIC",
         _ => "---",
     };
-    format!(
-        "{day_name} · {:02} {month_name} {}",
-        time.day(),
-        time.year()
-    )
+    format!("{day_name} · {:02} {month_name} {}", time.day, time.year)
 }
 
 /// Samples current local `(HH:MM, date)` for the lockscreen.
 #[must_use]
 pub fn sample_lock_clock() -> (String, String) {
-    let now = Local::now();
+    let now = LocalDateTime::now();
     (format_lock_time(&now), format_lock_date(&now))
 }
 

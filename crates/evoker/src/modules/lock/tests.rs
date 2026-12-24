@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant};
 
-use chrono::NaiveDate;
 use evoker_core::palette::Palette;
 
 use super::{
@@ -9,6 +8,7 @@ use super::{
 };
 use crate::modules::bar_common::test_support::{assert_opaque, engine};
 use crate::render::new_opaque_pixmap;
+use crate::sources::clock::LocalDateTime;
 use crate::sources::pam_auth::PamAuthResult;
 use crate::wayland::output::ScaleFactor;
 
@@ -159,12 +159,18 @@ fn debug_output_never_leaks_password_and_formats_clock_date() {
     assert!(!dbg.contains("top-secret-phrase"));
     assert!(dbg.contains("password_len: 17"));
 
-    let dt = NaiveDate::from_ymd_opt(2026, 12, 19).and_then(|d| d.and_hms_opt(7, 5, 0));
-    assert_eq!(dt.map(|t| format_lock_time(&t)).as_deref(), Some("07:05"));
-    assert_eq!(
-        dt.map(|t| format_lock_date(&t)).as_deref(),
-        Some("SÁBADO · 19 DIC 2026")
-    );
+    let dt = LocalDateTime {
+        year: 2026,
+        month: 12,
+        day: 19,
+        weekday: 6,
+        hour: 7,
+        minute: 5,
+        second: 0,
+        nanosecond: 0,
+    };
+    assert_eq!(format_lock_time(&dt), "07:05");
+    assert_eq!(format_lock_date(&dt), "SÁBADO · 19 DIC 2026");
 }
 
 #[test]

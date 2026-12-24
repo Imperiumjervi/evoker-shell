@@ -98,11 +98,10 @@ impl WaylandState {
     }
 
     pub(super) fn today_local_date() -> CalendarDate {
-        use chrono::Datelike as _;
-        let now = chrono::Local::now();
-        let month = u8::try_from(now.month()).unwrap_or(1);
-        let day = u8::try_from(now.day()).unwrap_or(1);
-        CalendarDate::new(now.year(), month, day).unwrap_or(CalendarDate {
+        let now = crate::sources::clock::LocalDateTime::now();
+        let month = u8::try_from(now.month).unwrap_or(1);
+        let day = u8::try_from(now.day).unwrap_or(1);
+        CalendarDate::new(now.year, month, day).unwrap_or(CalendarDate {
             year: 2026,
             month: 1,
             day: 1,

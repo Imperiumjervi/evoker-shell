@@ -10,7 +10,6 @@ audio = ["dep:libpulse-binding"]
 
 [dependencies]
 calloop = { version = "0.14", features = ["signals"] }
-chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"] }
 evoker-core = { path = "../evoker-core" }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }

@@ -1,11 +1,76 @@
-//! Minute-aligned clock source: one `timerfd` wakeup per minute, redraw only on text change.
+//! Minute-aligned clock source and zero-dependency local wall-clock helper backed by
+//! POSIX thread-safe `libc::localtime_r`.
 
-use std::time::Duration;
-
-use chrono::{Datelike, Local, Timelike};
+use std::mem::MaybeUninit;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 const NANOS_PER_MINUTE: u64 = 60 * NANOS_PER_SECOND;
+
+/// Local wall-clock date & time sampled via POSIX `libc::localtime_r`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalDateTime {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    /// `0 = Sunday .. 6 = Saturday` (POSIX `tm_wday`).
+    pub weekday: u8,
+    pub hour: u32,
+    pub minute: u32,
+    pub second: u32,
+    pub nanosecond: u32,
+}
+
+impl LocalDateTime {
+    /// Samples the current local date & time from the system clock.
+    #[must_use]
+    pub fn now() -> Self {
+        let (secs, nanos) = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(dur) => (
+                i64::try_from(dur.as_secs()).unwrap_or(0),
+                dur.subsec_nanos(),
+            ),
+            Err(err) => {
+                let d = err.duration();
+                (-i64::try_from(d.as_secs()).unwrap_or(0), 0)
+            }
+        };
+        Self::from_unix_secs(secs, nanos)
+    }
+
+    /// Converts a Unix timestamp (seconds + subsec nanoseconds) to local time via `localtime_r`.
+    #[must_use]
+    pub fn from_unix_secs(secs: i64, nanosecond: u32) -> Self {
+        let raw_time = libc::time_t::try_from(secs).unwrap_or(0);
+        let mut tm = MaybeUninit::<libc::tm>::zeroed();
+        #[allow(unsafe_code)]
+        let ptr = unsafe { libc::localtime_r(&raw_time, tm.as_mut_ptr()) };
+        if ptr.is_null() {
+            return Self {
+                year: 1970,
+                month: 1,
+                day: 1,
+                weekday: 4,
+                hour: 0,
+                minute: 0,
+                second: 0,
+                nanosecond: 0,
+            };
+        }
+        #[allow(unsafe_code)]
+        let tm = unsafe { tm.assume_init() };
+        Self {
+            year: tm.tm_year.saturating_add(1900),
+            month: u32::try_from(tm.tm_mon.saturating_add(1)).unwrap_or(1),
+            day: u32::try_from(tm.tm_mday).unwrap_or(1),
+            weekday: u8::try_from(tm.tm_wday.clamp(0, 6)).unwrap_or(0),
+            hour: u32::try_from(tm.tm_hour.clamp(0, 23)).unwrap_or(0),
+            minute: u32::try_from(tm.tm_min.clamp(0, 59)).unwrap_or(0),
+            second: u32::try_from(tm.tm_sec.clamp(0, 60)).unwrap_or(0),
+            nanosecond: nanosecond.min(999_999_999),
+        }
+    }
+}
 
 /// Time remaining until the next minute boundary (`second == 0 && nanosecond == 0` yields 60 s).
 ///
@@ -20,23 +85,20 @@ pub fn duration_until_next_minute(second: u32, nanosecond: u32) -> Duration {
 
 /// Compact `DD/MM HH:MM` clock text.
 #[must_use]
-pub fn format_clock<T: Datelike + Timelike>(time: &T) -> String {
+pub fn format_clock(time: &LocalDateTime) -> String {
     format!(
         "{:02}/{:02} {:02}:{:02}",
-        time.day(),
-        time.month(),
-        time.hour(),
-        time.minute()
+        time.day, time.month, time.hour, time.minute
     )
 }
 
 /// Samples the local clock: formatted text plus the delay to the next minute start.
 #[must_use]
 pub fn sample() -> (String, Duration) {
-    let now = Local::now();
+    let now = LocalDateTime::now();
     (
         format_clock(&now),
-        duration_until_next_minute(now.second(), now.nanosecond()),
+        duration_until_next_minute(now.second, now.nanosecond),
     )
 }
 
@@ -67,9 +129,7 @@ impl ClockState {
 mod tests {
     use std::time::Duration;
 
-    use chrono::NaiveDate;
-
-    use super::{ClockState, duration_until_next_minute, format_clock};
+    use super::{ClockState, LocalDateTime, duration_until_next_minute, format_clock};
 
     #[test]
     fn aligns_to_next_minute_boundaries() {
@@ -100,8 +160,29 @@ mod tests {
 
     #[test]
     fn formats_compact_clock() {
-        let t = NaiveDate::from_ymd_opt(2026, 3, 7).and_then(|d| d.and_hms_opt(9, 5, 42));
-        assert_eq!(t.map(|t| format_clock(&t)).as_deref(), Some("07/03 09:05"));
+        let t = LocalDateTime {
+            year: 2026,
+            month: 3,
+            day: 7,
+            weekday: 6,
+            hour: 9,
+            minute: 5,
+            second: 42,
+            nanosecond: 0,
+        };
+        assert_eq!(format_clock(&t), "07/03 09:05");
+    }
+
+    #[test]
+    fn local_now_returns_valid_date_and_time_ranges() {
+        let now = LocalDateTime::now();
+        assert!(now.year >= 2020);
+        assert!((1..=12).contains(&now.month));
+        assert!((1..=31).contains(&now.day));
+        assert!(now.weekday <= 6);
+        assert!(now.hour <= 23);
+        assert!(now.minute <= 59);
+        assert!(now.second <= 60);
     }
 
     #[test]

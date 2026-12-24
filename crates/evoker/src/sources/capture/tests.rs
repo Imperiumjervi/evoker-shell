@@ -5,8 +5,9 @@ use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use chrono::{Local, TimeZone as _};
 use evoker_core::ipc::CapAction;
+
+use crate::sources::clock::LocalDateTime;
 
 use super::{
     CaptureController, PidReconcile, PollOutcome, RecordingState, cap_niri_subaction,
@@ -87,11 +88,17 @@ fn validate_rec_dir_accepts_paths_inside_home_and_rejects_escapes() {
 
 #[test]
 fn recording_filename_and_elapsed_formatting() {
-    let dt = Local.with_ymd_and_hms(2026, 4, 15, 9, 5, 3).single();
-    assert!(dt.is_some());
-    if let Some(dt) = dt {
-        assert_eq!(format_recording_filename(dt), "evoker-20260415-090503.mkv");
-    }
+    let dt = LocalDateTime {
+        year: 2026,
+        month: 4,
+        day: 15,
+        weekday: 3,
+        hour: 9,
+        minute: 5,
+        second: 3,
+        nanosecond: 0,
+    };
+    assert_eq!(format_recording_filename(dt), "evoker-20260415-090503.mkv");
 
     assert_eq!(format_elapsed_mm_ss(Duration::from_secs(0)), "00:00");
     assert_eq!(format_elapsed_mm_ss(Duration::from_secs(12)), "00:12");
