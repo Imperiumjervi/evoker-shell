@@ -106,6 +106,12 @@ impl ClipboardHistory {
         self.entries.iter().cloned().collect()
     }
 
+    /// Returns the most recent clipboard text entry without cloning the full history.
+    #[must_use]
+    pub fn latest(&self) -> Option<&str> {
+        self.entries.front().map(String::as_str)
+    }
+
     #[must_use]
     pub fn max_entry_bytes(&self) -> usize {
         self.max_entry_bytes

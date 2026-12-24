@@ -37,6 +37,16 @@ impl WaylandState {
                         Keysym::Escape => s.state.press_escape(),
                         Keysym::Return | Keysym::KP_Enter => s.state.press_activate(),
                         Keysym::BackSpace => s.state.backspace(),
+                        Keysym::u | Keysym::U if ctrl && !alt && !logo => {
+                            s.state.clear_active_text()
+                        }
+                        Keysym::v | Keysym::V if ctrl && !alt && !logo => {
+                            if let Some(clip) = self.clipboard_history.latest() {
+                                s.state.push_text(clip.trim())
+                            } else {
+                                SettingsOutcome::None
+                            }
+                        }
                         _ if plain => event
                             .utf8
                             .as_deref()

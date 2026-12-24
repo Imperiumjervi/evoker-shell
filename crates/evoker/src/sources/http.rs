@@ -147,6 +147,10 @@ pub enum HttpError {
     #[error("HTTP status error: {0}")]
     HttpStatus(u16),
 
+    /// Server returned a non-2xx HTTP status code with a bounded error payload.
+    #[error("HTTP status error: {status}")]
+    HttpStatusBody { status: u16, body: Vec<u8> },
+
     /// Transport, DNS, TLS, or I/O failure.
     #[error("HTTP transport error: {0}")]
     Transport(String),
@@ -246,6 +250,16 @@ impl HttpTransport for UreqTransport {
 
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
+            if matches!(req.method, HttpMethod::Post { .. }) {
+                let err_body =
+                    read_bounded_body(response.into_body().into_reader(), 4096).unwrap_or_default();
+                if !err_body.is_empty() {
+                    return Err(HttpError::HttpStatusBody {
+                        status,
+                        body: err_body,
+                    });
+                }
+            }
             return Err(HttpError::HttpStatus(status));
         }
 

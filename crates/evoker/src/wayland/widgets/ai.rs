@@ -44,18 +44,21 @@ impl WaylandState {
     }
 
     pub(in crate::wayland) fn submit_ai_prompt(&mut self) {
-        if !self.ai_widget.state.take_prompt_to_send() {
+        if self.ai_widget.state.in_flight || self.ai_widget.state.draft.trim().is_empty() {
             return;
         }
         let Some(api_key) = resolve_api_key(&self.config.ai) else {
             self.ai_widget.state.set_request_error(
-                "Falta API key: configura [ai].api_key en Ajustes -> 3:WIDGETS".to_owned(),
+                "Falta API key: Ajustes -> 3:WIDGETS (Ctrl+V pega, Ctrl+S guarda)".to_owned(),
             );
             if let Some(ref mut w) = self.ai_widget.surface {
                 w.surface.redraw.mark_dirty();
             }
             return;
         };
+        if !self.ai_widget.state.take_prompt_to_send() {
+            return;
+        }
         let id = self.next_http_request_id();
         let provider = self.config.ai.provider;
         match build_ai_http_request(
@@ -152,12 +155,6 @@ impl WaylandState {
                     w.layout.hit_test(px, py)
                 });
                 match hit {
-                    Some(AiHitTarget::InputArea) => {
-                        self.ai_widget.state.focused = true;
-                        if let Some(ref mut w) = self.ai_widget.surface {
-                            w.surface.redraw.mark_dirty();
-                        }
-                    }
                     Some(AiHitTarget::Send) => self.submit_ai_prompt(),
                     Some(AiHitTarget::Clear) => {
                         if self.ai_widget.state.clear()
@@ -172,7 +169,16 @@ impl WaylandState {
                     None if is_widget_header_y(event.position.1) => {
                         self.begin_widget_drag(WidgetKind::Ai, event.position.0, event.position.1);
                     }
-                    None => {}
+                    Some(AiHitTarget::InputArea) | None => {
+                        self.ai_widget.state.focused = true;
+                        if let Some(ref mut w) = self.ai_widget.surface {
+                            if let Some(ref layer) = w.surface.layer {
+                                layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+                                layer.commit();
+                            }
+                            w.surface.redraw.mark_dirty();
+                        }
+                    }
                 }
             }
             PointerEventKind::Axis { vertical, .. } => {
@@ -194,29 +200,47 @@ impl WaylandState {
     }
 
     pub(in crate::wayland) fn handle_ai_widget_key(&mut self, event: &KeyEvent) -> bool {
-        let focused = self.ai_widget.surface.as_ref().is_some_and(|w| {
-            self.ai_widget.state.focused
-                || w.surface
-                    .layer
-                    .as_ref()
-                    .is_some_and(|l| self.keyboard_focus_surface == Some(l.wl_surface().id()))
-        });
-        if !focused {
+        if self.ai_widget.surface.is_none() || !self.ai_widget.state.focused {
             return false;
         }
-        let plain = !self.keyboard_modifiers.ctrl
-            && !self.keyboard_modifiers.alt
-            && !self.keyboard_modifiers.logo;
+        let ctrl = self.keyboard_modifiers.ctrl;
+        let alt = self.keyboard_modifiers.alt;
+        let logo = self.keyboard_modifiers.logo;
+        let plain = !ctrl && !alt && !logo;
         match event.keysym {
             Keysym::Escape => {
                 self.ai_widget.state.focused = false;
                 if let Some(ref mut w) = self.ai_widget.surface {
+                    if let Some(ref layer) = w.surface.layer {
+                        // Bounce keyboard interactivity to release compositor focus immediately
+                        // while keeping the widget clickable for the next prompt.
+                        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+                        layer.commit();
+                        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+                        layer.commit();
+                    }
                     w.surface.redraw.mark_dirty();
                 }
             }
             Keysym::Return | Keysym::KP_Enter => self.submit_ai_prompt(),
             Keysym::BackSpace => {
                 if self.ai_widget.state.pop_draft_char()
+                    && let Some(ref mut w) = self.ai_widget.surface
+                {
+                    w.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::u | Keysym::U if ctrl && !alt && !logo => {
+                if !self.ai_widget.state.draft.is_empty() {
+                    self.ai_widget.state.draft.clear();
+                    if let Some(ref mut w) = self.ai_widget.surface {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+            }
+            Keysym::v | Keysym::V if ctrl && !alt && !logo => {
+                if let Some(clip) = self.clipboard_history.latest()
+                    && self.ai_widget.state.push_draft_text(clip)
                     && let Some(ref mut w) = self.ai_widget.surface
                 {
                     w.surface.redraw.mark_dirty();
