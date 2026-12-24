@@ -369,6 +369,21 @@ impl SettingsState {
         SettingsOutcome::None
     }
 
+    /// `Ctrl+U`: clears the active text field while editing.
+    pub fn clear_active_text(&mut self) -> SettingsOutcome {
+        if !self.editing_text {
+            return SettingsOutcome::None;
+        }
+        if let Some(buf) = self.active_text_mut()
+            && !buf.is_empty()
+        {
+            buf.clear();
+            self.banner = None;
+            return SettingsOutcome::Redraw;
+        }
+        SettingsOutcome::None
+    }
+
     /// Appends printable UTF-8 text while editing a text field.
     pub fn push_text(&mut self, text: &str) -> SettingsOutcome {
         if !self.editing_text {

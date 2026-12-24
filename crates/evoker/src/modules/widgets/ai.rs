@@ -17,7 +17,7 @@ const MAX_AI_MESSAGES: usize = 16;
 const MAX_AI_DRAFT_CHARS: usize = 400;
 const LINE_H_LOGICAL: f32 = 16.0;
 const VISIBLE_LINES: usize = 12;
-const WRAP_COLS: usize = 42;
+const WRAP_COLS: usize = 36;
 
 /// Clickable regions inside `evoker:widget-ai`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,14 +285,14 @@ pub fn draw_ai_widget(
             "Falta API key de IA."
         };
         let hint2 = if meta.has_api_key {
-            "Enter envia · Esc suelta foco"
+            "Enter envia · Ctrl+V pega · Esc sale"
         } else {
             "Configurala en Ajustes -> 3:WIDGETS"
         };
         let hint3 = if meta.has_api_key {
             "Rueda del raton para desplazar"
         } else {
-            "o exporta EVOKER_AI_API_KEY"
+            "(Ctrl+V pega · Ctrl+S guarda)"
         };
         for (i, line) in [hint1, hint2, hint3].into_iter().enumerate() {
             let ly = y.saturating_add(line_h.saturating_mul(i32::try_from(i).unwrap_or(0)));

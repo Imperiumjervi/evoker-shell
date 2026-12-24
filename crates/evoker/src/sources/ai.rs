@@ -93,6 +93,11 @@ pub fn build_ai_http_request(
 
     let (url, headers, payload) = match cfg.provider {
         AiProvider::OpenAi => {
+            let url = if base_url.ends_with("/chat/completions") {
+                base_url.to_owned()
+            } else {
+                format!("{base_url}/chat/completions")
+            };
             let mut msgs = Vec::with_capacity(recent.len() + 1);
             if !system.is_empty() {
                 msgs.push(json!({ "role": "system", "content": system }));
@@ -110,7 +115,7 @@ pub fn build_ai_http_request(
                 "messages": msgs,
             });
             (
-                base_url.to_owned(),
+                url,
                 vec![("Authorization".to_owned(), format!("Bearer {key}"))],
                 payload,
             )
@@ -134,11 +139,21 @@ pub fn build_ai_http_request(
                     })
                 })
                 .collect();
+            let mut gen_cfg = json!({
+                "maxOutputTokens": cfg.max_tokens,
+            });
+            // Disable default thinking budget on Gemini 2.5 Flash variants so internal thought
+            // tokens do not exhaust `maxOutputTokens` and produce empty visible replies.
+            let lower_model = model.to_ascii_lowercase();
+            if lower_model.contains("2.5")
+                && lower_model.contains("flash")
+                && let Some(map) = gen_cfg.as_object_mut()
+            {
+                map.insert("thinkingConfig".to_owned(), json!({ "thinkingBudget": 0 }));
+            }
             let mut body_obj = json!({
                 "contents": contents,
-                "generationConfig": {
-                    "maxOutputTokens": cfg.max_tokens,
-                }
+                "generationConfig": gen_cfg,
             });
             if !system.is_empty()
                 && let Some(map) = body_obj.as_object_mut()
@@ -213,6 +228,7 @@ pub fn parse_ai_response(provider: AiProvider, body: &[u8]) -> Result<String, St
             .map(|parts| {
                 parts
                     .iter()
+                    .filter(|p| p.get("thought").and_then(Value::as_bool) != Some(true))
                     .filter_map(|p| p.get("text").and_then(Value::as_str))
                     .collect::<Vec<_>>()
                     .join("\n")
@@ -232,7 +248,41 @@ pub fn parse_ai_response(provider: AiProvider, body: &[u8]) -> Result<String, St
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty()),
     };
-    text.ok_or_else(|| "Respuesta vacía del modelo".to_owned())
+    if let Some(reply) = text {
+        return Ok(reply);
+    }
+    if provider == AiProvider::Gemini
+        && let Some(reason) = val
+            .pointer("/candidates/0/finishReason")
+            .and_then(Value::as_str)
+    {
+        return match reason {
+            "MAX_TOKENS" => Err("Respuesta truncada (sube max_tokens en config.toml)".to_owned()),
+            "SAFETY" | "RECITATION" | "PROHIBITED_CONTENT" => {
+                Err(format!("Bloqueado por filtro ({reason})"))
+            }
+            _ => Err(format!("Respuesta vacía ({reason})")),
+        };
+    }
+    Err("Respuesta vacía del modelo".to_owned())
+}
+
+fn extract_provider_error_detail(body: &[u8]) -> Option<String> {
+    let val: Value = serde_json::from_slice(body).ok()?;
+    let raw = val
+        .pointer("/error/message")
+        .or_else(|| val.pointer("/message"))
+        .and_then(Value::as_str)?
+        .trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let clean: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(110)
+        .collect();
+    Some(clean.trim().to_owned())
 }
 
 /// Maps transport/status errors into concise user-facing widget messages without leaking secrets.
@@ -243,6 +293,13 @@ pub fn format_ai_http_error(err: &HttpError) -> String {
         HttpError::HttpStatus(404) => "Modelo o endpoint no encontrado (404)".to_owned(),
         HttpError::HttpStatus(429) => "Límite de cuota alcanzado (429)".to_owned(),
         HttpError::HttpStatus(code) => format!("Error HTTP {code}"),
+        HttpError::HttpStatusBody { status, body } => {
+            if let Some(detail) = extract_provider_error_detail(body) {
+                format!("HTTP {status}: {detail}")
+            } else {
+                format_ai_http_error(&HttpError::HttpStatus(*status))
+            }
+        }
         HttpError::Timeout(_) => "Tiempo de espera agotado".to_owned(),
         HttpError::UnsupportedScheme(_) | HttpError::InvalidUrl => {
             "URL inválida (solo https://)".to_owned()
@@ -302,7 +359,7 @@ mod tests {
         );
         assert_eq!(parsed_oai.as_deref(), Ok("Hola desde OpenAI"));
 
-        // Gemini (key strictly in header, never in URL)
+        // Gemini (key strictly in header, never in URL; thinkingBudget=0 on 2.5 flash)
         let cfg_gem = AiConfig {
             provider: AiProvider::Gemini,
             ..AiConfig::default()
@@ -310,11 +367,40 @@ mod tests {
         let req_gem = build_ai_http_request(2, &cfg_gem, "AIza-secret", &history).expect("gem req");
         assert!(req_gem.url.contains("gemini-2.5-flash:generateContent"));
         assert!(!req_gem.url.contains("AIza-secret"));
+        if let HttpMethod::Post { ref body, .. } = req_gem.method {
+            let payload: Value = serde_json::from_slice(body).expect("valid gemini json");
+            assert_eq!(
+                payload.pointer("/generationConfig/thinkingConfig/thinkingBudget"),
+                Some(&json!(0))
+            );
+        }
         let parsed_gem = parse_ai_response(
             AiProvider::Gemini,
-            br#"{"candidates":[{"content":{"parts":[{"text":"Hola Gemini"}]}}]}"#,
+            br#"{"candidates":[{"content":{"parts":[{"thought":true,"text":"razonando"},{"text":"Hola Gemini"}]}}]}"#,
         );
         assert_eq!(parsed_gem.as_deref(), Ok("Hola Gemini"));
+
+        let truncated_gem = parse_ai_response(
+            AiProvider::Gemini,
+            br#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{}}]}"#,
+        );
+        assert!(truncated_gem.unwrap_err().contains("max_tokens"));
+
+        // Custom OpenAI-compatible base_url without `/chat/completions` suffix is normalized.
+        let cfg_or = AiConfig {
+            provider: AiProvider::OpenAi,
+            base_url: "https://openrouter.ai/api/v1".to_owned(),
+            ..AiConfig::default()
+        };
+        let req_or = build_ai_http_request(4, &cfg_or, "sk-or", &history).expect("openrouter req");
+        assert_eq!(req_or.url, "https://openrouter.ai/api/v1/chat/completions");
+
+        // Provider HTTP error body extraction surfaces actionable detail.
+        let err_msg = format_ai_http_error(&HttpError::HttpStatusBody {
+            status: 400,
+            body: br#"{"error":{"message":"API key not valid."}}"#.to_vec(),
+        });
+        assert_eq!(err_msg, "HTTP 400: API key not valid.");
 
         // Anthropic
         let cfg_ant = AiConfig {
