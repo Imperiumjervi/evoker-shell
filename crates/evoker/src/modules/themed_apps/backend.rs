@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use evoker_core::palette::Palette;
 use serde_json::{Map, Value};
 
+use super::browsers::{set_browsers_enabled, sync_browsers_palette};
 use super::desktop::{
     set_btop_enabled, set_desktop_apps_enabled, set_gtk_enabled, set_terminals_enabled, signal_proc,
 };
@@ -21,6 +22,7 @@ use super::generators::{
     render_btop_theme, render_fastfetch_config, render_lazygit_config, render_rmpc_theme,
     render_yazi_theme,
 };
+use super::obsidian::{set_obsidian_enabled, sync_obsidian_palette};
 
 const FASTFETCH_WRAPPER_SH: &str =
     include_str!("../../../../../config/apps/fastfetch/evoker-fastfetch.sh");
@@ -36,9 +38,9 @@ const LAZYGIT_WRAPPER_SH: &str =
 const YAZI_WRAPPER_SH: &str = include_str!("../../../../../config/apps/yazi/evoker-yazi.sh");
 
 /// Total number of toggleable opt-in apps managed by Evoker.
-pub const THEMED_APPS_TOTAL: usize = 9;
+pub const THEMED_APPS_TOTAL: usize = 11;
 
-/// Identifies one of the 9 opt-in themed apps.
+/// Identifies one of the 11 opt-in themed apps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemedAppKind {
     Fastfetch,
@@ -50,6 +52,8 @@ pub enum ThemedAppKind {
     Terminals,
     Gtk,
     DesktopApps,
+    Obsidian,
+    Browsers,
 }
 
 impl ThemedAppKind {
@@ -63,6 +67,8 @@ impl ThemedAppKind {
         Self::Terminals,
         Self::Gtk,
         Self::DesktopApps,
+        Self::Obsidian,
+        Self::Browsers,
     ];
 }
 
@@ -112,6 +118,7 @@ impl FastfetchLogoMode {
 /// Resolved filesystem paths for Evoker opt-in themed apps.
 #[derive(Debug, Clone)]
 pub struct ThemedAppsPaths {
+    pub home_dir: PathBuf,
     pub config_home: PathBuf,
     pub state_home: PathBuf,
     pub bin_dir: PathBuf,
@@ -131,6 +138,7 @@ impl ThemedAppsPaths {
             .filter(|v| !v.is_empty())
             .map_or_else(|| home.join(".local/bin"), |p| PathBuf::from(p).join("bin"));
         Some(Self {
+            home_dir: home,
             config_home,
             state_home,
             bin_dir,
@@ -141,6 +149,7 @@ impl ThemedAppsPaths {
     #[must_use]
     pub fn from_root(root: &Path) -> Self {
         Self {
+            home_dir: root.to_path_buf(),
             config_home: root.join(".config"),
             state_home: root.join(".local/state"),
             bin_dir: root.join(".local/bin"),
@@ -253,6 +262,22 @@ impl ThemedAppsPaths {
         self.config_home.join("spicetify/Themes/EvokerTUI")
     }
     #[must_use]
+    pub fn obsidian_dir(&self) -> PathBuf {
+        self.config_home.join("evoker/obsidian")
+    }
+    #[must_use]
+    pub fn obsidian_master_css(&self) -> PathBuf {
+        self.obsidian_dir().join("evoker-theme.css")
+    }
+    #[must_use]
+    pub fn browser_theme_dir(&self) -> PathBuf {
+        self.config_home.join("evoker/browser-theme")
+    }
+    #[must_use]
+    pub fn browser_theme_manifest(&self) -> PathBuf {
+        self.browser_theme_dir().join("manifest.json")
+    }
+    #[must_use]
     pub fn backup_dir(&self) -> PathBuf {
         self.state_home.join("evoker/backups/apps")
     }
@@ -262,7 +287,7 @@ impl ThemedAppsPaths {
     }
 }
 
-/// Live activation snapshot for all 9 opt-in themed apps.
+/// Live activation snapshot for all 11 opt-in themed apps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ThemedAppsSnapshot {
     pub fastfetch_enabled: bool,
@@ -275,6 +300,8 @@ pub struct ThemedAppsSnapshot {
     pub terminals_enabled: bool,
     pub gtk_enabled: bool,
     pub desktop_apps_enabled: bool,
+    pub obsidian_enabled: bool,
+    pub browsers_enabled: bool,
 }
 
 impl ThemedAppsSnapshot {
@@ -295,6 +322,8 @@ impl ThemedAppsSnapshot {
         let terminals_enabled = p.marker_file("terminals").is_file();
         let gtk_enabled = p.marker_file("gtk").is_file();
         let desktop_apps_enabled = p.marker_file("desktop_apps").is_file();
+        let obsidian_enabled = p.marker_file("obsidian").is_file();
+        let browsers_enabled = p.marker_file("browsers").is_file();
         Self {
             fastfetch_enabled,
             fastfetch_logo,
@@ -306,6 +335,8 @@ impl ThemedAppsSnapshot {
             terminals_enabled,
             gtk_enabled,
             desktop_apps_enabled,
+            obsidian_enabled,
+            browsers_enabled,
         }
     }
 
@@ -321,10 +352,12 @@ impl ThemedAppsSnapshot {
             ThemedAppKind::Terminals => self.terminals_enabled,
             ThemedAppKind::Gtk => self.gtk_enabled,
             ThemedAppKind::DesktopApps => self.desktop_apps_enabled,
+            ThemedAppKind::Obsidian => self.obsidian_enabled,
+            ThemedAppKind::Browsers => self.browsers_enabled,
         }
     }
 
-    /// Number of active opt-in apps (`0..=9`).
+    /// Number of active opt-in apps (`0..=11`).
     #[must_use]
     pub const fn active_count(self) -> usize {
         (self.fastfetch_enabled as usize)
@@ -336,6 +369,8 @@ impl ThemedAppsSnapshot {
             + (self.terminals_enabled as usize)
             + (self.gtk_enabled as usize)
             + (self.desktop_apps_enabled as usize)
+            + (self.obsidian_enabled as usize)
+            + (self.browsers_enabled as usize)
     }
 }
 
@@ -430,6 +465,8 @@ pub fn set_app_enabled(
         ThemedAppKind::Terminals => set_terminals_enabled(paths, enabled, palette),
         ThemedAppKind::Gtk => set_gtk_enabled(paths, enabled, palette),
         ThemedAppKind::DesktopApps => set_desktop_apps_enabled(paths, enabled, palette),
+        ThemedAppKind::Obsidian => set_obsidian_enabled(paths, enabled, palette),
+        ThemedAppKind::Browsers => set_browsers_enabled(paths, enabled, palette),
     }
 }
 
@@ -631,5 +668,11 @@ pub fn sync_active_optin_apps(palette: &Palette) {
     }
     if snap.desktop_apps_enabled {
         let _ = set_desktop_apps_enabled(&p, true, palette);
+    }
+    if snap.obsidian_enabled {
+        sync_obsidian_palette(&p, palette);
+    }
+    if snap.browsers_enabled {
+        sync_browsers_palette(&p, palette);
     }
 }

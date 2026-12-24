@@ -87,6 +87,24 @@ fn backend_enables_customizes_and_restores_all_apps() {
     .expect("write vesktop");
     fs::create_dir_all(paths.config_home.join("spicetify")).expect("mkdir");
 
+    // Pre-existing Obsidian vault with another enabled snippet + .stversions (must be skipped)
+    let vault = root.join("Documents/Obsidiana");
+    fs::create_dir_all(vault.join(".obsidian/snippets")).expect("mkdir vault");
+    fs::write(
+        vault.join(".obsidian/appearance.json"),
+        "{\"cssTheme\":\"Minimal\",\"enabledCssSnippets\":[\"custom-keep\"]}\n",
+    )
+    .expect("write appearance");
+    fs::create_dir_all(vault.join(".stversions/.obsidian")).expect("mkdir stversions");
+
+    // Pre-existing Firefox profile + Flatpak Brave Origin sandbox config
+    let ff_prof = root.join(".mozilla/firefox/abc.default-release");
+    fs::create_dir_all(ff_prof.join("chrome")).expect("mkdir ff");
+    fs::write(ff_prof.join("prefs.js"), "// prefs\n").expect("write prefs");
+    fs::write(ff_prof.join("chrome/userChrome.css"), "/* user rule */\n").expect("write uc");
+    let brave_cfg = root.join(".var/app/com.brave.Origin/config");
+    fs::create_dir_all(&brave_cfg).expect("mkdir brave");
+
     for app in ThemedAppKind::ALL {
         set_app_enabled(&paths, app, true, &palette).expect("enable app");
     }
@@ -128,11 +146,54 @@ fn backend_enables_customizes_and_restores_all_apps() {
     );
     assert!(paths.vesktop_theme().is_file());
     assert!(paths.spicetify_dir().join("color.ini").is_file());
+    let obs_css = vault.join(".obsidian/snippets/evoker-theme.css");
+    assert!(obs_css.is_file());
+    assert!(
+        fs::read_to_string(&obs_css)
+            .expect("obs css")
+            .contains("--evoker-accent1: #F4D03F")
+    );
+    let obs_app = fs::read_to_string(vault.join(".obsidian/appearance.json")).expect("obs app");
+    assert!(obs_app.contains("custom-keep"));
+    assert!(obs_app.contains("evoker-theme"));
+    assert!(
+        !vault
+            .join(".stversions/.obsidian/snippets/evoker-theme.css")
+            .exists()
+    );
+    assert!(paths.browser_theme_manifest().is_file());
+    assert!(ff_prof.join("chrome/evoker-theme.css").is_file());
+    assert!(
+        fs::read_to_string(ff_prof.join("chrome/userChrome.css"))
+            .expect("uc")
+            .contains("evoker-theme.css")
+    );
+    assert!(
+        fs::read_to_string(ff_prof.join("user.js"))
+            .expect("ujs")
+            .contains("toolkit.legacyUserProfileCustomizations.stylesheets")
+    );
+    assert!(brave_cfg.join("evoker-theme/manifest.json").is_file());
+    assert!(brave_cfg.join("gtk-3.0/gtk.css").is_file());
 
     // Disable all and confirm every user backup is restored cleanly.
     for app in ThemedAppKind::ALL {
         set_app_enabled(&paths, app, false, &palette).expect("disable app");
     }
+    assert!(!obs_css.exists());
+    assert!(!paths.browser_theme_manifest().exists());
+    assert!(!ff_prof.join("chrome/evoker-theme.css").exists());
+    assert_eq!(
+        fs::read_to_string(ff_prof.join("chrome/userChrome.css"))
+            .expect("uc restored")
+            .trim(),
+        "/* user rule */"
+    );
+    assert!(!brave_cfg.join("evoker-theme/manifest.json").exists());
+    let obs_app_after =
+        fs::read_to_string(vault.join(".obsidian/appearance.json")).expect("obs app after");
+    assert!(obs_app_after.contains("custom-keep"));
+    assert!(!obs_app_after.contains("evoker-theme"));
     assert_eq!(ThemedAppsSnapshot::detect_at(&paths).active_count(), 0);
     assert_eq!(
         fs::read_to_string(paths.nvim_colors()).expect("restored nvim"),

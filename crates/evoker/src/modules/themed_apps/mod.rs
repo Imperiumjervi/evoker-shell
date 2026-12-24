@@ -1,6 +1,6 @@
 //! Ephemeral centered 2-column TUI modal (`evoker:apps` — `Apps tematizadas`) for toggling
 //! opt-in Evoker app integrations (`fastfetch`, `lazy.nvim`, `rmpc`, `lazygit`, `yazi`,
-//! `btop`, terminals, `GTK 3/4`, and `Vesktop / Spicetify`).
+//! `btop`, terminals, `GTK 3/4`, `Vesktop / Spicetify`, `Obsidian`, and browsers).
 //!
 //! 100 % crisp TUI (`r = 0`, `1 px` borders, `JetBrains Mono`, zero idle timers),
 //! `680x448` logical pixels, keyboard (`↑/↓/←/→`, `Enter`/`Space`, `Esc`) and pointer navigable.
@@ -13,8 +13,10 @@ use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border
 use crate::wayland::output::ScaleFactor;
 
 pub mod backend;
+mod browsers;
 mod desktop;
 mod generators;
+mod obsidian;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -28,15 +30,15 @@ pub use render::draw_themed_apps;
 /// Logical width of `evoker:apps` in pixels (matches `evoker:settings`).
 pub const THEMED_APPS_WIDTH: u32 = 680;
 
-/// Logical height of `evoker:apps` in pixels (5 rows x 2 columns + header/footer).
-pub const THEMED_APPS_HEIGHT: u32 = 448;
+/// Logical height of `evoker:apps` in pixels (6 rows x 2 columns + header/footer).
+pub const THEMED_APPS_HEIGHT: u32 = 486;
 
-/// 10 interactive tiles in a 2-column x 5-row grid (9 apps + Fastfetch logo style).
-pub const THEMED_APPS_TILE_COUNT: usize = 10;
+/// 12 interactive tiles in a 2-column x 6-row grid (11 opt-in apps + Fastfetch logo style).
+pub const THEMED_APPS_TILE_COUNT: usize = 12;
 
 const HEADER_H: f32 = 32.0;
 const SUBTITLE_H: f32 = 22.0;
-const TILE_H: f32 = 52.0;
+const TILE_H: f32 = 48.0;
 const GRID_GAP: f32 = 8.0;
 const BANNER_H: f32 = 24.0;
 const FOOTER_BTN_H: f32 = 28.0;
@@ -230,6 +232,8 @@ impl ThemedAppsState {
             7 => toggle(ThemedAppKind::Terminals),
             8 => toggle(ThemedAppKind::Gtk),
             9 => toggle(ThemedAppKind::DesktopApps),
+            10 => toggle(ThemedAppKind::Obsidian),
+            11 => toggle(ThemedAppKind::Browsers),
             _ => ThemedAppsOutcome::None,
         }
     }
