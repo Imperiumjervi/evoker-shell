@@ -413,6 +413,7 @@ impl Config {
         }
 
         self.system.validate()?;
+        self.ai.validate()?;
 
         Ok(())
     }

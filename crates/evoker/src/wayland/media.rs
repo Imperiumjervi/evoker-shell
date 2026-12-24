@@ -719,6 +719,9 @@ impl WaylandState {
                     self.mark_all_bars_dirty();
                 }
             }
+            PendingHttpKind::AiChat { provider } => {
+                self.handle_ai_http_result(provider, event.result);
+            }
         }
     }
 }

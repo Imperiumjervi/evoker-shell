@@ -22,6 +22,33 @@ macro_rules! s1 {
 pub(super) const fn tr_settings_ext(lang: ResolvedLang, key: SettingsKey) -> &'static str {
     use SettingsKey as K;
     match key {
+        K::WidgetAiProvider => s1!(
+            lang,
+            "IA: proveedor",
+            "AI: provider",
+            "IA: provedor",
+            "IA : fournisseur",
+            "KI: Anbieter",
+            "IA: provider"
+        ),
+        K::WidgetAiModel => s1!(
+            lang,
+            "IA: modelo",
+            "AI: model",
+            "IA: modelo",
+            "IA : modèle",
+            "KI: Modell",
+            "IA: modello"
+        ),
+        K::WidgetAiApiKey => s1!(
+            lang,
+            "IA: API key",
+            "AI: API key",
+            "IA: chave API",
+            "IA : clé API",
+            "KI: API-Schlüssel",
+            "IA: API key"
+        ),
         K::IdleAutoLock => s1!(
             lang,
             "Bloqueo automático",

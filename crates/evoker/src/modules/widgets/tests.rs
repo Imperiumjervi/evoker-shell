@@ -404,3 +404,60 @@ fn widgets_layout_store_atomic_round_trip() -> Result<(), Box<dyn std::error::Er
     let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
+
+#[test]
+fn ai_widget_state_wrapping_and_opaque_render_with_hit_regions() {
+    use super::{
+        AI_WIDGET_HEIGHT, AI_WIDGET_WIDTH, AiHitTarget, AiWidgetMeta, AiWidgetState,
+        draw_ai_widget, wrap_text,
+    };
+    use crate::render::new_opaque_pixmap;
+
+    let wrapped = wrap_text("Hola mundo desde Evoker Shell en Wayland", 16);
+    assert!(wrapped.len() >= 2);
+    assert!(wrapped.iter().all(|l| l.chars().count() <= 16));
+
+    let mut st = AiWidgetState::default();
+    assert!(!st.take_prompt_to_send());
+    assert!(st.push_draft_text("Resumen de niri?"));
+    assert!(st.take_prompt_to_send());
+    assert!(st.in_flight);
+    assert_eq!(st.messages.len(), 1);
+    // Cannot submit a second prompt while one is in flight.
+    assert!(st.push_draft_text("otra"));
+    assert!(!st.take_prompt_to_send());
+    st.push_assistant_reply("Niri es un compositor Wayland scrollable-tiling.".to_owned());
+    assert!(!st.in_flight);
+    assert_eq!(st.messages.len(), 2);
+
+    let Some(mut text) = engine() else {
+        return;
+    };
+    let palette = Palette::default();
+    let scale = ScaleFactor::default();
+    let Ok(mut pm) = new_opaque_pixmap(AI_WIDGET_WIDTH, AI_WIDGET_HEIGHT, palette.bg) else {
+        return;
+    };
+    let meta = AiWidgetMeta {
+        model_label: "gemini-2.5-flash",
+        has_api_key: true,
+    };
+    let layout = draw_ai_widget(&mut pm, &mut text, &palette, scale, &st, &meta);
+    assert_opaque(&pm);
+    for target in [
+        AiHitTarget::Header,
+        AiHitTarget::InputArea,
+        AiHitTarget::Send,
+        AiHitTarget::Clear,
+    ] {
+        let region = layout
+            .regions
+            .iter()
+            .find(|r| r.target == target)
+            .expect("ai widget hit region");
+        assert_eq!(layout.hit_test(region.x + 2, region.y + 2), Some(target));
+    }
+
+    assert!(st.clear());
+    assert!(st.messages.is_empty());
+}

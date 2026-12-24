@@ -51,13 +51,25 @@ impl ResponseKind {
     }
 }
 
-/// Typed outbound HTTPS GET request submitted to [`HttpClient`].
+/// HTTP method and optional JSON POST payload for [`HttpRequest`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum HttpMethod {
+    #[default]
+    Get,
+    Post {
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    },
+}
+
+/// Typed outbound HTTPS request submitted to [`HttpClient`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub id: u64,
     pub url: String,
     pub kind: ResponseKind,
     pub timeout: Duration,
+    pub method: HttpMethod,
 }
 
 impl HttpRequest {
@@ -69,6 +81,25 @@ impl HttpRequest {
             url: url.into(),
             kind: ResponseKind::Json,
             timeout: DEFAULT_HTTP_TIMEOUT,
+            method: HttpMethod::Get,
+        }
+    }
+
+    /// Constructs a JSON POST request with custom headers and explicit `timeout`.
+    #[must_use]
+    pub fn post_json(
+        id: u64,
+        url: impl Into<String>,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+        timeout: Duration,
+    ) -> Self {
+        Self {
+            id,
+            url: url.into(),
+            kind: ResponseKind::Json,
+            timeout,
+            method: HttpMethod::Post { headers, body },
         }
     }
 
@@ -80,6 +111,7 @@ impl HttpRequest {
             url: url.into(),
             kind: ResponseKind::Image,
             timeout: DEFAULT_HTTP_TIMEOUT,
+            method: HttpMethod::Get,
         }
     }
 }
@@ -195,7 +227,19 @@ impl HttpTransport for UreqTransport {
             .build()
             .into();
 
-        let response = agent.get(&req.url).call().map_err(|err| match err {
+        let call_result = match &req.method {
+            HttpMethod::Get => agent.get(&req.url).call(),
+            HttpMethod::Post { headers, body } => {
+                let mut builder = agent
+                    .post(&req.url)
+                    .header("Content-Type", "application/json");
+                for (name, value) in headers {
+                    builder = builder.header(name.as_str(), value.as_str());
+                }
+                builder.send(body.as_slice())
+            }
+        };
+        let response = call_result.map_err(|err| match err {
             ureq::Error::Timeout(_) => HttpError::Timeout(req.timeout),
             other => HttpError::Transport(other.to_string()),
         })?;
@@ -472,6 +516,7 @@ mod tests {
             url: "https://api.example/slow".to_owned(),
             kind: ResponseKind::Json,
             timeout: Duration::from_millis(250),
+            method: super::HttpMethod::Get,
         })?;
         let ev3 = recv_event(&rx_to, Duration::from_secs(1));
         assert_eq!(

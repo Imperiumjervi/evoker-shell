@@ -196,6 +196,13 @@ impl LayerShellHandler for WaylandState {
         {
             self.hide_widget(WidgetKind::Clipboard);
         } else if self
+            .ai_widget
+            .surface
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(wl_surface))
+        {
+            self.hide_widget(WidgetKind::Ai);
+        } else if self
             .launcher
             .as_ref()
             .is_some_and(|l| l.surface.matches_wl_surface(wl_surface))
@@ -512,6 +519,24 @@ impl LayerShellHandler for WaylandState {
             return;
         }
         if let Some(ref mut widget) = self.clipboard_widget
+            && widget.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                widget.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                widget.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                widget.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut widget) = self.ai_widget.surface
             && widget.surface.matches_wl_surface(wl_surface)
         {
             let w = if configure.new_size.0 == 0 {

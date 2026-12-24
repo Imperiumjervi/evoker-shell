@@ -58,10 +58,14 @@ pub enum SettingsKey {
     WidgetWeather,
     WidgetCalendar,
     WidgetClipboard,
+    WidgetAi,
     WidgetPomoWork,
     WidgetPomoBreak,
     WidgetPingHost,
     WidgetPingInterval,
+    WidgetAiProvider,
+    WidgetAiModel,
+    WidgetAiApiKey,
     // 4:CAPTURE
     CapRecDir,
     CapRecAudio,
@@ -503,6 +507,15 @@ pub const fn tr_settings_for(lang: ResolvedLang, key: SettingsKey) -> &'static s
             "Presse-papiers",
             "Zwischenablage",
             "Appunti"
+        ),
+        K::WidgetAi => s1!(
+            lang,
+            "Asistente IA",
+            "AI Assistant",
+            "Assistente IA",
+            "Assistant IA",
+            "KI-Assistent",
+            "Assistente IA"
         ),
         K::WidgetPomoWork => s1!(
             lang,

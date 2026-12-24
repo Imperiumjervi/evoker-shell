@@ -488,40 +488,10 @@ impl WaylandState {
         if self.gallery.is_some() {
             match keysym {
                 Keysym::Left | Keysym::h | Keysym::H => {
-                    let now = Instant::now();
-                    let moved = self
-                        .gallery
-                        .as_mut()
-                        .is_some_and(|g| g.state.step_left(now));
-                    if moved {
-                        if let Some(ref mut g) = self.gallery {
-                            g.surface.redraw.mark_dirty();
-                            if let Some(ref loader) = g.loader {
-                                loader.set_center(g.state.selected_index());
-                            }
-                        }
-                        if self.config.general.animations == AnimationsMode::Short {
-                            self.schedule_gallery_slide_timer();
-                        }
-                    }
+                    self.gallery_step_left();
                 }
                 Keysym::Right | Keysym::l | Keysym::L => {
-                    let now = Instant::now();
-                    let moved = self
-                        .gallery
-                        .as_mut()
-                        .is_some_and(|g| g.state.step_right(now));
-                    if moved {
-                        if let Some(ref mut g) = self.gallery {
-                            g.surface.redraw.mark_dirty();
-                            if let Some(ref loader) = g.loader {
-                                loader.set_center(g.state.selected_index());
-                            }
-                        }
-                        if self.config.general.animations == AnimationsMode::Short {
-                            self.schedule_gallery_slide_timer();
-                        }
-                    }
+                    self.gallery_step_right();
                 }
                 Keysym::Return | Keysym::KP_Enter => {
                     self.apply_gallery_selection();
@@ -531,6 +501,10 @@ impl WaylandState {
                 }
                 _ => {}
             }
+            return;
+        }
+
+        if self.handle_ai_widget_key(event) {
             return;
         }
 
@@ -596,6 +570,12 @@ impl KeyboardHandler for WaylandState {
             self.notes_state.focused = true;
             w.surface.redraw.mark_dirty();
         }
+        if let Some(ref mut w) = self.ai_widget.surface
+            && w.surface.matches_wl_surface(surface)
+        {
+            self.ai_widget.state.focused = true;
+            w.surface.redraw.mark_dirty();
+        }
         if let Some(ref mut lock_session) = self.session_lock
             && let Some(&focused_id) = lock_session
                 .surfaces
@@ -626,6 +606,12 @@ impl KeyboardHandler for WaylandState {
             && w.surface.matches_wl_surface(surface)
         {
             self.notes_state.focused = false;
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.ai_widget.surface
+            && w.surface.matches_wl_surface(surface)
+        {
+            self.ai_widget.state.focused = false;
             w.surface.redraw.mark_dirty();
         }
     }

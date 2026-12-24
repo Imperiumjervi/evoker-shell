@@ -550,6 +550,7 @@ pub(super) fn widget_kind_label(kind: WidgetKind) -> &'static str {
         WidgetKind::Weather => tr_settings(SettingsKey::WidgetWeather),
         WidgetKind::Calendar => tr_settings(SettingsKey::WidgetCalendar),
         WidgetKind::Clipboard => tr_settings(SettingsKey::WidgetClipboard),
+        WidgetKind::Ai => tr_settings(SettingsKey::WidgetAi),
     }
 }
 

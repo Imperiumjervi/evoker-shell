@@ -130,6 +130,16 @@ impl WaylandState {
                 w.surface.redraw.mark_dirty();
             }
         }
+        if let Some(output_id) = self.ai_widget.surface.as_ref().map(|w| w.output_id) {
+            let pos = self.resolved_widget_pos(WidgetKind::Ai, output_id);
+            if let Some(ref mut w) = self.ai_widget.surface {
+                if let Some(ref layer) = w.surface.layer {
+                    layer.set_margin(pos.y, 0, 0, pos.x);
+                    layer.commit();
+                }
+                w.surface.redraw.mark_dirty();
+            }
+        }
     }
 
     pub(in crate::wayland) fn cancel_pomodoro_timer(&mut self) {
@@ -274,6 +284,7 @@ impl WaylandState {
                     WidgetTarget::Weather => &[WidgetKind::Weather],
                     WidgetTarget::Calendar => &[WidgetKind::Calendar],
                     WidgetTarget::Clipboard => &[WidgetKind::Clipboard],
+                    WidgetTarget::Ai => &[WidgetKind::Ai],
                     WidgetTarget::All => &WidgetKind::ALL,
                 };
                 for &kind in targets {
@@ -294,6 +305,7 @@ impl WaylandState {
                     WidgetTarget::Weather => &[WidgetKind::Weather],
                     WidgetTarget::Calendar => &[WidgetKind::Calendar],
                     WidgetTarget::Clipboard => &[WidgetKind::Clipboard],
+                    WidgetTarget::Ai => &[WidgetKind::Ai],
                     WidgetTarget::All => &WidgetKind::ALL,
                 };
                 for &kind in targets {
