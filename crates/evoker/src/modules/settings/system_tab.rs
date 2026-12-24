@@ -201,7 +201,7 @@ pub(super) fn draw_system_tab(
         full_ctx,
         0,
         y,
-        "Gestor de sistema Niri (niri-system.kdl)",
+        tr_settings(SettingsKey::SysMasterToggle),
         on_off(sys.enabled),
         sel == 0,
         hov == Some(SettingsHit::Row(0)),
@@ -216,7 +216,7 @@ pub(super) fn draw_system_tab(
         base_ctx.content_x,
         y,
         section_h,
-        "VENTANAS DEDICADAS",
+        tr_settings(SettingsKey::SysSecWindows),
         palette.accent1,
     );
     y = y.saturating_add(sec_step);
@@ -228,8 +228,8 @@ pub(super) fn draw_system_tab(
         left_ctx,
         1,
         y,
-        "Gestor de monitores",
-        "[ABRIR]",
+        tr_settings(SettingsKey::SysMonitors),
+        tr_settings(SettingsKey::SysBtnOpen),
         sel == 1,
         hov == Some(SettingsHit::Row(1)),
         false,
@@ -241,8 +241,8 @@ pub(super) fn draw_system_tab(
         right_ctx,
         2,
         y,
-        "Atajos y ventanas",
-        "[ABRIR]",
+        tr_settings(SettingsKey::SysKeybinds),
+        tr_settings(SettingsKey::SysBtnOpen),
         sel == 2,
         hov == Some(SettingsHit::Row(2)),
         false,
@@ -256,7 +256,7 @@ pub(super) fn draw_system_tab(
         base_ctx.content_x,
         y,
         section_h,
-        "RATÓN Y TOUCHPAD",
+        tr_settings(SettingsKey::SysSecPointer),
         palette.accent1,
     );
     y = y.saturating_add(sec_step);
@@ -269,7 +269,7 @@ pub(super) fn draw_system_tab(
         left_ctx,
         3,
         y,
-        "Vel. ratón",
+        tr_settings(SettingsKey::SysMouseSpeed),
         &m_spd,
         sel == 3,
         hov,
@@ -281,11 +281,11 @@ pub(super) fn draw_system_tab(
         right_ctx,
         4,
         y,
-        "Perfil ratón",
+        tr_settings(SettingsKey::SysMouseProfile),
         if sys.mouse_accel_flat {
-            "plano"
+            tr_settings(SettingsKey::SysMouseProfileFlat)
         } else {
-            "adaptativo"
+            tr_settings(SettingsKey::SysMouseProfileAdaptive)
         },
         sel == 4,
         hov == Some(SettingsHit::Row(4)),
@@ -300,11 +300,11 @@ pub(super) fn draw_system_tab(
         left_ctx,
         5,
         y,
-        "Scroll ratón",
+        tr_settings(SettingsKey::SysMouseScroll),
         if sys.mouse_natural_scroll {
-            "natural"
+            tr_settings(SettingsKey::SysScrollNatural)
         } else {
-            "normal"
+            tr_settings(SettingsKey::SysScrollNormal)
         },
         sel == 5,
         hov == Some(SettingsHit::Row(5)),
@@ -317,7 +317,7 @@ pub(super) fn draw_system_tab(
         right_ctx,
         6,
         y,
-        "Foco al pasar",
+        tr_settings(SettingsKey::SysFocusFollowsMouse),
         on_off(sys.focus_follows_mouse),
         sel == 6,
         hov == Some(SettingsHit::Row(6)),
@@ -333,7 +333,7 @@ pub(super) fn draw_system_tab(
         left_ctx,
         7,
         y,
-        "Vel. touchpad",
+        tr_settings(SettingsKey::SysTouchpadSpeed),
         &tp_spd,
         sel == 7,
         hov,
@@ -345,7 +345,7 @@ pub(super) fn draw_system_tab(
         right_ctx,
         8,
         y,
-        "Touchpad tap",
+        tr_settings(SettingsKey::SysTouchpadTap),
         on_off(sys.touchpad_tap),
         sel == 8,
         hov == Some(SettingsHit::Row(8)),
@@ -360,7 +360,7 @@ pub(super) fn draw_system_tab(
         full_ctx,
         9,
         y,
-        "Scroll natural en touchpad",
+        tr_settings(SettingsKey::SysTouchpadNaturalScroll),
         on_off(sys.touchpad_natural_scroll),
         sel == 9,
         hov == Some(SettingsHit::Row(9)),
@@ -375,7 +375,7 @@ pub(super) fn draw_system_tab(
         base_ctx.content_x,
         y,
         section_h,
-        "TECLADO",
+        tr_settings(SettingsKey::SysSecKeyboard),
         palette.accent1,
     );
     y = y.saturating_add(sec_step);
@@ -387,7 +387,7 @@ pub(super) fn draw_system_tab(
         full_ctx,
         10,
         y,
-        "Distribución de teclado (XKB)",
+        tr_settings(SettingsKey::SysKeyboardLayout),
         &sys.keyboard_layout,
         sel == 10,
         hov == Some(SettingsHit::Row(10)),
@@ -403,7 +403,7 @@ pub(super) fn draw_system_tab(
         left_ctx,
         11,
         y,
-        "Retardo tecla",
+        tr_settings(SettingsKey::SysRepeatDelay),
         &delay_str,
         sel == 11,
         hov,
@@ -416,7 +416,7 @@ pub(super) fn draw_system_tab(
         right_ctx,
         12,
         y,
-        "Vel. repetición",
+        tr_settings(SettingsKey::SysRepeatRate),
         &rate_str,
         sel == 12,
         hov,

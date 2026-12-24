@@ -13,10 +13,15 @@ use serde::{Deserialize, Serialize};
 
 mod catalog;
 mod catalog_intl;
+mod settings_catalog;
+mod settings_catalog_ext;
+mod settings_catalog_intl;
+mod settings_catalog_intl_ext;
 #[cfg(test)]
 mod tests;
 
 pub use catalog::{TextKey, tr_for};
+pub use settings_catalog::{SettingsKey, tr_settings, tr_settings_for};
 
 /// User-configured language preference stored in `[general].language`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

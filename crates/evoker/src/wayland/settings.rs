@@ -92,10 +92,18 @@ impl WaylandState {
         Ok(())
     }
 
-    /// Destroys `evoker:settings` and its dedicated `SlotPool`, reverting any unsaved live bar preview.
+    /// Destroys `evoker:settings` and its dedicated `SlotPool`, reverting any unsaved live bar
+    /// or interface-language preview.
     pub(super) fn close_settings(&mut self) {
         if let Some(settings) = self.settings.take() {
-            let baseline_bars = settings.state.baseline().bars.clone();
+            let baseline = settings.state.baseline();
+            let baseline_lang = baseline.general.language;
+            let baseline_bars = baseline.bars.clone();
+            if self.config.general.language != baseline_lang {
+                self.config.general.language = baseline_lang;
+                let _ = evoker_core::i18n::set_language(baseline_lang);
+                self.mark_all_bars_dirty();
+            }
             if self.config.bars != baseline_bars {
                 let prev = std::mem::replace(&mut self.config.bars, baseline_bars);
                 self.apply_bars_update(&prev);
@@ -103,29 +111,42 @@ impl WaylandState {
         }
     }
 
-    /// Mirrors unsaved `2:BARRAS` changes directly onto live bars so module toggles & styling
-    /// activate immediately like live reload (and revert cleanly on Discard / Close).
+    /// Mirrors unsaved `2:BARRAS` and `1:GENERAL` language changes directly onto the live UI
+    /// (and reverts cleanly on Discard / Close).
     pub(super) fn sync_live_bars_preview(&mut self) {
-        let Some((draft_bars, is_unsaved)) = self.settings.as_ref().map(|s| {
-            (
-                s.state.draft().bars.clone(),
-                s.state.draft().bars != s.state.baseline().bars,
-            )
-        }) else {
+        let Some((draft_bars, bars_unsaved, draft_lang, lang_unsaved)) =
+            self.settings.as_ref().map(|s| {
+                let d = s.state.draft();
+                let b = s.state.baseline();
+                (
+                    d.bars.clone(),
+                    d.bars != b.bars,
+                    d.general.language,
+                    d.general.language != b.general.language,
+                )
+            })
+        else {
             return;
         };
-        if draft_bars == self.config.bars {
-            return;
+        let mut previewed = false;
+        if draft_lang != self.config.general.language {
+            self.config.general.language = draft_lang;
+            let _ = evoker_core::i18n::set_language(draft_lang);
+            self.mark_all_bars_dirty();
+            previewed |= lang_unsaved;
         }
-        let prev = std::mem::replace(&mut self.config.bars, draft_bars);
-        self.apply_bars_update(&prev);
-        if is_unsaved
+        if draft_bars != self.config.bars {
+            let prev = std::mem::replace(&mut self.config.bars, draft_bars);
+            self.apply_bars_update(&prev);
+            previewed |= bars_unsaved;
+        }
+        if previewed
             && let Some(ref mut settings) = self.settings
             && settings.state.banner().is_none()
         {
-            settings
-                .state
-                .set_status("Vista previa en vivo · Ctrl+S o Guardar para persistir");
+            settings.state.set_status(evoker_core::i18n::tr_settings(
+                evoker_core::i18n::SettingsKey::BannerLivePreview,
+            ));
         }
     }
 

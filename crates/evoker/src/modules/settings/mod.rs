@@ -12,7 +12,7 @@ use evoker_core::config::{
     WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX, WIDGET_POMODORO_BREAK_MIN,
     WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
-use evoker_core::i18n::{TextKey, tr};
+use evoker_core::i18n::{SettingsKey, TextKey, tr, tr_settings};
 use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
 use tiny_skia::Pixmap;
@@ -88,7 +88,7 @@ impl SettingsTab {
             Self::Capture => tr(TextKey::TabCapture),
             Self::Idle => tr(TextKey::TabIdle),
             Self::Effects => tr(TextKey::TabEffects),
-            Self::System => "7:SISTEMA",
+            Self::System => tr(TextKey::TabSystem),
         }
     }
 

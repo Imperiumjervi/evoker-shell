@@ -54,3 +54,58 @@ fn dates_and_catalog_are_populated_across_all_languages() {
     assert_eq!(weekday_short(ResolvedLang::En, 6), "SAT");
     assert_eq!(month_short(ResolvedLang::Fr, 12), "DÉC");
 }
+
+#[test]
+fn settings_tabs_catalog_is_populated_and_localized_across_all_12_languages() {
+    let sample_keys = [
+        SettingsKey::BarLayout,
+        SettingsKey::BarStyle,
+        SettingsKey::BarTopModulesHeader,
+        SettingsKey::ModWorkspaces,
+        SettingsKey::ModPower,
+        SettingsKey::WidgetPomoWork,
+        SettingsKey::WidgetPingHost,
+        SettingsKey::CapRecDir,
+        SettingsKey::RecAudioMic,
+        SettingsKey::IdleAutoLock,
+        SettingsKey::IdleNightLight,
+        SettingsKey::EffBarsOpacity,
+        SettingsKey::EffLiveWallpaper,
+        SettingsKey::SysMasterToggle,
+        SettingsKey::SysMonitors,
+        SettingsKey::SysKeybinds,
+        SettingsKey::SysKeyboardLayout,
+        SettingsKey::BannerLivePreview,
+    ];
+    for lang in ResolvedLang::ALL {
+        assert!(!tr_for(lang, TextKey::TabSystem).is_empty());
+        for key in sample_keys {
+            assert!(
+                !tr_settings_for(lang, key).is_empty(),
+                "empty SettingsKey::{key:?} for {lang:?}"
+            );
+        }
+    }
+    // Verify English, Portuguese, and French translate tabs 2..7 distinctly from Spanish.
+    assert_eq!(tr_for(ResolvedLang::En, TextKey::TabSystem), "7:SYSTEM");
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::BarLayout),
+        "Bar layout"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::EffBarsOpacity),
+        "Bars opacity"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::SysMonitors),
+        "Monitor manager"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Pt, SettingsKey::CapRecDir),
+        "Pasta de gravações"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Fr, SettingsKey::IdleAutoLock),
+        "Verrouillage auto"
+    );
+}
