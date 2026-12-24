@@ -2,13 +2,13 @@
 
 use super::*;
 
-/// Manages all per-output `evoker:wallpaper` background surfaces and 200 ms crossfades.
+/// Manages all per-output `evoker:wallpaper` background surfaces and smoothstep crossfades.
 pub struct WallpaperController {
-    outputs: BTreeMap<u64, OutputWallpaperSurface>,
-    current_path: Option<PathBuf>,
-    startup_decoded: Option<DecodedImage>,
-    crossfade: Option<CrossfadeState>,
-    preview_active: bool,
+    pub(super) outputs: BTreeMap<u64, OutputWallpaperSurface>,
+    pub(super) current_path: Option<PathBuf>,
+    pub(super) startup_decoded: Option<DecodedImage>,
+    pub(super) crossfade: Option<CrossfadeState>,
+    pub(super) preview_active: bool,
 }
 
 impl WallpaperController {
@@ -26,6 +26,28 @@ impl WallpaperController {
             crossfade: None,
             preview_active: false,
         }
+    }
+
+    /// Returns `true` while a wallpaper crossfade animation is actively running.
+    #[must_use]
+    pub const fn is_crossfading(&self) -> bool {
+        self.crossfade.is_some()
+    }
+
+    /// Clears `frame_pending` when a Wayland VSync `wl_surface::frame` callback arrives for
+    /// one of the wallpaper surfaces. Returns `true` if the surface belongs to `evoker:wallpaper`.
+    pub fn on_surface_frame(&mut self, surface: &wl_surface::WlSurface) -> bool {
+        for entry in self.outputs.values_mut() {
+            if entry
+                .layer
+                .as_ref()
+                .is_some_and(|layer| layer.wl_surface() == surface)
+            {
+                entry.frame_pending = false;
+                return true;
+            }
+        }
+        false
     }
 
     /// Returns `true` while a transient gallery live preview is displayed on `evoker:wallpaper`.
@@ -187,6 +209,7 @@ impl WallpaperController {
                 backdrop_logical_size: None,
                 dirty: false,
                 backdrop_dirty: false,
+                frame_pending: false,
                 buffers: WallpaperBuffers::default(),
             },
         );
@@ -269,6 +292,7 @@ impl WallpaperController {
 
     /// Displays a transient live preview of `decoded` on `evoker:wallpaper` without modifying
     /// `current_path`, persisting state, or re-rendering `evoker:backdrop`.
+    #[cfg(test)]
     pub fn preview_wallpaper(
         &mut self,
         decoded: &DecodedImage,
@@ -425,13 +449,13 @@ impl WallpaperController {
         };
 
         let elapsed = now.saturating_duration_since(cf.started_at);
-        let t = (elapsed.as_secs_f32() / CROSSFADE_DURATION.as_secs_f32()).clamp(0.0, 1.0);
-        if t >= 1.0 {
+        let linear = (elapsed.as_secs_f32() / CROSSFADE_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+        if linear >= 1.0 {
             self.finish_crossfade();
             return false;
         }
 
-        cf.progress = t;
+        cf.progress = smoothstep(linear);
         self.crossfade = Some(cf);
         for entry in self.outputs.values_mut() {
             if entry.logical_size.is_some() {
@@ -465,6 +489,7 @@ impl WallpaperController {
     pub fn draw_if_dirty(
         &mut self,
         compositor: &CompositorState,
+        qh: &QueueHandle<WaylandState>,
         fallback_bg: Rgb,
         stderr: &mut dyn io::Write,
     ) -> Result<(), ShmError> {
@@ -548,6 +573,10 @@ impl WallpaperController {
                         ) && prev.len() == layout.len
                             && curr.len() == layout.len
                         {
+                            if !entry.frame_pending {
+                                wl_surface.frame(qh, FrameCallbackData(wl_surface.clone()));
+                                entry.frame_pending = true;
+                            }
                             entry.canvas.paint_blended_bgra(
                                 wl_surface, physical_w, physical_h, prev, curr, t,
                             )?;

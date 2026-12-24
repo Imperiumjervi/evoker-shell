@@ -13,6 +13,7 @@ pub mod clipboard_history;
 pub mod clock;
 pub mod desktop_entries;
 pub mod effects;
+pub mod gallery_preview;
 pub mod http;
 pub mod idle;
 pub mod live_wallpaper;

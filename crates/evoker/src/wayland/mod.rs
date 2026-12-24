@@ -63,7 +63,7 @@ use evoker_core::{
     palette::{Palette, PaletteProfile, PaletteScheme, Rgb},
 };
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState, Region},
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
     data_device_manager::{
         WritePipe,
         data_device::DataDeviceHandler,
@@ -203,8 +203,9 @@ use crate::modules::tray_popup::{
     TrayPopupLayout, TrayPopupState, draw_tray_popup,
 };
 use crate::modules::wallpaper::{
-    ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, WallpaperController,
-    WallpaperSurfaceContext, extract_palette_from_decoded_with_options,
+    ANIMATION_FRAME_INTERVAL, PALETTE_TRANSITION_DURATION, VSYNC_FALLBACK_INTERVAL,
+    WallpaperController, WallpaperSurfaceContext, extract_palette_from_decoded_with_options,
+    smoothstep,
 };
 use crate::modules::widgets::{
     AI_WIDGET_HEIGHT, AI_WIDGET_WIDTH, AiHitTarget, AiWidgetMeta, AiWidgetState,
@@ -240,6 +241,7 @@ use crate::sources::{
     clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
     clock::{self, ClockState},
     desktop_entries::{build_launch_argv, scan_desktop_entries, spawn_detached},
+    gallery_preview::{GalleryPreviewWorker, PREFETCH_RADIUS, PreparedWallpaper},
     http::{HttpClient, HttpEvent, HttpRequest},
     lyrics::{
         LyricsCache, LyricsResolution, LyricsStatus, apply_lrclib_http_result, resolve_lyrics,

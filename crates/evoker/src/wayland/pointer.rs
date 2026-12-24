@@ -375,10 +375,11 @@ impl WaylandState {
                     }
                 }
                 PointerEventKind::Leave { .. } => {
-                    if let Some(ref mut gallery) = self.gallery
-                        && gallery.state.set_hovered(None)
-                    {
-                        gallery.surface.redraw.mark_dirty();
+                    if let Some(ref mut gallery) = self.gallery {
+                        gallery.scroll_accum = 0.0;
+                        if gallery.state.set_hovered(None) {
+                            gallery.surface.redraw.mark_dirty();
+                        }
                     }
                 }
                 PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
@@ -411,16 +412,52 @@ impl WaylandState {
                     horizontal,
                     ..
                 } => {
-                    let vstep = axis_step(vertical.discrete, vertical.absolute);
-                    let step = if vstep != 0 {
-                        vstep
+                    const GALLERY_SCROLL_THRESHOLD: f64 = 24.0;
+                    let discrete = if vertical.discrete != 0 {
+                        vertical.discrete
                     } else {
-                        axis_step(horizontal.discrete, horizontal.absolute)
+                        horizontal.discrete
                     };
-                    if step < 0 {
-                        self.gallery_step_left();
-                    } else if step > 0 {
-                        self.gallery_step_right();
+                    if discrete != 0 {
+                        if let Some(ref mut gallery) = self.gallery {
+                            gallery.scroll_accum = 0.0;
+                        }
+                        if discrete < 0 {
+                            self.gallery_step_left();
+                        } else {
+                            self.gallery_step_right();
+                        }
+                    } else {
+                        let delta = if vertical.absolute.abs() >= horizontal.absolute.abs() {
+                            vertical.absolute
+                        } else {
+                            horizontal.absolute
+                        };
+                        if delta.abs() > f64::EPSILON {
+                            let step = self.gallery.as_mut().map_or(0_i8, |g| {
+                                // Reset accumulator if user reversed scroll direction.
+                                if (g.scroll_accum > 0.0 && delta < 0.0)
+                                    || (g.scroll_accum < 0.0 && delta > 0.0)
+                                {
+                                    g.scroll_accum = 0.0;
+                                }
+                                g.scroll_accum += delta;
+                                if g.scroll_accum >= GALLERY_SCROLL_THRESHOLD {
+                                    g.scroll_accum -= GALLERY_SCROLL_THRESHOLD;
+                                    1
+                                } else if g.scroll_accum <= -GALLERY_SCROLL_THRESHOLD {
+                                    g.scroll_accum += GALLERY_SCROLL_THRESHOLD;
+                                    -1
+                                } else {
+                                    0
+                                }
+                            });
+                            if step < 0 {
+                                self.gallery_step_left();
+                            } else if step > 0 {
+                                self.gallery_step_right();
+                            }
+                        }
                     }
                 }
                 _ => {}

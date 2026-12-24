@@ -547,10 +547,14 @@ impl WaylandState {
             return;
         };
         match handle.insert_source(
-            Timer::from_duration(ANIMATION_FRAME_INTERVAL),
+            Timer::from_duration(VSYNC_FALLBACK_INTERVAL),
             |_deadline, _meta, state| {
+                if !state.wallpaper.is_crossfading() {
+                    state.crossfade_timer = None;
+                    return TimeoutAction::Drop;
+                }
                 if state.wallpaper.tick_crossfade(Instant::now()) {
-                    TimeoutAction::ToDuration(ANIMATION_FRAME_INTERVAL)
+                    TimeoutAction::ToDuration(VSYNC_FALLBACK_INTERVAL)
                 } else {
                     state.crossfade_timer = None;
                     TimeoutAction::Drop
@@ -578,11 +582,19 @@ impl WaylandState {
             return;
         }
         self.last_exported_palette = Some(palette);
-        if let Some(ref paths) = self.paths
-            && write_palette_json_atomic(&paths.cache_dir, &palette).is_ok()
-        {
-            sync_active_optin_apps(&palette);
-            spawn_palette_change_hook(&paths.config_dir);
+        if let Some(ref paths) = self.paths {
+            let cache_dir = paths.cache_dir.clone();
+            let config_dir = paths.config_dir.clone();
+            // Run palette JSON write, opt-in app theme sync, and user hook off-thread so
+            // wallpaper crossfades and UI palette transitions never stall on disk I/O.
+            let _ = std::thread::Builder::new()
+                .name("evoker-palette-sync".to_owned())
+                .spawn(move || {
+                    if write_palette_json_atomic(&cache_dir, &palette).is_ok() {
+                        sync_active_optin_apps(&palette);
+                        run_palette_change_hook(&config_dir);
+                    }
+                });
         }
     }
 
@@ -630,7 +642,7 @@ impl WaylandState {
                     state.wallpaper.mark_solid_dirty();
                     TimeoutAction::Drop
                 } else {
-                    state.palette = tr.from.lerp(&tr.to, t);
+                    state.palette = tr.from.lerp(&tr.to, smoothstep(t));
                     state.mark_all_bars_dirty();
                     state.wallpaper.mark_solid_dirty();
                     TimeoutAction::ToDuration(ANIMATION_FRAME_INTERVAL)
@@ -713,7 +725,7 @@ pub(super) fn write_palette_json_atomic(
     Ok(target)
 }
 
-pub(super) fn spawn_palette_change_hook(config_dir: &Path) {
+pub(super) fn run_palette_change_hook(config_dir: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::{Command, Stdio};
 
@@ -730,16 +742,12 @@ pub(super) fn spawn_palette_change_hook(config_dir: &Path) {
         return;
     }
 
-    let _ = std::thread::Builder::new()
-        .name("evoker-palette-hook".to_owned())
-        .spawn(move || {
-            if let Ok(mut child) = Command::new(&hook_path)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                let _ = child.wait();
-            }
-        });
+    if let Ok(mut child) = Command::new(&hook_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        let _ = child.wait();
+    }
 }

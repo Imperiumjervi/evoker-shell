@@ -185,7 +185,14 @@ pub fn draw_gallery(
     let step_y = ((body_h as f32) * 0.055).max(6.0);
     let slide_off = state.slide_offset(now);
 
-    let slots = state.visible_slots();
+    let mut slots = state.visible_slots();
+    if slide_off.abs() > f32::EPSILON {
+        slots.sort_by(|a, b| {
+            let da = (f32::from(a.offset) + slide_off).abs();
+            let db = (f32::from(b.offset) + slide_off).abs();
+            db.total_cmp(&da)
+        });
+    }
     for slot in slots {
         let eff = f32::from(slot.offset) + slide_off;
         let abs_eff = eff.abs();
@@ -453,27 +460,46 @@ pub(super) fn blit_thumbnail_cover(
     let (src_pixels, _) = thumb.rgba.as_chunks::<4>();
     let dst_pixels = pixmap.pixels_mut();
 
+    let span_w = usize::try_from(x1 - x0).unwrap_or(0);
+    let mut x_map = Vec::with_capacity(span_w);
+    let crop_w_u64 = u64::from(crop_w);
+    let dst_w_u64 = u64::from(dst_w);
+    let max_sx = thumb.width - 1;
+    for px in x0..x1 {
+        let local_x = u32::try_from(px - dst_x).unwrap_or(0);
+        let sx = crop_x
+            .saturating_add(
+                u32::try_from((u64::from(local_x) * crop_w_u64) / dst_w_u64).unwrap_or(0),
+            )
+            .min(max_sx);
+        x_map.push(sx as usize);
+    }
+
+    let x0_usize = usize::try_from(x0).unwrap_or(0);
+    let x1_usize = usize::try_from(x1).unwrap_or(0);
+    let crop_h_u64 = u64::from(crop_h);
+    let dst_h_u64 = u64::from(dst_h);
+    let max_sy = thumb.height - 1;
+
     for py in y0..y1 {
         let local_y = u32::try_from(py - dst_y).unwrap_or(0);
         let sy = crop_y
             .saturating_add(
-                u32::try_from((u64::from(local_y) * u64::from(crop_h)) / u64::from(dst_h))
-                    .unwrap_or(0),
+                u32::try_from((u64::from(local_y) * crop_h_u64) / dst_h_u64).unwrap_or(0),
             )
-            .min(thumb.height - 1);
-        let src_row = (sy as usize).saturating_mul(src_w_usize);
+            .min(max_sy);
+        let src_start = (sy as usize).saturating_mul(src_w_usize);
+        let Some(src_slice) = src_pixels.get(src_start..src_start.saturating_add(src_w_usize))
+        else {
+            continue;
+        };
         let dst_row = (py as usize).saturating_mul(pm_w_usize);
+        let Some(dst_slice) = dst_pixels.get_mut(dst_row + x0_usize..dst_row + x1_usize) else {
+            continue;
+        };
 
-        for px in x0..x1 {
-            let local_x = u32::try_from(px - dst_x).unwrap_or(0);
-            let sx = crop_x
-                .saturating_add(
-                    u32::try_from((u64::from(local_x) * u64::from(crop_w)) / u64::from(dst_w))
-                        .unwrap_or(0),
-                )
-                .min(thumb.width - 1);
-            if let Some(&[r, g, b, _]) = src_pixels.get(src_row.saturating_add(sx as usize))
-                && let Some(slot) = dst_pixels.get_mut(dst_row.saturating_add(px as usize))
+        for (slot, &sx) in dst_slice.iter_mut().zip(x_map.iter()) {
+            if let Some(&[r, g, b, _]) = src_slice.get(sx)
                 && let Some(opaque) = PremultipliedColorU8::from_rgba(r, g, b, 0xFF)
             {
                 *slot = opaque;

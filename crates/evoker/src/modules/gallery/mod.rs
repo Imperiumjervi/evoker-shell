@@ -296,6 +296,12 @@ impl GalleryState {
         (elapsed.as_secs_f32() / SLIDE_DURATION.as_secs_f32()).clamp(0.0, 1.0)
     }
 
+    /// Returns `true` while a card slide animation is actively running.
+    #[must_use]
+    pub const fn is_sliding(&self) -> bool {
+        self.slide.is_some() && matches!(self.animations, AnimationsMode::Short)
+    }
+
     /// Continuous eased visual offset in card units (`0.0` at rest).
     #[must_use]
     pub fn slide_offset(&self, now: Instant) -> f32 {
@@ -306,7 +312,7 @@ impl GalleryState {
             return 0.0;
         }
         let t = self.slide_progress(now);
-        let ease_out = 1.0 - (1.0 - t).powi(3);
+        let ease_out = 1.0 - (1.0 - t).powi(4);
         anim.from_offset * (1.0 - ease_out)
     }
 
