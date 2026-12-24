@@ -254,9 +254,11 @@ impl<'a> Painter<'a> {
         (w, shaped)
     }
 
-    /// Width a cell would occupy.
+    /// Width a cell would occupy (reuses scratch text buffer without allocating a `Buffer`).
     pub fn measure(&mut self, text: &str, min_w_px: i32) -> i32 {
-        self.cell_width(text, min_w_px).0
+        let pad = self.px(self.cell_pad_x_logical).max(1);
+        let text_w = i32::try_from(self.text.measure_line_width(text)).unwrap_or(i32::MAX / 4);
+        text_w.saturating_add(pad.saturating_mul(2)).max(min_w_px)
     }
 
     /// Width a thin vertical separator occupies in physical pixels.
@@ -472,7 +474,7 @@ impl<'a> Painter<'a> {
         w
     }
 
-    /// Width a multi-segment colored cell would occupy.
+    /// Width a multi-segment colored cell would occupy (zero `Buffer` allocations).
     pub fn measure_segments(&mut self, segments: &[(&str, Rgb)], min_w_px: i32) -> i32 {
         let pad = self.px(self.cell_pad_x_logical).max(1);
         let mut text_w = 0i32;
@@ -480,8 +482,8 @@ impl<'a> Painter<'a> {
             if seg.is_empty() {
                 continue;
             }
-            let shaped = self.text.shape_line(seg);
-            text_w = text_w.saturating_add(i32::try_from(shaped.width_px).unwrap_or(i32::MAX / 4));
+            let w = self.text.measure_line_width(seg);
+            text_w = text_w.saturating_add(i32::try_from(w).unwrap_or(i32::MAX / 4));
         }
         text_w.saturating_add(pad.saturating_mul(2)).max(min_w_px)
     }

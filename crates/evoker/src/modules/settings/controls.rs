@@ -45,21 +45,24 @@ pub(super) fn px_u32(scale: ScaleFactor, logical: f32, min: i32) -> u32 {
 }
 
 pub(super) fn truncate_for_width(text_engine: &mut TextEngine, text: &str, max_w: u32) -> String {
-    if text_engine.shape_line(text).width_px <= max_w {
+    if text_engine.measure_line_width(text) <= max_w {
         return text.to_owned();
     }
-    let mut out = String::new();
+    let mut candidate = String::with_capacity(text.len().min(64) + 2);
+    let mut best_len = 0usize;
     for ch in text.chars() {
-        let mut candidate = out.clone();
+        candidate.truncate(best_len);
         candidate.push(ch);
+        let next_len = candidate.len();
         candidate.push_str("..");
-        if text_engine.shape_line(&candidate).width_px > max_w {
+        if text_engine.measure_line_width(&candidate) > max_w {
             break;
         }
-        out.push(ch);
+        best_len = next_len;
     }
-    out.push_str("..");
-    out
+    candidate.truncate(best_len);
+    candidate.push_str("..");
+    candidate
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -74,7 +77,7 @@ pub(super) fn draw_button(
     let (x, y, w, h) = rect;
     fill_rect(pixmap, x, y, w, h, colors.bg);
     stroke_rect_border(pixmap, x, y, w, h, border_px, colors.border);
-    let text_w = i32::try_from(text_engine.shape_line(label).width_px).unwrap_or(0);
+    let text_w = i32::try_from(text_engine.measure_line_width(label)).unwrap_or(0);
     let tx = x.saturating_add((i32::try_from(w).unwrap_or(0) - text_w) / 2);
     let _ = draw_text_in_band(pixmap, text_engine, tx.max(x), y, h, label, colors.fg);
 }
@@ -161,7 +164,7 @@ pub(super) fn draw_key_value_row(
     };
     let val_max_w = ctx.content_w / 2;
     let shown = truncate_for_width(text_engine, &display_val, val_max_w);
-    let val_w = i32::try_from(text_engine.shape_line(&shown).width_px).unwrap_or(0);
+    let val_w = i32::try_from(text_engine.measure_line_width(&shown)).unwrap_or(0);
     let val_x = ctx
         .content_x
         .saturating_add(i32::try_from(ctx.content_w).unwrap_or(0))
@@ -252,7 +255,7 @@ pub(super) fn draw_stepper_row(
         .saturating_add(i32::try_from(ctx.content_w).unwrap_or(0))
         .saturating_sub(ctx.pad_i / 2);
     let inc_x = right_edge.saturating_sub(btn_w_i);
-    let val_w = i32::try_from(text_engine.shape_line(value_text).width_px).unwrap_or(0);
+    let val_w = i32::try_from(text_engine.measure_line_width(value_text)).unwrap_or(0);
     let val_slot_w = val_w.max(56);
     let val_x = inc_x.saturating_sub(val_slot_w + 4);
     let dec_x = val_x.saturating_sub(btn_w_i + 4);

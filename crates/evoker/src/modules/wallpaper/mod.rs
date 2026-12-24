@@ -34,7 +34,7 @@ use wayland_protocols::wp::{
 };
 
 use crate::render::image::{
-    DecodedImage, ImageError, blend_bgra, cover_resize_bgra, decode_image, thumbnail_rgb,
+    DecodedImage, ImageError, blend_bgra_in_place, cover_resize_bgra, decode_image, thumbnail_rgb,
 };
 use crate::wayland::{
     WaylandState,
@@ -208,9 +208,7 @@ impl WallpaperBuffers {
             ) && prev.len() == expected_len
                 && curr.len() == expected_len
             {
-                let snapshot = prev.clone();
-                blend_bgra(&snapshot, &curr, t, &mut prev);
-                drop(snapshot);
+                blend_bgra_in_place(&mut prev, &curr, t);
                 drop(curr);
                 self.previous_bgra = Some(prev);
                 has_prev = true;

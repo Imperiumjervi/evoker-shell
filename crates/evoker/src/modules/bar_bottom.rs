@@ -8,8 +8,7 @@ use super::bar_common::{AccentEdge, Painter};
 use super::bar_top::cells::{
     APP_MIN_W, BarCell, FlushStyle, TRAY_CELL_W, WORKSPACE_MIN_W, accent_button_style,
     battery_indicator_color, clock_weather_cell, draw_bar_cell_item, interactive_flush_style,
-    measure_bar_cell, measure_group_row, metrics_segments, push_group, volume_segments,
-    workspace_flush_style,
+    measure_group_row_widths, metrics_segments, push_group, volume_segments, workspace_flush_style,
 };
 use super::bar_top::{PANEL_BUTTON_LABEL, PANEL_BUTTON_LABEL_CLASSIC, POWER_BUTTON_LABEL};
 use crate::sources::audio::VOLUME_UNAVAILABLE_LABEL;
@@ -347,11 +346,10 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     let mut right_x = width.saturating_sub(edge);
     let mut right_has_item = false;
     if !extra_right.is_empty() {
-        let extra_w = measure_group_row(p, &extra_right, gap);
+        let (extra_w, extra_widths) = measure_group_row_widths(p, &extra_right, gap);
         let start_rx = right_x.saturating_sub(extra_w).max(edge);
         let mut rx = start_rx;
-        for (i, (cell, target)) in extra_right.iter().enumerate() {
-            let w = measure_bar_cell(p, cell);
+        for (i, ((cell, target), &w)) in extra_right.iter().zip(extra_widths.iter()).enumerate() {
             if rx.saturating_add(w) > width {
                 break;
             }

@@ -4,7 +4,7 @@ pub mod image;
 pub mod text;
 
 use evoker_core::palette::{Palette, Rgb};
-use tiny_skia::{BlendMode, Paint, Pixmap, PremultipliedColorU8, Rect, Transform};
+use tiny_skia::{Pixmap, PremultipliedColorU8};
 
 use crate::wayland::output::ScaleFactor;
 
@@ -63,19 +63,43 @@ pub fn new_opaque_pixmap(width: u32, height: u32, bg: Rgb) -> Result<Pixmap, Ren
 /// Fills a sharp-cornered (`r = 0`), 100 % opaque axis-aligned rectangle on `pixmap`.
 ///
 /// Out-of-bounds or zero-sized rectangles are clipped/ignored cleanly without panicking.
-#[allow(clippy::cast_precision_loss)]
+/// Writes directly to clipped pixel rows (`slice::fill`) instead of running `tiny_skia`'s
+/// general path rasterizer on every border and cell.
 pub fn fill_rect(pixmap: &mut Pixmap, x: i32, y: i32, width: u32, height: u32, color: Rgb) {
     if width == 0 || height == 0 {
         return;
     }
-    let Some(rect) = Rect::from_xywh(x as f32, y as f32, width as f32, height as f32) else {
+    let pm_w = i64::from(pixmap.width());
+    let pm_h = i64::from(pixmap.height());
+    let x0 = i64::from(x).max(0);
+    let y0 = i64::from(y).max(0);
+    let x1 = i64::from(x).saturating_add(i64::from(width)).min(pm_w);
+    let y1 = i64::from(y).saturating_add(i64::from(height)).min(pm_h);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    let Some(px) = PremultipliedColorU8::from_rgba(color.r, color.g, color.b, 0xFF) else {
         return;
     };
-    let mut paint = Paint::default();
-    paint.set_color_rgba8(color.r, color.g, color.b, 0xFF);
-    paint.anti_alias = false;
-    paint.blend_mode = BlendMode::Source;
-    pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+    let Ok(w_usize) = usize::try_from(pixmap.width()) else {
+        return;
+    };
+    let (Ok(ux0), Ok(ux1), Ok(uy0), Ok(uy1)) = (
+        usize::try_from(x0),
+        usize::try_from(x1),
+        usize::try_from(y0),
+        usize::try_from(y1),
+    ) else {
+        return;
+    };
+    let pixels = pixmap.pixels_mut();
+    for row in uy0..uy1 {
+        let start = row * w_usize + ux0;
+        let end = row * w_usize + ux1;
+        if let Some(slice) = pixels.get_mut(start..end) {
+            slice.fill(px);
+        }
+    }
 }
 
 /// Draws a crisp, 100 % opaque, exact `1 px` inner border (`r = 0`, zero antialiasing blur)
@@ -363,15 +387,17 @@ pub fn opacity_percent_to_alpha(opacity_pct: u8) -> u8 {
     u8::try_from((clamped.saturating_mul(255).saturating_add(50)) / 100).unwrap_or(0xFF)
 }
 
+/// Exact division-free `(x + 127) / 255` for `0 <= x <= 255 * 255 = 65_025`.
 #[inline]
-fn premultiply_channel(channel: u8, alpha: u8) -> u8 {
-    u8::try_from(
-        (u16::from(channel)
-            .saturating_mul(u16::from(alpha))
-            .saturating_add(127))
-            / 255,
-    )
-    .unwrap_or(0)
+#[allow(clippy::cast_possible_truncation)]
+const fn div_255_rounded(x: u32) -> u8 {
+    let t = x + 128;
+    ((t + (t >> 8)) >> 8) as u8
+}
+
+#[inline]
+const fn premultiply_channel(channel: u8, alpha: u8) -> u8 {
+    div_255_rounded((channel as u32) * (alpha as u32))
 }
 
 /// Converts packed `RGBA` bytes into Wayland `wl_shm` `ARGB8888` premultiplied `BGRA`.
@@ -473,7 +499,6 @@ pub fn center_y_in_band(band_y: i32, band_height: u32, content_height: u32) -> i
     i32::try_from(centered).unwrap_or(band_y)
 }
 
-#[allow(clippy::cast_possible_truncation)]
 fn blend_over_opaque(dst: Rgb, fg: Rgb, alpha: u8) -> Rgb {
     if alpha == 0 {
         return dst;
@@ -483,9 +508,9 @@ fn blend_over_opaque(dst: Rgb, fg: Rgb, alpha: u8) -> Rgb {
     }
     let a = u32::from(alpha);
     let inv = 255 - a;
-    let r = ((u32::from(fg.r) * a + u32::from(dst.r) * inv + 127) / 255) as u8;
-    let g = ((u32::from(fg.g) * a + u32::from(dst.g) * inv + 127) / 255) as u8;
-    let b = ((u32::from(fg.b) * a + u32::from(dst.b) * inv + 127) / 255) as u8;
+    let r = div_255_rounded(u32::from(fg.r) * a + u32::from(dst.r) * inv);
+    let g = div_255_rounded(u32::from(fg.g) * a + u32::from(dst.g) * inv);
+    let b = div_255_rounded(u32::from(fg.b) * a + u32::from(dst.b) * inv);
     Rgb::new(r, g, b)
 }
 
@@ -688,6 +713,15 @@ mod tests {
         assert_eq!(&crisp[12..16], &[fg.b, fg.g, fg.r, 0xFF]);
         for px in crisp.as_chunks::<4>().0 {
             assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
+        }
+
+        // Verify division-free `premultiply_channel` matches exact rounded `(c * a + 127) / 255`
+        // across all 65,536 (channel, alpha) pairs.
+        for c in 0u16..=255 {
+            for a in 0u16..=255 {
+                let exact = u8::try_from((c * a + 127) / 255).unwrap_or(0);
+                assert_eq!(premultiply_channel(c as u8, a as u8), exact);
+            }
         }
     }
 

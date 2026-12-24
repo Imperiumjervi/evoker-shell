@@ -208,11 +208,39 @@ pub fn cover_resize_bgra(
         })?;
 
     if crop_w == target_w && crop_h == target_h {
-        let sub = imageops::crop_imm(&img.rgb, crop_x, crop_y, crop_w, crop_h);
+        let raw = img.rgb.as_raw();
+        let src_row_bytes = usize::try_from(img.width())
+            .ok()
+            .and_then(|w| w.checked_mul(3))
+            .ok_or(ImageError::DimensionsOverflow {
+                width: target_w,
+                height: target_h,
+            })?;
+        let crop_x_bytes = usize::try_from(crop_x)
+            .ok()
+            .and_then(|x| x.checked_mul(3))
+            .ok_or(ImageError::DimensionsOverflow {
+                width: target_w,
+                height: target_h,
+            })?;
+        let copy_row_bytes = usize::try_from(crop_w)
+            .ok()
+            .and_then(|w| w.checked_mul(3))
+            .ok_or(ImageError::DimensionsOverflow {
+                width: target_w,
+                height: target_h,
+            })?;
         for y in 0..crop_h {
-            for x in 0..crop_w {
-                let px = sub.get_pixel(x, y);
-                out.extend_from_slice(&[px[2], px[1], px[0], 0xFF]);
+            let row_start = usize::try_from(crop_y.saturating_add(y))
+                .ok()
+                .and_then(|ry| ry.checked_mul(src_row_bytes))
+                .and_then(|off| off.checked_add(crop_x_bytes))
+                .unwrap_or(raw.len());
+            let row = raw
+                .get(row_start..row_start.saturating_add(copy_row_bytes))
+                .unwrap_or(&[]);
+            for &[r, g, b] in row.as_chunks::<3>().0 {
+                out.extend_from_slice(&[b, g, r, 0xFF]);
             }
         }
     } else {
@@ -265,6 +293,43 @@ pub fn thumbnail_rgb(img: &DecodedImage, max_dim: u32) -> Result<(Vec<u8>, u32, 
 
     let resized = imageops::resize(&img.rgb, thumb_w, thumb_h, imageops::FilterType::Triangle);
     Ok((resized.into_raw(), thumb_w, thumb_h))
+}
+
+/// Linearly blends `dst_from` (at `t = 0.0`) toward `to` (at `t = 1.0`) in place with zero
+/// heap allocations and guaranteed opaque alpha (`0xFF`).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn blend_bgra_in_place(dst_from: &mut [u8], to: &[u8], t: f32) {
+    let clamped = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
+    let weight_to = (clamped * 256.0).round() as u32;
+
+    let (dst_px, _) = dst_from.as_chunks_mut::<4>();
+    let (to_px, _) = to.as_chunks::<4>();
+    let count = dst_px.len().min(to_px.len());
+
+    if weight_to == 0 {
+        for px in &mut dst_px[..count] {
+            px[3] = 0xFF;
+        }
+        return;
+    }
+
+    if weight_to >= 256 {
+        for (dst, src) in dst_px[..count].iter_mut().zip(to_px[..count].iter()) {
+            *dst = [src[0], src[1], src[2], 0xFF];
+        }
+        return;
+    }
+
+    let weight_from = 256 - weight_to;
+    for (dst, b) in dst_px[..count].iter_mut().zip(to_px[..count].iter()) {
+        let blue =
+            ((u32::from(dst[0]) * weight_from + u32::from(b[0]) * weight_to + 128) >> 8) as u8;
+        let green =
+            ((u32::from(dst[1]) * weight_from + u32::from(b[1]) * weight_to + 128) >> 8) as u8;
+        let red =
+            ((u32::from(dst[2]) * weight_from + u32::from(b[2]) * weight_to + 128) >> 8) as u8;
+        *dst = [blue, green, red, 0xFF];
+    }
 }
 
 /// Linearly blends two BGRA buffers (`from` at `t = 0.0`, `to` at `t = 1.0`) directly into `out`
@@ -499,6 +564,15 @@ mod tests {
         assert_eq!(out, [10, 100, 200, 0xFF, 0, 50, 250, 0xFF]);
         blend_bgra(&from, &to, 3.5, &mut out);
         assert_eq!(out, [110, 200, 0, 0xFF, 200, 150, 50, 0xFF]);
+
+        // In-place variant must produce bit-identical results with zero allocation.
+        for t in [0.0_f32, 0.25, 0.5, 0.75, 1.0, f32::NAN, 2.0] {
+            let mut expected = [0_u8; 8];
+            blend_bgra(&from, &to, t, &mut expected);
+            let mut in_place = from;
+            super::blend_bgra_in_place(&mut in_place, &to, t);
+            assert_eq!(in_place, expected, "in-place mismatch at t={t}");
+        }
     }
 
     #[test]

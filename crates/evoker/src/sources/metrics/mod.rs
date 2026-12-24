@@ -1,5 +1,6 @@
 //! Pure `/proc` + `hwmon` + optional DRM GPU metrics parsers (`0` subprocesses) and state.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
@@ -233,24 +234,26 @@ pub fn format_metrics(mode: MetricsMode, snap: MetricsSnapshot) -> Option<String
 
     let mut out = String::with_capacity(40);
     match snap.cpu {
-        Some(c) => out.push_str(&format!("CPU {c}%")),
+        Some(c) => {
+            let _ = write!(out, "CPU {c}%");
+        }
         None => out.push_str("CPU --"),
     }
     out.push(' ');
     if let Some(tenths) = snap.ram_used_tenths_gb {
-        out.push_str(&format!("RAM {}.{}G", tenths / 10, tenths % 10));
+        let _ = write!(out, "RAM {}.{}G", tenths / 10, tenths % 10);
     } else if let Some(r) = snap.ram {
-        out.push_str(&format!("RAM {r}%"));
+        let _ = write!(out, "RAM {r}%");
     } else {
         out.push_str("RAM --");
     }
 
     if mode == MetricsMode::Extended {
         if let Some(gpu) = snap.gpu {
-            out.push_str(&format!(" GPU {gpu}%"));
+            let _ = write!(out, " GPU {gpu}%");
         }
         if let Some(temp) = snap.temp_c {
-            out.push_str(&format!(" TMP {temp}°"));
+            let _ = write!(out, " TMP {temp}°");
         }
     }
 
