@@ -8,6 +8,7 @@ pub struct WallpaperController {
     current_path: Option<PathBuf>,
     startup_decoded: Option<DecodedImage>,
     crossfade: Option<CrossfadeState>,
+    preview_active: bool,
 }
 
 impl WallpaperController {
@@ -23,7 +24,14 @@ impl WallpaperController {
             current_path,
             startup_decoded,
             crossfade: None,
+            preview_active: false,
         }
+    }
+
+    /// Returns `true` while a transient gallery live preview is displayed on `evoker:wallpaper`.
+    #[must_use]
+    pub const fn is_preview_active(&self) -> bool {
+        self.preview_active
     }
 
     /// Currently active wallpaper path, if any.
@@ -231,6 +239,7 @@ impl WallpaperController {
     /// Destroys all per-output wallpaper surfaces, viewports, pools, and buffers.
     pub fn shutdown(&mut self) {
         self.crossfade = None;
+        self.preview_active = false;
         self.startup_decoded = None;
         self.outputs.clear();
     }
@@ -258,6 +267,67 @@ impl WallpaperController {
         }
     }
 
+    /// Displays a transient live preview of `decoded` on `evoker:wallpaper` without modifying
+    /// `current_path`, persisting state, or re-rendering `evoker:backdrop`.
+    pub fn preview_wallpaper(
+        &mut self,
+        decoded: &DecodedImage,
+        animate: bool,
+        fallback_solid: Rgb,
+        now: Instant,
+    ) -> Result<bool, ImageError> {
+        let interrupted_t = self.crossfade.map(|cf| cf.progress);
+        let mut prepared: Vec<(u64, u32, u32, Vec<u8>)> = Vec::with_capacity(self.outputs.len());
+        for (&id, entry) in &self.outputs {
+            if let Some((pw, ph)) = entry.effective_physical_size() {
+                let bgra = cover_resize_bgra(decoded, pw, ph)?;
+                prepared.push((id, pw, ph, bgra));
+            }
+        }
+        let mut any_crossfade = false;
+        for (id, pw, ph, bgra) in prepared {
+            if let Some(entry) = self.outputs.get_mut(&id) {
+                let can_fade = animate && entry.buffers.current_bgra.is_some();
+                if entry.buffers.set_next_buffer(
+                    pw,
+                    ph,
+                    bgra,
+                    can_fade,
+                    interrupted_t,
+                    fallback_solid,
+                ) {
+                    any_crossfade = true;
+                }
+                entry.dirty = true;
+            }
+        }
+        self.preview_active = true;
+        if animate && any_crossfade {
+            self.crossfade = Some(CrossfadeState::new(now));
+            Ok(true)
+        } else {
+            self.crossfade = None;
+            self.release_previous_buffers();
+            Ok(false)
+        }
+    }
+
+    /// Ends an active gallery preview and schedules a clean repaint of the committed wallpaper.
+    pub fn restore_committed_wallpaper(&mut self) {
+        if !self.preview_active {
+            return;
+        }
+        self.preview_active = false;
+        self.crossfade = None;
+        for entry in self.outputs.values_mut() {
+            entry.buffers.release_rest_buffers();
+            entry.buffers.loaded_physical_size = None;
+            if entry.logical_size.is_some() {
+                entry.dirty = true;
+            }
+        }
+    }
+
     /// Prepares physical *cover* buffers for `new_path` across all configured outputs.
     ///
     /// Returns `Ok(true)` when a 200 ms crossfade timer must be scheduled, or `Ok(false)`
@@ -271,6 +341,7 @@ impl WallpaperController {
         now: Instant,
     ) -> Result<bool, ImageError> {
         let interrupted_t = self.crossfade.map(|cf| cf.progress);
+        self.preview_active = false;
         self.startup_decoded = None;
 
         // Pre-compute all new resized buffers first so an error leaves existing outputs intact.
@@ -437,7 +508,8 @@ impl WallpaperController {
                         let layout = buffer_layout(physical_w, physical_h)?;
 
                         // Ensure `current_bgra` is populated at `(physical_w, physical_h)` if a wallpaper path is active.
-                        if let Some(ref path) = self.current_path
+                        if !self.preview_active
+                            && let Some(ref path) = self.current_path
                             && (entry.buffers.current_bgra.is_none()
                                 || entry.buffers.loaded_physical_size
                                     != Some((physical_w, physical_h)))
@@ -572,9 +644,10 @@ impl WallpaperController {
                 }
             }
 
-            // At rest (no active crossfade and both wallpaper + backdrop painted), drop heap
+            // At rest (no active crossfade/preview and both wallpaper + backdrop painted), drop heap
             // BGRA buffers; the compositor retains the committed `wl_shm` buffers.
             if active_t.is_none()
+                && !self.preview_active
                 && !entry.dirty
                 && !entry.backdrop_dirty
                 && (entry.backdrop_layer.is_none() || entry.backdrop_logical_size.is_some())

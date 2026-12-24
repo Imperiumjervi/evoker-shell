@@ -98,6 +98,15 @@ pub(super) struct PaletteTransition {
     pub(super) started_at: Instant,
 }
 
+/// Full-resolution gallery wallpaper live-preview payload delivered asynchronously from a worker.
+pub(super) struct GalleryPreviewReady {
+    pub(super) generation: u64,
+    pub(super) seq: u64,
+    pub(super) index: usize,
+    pub(super) path: PathBuf,
+    pub(super) decoded: DecodedImage,
+}
+
 /// Ephemeral `evoker:gallery` overlay state; owns a dedicated `wl_shm` `SlotPool`
 /// (`OutputSurface::canvas`) created on open and destroyed immediately on close.
 pub(super) struct GalleryOverlay {
@@ -110,6 +119,13 @@ pub(super) struct GalleryOverlay {
     pub(super) loader: Option<ThumbLoader>,
     pub(super) thumb_token: Option<RegistrationToken>,
     pub(super) slide_token: Option<RegistrationToken>,
+    pub(super) previewed_index: Option<usize>,
+    pub(super) full_preview_index: Option<usize>,
+    pub(super) preview_seq: u64,
+    pub(super) preview_timer: Option<RegistrationToken>,
+    pub(super) preview_rx_token: Option<RegistrationToken>,
+    pub(super) preview_tx: Option<calloop::channel::Sender<GalleryPreviewReady>>,
+    pub(super) cached_full_preview: Option<(PathBuf, DecodedImage)>,
 }
 
 /// Ephemeral `evoker:launcher` overlay state (`460x352 px`); owns a dedicated `wl_shm` `SlotPool`

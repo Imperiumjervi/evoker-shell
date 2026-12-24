@@ -136,3 +136,29 @@ fn dim_rgb_and_dim_bgra_scale_channels_to_45_percent_with_opaque_alpha() {
     assert_eq!(src[0], 200);
     assert!(dim_bgra(&[]).is_empty());
 }
+
+#[test]
+fn gallery_live_preview_preserves_committed_path_and_restores_cleanly()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::time::Instant;
+
+    use super::WallpaperController;
+    use crate::render::image::DecodedImage;
+
+    let original_path = PathBuf::from("/tmp/original-wall.png");
+    let orig_img = DecodedImage::from_rgba_opaque(2, 2, &[10, 20, 30, 255].repeat(4))?;
+    let mut ctrl = WallpaperController::new(Some((original_path.clone(), orig_img)));
+    assert!(!ctrl.is_preview_active());
+    assert_eq!(ctrl.current_path(), Some(original_path.as_path()));
+
+    let preview_img = DecodedImage::from_rgba_opaque(2, 2, &[200, 100, 50, 255].repeat(4))?;
+    let _ = ctrl.preview_wallpaper(&preview_img, false, CoreRgb::new(0, 0, 0), Instant::now())?;
+    assert!(ctrl.is_preview_active());
+    // Committed path must remain untouched during live preview!
+    assert_eq!(ctrl.current_path(), Some(original_path.as_path()));
+
+    ctrl.restore_committed_wallpaper();
+    assert!(!ctrl.is_preview_active());
+    assert_eq!(ctrl.current_path(), Some(original_path.as_path()));
+    Ok(())
+}

@@ -60,6 +60,37 @@ impl DecodedImage {
         self.rgb.height()
     }
 
+    /// Constructs an opaque [`DecodedImage`] from packed 4-byte-per-pixel RGBA bytes
+    /// (such as a cached gallery thumbnail) without touching disk.
+    pub fn from_rgba_opaque(width: u32, height: u32, rgba: &[u8]) -> Result<Self, ImageError> {
+        if width == 0 || height == 0 {
+            return Err(ImageError::ZeroDimensions { width, height });
+        }
+        let pixels = usize::try_from(width)
+            .ok()
+            .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)))
+            .ok_or(ImageError::DimensionsOverflow { width, height })?;
+        let expected_rgba = pixels
+            .checked_mul(4)
+            .ok_or(ImageError::DimensionsOverflow { width, height })?;
+        if rgba.len() != expected_rgba {
+            return Err(ImageError::DimensionsOverflow { width, height });
+        }
+        let expected_rgb = pixels
+            .checked_mul(3)
+            .ok_or(ImageError::DimensionsOverflow { width, height })?;
+        let mut flat_rgb = Vec::new();
+        flat_rgb
+            .try_reserve_exact(expected_rgb)
+            .map_err(|_| ImageError::DimensionsOverflow { width, height })?;
+        for &[r, g, b, _a] in rgba.as_chunks::<4>().0 {
+            flat_rgb.extend_from_slice(&[r, g, b]);
+        }
+        let rgb = RgbImage::from_raw(width, height, flat_rgb)
+            .ok_or(ImageError::DimensionsOverflow { width, height })?;
+        Ok(Self { rgb })
+    }
+
     #[allow(clippy::cast_possible_truncation)]
     fn from_dynamic(dyn_img: DynamicImage) -> Result<Self, ImageError> {
         let (width, height) = dyn_img.dimensions();
@@ -517,6 +548,17 @@ mod tests {
         ));
         assert!(matches!(
             cover_resize_bgra(&valid, u32::MAX, 2),
+            Err(ImageError::DimensionsOverflow { .. })
+        ));
+
+        // Direct RGBA thumbnail -> DecodedImage conversion (used by gallery live preview).
+        let rgba = [10u8, 20, 30, 255, 40, 50, 60, 255];
+        let from_thumb = super::DecodedImage::from_rgba_opaque(2, 1, &rgba)?;
+        assert_eq!((from_thumb.width(), from_thumb.height()), (2, 1));
+        let bgra = cover_resize_bgra(&from_thumb, 2, 1)?;
+        assert_eq!(bgra, [30, 20, 10, 255, 60, 50, 40, 255]);
+        assert!(matches!(
+            super::DecodedImage::from_rgba_opaque(2, 1, &[0u8; 4]),
             Err(ImageError::DimensionsOverflow { .. })
         ));
 

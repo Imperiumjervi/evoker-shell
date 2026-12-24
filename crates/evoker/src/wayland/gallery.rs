@@ -1,6 +1,9 @@
-//! `evoker:gallery` ephemeral wallpaper gallery lifecycle, animation, and IPC.
+//! `evoker:gallery` ephemeral wallpaper gallery lifecycle, animation, live wallpaper preview, and IPC.
 
 use super::*;
+
+/// Debounce before full-resolution background decode during gallery live preview.
+const GALLERY_LIVE_PREVIEW_DEBOUNCE: Duration = Duration::from_millis(110);
 
 impl WaylandState {
     pub(super) fn draw_gallery_if_dirty(&mut self) -> Result<(), WaylandError> {
@@ -159,13 +162,22 @@ impl WaylandState {
             let priority_center = state.selected_index();
             let token = handle
                 .insert_source(rx, |event, _, st| {
-                    if let ChannelEvent::Msg(ready) = event
-                        && let Some(ref mut g) = st.gallery
-                        && g.generation == ready.generation
-                        && g.state.paths().get(ready.index) == Some(&ready.path)
-                    {
-                        g.state.insert_thumbnail(ready.index, ready.thumb);
-                        g.surface.redraw.mark_dirty();
+                    if let ChannelEvent::Msg(ready) = event {
+                        let should_preview = if let Some(ref mut g) = st.gallery
+                            && g.generation == ready.generation
+                            && g.state.paths().get(ready.index) == Some(&ready.path)
+                        {
+                            g.state.insert_thumbnail(ready.index, ready.thumb);
+                            g.surface.redraw.mark_dirty();
+                            g.state.selected_index() == ready.index
+                                && g.previewed_index != Some(ready.index)
+                                && g.full_preview_index != Some(ready.index)
+                        } else {
+                            false
+                        };
+                        if should_preview {
+                            st.preview_gallery_thumbnail_if_different(ready.index);
+                        }
                     }
                 })
                 .ok();
@@ -180,6 +192,20 @@ impl WaylandState {
                 )
             });
             (loader, token)
+        } else {
+            (None, None)
+        };
+
+        let (preview_tx, preview_rx_token) = if let Some(ref handle) = self.loop_handle {
+            let (tx, rx) = calloop::channel::channel::<GalleryPreviewReady>();
+            let token = handle
+                .insert_source(rx, |event, _, st| {
+                    if let ChannelEvent::Msg(ready) = event {
+                        st.handle_gallery_full_preview_ready(ready);
+                    }
+                })
+                .ok();
+            (token.is_some().then_some(tx), token)
         } else {
             (None, None)
         };
@@ -202,14 +228,26 @@ impl WaylandState {
             loader,
             thumb_token,
             slide_token: None,
+            previewed_index: None,
+            full_preview_index: None,
+            preview_seq: 0,
+            preview_timer: None,
+            preview_rx_token,
+            preview_tx,
+            cached_full_preview: None,
         });
 
         Ok(())
     }
 
+    /// Closes `evoker:gallery` and reverts any transient live wallpaper preview.
+    pub(super) fn close_gallery(&mut self) {
+        self.close_gallery_inner(true);
+    }
+
     /// Closes `evoker:gallery` and immediately destroys its dedicated `wl_shm` `SlotPool`,
     /// `LayerSurface`, `WpViewport`, `WpFractionalScaleV1`, timers, worker, and thumbnail RAM.
-    pub(super) fn close_gallery(&mut self) {
+    fn close_gallery_inner(&mut self, revert_preview: bool) {
         let Some(mut gallery) = self.gallery.take() else {
             return;
         };
@@ -223,17 +261,37 @@ impl WaylandState {
             if let Some(token) = gallery.slide_token.take() {
                 handle.remove(token);
             }
+            if let Some(token) = gallery.preview_timer.take() {
+                handle.remove(token);
+            }
+            if let Some(token) = gallery.preview_rx_token.take() {
+                handle.remove(token);
+            }
         }
+        gallery.cached_full_preview = None;
         gallery.state.clear_thumbnails();
         // Dropping `gallery` destroys `OutputSurface` (WpFractionalScaleV1, WpViewport,
         // LayerSurface, and dedicated `ShmCanvas`/`SlotPool`).
         drop(gallery);
+        if revert_preview && self.wallpaper.is_preview_active() {
+            self.cancel_crossfade_timer();
+            self.wallpaper.restore_committed_wallpaper();
+        }
         trim_allocator_heap();
     }
 
     pub(super) fn cancel_gallery_slide_timer(&mut self) {
         if let Some(ref mut gallery) = self.gallery
             && let Some(token) = gallery.slide_token.take()
+            && let Some(ref handle) = self.loop_handle
+        {
+            handle.remove(token);
+        }
+    }
+
+    fn cancel_gallery_preview_timer(&mut self) {
+        if let Some(ref mut gallery) = self.gallery
+            && let Some(token) = gallery.preview_timer.take()
             && let Some(ref handle) = self.loop_handle
         {
             handle.remove(token);
@@ -268,22 +326,218 @@ impl WaylandState {
         }
     }
 
-    pub(super) fn apply_gallery_selection(&mut self) {
-        let chosen = self
+    fn preview_gallery_thumbnail_if_different(&mut self, idx: usize) {
+        let selected_path = self
             .gallery
             .as_ref()
-            .and_then(|g| g.state.selected_path().map(Path::to_path_buf));
-        self.close_gallery();
+            .and_then(|g| g.state.paths().get(idx).cloned());
+        let Some(path) = selected_path else {
+            return;
+        };
+        if self.is_current_committed_wallpaper(&path) {
+            return;
+        }
+        let thumb_decoded = self
+            .gallery
+            .as_ref()
+            .and_then(|g| g.state.thumbnail(idx))
+            .and_then(|t| DecodedImage::from_rgba_opaque(t.width, t.height, &t.rgba).ok());
+        let Some(decoded) = thumb_decoded else {
+            return;
+        };
+        if let Ok(needs_timer) =
+            self.wallpaper
+                .preview_wallpaper(&decoded, false, self.palette.bg, Instant::now())
+        {
+            if needs_timer {
+                self.schedule_crossfade_timer();
+            } else {
+                self.cancel_crossfade_timer();
+            }
+            if let Some(ref mut g) = self.gallery {
+                g.previewed_index = Some(idx);
+            }
+        }
+    }
+
+    fn is_current_committed_wallpaper(&self, path: &Path) -> bool {
+        let Some(cur) = self.wallpaper.current_path() else {
+            return false;
+        };
+        if cur == path {
+            return true;
+        }
+        std::fs::canonicalize(path).is_ok_and(|canon| canon.as_path() == cur)
+    }
+
+    fn handle_gallery_full_preview_ready(&mut self, ready: GalleryPreviewReady) {
+        let matches = self.gallery.as_ref().is_some_and(|g| {
+            g.generation == ready.generation
+                && g.preview_seq == ready.seq
+                && g.state.selected_index() == ready.index
+        });
+        if !matches {
+            return;
+        }
+        let animate = self.config.general.animations == AnimationsMode::Short
+            && self
+                .gallery
+                .as_ref()
+                .is_some_and(|g| g.previewed_index != Some(ready.index));
+        if let Ok(needs_timer) = self.wallpaper.preview_wallpaper(
+            &ready.decoded,
+            animate,
+            self.palette.bg,
+            Instant::now(),
+        ) {
+            if needs_timer {
+                self.schedule_crossfade_timer();
+            } else {
+                self.cancel_crossfade_timer();
+            }
+            if let Some(ref mut g) = self.gallery {
+                g.previewed_index = Some(ready.index);
+                g.full_preview_index = Some(ready.index);
+                g.cached_full_preview = Some((ready.path, ready.decoded));
+            }
+        }
+    }
+
+    /// Triggers an instant zero-I/O thumbnail live preview plus a 110 ms debounced
+    /// off-thread full-resolution live preview for the currently selected gallery card.
+    pub(super) fn trigger_gallery_live_preview(&mut self) {
+        self.cancel_gallery_preview_timer();
+        let Some((generation, seq, idx, path, cached_hit)) = self.gallery.as_mut().and_then(|g| {
+            let idx = g.state.selected_index();
+            let path = g.state.selected_path()?.to_path_buf();
+            g.preview_seq = g.preview_seq.wrapping_add(1);
+            let cached_hit = g
+                .cached_full_preview
+                .as_ref()
+                .is_some_and(|(p, _)| p == &path);
+            Some((g.generation, g.preview_seq, idx, path, cached_hit))
+        }) else {
+            return;
+        };
+
+        if self.is_current_committed_wallpaper(&path) {
+            if self.wallpaper.is_preview_active() {
+                self.cancel_crossfade_timer();
+                self.wallpaper.restore_committed_wallpaper();
+            }
+            if let Some(ref mut g) = self.gallery {
+                g.previewed_index = None;
+                g.full_preview_index = None;
+                g.cached_full_preview = None;
+            }
+            return;
+        }
+
+        if cached_hit
+            && let Some((_, decoded)) = self
+                .gallery
+                .as_mut()
+                .and_then(|g| g.cached_full_preview.take())
+        {
+            self.handle_gallery_full_preview_ready(GalleryPreviewReady {
+                generation,
+                seq,
+                index: idx,
+                path,
+                decoded,
+            });
+            return;
+        }
+
+        // 1) Instant zero-I/O thumbnail preview while flipping through cards.
+        self.preview_gallery_thumbnail_if_different(idx);
+
+        // 2) Debounced single off-thread full-resolution decode once selection settles.
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        let token = handle
+            .insert_source(
+                Timer::from_duration(GALLERY_LIVE_PREVIEW_DEBOUNCE),
+                move |_, _, st| {
+                    let spawn_args = st.gallery.as_mut().and_then(|g| {
+                        g.preview_timer = None;
+                        if g.generation != generation
+                            || g.preview_seq != seq
+                            || g.state.selected_index() != idx
+                        {
+                            return None;
+                        }
+                        let tx = g.preview_tx.clone()?;
+                        Some((tx, path.clone()))
+                    });
+                    if let Some((tx, decode_path)) = spawn_args {
+                        let _ = std::thread::Builder::new()
+                            .name("evoker-gallery-preview".to_owned())
+                            .spawn(move || {
+                                if let Ok(decoded) = decode_image(&decode_path) {
+                                    let _ = tx.send(GalleryPreviewReady {
+                                        generation,
+                                        seq,
+                                        index: idx,
+                                        path: decode_path,
+                                        decoded,
+                                    });
+                                }
+                            });
+                    }
+                    TimeoutAction::Drop
+                },
+            )
+            .ok();
+        if let Some(ref mut gallery) = self.gallery {
+            gallery.preview_timer = token;
+        }
+    }
+
+    pub(super) fn apply_gallery_selection(&mut self) {
+        let (chosen, cached) = self.gallery.as_mut().map_or((None, None), |g| {
+            let path = g.state.selected_path().map(Path::to_path_buf);
+            let cached = g.cached_full_preview.take();
+            (path, cached)
+        });
+        self.close_gallery_inner(false);
         if let Some(path) = chosen {
-            let resolved = std::fs::canonicalize(&path).unwrap_or(path);
+            let resolved = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
             let mut stderr = io::stderr();
-            if let Err(err) = self.apply_wallpaper_path(resolved, &mut stderr) {
+            let res = match cached {
+                Some((cached_path, decoded)) if cached_path == path || cached_path == resolved => {
+                    self.apply_wallpaper_decoded(resolved, decoded, &mut stderr)
+                }
+                _ => self.apply_wallpaper_path(resolved, &mut stderr),
+            };
+            if let Err(err) = res {
                 let _ = writeln!(
                     stderr,
                     "{}: warning: gallery failed applying wallpaper: {err}",
                     evoker_core::APP_ID
                 );
             }
+        }
+    }
+
+    pub(super) fn gallery_select_card(&mut self, idx: usize) {
+        let now = Instant::now();
+        let moved = self
+            .gallery
+            .as_mut()
+            .is_some_and(|g| g.state.select_index(idx, now));
+        if moved {
+            if let Some(ref mut g) = self.gallery {
+                g.surface.redraw.mark_dirty();
+                if let Some(ref loader) = g.loader {
+                    loader.set_center(g.state.selected_index());
+                }
+            }
+            if self.config.general.animations == AnimationsMode::Short {
+                self.schedule_gallery_slide_timer();
+            }
+            self.trigger_gallery_live_preview();
         }
     }
 
@@ -303,6 +557,7 @@ impl WaylandState {
             if self.config.general.animations == AnimationsMode::Short {
                 self.schedule_gallery_slide_timer();
             }
+            self.trigger_gallery_live_preview();
         }
     }
 
@@ -322,6 +577,7 @@ impl WaylandState {
             if self.config.general.animations == AnimationsMode::Short {
                 self.schedule_gallery_slide_timer();
             }
+            self.trigger_gallery_live_preview();
         }
     }
 }
