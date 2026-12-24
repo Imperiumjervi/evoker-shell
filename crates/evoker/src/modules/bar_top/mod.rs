@@ -2,12 +2,12 @@
 //! power button (opaque TUI style, `r = 0`).
 
 use evoker_core::{
-    config::BarModule,
+    config::{BarModule, BarStyle},
     palette::{Palette, Rgb},
     theme::{ComponentState, SemanticColors, Theme, contrast_fg_on},
 };
 
-use super::bar_common::{CELL_GAP, CellColors, EDGE_PAD, Painter};
+use super::bar_common::{AccentEdge, CELL_GAP, EDGE_PAD, Painter};
 use super::tray_popup::draw_icon_mask;
 use crate::render::{fill_rect, stroke_rect_border};
 use crate::sources::niri::{AppView, WorkspaceView};
@@ -15,10 +15,9 @@ use crate::sources::tray::{IconMask, TRAY_MAX_VISIBLE, TrayItem};
 
 /// Minimum logical cell widths.
 const WORKSPACE_MIN_W: f32 = 22.0;
-const APP_MIN_W: f32 = 46.0;
+const APP_MIN_W: f32 = 42.0;
 const TRAY_CELL_W: f32 = 22.0;
 const TRAY_ICON_LOGICAL_PX: f32 = 16.0;
-const TRAY_CELL_MARGIN_Y: f32 = 3.0;
 
 /// Interactive target inside `evoker:bar-top`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +38,10 @@ pub enum TopHitTarget {
     Power,
 }
 
-/// Label of the compact Quick Panel button.
-pub const PANEL_BUTTON_LABEL: &str = "PANEL";
+/// Label of the compact Quick Panel button in modern boceto style.
+pub const PANEL_BUTTON_LABEL: &str = ":: PANEL";
+/// Label of the compact Quick Panel button in classic boxed style.
+pub const PANEL_BUTTON_LABEL_CLASSIC: &str = "PANEL";
 
 /// Label of the compact power/session button.
 pub const POWER_BUTTON_LABEL: &str = "OFF";
@@ -84,6 +85,7 @@ impl TopLayout {
 /// Data needed to paint one top bar.
 pub struct TopView<'a> {
     pub modules: &'a [BarModule],
+    pub style: BarStyle,
     pub workspaces: &'a [WorkspaceView],
     pub apps: &'a [AppView],
     pub clock: &'a str,
@@ -116,10 +118,18 @@ pub struct TopView<'a> {
     pub hovered: Option<TopHitTarget>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct FlushStyle {
+    fill: Option<Rgb>,
+    fg: Rgb,
+    accent: Option<(AccentEdge, Rgb)>,
+}
+
 enum RightCell<'a> {
-    Text(String, i32, CellColors),
-    Segments(Vec<(String, Rgb)>, i32, CellColors),
-    Icon(&'a IconMask, CellColors),
+    Separator,
+    Text(String, i32, FlushStyle),
+    Segments(Vec<(String, Rgb)>, i32, FlushStyle),
+    Icon(&'a IconMask, FlushStyle),
 }
 
 type RightItem<'a> = (RightCell<'a>, Option<TopHitTarget>);
@@ -146,75 +156,107 @@ fn battery_indicator_color(raw: &str, semantic: SemanticColors) -> Rgb {
     }
 }
 
-fn workspace_cell_colors(
+fn workspace_flush_style(
     palette: &Palette,
+    semantic: SemanticColors,
     focused: bool,
     active: bool,
     urgent: bool,
     hovered: bool,
-) -> CellColors {
+) -> FlushStyle {
     if urgent {
-        return CellColors::for_flags(palette, false, false, true);
-    }
-    if focused || active {
-        return CellColors {
-            fill: palette.accent1,
-            border: palette.accent1,
-            fg: contrast_fg_on(palette.accent1, palette),
+        return FlushStyle {
+            fill: Some(semantic.danger),
+            fg: contrast_fg_on(semantic.danger, palette),
+            accent: None,
         };
     }
-    interactive_cell_colors(palette, false, false, false, hovered)
-}
-
-fn accent_button_colors(palette: &Palette, open: bool, hovered: bool, accent: Rgb) -> CellColors {
-    if open {
-        return CellColors {
-            fill: palette.surface,
-            border: accent,
-            fg: accent,
+    if focused || active {
+        return FlushStyle {
+            fill: Some(palette.accent1),
+            fg: contrast_fg_on(palette.accent1, palette),
+            accent: None,
         };
     }
     if hovered {
-        return CellColors {
-            fill: palette.surface,
-            border: palette.border.lerp(accent, 0.6),
-            fg: accent,
+        let c = Theme::from_palette(*palette).state_colors(ComponentState::Hover);
+        return FlushStyle {
+            fill: Some(c.bg),
+            fg: palette.fg,
+            accent: None,
         };
     }
-    CellColors::chip(palette)
+    FlushStyle {
+        fill: None,
+        fg: palette.muted,
+        accent: None,
+    }
 }
 
-fn tray_cell_colors(palette: &Palette, focused: bool, urgent: bool, hovered: bool) -> CellColors {
-    let theme = Theme::from_palette(*palette);
+fn interactive_flush_style(
+    palette: &Palette,
+    semantic: SemanticColors,
+    focused: bool,
+    urgent: bool,
+    hovered: bool,
+    accent_color: Rgb,
+) -> FlushStyle {
     if urgent {
-        let c = theme.state_colors(ComponentState::Error);
-        return CellColors {
-            fill: c.bg,
-            border: c.border,
-            fg: c.fg,
+        let c = Theme::from_palette(*palette).state_colors(ComponentState::Error);
+        return FlushStyle {
+            fill: Some(c.bg),
+            fg: semantic.danger,
+            accent: Some((AccentEdge::Bottom, semantic.danger)),
         };
     }
     if focused {
-        let c = theme.state_colors(ComponentState::Focus);
-        return CellColors {
-            fill: c.bg,
-            border: c.border,
-            fg: c.fg,
+        return FlushStyle {
+            fill: Some(palette.surface),
+            fg: palette.fg,
+            accent: Some((AccentEdge::Bottom, accent_color)),
         };
     }
     if hovered {
-        let c = theme.state_colors(ComponentState::Hover);
-        return CellColors {
-            fill: c.bg,
-            border: c.border,
-            fg: c.fg,
+        let c = Theme::from_palette(*palette).state_colors(ComponentState::Hover);
+        return FlushStyle {
+            fill: Some(c.bg),
+            fg: palette.fg,
+            accent: None,
         };
     }
-    CellColors::chip(palette)
+    FlushStyle {
+        fill: None,
+        fg: palette.fg,
+        accent: None,
+    }
+}
+
+fn accent_button_style(palette: &Palette, open: bool, hovered: bool, accent: Rgb) -> FlushStyle {
+    if open {
+        return FlushStyle {
+            fill: Some(palette.surface),
+            fg: accent,
+            accent: Some((AccentEdge::Bottom, accent)),
+        };
+    }
+    if hovered {
+        let c = Theme::from_palette(*palette).state_colors(ComponentState::Hover);
+        return FlushStyle {
+            fill: Some(c.bg),
+            fg: accent,
+            accent: None,
+        };
+    }
+    FlushStyle {
+        fill: None,
+        fg: palette.fg,
+        accent: None,
+    }
 }
 
 fn measure_right_cell(p: &mut Painter<'_>, cell: &RightCell<'_>) -> i32 {
     match cell {
+        RightCell::Separator => p.separator_width(),
         RightCell::Text(text, min_w, _) => p.measure(text, *min_w),
         RightCell::Segments(segs, min_w, _) => {
             let refs: Vec<(&str, Rgb)> = segs.iter().map(|(s, c)| (s.as_str(), *c)).collect();
@@ -226,56 +268,102 @@ fn measure_right_cell(p: &mut Painter<'_>, cell: &RightCell<'_>) -> i32 {
     }
 }
 
-fn draw_tray_icon_cell(p: &mut Painter<'_>, x: i32, mask: &IconMask, colors: CellColors) -> i32 {
+fn draw_tray_icon_cell(
+    p: &mut Painter<'_>,
+    bar_style: BarStyle,
+    x: i32,
+    mask: &IconMask,
+    style: FlushStyle,
+) -> i32 {
     let icon_px = p.px(TRAY_ICON_LOGICAL_PX).max(8);
     let w = p.px(TRAY_CELL_W).max(icon_px.saturating_add(4));
     let bar_h = p.pixmap.height();
-    let my = u32::try_from(p.px(TRAY_CELL_MARGIN_Y)).unwrap_or(0);
-    let margin = if bar_h > my.saturating_mul(2).saturating_add(2) {
-        my
-    } else {
-        0
+    let border = u32::try_from(p.px(1.0).max(1)).unwrap_or(1);
+    let margin = match bar_style {
+        BarStyle::Modern => {
+            if bar_h > border.saturating_mul(2) {
+                border
+            } else {
+                0
+            }
+        }
+        BarStyle::Classic => {
+            let my = u32::try_from(p.px(3.0)).unwrap_or(0);
+            if bar_h > my.saturating_mul(2).saturating_add(2) {
+                my
+            } else {
+                0
+            }
+        }
     };
     let cell_h = bar_h.saturating_sub(margin.saturating_mul(2)).max(1);
     let y = i32::try_from(margin).unwrap_or(0);
     let wu = u32::try_from(w).unwrap_or(0);
-    let border_px = u32::try_from(p.px(1.0).max(1)).unwrap_or(1);
 
-    fill_rect(p.pixmap, x, y, wu, cell_h, colors.fill);
-    stroke_rect_border(p.pixmap, x, y, wu, cell_h, border_px, colors.border);
+    match bar_style {
+        BarStyle::Modern => {
+            if let Some(fill) = style.fill {
+                fill_rect(p.pixmap, x, y, wu, cell_h, fill);
+            }
+            if let Some((edge, color)) = style.accent {
+                let line_h = u32::try_from(p.px(2.0).max(2)).unwrap_or(2).min(cell_h);
+                let ay = match edge {
+                    AccentEdge::Top => y,
+                    AccentEdge::Bottom => {
+                        y.saturating_add(i32::try_from(cell_h.saturating_sub(line_h)).unwrap_or(0))
+                    }
+                };
+                fill_rect(p.pixmap, x, ay, wu, line_h, color);
+            }
+        }
+        BarStyle::Classic => {
+            fill_rect(
+                p.pixmap,
+                x,
+                y,
+                wu,
+                cell_h,
+                style.fill.unwrap_or(p.palette.chip_bg),
+            );
+            let bcol = style.accent.map_or(p.palette.border, |(_, c)| c);
+            stroke_rect_border(p.pixmap, x, y, wu, cell_h, border, bcol);
+        }
+    }
 
     let icon_u = u32::try_from(icon_px).unwrap_or(16).min(cell_h);
     let icon_i = i32::try_from(icon_u).unwrap_or(16);
     let ix = x.saturating_add((w.saturating_sub(icon_i)) / 2);
     let iy = y.saturating_add(i32::try_from(cell_h.saturating_sub(icon_u) / 2).unwrap_or(0));
-    draw_icon_mask(p.pixmap, ix, iy, icon_u, mask, colors.fg);
+    draw_icon_mask(p.pixmap, ix, iy, icon_u, mask, style.fg);
     w
 }
 
-fn interactive_cell_colors(
-    palette: &Palette,
-    focused: bool,
-    active: bool,
-    urgent: bool,
-    hovered: bool,
-) -> CellColors {
-    if hovered && !focused && !urgent {
-        let c = Theme::from_palette(*palette).state_colors(ComponentState::Hover);
-        return CellColors {
-            fill: c.bg,
-            border: c.border,
-            fg: c.fg,
-        };
+fn push_right_group<'a>(
+    right: &mut Vec<RightItem<'a>>,
+    items: Vec<RightItem<'a>>,
+    use_separators: bool,
+) {
+    if items.is_empty() {
+        return;
     }
-    CellColors::for_flags(palette, focused, active, urgent)
+    if use_separators && !right.is_empty() {
+        right.push((RightCell::Separator, None));
+    }
+    right.extend(items);
 }
 
 /// Paints the top bar onto `p.pixmap` and returns its clickable regions.
 pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     p.paint_frame();
     let mut layout = TopLayout::default();
+    let bar_style = view.style;
+    let use_separators = bar_style == BarStyle::Modern;
     let edge = p.px(EDGE_PAD);
-    let gap = p.px(CELL_GAP);
+    let gap = if use_separators {
+        p.px(CELL_GAP).min(2)
+    } else {
+        p.px(CELL_GAP)
+    };
     let bar_h = p.pixmap.height();
     let palette = *p.palette;
     let semantic = Theme::from_palette(palette).semantic_colors();
@@ -286,149 +374,192 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         match module {
             BarModule::Clock if !view.clock.is_empty() => {
                 let target = TopHitTarget::Clock;
-                let colors = interactive_cell_colors(
+                let style = interactive_flush_style(
                     &palette,
+                    semantic,
                     view.calendar_open,
                     false,
-                    false,
                     view.hovered == Some(target),
+                    palette.accent1,
                 );
                 let cell = match view.weather {
-                    Some(w) if !w.is_empty() => RightCell::Segments(
-                        vec![
-                            (format!("{} · ", view.clock), colors.fg),
+                    Some(w) if !w.is_empty() => {
+                        let mut segs = vec![
+                            (format!("{}  ", view.clock), style.fg),
                             ("• ".to_owned(), semantic.warn),
-                            (w.to_owned(), colors.fg),
-                        ],
-                        0,
-                        colors,
-                    ),
-                    _ => RightCell::Text(view.clock.to_owned(), 0, colors),
+                        ];
+                        if let Some((temp, cond)) = w.split_once(' ') {
+                            segs.push((temp.to_owned(), style.fg));
+                            segs.push((format!(" {cond}"), palette.muted));
+                        } else {
+                            segs.push((w.to_owned(), style.fg));
+                        }
+                        RightCell::Segments(segs, 0, style)
+                    }
+                    _ => RightCell::Text(view.clock.to_owned(), 0, style),
                 };
-                right.push((cell, Some(target)));
+                push_right_group(&mut right, vec![(cell, Some(target))], use_separators);
             }
             BarModule::Battery => {
                 if let Some(text) = view.battery {
-                    let colors = CellColors::chip(&palette);
+                    let style = FlushStyle {
+                        fill: None,
+                        fg: palette.fg,
+                        accent: None,
+                    };
                     let dot_color = battery_indicator_color(text, semantic);
-                    right.push((
-                        RightCell::Segments(
-                            vec![("• ".to_owned(), dot_color), (text.to_owned(), colors.fg)],
-                            0,
-                            colors,
-                        ),
-                        None,
-                    ));
+                    push_right_group(
+                        &mut right,
+                        vec![(
+                            RightCell::Segments(
+                                vec![("• ".to_owned(), dot_color), (text.to_owned(), style.fg)],
+                                0,
+                                style,
+                            ),
+                            None,
+                        )],
+                        use_separators,
+                    );
                 }
             }
             BarModule::Tray => {
                 if !view.tray_items.is_empty() || view.tray_hidden_count > 0 {
+                    let mut group = Vec::new();
                     for (idx, item) in view.tray_items.iter().take(TRAY_MAX_VISIBLE).enumerate() {
                         let target = TopHitTarget::TrayItem(idx);
-                        let colors = tray_cell_colors(
+                        let style = interactive_flush_style(
                             &palette,
+                            semantic,
                             view.tray_open_item == Some(item.key.as_str()),
                             item.status.needs_attention(),
                             view.hovered == Some(target),
+                            palette.accent1,
                         );
                         let cell = match item.icon.as_ref() {
-                            Some(mask) => RightCell::Icon(mask, colors),
-                            None => RightCell::Text(item.badge.clone(), tray_min_w, colors),
+                            Some(mask) => RightCell::Icon(mask, style),
+                            None => RightCell::Text(item.badge.clone(), tray_min_w, style),
                         };
-                        right.push((cell, Some(target)));
+                        group.push((cell, Some(target)));
                     }
                     if view.tray_hidden_count > 0 {
                         let target = TopHitTarget::TrayOverflow;
-                        let colors = interactive_cell_colors(
+                        let style = interactive_flush_style(
                             &palette,
+                            semantic,
                             view.tray_hidden_open,
                             false,
-                            false,
                             view.hovered == Some(target),
+                            palette.accent1,
                         );
-                        right.push((
-                            RightCell::Text(format!("+{}", view.tray_hidden_count), 0, colors),
+                        group.push((
+                            RightCell::Text(format!("+{}", view.tray_hidden_count), 0, style),
                             Some(target),
                         ));
                     }
+                    push_right_group(&mut right, group, use_separators);
                 }
             }
             BarModule::PowerProfile => {
                 if let Some(text) = view.power_profile {
                     let target = TopHitTarget::PowerProfile;
-                    right.push((
-                        RightCell::Text(
-                            text.to_owned(),
-                            0,
-                            interactive_cell_colors(
-                                &palette,
-                                view.power_profile_open,
-                                false,
-                                false,
-                                view.hovered == Some(target),
-                            ),
-                        ),
-                        Some(target),
-                    ));
+                    let style = interactive_flush_style(
+                        &palette,
+                        semantic,
+                        view.power_profile_open,
+                        false,
+                        view.hovered == Some(target),
+                        palette.accent1,
+                    );
+                    push_right_group(
+                        &mut right,
+                        vec![(RightCell::Text(text.to_owned(), 0, style), Some(target))],
+                        use_separators,
+                    );
                 }
             }
             BarModule::Power => {
+                let mut badges = Vec::new();
                 if view.dnd_active {
-                    right.push((
+                    badges.push((
                         RightCell::Text(
                             "DND".to_owned(),
                             0,
-                            CellColors::for_flags(&palette, false, true, false),
+                            FlushStyle {
+                                fill: None,
+                                fg: palette.accent2,
+                                accent: Some((AccentEdge::Bottom, palette.accent2)),
+                            },
                         ),
                         None,
                     ));
                 }
                 if view.caffeine_active {
-                    right.push((
+                    badges.push((
                         RightCell::Text(
                             "CAF".to_owned(),
                             0,
-                            CellColors::for_flags(&palette, false, true, false),
+                            FlushStyle {
+                                fill: None,
+                                fg: semantic.warn,
+                                accent: Some((AccentEdge::Bottom, semantic.warn)),
+                            },
                         ),
                         None,
                     ));
                 }
+                push_right_group(&mut right, badges, use_separators);
+
                 let panel_target = TopHitTarget::QuickPanel;
-                right.push((
-                    RightCell::Text(
-                        PANEL_BUTTON_LABEL.to_owned(),
-                        0,
-                        accent_button_colors(
-                            &palette,
-                            view.quick_panel_open,
-                            view.hovered == Some(panel_target),
-                            palette.accent1,
+                let panel_label = match bar_style {
+                    BarStyle::Modern => PANEL_BUTTON_LABEL,
+                    BarStyle::Classic => PANEL_BUTTON_LABEL_CLASSIC,
+                };
+                push_right_group(
+                    &mut right,
+                    vec![(
+                        RightCell::Text(
+                            panel_label.to_owned(),
+                            0,
+                            accent_button_style(
+                                &palette,
+                                view.quick_panel_open,
+                                view.hovered == Some(panel_target),
+                                palette.accent1,
+                            ),
                         ),
-                    ),
-                    Some(panel_target),
-                ));
+                        Some(panel_target),
+                    )],
+                    use_separators,
+                );
 
                 let target = TopHitTarget::Power;
-                right.push((
-                    RightCell::Text(
-                        POWER_BUTTON_LABEL.to_owned(),
-                        0,
-                        accent_button_colors(
-                            &palette,
-                            view.power_open,
-                            view.hovered == Some(target),
-                            semantic.danger,
+                push_right_group(
+                    &mut right,
+                    vec![(
+                        RightCell::Text(
+                            POWER_BUTTON_LABEL.to_owned(),
+                            0,
+                            accent_button_style(
+                                &palette,
+                                view.power_open,
+                                view.hovered == Some(target),
+                                semantic.danger,
+                            ),
                         ),
-                    ),
-                    Some(target),
-                ));
+                        Some(target),
+                    )],
+                    use_separators,
+                );
             }
             _ => {}
         }
     }
     let mut right_w = 0i32;
     for (i, (cell, _)) in right.iter().enumerate() {
-        if i > 0 {
+        if i > 0
+            && !matches!(cell, RightCell::Separator)
+            && !matches!(right[i - 1].0, RightCell::Separator)
+        {
             right_w = right_w.saturating_add(gap);
         }
         right_w = right_w.saturating_add(measure_right_cell(p, cell));
@@ -441,9 +572,16 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     let limit = right_x.saturating_sub(gap);
 
     let mut x = edge;
+    let mut left_drawn_any = false;
     for module in view.modules {
         match module {
-            BarModule::Workspaces => {
+            BarModule::Workspaces if !view.workspaces.is_empty() => {
+                if use_separators
+                    && left_drawn_any
+                    && x.saturating_add(p.separator_width()) <= limit
+                {
+                    x = x.saturating_add(p.separator(x));
+                }
                 let min_w = p.px(WORKSPACE_MIN_W);
                 for w in view.workspaces {
                     let cell_w = p.measure(&w.label, min_w);
@@ -451,14 +589,24 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         break;
                     }
                     let target = TopHitTarget::Workspace(w.id);
-                    let colors = workspace_cell_colors(
+                    let style = workspace_flush_style(
                         &palette,
+                        semantic,
                         w.focused,
                         w.active,
                         w.urgent,
                         view.hovered == Some(target),
                     );
-                    let drawn_w = p.cell(x, min_w, &w.label, colors);
+                    let drawn_w = p.draw_bar_cell(
+                        bar_style,
+                        x,
+                        min_w,
+                        &w.label,
+                        style.fill,
+                        style.fg,
+                        style.accent,
+                        palette.border,
+                    );
                     layout.regions.push(TopHitRegion {
                         x,
                         y: 0,
@@ -467,32 +615,57 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         target,
                     });
                     x = x.saturating_add(drawn_w).saturating_add(gap);
+                    left_drawn_any = true;
                 }
             }
-            BarModule::Apps => {
+            BarModule::Apps if !view.apps.is_empty() => {
+                if use_separators
+                    && left_drawn_any
+                    && x.saturating_add(p.separator_width()) <= limit
+                {
+                    x = x.saturating_add(p.separator(x));
+                }
                 let min_w = p.px(APP_MIN_W);
                 for a in view.apps {
                     let target = TopHitTarget::App(a.id);
-                    let colors = interactive_cell_colors(
-                        &palette,
-                        a.focused,
-                        a.focused,
-                        a.urgent,
-                        view.hovered == Some(target),
-                    );
+                    let hovered = view.hovered == Some(target);
+                    let style = if a.focused || a.urgent || hovered {
+                        interactive_flush_style(
+                            &palette,
+                            semantic,
+                            a.focused,
+                            a.urgent,
+                            hovered,
+                            palette.accent1,
+                        )
+                    } else {
+                        FlushStyle {
+                            fill: None,
+                            fg: palette.muted,
+                            accent: None,
+                        }
+                    };
                     let dot_color = if a.urgent {
                         semantic.danger
                     } else if a.focused {
                         palette.accent1
                     } else {
-                        palette.accent2
+                        palette.muted
                     };
-                    let segs = [("• ", dot_color), (a.label.as_str(), colors.fg)];
+                    let segs = [("■ ", dot_color), (a.label.as_str(), style.fg)];
                     let cell_w = p.measure_segments(&segs, min_w);
                     if x.saturating_add(cell_w) > limit {
                         break;
                     }
-                    let drawn_w = p.cell_segments(x, min_w, &segs, colors);
+                    let drawn_w = p.draw_bar_cell_segments(
+                        bar_style,
+                        x,
+                        min_w,
+                        &segs,
+                        style.fill,
+                        style.accent,
+                        palette.border,
+                    );
                     layout.regions.push(TopHitRegion {
                         x,
                         y: 0,
@@ -501,6 +674,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         target,
                     });
                     x = x.saturating_add(drawn_w).saturating_add(gap);
+                    left_drawn_any = true;
                 }
             }
             _ => {}
@@ -510,18 +684,36 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     // Right-aligned row painted left-to-right; stops at the first cell that overflows.
     let mut rx = right_x.max(edge);
     let width = p.width();
-    for (cell, target) in &right {
+    for (i, (cell, target)) in right.iter().enumerate() {
         let w = measure_right_cell(p, cell);
         if rx.saturating_add(w) > width {
             break;
         }
         let drawn_w = match cell {
-            RightCell::Text(text, min_w, colors) => p.cell(rx, *min_w, text, *colors),
-            RightCell::Segments(segs, min_w, colors) => {
+            RightCell::Separator => p.separator(rx),
+            RightCell::Text(text, min_w, style) => p.draw_bar_cell(
+                bar_style,
+                rx,
+                *min_w,
+                text,
+                style.fill,
+                style.fg,
+                style.accent,
+                palette.border,
+            ),
+            RightCell::Segments(segs, min_w, style) => {
                 let refs: Vec<(&str, Rgb)> = segs.iter().map(|(s, c)| (s.as_str(), *c)).collect();
-                p.cell_segments(rx, *min_w, &refs, *colors)
+                p.draw_bar_cell_segments(
+                    bar_style,
+                    rx,
+                    *min_w,
+                    &refs,
+                    style.fill,
+                    style.accent,
+                    palette.border,
+                )
             }
-            RightCell::Icon(mask, colors) => draw_tray_icon_cell(p, rx, mask, *colors),
+            RightCell::Icon(mask, style) => draw_tray_icon_cell(p, bar_style, rx, mask, *style),
         };
         if let Some(target) = *target {
             layout.regions.push(TopHitRegion {
@@ -532,7 +724,15 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                 target,
             });
         }
-        rx = rx.saturating_add(drawn_w).saturating_add(gap);
+        let next_is_sep = right
+            .get(i + 1)
+            .is_some_and(|(c, _)| matches!(c, RightCell::Separator));
+        let pad = if matches!(cell, RightCell::Separator) || next_is_sep {
+            0
+        } else {
+            gap
+        };
+        rx = rx.saturating_add(drawn_w).saturating_add(pad);
     }
     layout
 }

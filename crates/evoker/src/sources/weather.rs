@@ -124,6 +124,23 @@ pub fn format_temperature(temp_c: f64, units: TemperatureUnits) -> String {
     format!("{rounded}{}", unit_symbol(units))
 }
 
+/// Maps an Open-Meteo WMO code to a very compact Spanish bar tag (e.g. `DESP`, `NUB`, `LLUV`).
+#[must_use]
+pub const fn wmo_short_es(code: u16) -> &'static str {
+    match code {
+        0 | 1 => "DESP",
+        2 => "P.NUB",
+        3 => "NUB",
+        45 | 48 => "NIEB",
+        51 | 53 | 55 | 56 | 57 => "LLOV",
+        61 | 63 | 65 | 66 | 67 => "LLUV",
+        71 | 73 | 75 | 77 | 85 | 86 => "NIEV",
+        80..=82 => "CHUB",
+        95 | 96 | 99 => "TORM",
+        _ => "",
+    }
+}
+
 /// Maps an Open-Meteo WMO weather interpretation code to a short uppercase Spanish label.
 #[must_use]
 pub const fn wmo_label_es(code: u16) -> &'static str {
@@ -395,14 +412,20 @@ impl WeatherState {
         true
     }
 
-    /// Compact weather label for `bar-top` (last cached value only; `None` when disabled or empty).
+    /// Compact weather label for `bar-top` (e.g. `"18°C NUB"`; last cached value only).
     #[must_use]
     pub fn bar_label(&self, cfg: &WeatherConfig) -> Option<String> {
         if !cfg.enabled {
             return None;
         }
         let cached = self.cached?;
-        Some(format_temperature(cached.reading.current_c, cfg.units))
+        let temp = format_temperature(cached.reading.current_c, cfg.units);
+        let cond = wmo_short_es(cached.reading.wmo_code);
+        if cond.is_empty() {
+            Some(temp)
+        } else {
+            Some(format!("{temp} {cond}"))
+        }
     }
 
     /// Primary and secondary lines for the weather block inside `evoker:calendar`.
@@ -662,7 +685,7 @@ mod tests {
         });
         assert!(state.apply_http_result_at(1, &ok_resp, &cfg, &cache, t0));
         assert_eq!(state.status(), &WeatherStatus::Ready);
-        assert_eq!(state.bar_label(&cfg).as_deref(), Some("19°C"));
+        assert_eq!(state.bar_label(&cfg).as_deref(), Some("19°C P.NUB"));
 
         // Second open within TTL hits cache without network request.
         let t1 = t0 + Duration::from_secs(10 * 60);

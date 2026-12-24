@@ -67,27 +67,32 @@ fn formats_off_basic_and_extended_modes() {
     let snap = MetricsSnapshot {
         cpu: Some(12),
         ram: Some(41),
+        ram_used_tenths_gb: Some(32),
         temp_c: Some(58),
         gpu: Some(25),
     };
     assert_eq!(format_metrics(MetricsMode::Off, snap), None);
     assert_eq!(
         format_metrics(MetricsMode::Basic, snap).as_deref(),
-        Some("CPU 12% RAM 41%")
+        Some("CPU 12% RAM 3.2G")
     );
     assert_eq!(
         format_metrics(MetricsMode::BarTimer, snap).as_deref(),
-        Some("CPU 12% RAM 41%")
+        Some("CPU 12% RAM 3.2G")
     );
     assert_eq!(
         format_metrics(MetricsMode::Extended, snap).as_deref(),
-        Some("CPU 12% RAM 41% TEMP 58C GPU 25%")
+        Some("CPU 12% RAM 3.2G GPU 25% TMP 58°")
     );
 
-    let no_gpu = MetricsSnapshot { gpu: None, ..snap };
+    let no_gpu = MetricsSnapshot {
+        gpu: None,
+        ram_used_tenths_gb: None,
+        ..snap
+    };
     assert_eq!(
         format_metrics(MetricsMode::Extended, no_gpu).as_deref(),
-        Some("CPU 12% RAM 41% TEMP 58C")
+        Some("CPU 12% RAM 41% TMP 58°")
     );
 }
 
@@ -109,6 +114,7 @@ fn pauses_on_locked_hint_and_deduplicates_label_updates() {
     let snap = MetricsSnapshot {
         cpu: Some(8),
         ram: Some(33),
+        ram_used_tenths_gb: None,
         temp_c: None,
         gpu: None,
     };

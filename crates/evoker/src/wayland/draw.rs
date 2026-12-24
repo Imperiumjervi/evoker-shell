@@ -69,6 +69,7 @@ impl WaylandState {
                             &mut painter,
                             &bar_top::TopView {
                                 modules: &self.config.bars.top,
+                                style: self.config.bars.style,
                                 workspaces: &workspaces,
                                 apps: &apps,
                                 clock: self.clock.text(),
@@ -104,6 +105,7 @@ impl WaylandState {
                             &mut painter,
                             &bar_bottom::BottomView {
                                 modules: &self.config.bars.bottom,
+                                style: self.config.bars.style,
                                 metrics_enabled: self.config.modules.metrics_mode
                                     != MetricsMode::Off,
                                 metrics: self.metrics.label(),

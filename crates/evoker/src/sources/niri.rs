@@ -103,7 +103,7 @@ pub struct WorkspaceView {
     pub urgent: bool,
 }
 
-/// Compact app chip (1–3 letters) for a window of the active workspace.
+/// Readable compact app label (e.g. `alacritty`, `firefox`, `ghostty`) for a window of the active workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppView {
     pub id: u64,
@@ -112,26 +112,46 @@ pub struct AppView {
     pub urgent: bool,
 }
 
-/// Compact uppercase label (1–3 letters) from `app_id`, falling back to `title`, then `"APP"`.
+/// Maximum Unicode scalar characters rendered for a window name on `bar-top`.
+const APP_LABEL_MAX_CHARS: usize = 14;
+
+/// Clean readable app name from `app_id` (stripping reverse-DNS prefix), falling back to `title`, then `"app"`.
 #[must_use]
 pub fn compact_label(app_id: Option<&str>, title: Option<&str>) -> String {
     let from_app_id = app_id.and_then(|id| {
-        let last = id.rsplit('.').next().unwrap_or(id);
-        letters(last).or_else(|| letters(id))
+        let trimmed = id.trim().strip_suffix(".desktop").unwrap_or(id.trim());
+        let last = trimmed.rsplit('.').next().unwrap_or(trimmed);
+        clean_app_name(last).or_else(|| clean_app_name(trimmed))
     });
     from_app_id
-        .or_else(|| title.and_then(letters))
-        .unwrap_or_else(|| "APP".to_owned())
+        .or_else(|| title.and_then(clean_app_name))
+        .unwrap_or_else(|| "app".to_owned())
 }
 
-fn letters(text: &str) -> Option<String> {
-    let out: String = text
+fn clean_app_name(raw: &str) -> Option<String> {
+    let candidate = raw
+        .split_whitespace()
+        .find(|part| part.chars().any(char::is_alphanumeric))?;
+    let cleaned: String = candidate
         .chars()
-        .filter(|c| c.is_alphanumeric())
-        .take(3)
-        .flat_map(char::to_uppercase)
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '+'))
+        .flat_map(char::to_lowercase)
         .collect();
-    if out.is_empty() { None } else { Some(out) }
+    let trimmed = cleaned.trim_matches(|c| matches!(c, '-' | '_'));
+    if trimmed.is_empty() || !trimmed.chars().any(char::is_alphanumeric) {
+        return None;
+    }
+    let count = trimmed.chars().count();
+    if count <= APP_LABEL_MAX_CHARS {
+        Some(trimmed.to_owned())
+    } else {
+        let mut short: String = trimmed
+            .chars()
+            .take(APP_LABEL_MAX_CHARS.saturating_sub(1))
+            .collect();
+        short.push('…');
+        Some(short)
+    }
 }
 
 /// Pure `niri` workspace/window model, updated from `EventStream` JSON lines.
@@ -567,7 +587,7 @@ mod tests {
         assert!(ws[0].active && ws[0].focused && !ws[0].urgent);
         let apps = s.apps_for(Some("eDP-1"));
         assert_eq!(apps.len(), 1);
-        assert_eq!(apps[0].label, "KIT");
+        assert_eq!(apps[0].label, "kitty");
         assert!(apps[0].focused);
         assert!(s.apps_for(Some("HDMI-A-1")).is_empty());
         assert!(s.workspaces_for(None).is_empty());
@@ -596,7 +616,7 @@ mod tests {
         assert_eq!(s.apply_line(opened).ok(), Some(true));
         let apps = s.apps_for(Some("eDP-1"));
         assert_eq!(apps.len(), 1);
-        assert_eq!(apps[0].label, "FIR");
+        assert_eq!(apps[0].label, "firefox");
         assert_eq!(s.focused_window_id(), Some(40));
 
         assert_eq!(
@@ -659,13 +679,21 @@ mod tests {
 
     #[test]
     fn labels_are_one_to_three_uppercase_letters() {
-        assert_eq!(compact_label(Some("kitty"), None), "KIT");
-        assert_eq!(compact_label(Some("org.mozilla.firefox"), None), "FIR");
-        assert_eq!(compact_label(Some("a"), None), "A");
-        assert_eq!(compact_label(Some("---"), Some("zed")), "ZED");
-        assert_eq!(compact_label(None, Some("Terminal")), "TER");
-        assert_eq!(compact_label(None, None), "APP");
-        assert_eq!(compact_label(Some(""), Some("")), "APP");
+        assert_eq!(compact_label(Some("kitty"), None), "kitty");
+        assert_eq!(compact_label(Some("org.mozilla.firefox"), None), "firefox");
+        assert_eq!(
+            compact_label(Some("com.mitchellh.ghostty"), None),
+            "ghostty"
+        );
+        assert_eq!(compact_label(Some("a"), None), "a");
+        assert_eq!(compact_label(Some("---"), Some("zed")), "zed");
+        assert_eq!(compact_label(None, Some("Terminal")), "terminal");
+        assert_eq!(compact_label(None, None), "app");
+        assert_eq!(compact_label(Some(""), Some("")), "app");
+        assert_eq!(
+            compact_label(Some("super-long-application-name"), None),
+            "super-long-ap…"
+        );
     }
 
     #[test]

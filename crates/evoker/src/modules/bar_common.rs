@@ -1,6 +1,7 @@
 //! Shared bar primitives: bar kinds, visibility state, and opaque TUI cell painting.
 
 use evoker_core::{
+    config::BarStyle,
     ipc::BarTarget,
     palette::{Palette, Rgb},
     theme::{ComponentState, Theme},
@@ -16,8 +17,21 @@ use crate::wayland::output::ScaleFactor;
 pub const CELL_GAP: f32 = 4.0;
 /// Logical padding at the bar edges.
 pub const EDGE_PAD: f32 = 6.0;
-const CELL_PAD_X: f32 = 6.0;
+/// Logical horizontal slot width occupied by a thin vertical separator (`1 px` line + padding).
+pub const SEPARATOR_SLOT_W: f32 = 9.0;
+/// Logical vertical inset for thin separators so they breathe inside the bar.
+const SEPARATOR_INSET_Y: f32 = 5.0;
+/// Logical thickness of the active/focused accent bar.
+const ACCENT_LINE_PX: f32 = 2.0;
+const CELL_PAD_X: f32 = 7.0;
 const CELL_MARGIN_Y: f32 = 3.0;
+
+/// Edge along which a flush cell draws its active/focused accent bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccentEdge {
+    Top,
+    Bottom,
+}
 
 /// Which bar a surface/draw call refers to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,6 +107,7 @@ pub struct CellColors {
     pub fg: Rgb,
 }
 
+#[allow(dead_code)]
 impl CellColors {
     /// Resolves colors for a workspace/app cell from its flags.
     #[must_use]
@@ -193,7 +208,181 @@ impl<'a> Painter<'a> {
         self.cell_width(text, min_w_px).0
     }
 
+    /// Width a thin vertical separator occupies in physical pixels.
+    #[must_use]
+    pub fn separator_width(&self) -> i32 {
+        self.px(SEPARATOR_SLOT_W).max(3)
+    }
+
+    /// Draws a subtle `1 px` vertical separator centered in its slot; returns the slot width.
+    pub fn separator(&mut self, x: i32) -> i32 {
+        let slot_w = self.separator_width();
+        let line_w = self.scale.border_width_px();
+        let line_w_i = i32::try_from(line_w).unwrap_or(1);
+        let bar_h = self.pixmap.height();
+        let inset = u32::try_from(self.px(SEPARATOR_INSET_Y)).unwrap_or(4);
+        let top_y = inset.min(bar_h / 3);
+        let sep_h = bar_h.saturating_sub(top_y.saturating_mul(2)).max(1);
+        let sx = x.saturating_add((slot_w.saturating_sub(line_w_i)) / 2);
+        fill_rect(
+            self.pixmap,
+            sx,
+            i32::try_from(top_y).unwrap_or(0),
+            line_w,
+            sep_h,
+            self.palette.border,
+        );
+        slot_w
+    }
+
+    fn paint_flush_chrome(
+        &mut self,
+        x: i32,
+        w: i32,
+        fill: Option<Rgb>,
+        accent: Option<(AccentEdge, Rgb)>,
+    ) -> (i32, u32) {
+        let bar_h = self.pixmap.height();
+        let border = self.scale.border_width_px();
+        let inner_y = if bar_h > border.saturating_mul(2) {
+            border
+        } else {
+            0
+        };
+        let inner_h = bar_h.saturating_sub(inner_y.saturating_mul(2)).max(1);
+        let y = i32::try_from(inner_y).unwrap_or(0);
+        let wu = u32::try_from(w).unwrap_or(0);
+
+        if let Some(bg) = fill {
+            fill_rect(self.pixmap, x, y, wu, inner_h, bg);
+        }
+        if let Some((edge, color)) = accent {
+            let line_h = u32::try_from(self.px(ACCENT_LINE_PX).max(2))
+                .unwrap_or(2)
+                .min(inner_h);
+            let ay = match edge {
+                AccentEdge::Top => y,
+                AccentEdge::Bottom => {
+                    y.saturating_add(i32::try_from(inner_h.saturating_sub(line_h)).unwrap_or(0))
+                }
+            };
+            fill_rect(self.pixmap, x, ay, wu, line_h, color);
+        }
+        (y, inner_h)
+    }
+
+    /// Draws a borderless flush cell (boceto style) with optional background fill and edge accent line.
+    pub fn flat_cell(
+        &mut self,
+        x: i32,
+        min_w_px: i32,
+        text: &str,
+        fill: Option<Rgb>,
+        fg: Rgb,
+        accent: Option<(AccentEdge, Rgb)>,
+    ) -> i32 {
+        let (w, mut shaped) = self.cell_width(text, min_w_px);
+        let (y, inner_h) = self.paint_flush_chrome(x, w, fill, accent);
+        let text_w = i32::try_from(shaped.width_px).unwrap_or(0);
+        let tx = x.saturating_add((w - text_w) / 2);
+        let ty = center_y_in_band(y, inner_h, shaped.height_px);
+        let pixmap = &mut *self.pixmap;
+        self.text
+            .rasterize_shaped(&mut shaped, tx, ty, fg, |px, py, alpha| {
+                composite_opaque_pixel(pixmap, px, py, fg, alpha);
+            });
+        w
+    }
+
+    /// Draws a borderless flush cell with multi-colored inline segments and optional edge accent line.
+    pub fn flat_cell_segments(
+        &mut self,
+        x: i32,
+        min_w_px: i32,
+        segments: &[(&str, Rgb)],
+        fill: Option<Rgb>,
+        accent: Option<(AccentEdge, Rgb)>,
+    ) -> i32 {
+        let pad = self.px(CELL_PAD_X).max(1);
+        let mut shaped_segs = Vec::with_capacity(segments.len());
+        let mut text_w = 0i32;
+        for &(seg, fg) in segments {
+            if seg.is_empty() {
+                continue;
+            }
+            let shaped = self.text.shape_line(seg);
+            text_w = text_w.saturating_add(i32::try_from(shaped.width_px).unwrap_or(i32::MAX / 4));
+            shaped_segs.push((shaped, fg));
+        }
+        let w = text_w.saturating_add(pad.saturating_mul(2)).max(min_w_px);
+        let (y, inner_h) = self.paint_flush_chrome(x, w, fill, accent);
+        let mut tx = x.saturating_add((w - text_w) / 2);
+        let pixmap = &mut *self.pixmap;
+        for (mut shaped, fg) in shaped_segs {
+            let seg_w = i32::try_from(shaped.width_px).unwrap_or(0);
+            let ty = center_y_in_band(y, inner_h, shaped.height_px);
+            self.text
+                .rasterize_shaped(&mut shaped, tx, ty, fg, |px, py, alpha| {
+                    composite_opaque_pixel(pixmap, px, py, fg, alpha);
+                });
+            tx = tx.saturating_add(seg_w);
+        }
+        w
+    }
+
+    /// Draws a cell using `style`: flush boceto (`Modern`) or classic `1 px`-bordered TUI box (`Classic`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_bar_cell(
+        &mut self,
+        style: BarStyle,
+        x: i32,
+        min_w_px: i32,
+        text: &str,
+        fill: Option<Rgb>,
+        fg: Rgb,
+        accent: Option<(AccentEdge, Rgb)>,
+        classic_border: Rgb,
+    ) -> i32 {
+        match style {
+            BarStyle::Modern => self.flat_cell(x, min_w_px, text, fill, fg, accent),
+            BarStyle::Classic => {
+                let colors = CellColors {
+                    fill: fill.unwrap_or(self.palette.chip_bg),
+                    border: accent.map_or(classic_border, |(_, c)| c),
+                    fg,
+                };
+                self.cell(x, min_w_px, text, colors)
+            }
+        }
+    }
+
+    /// Draws a multi-segment cell using `style`: flush boceto (`Modern`) or classic `1 px`-bordered box (`Classic`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_bar_cell_segments(
+        &mut self,
+        style: BarStyle,
+        x: i32,
+        min_w_px: i32,
+        segments: &[(&str, Rgb)],
+        fill: Option<Rgb>,
+        accent: Option<(AccentEdge, Rgb)>,
+        classic_border: Rgb,
+    ) -> i32 {
+        match style {
+            BarStyle::Modern => self.flat_cell_segments(x, min_w_px, segments, fill, accent),
+            BarStyle::Classic => {
+                let colors = CellColors {
+                    fill: fill.unwrap_or(self.palette.chip_bg),
+                    border: accent.map_or(classic_border, |(_, c)| c),
+                    fg: self.palette.fg,
+                };
+                self.cell_segments(x, min_w_px, segments, colors)
+            }
+        }
+    }
+
     /// Draws a bordered cell with centered text at `x`; returns its width in pixels.
+    #[allow(dead_code)]
     pub fn cell(&mut self, x: i32, min_w_px: i32, text: &str, colors: CellColors) -> i32 {
         let (w, mut shaped) = self.cell_width(text, min_w_px);
         let bar_h = self.pixmap.height();
@@ -243,6 +432,7 @@ impl<'a> Painter<'a> {
     }
 
     /// Draws a bordered cell with multi-colored inline text segments; returns its width in pixels.
+    #[allow(dead_code)]
     pub fn cell_segments(
         &mut self,
         x: i32,

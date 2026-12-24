@@ -6,7 +6,7 @@
 //! save/reload delegation, and zero timers in rest.
 
 use evoker_core::config::{
-    AnimationsMode, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BarModule, Config, FONT_SIZE_MAX,
+    AnimationsMode, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BarModule, BarStyle, Config, FONT_SIZE_MAX,
     FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K,
     NIGHT_LIGHT_TEMP_MIN_K, NIGHT_LIGHT_TEMP_STEP_K, PaletteMode, RecAudioMode,
     WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,
@@ -90,8 +90,8 @@ impl SettingsTab {
         match self {
             // wallpaper.dir, palette.mode, palette.scheme, palette.profile, [REFRESCAR PALETA], font_primary, font_size, animations, terminal, lock_on_startup
             Self::General => 10,
-            // bars.height, bars.always_visible, 10 top modules, 10 bottom modules
-            Self::Bars => 2 + ALL_BAR_MODULES.len() * 2,
+            // bars.height, bars.always_visible, bars.style, 10 top modules, 10 bottom modules
+            Self::Bars => 3 + ALL_BAR_MODULES.len() * 2,
             // 4 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
             Self::Widgets => WidgetKind::ALL.len() + 4,
             // rec_dir, rec_audio, rec_remux_mp4
@@ -482,15 +482,22 @@ impl SettingsState {
                 self.draft.bars.always_visible = !self.draft.bars.always_visible;
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::Bars, i) if (2..2 + ALL_BAR_MODULES.len()).contains(&i) => {
-                let module = ALL_BAR_MODULES[i - 2];
+            (SettingsTab::Bars, 2) => {
+                self.draft.bars.style = match self.draft.bars.style {
+                    BarStyle::Modern => BarStyle::Classic,
+                    BarStyle::Classic => BarStyle::Modern,
+                };
+                SettingsOutcome::Redraw
+            }
+            (SettingsTab::Bars, i) if (3..3 + ALL_BAR_MODULES.len()).contains(&i) => {
+                let module = ALL_BAR_MODULES[i - 3];
                 toggle_bar_module(&mut self.draft.bars.top, module);
                 SettingsOutcome::Redraw
             }
             (SettingsTab::Bars, i)
-                if (2 + ALL_BAR_MODULES.len()..2 + ALL_BAR_MODULES.len() * 2).contains(&i) =>
+                if (3 + ALL_BAR_MODULES.len()..3 + ALL_BAR_MODULES.len() * 2).contains(&i) =>
             {
-                let module = ALL_BAR_MODULES[i - 2 - ALL_BAR_MODULES.len()];
+                let module = ALL_BAR_MODULES[i - 3 - ALL_BAR_MODULES.len()];
                 toggle_bar_module(&mut self.draft.bars.bottom, module);
                 SettingsOutcome::Redraw
             }
@@ -566,6 +573,14 @@ impl SettingsState {
                     self.draft.bars.height = next;
                     self.banner = None;
                 }
+                true
+            }
+            (SettingsTab::Bars, 2) => {
+                self.draft.bars.style = match self.draft.bars.style {
+                    BarStyle::Modern => BarStyle::Classic,
+                    BarStyle::Classic => BarStyle::Modern,
+                };
+                self.banner = None;
                 true
             }
             (SettingsTab::Widgets, 4) => {
