@@ -1,7 +1,4 @@
 [advisories]
 unmaintained = "workspace"
 yanked = "warn"
-ignore = [
-    # chrono is a direct dependency of evoker; track migration to jiff/time separately
-    "RUSTSEC-2026-0543",
-]
+ignore = []

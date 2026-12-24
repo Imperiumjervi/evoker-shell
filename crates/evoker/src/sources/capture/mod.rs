@@ -14,13 +14,13 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local};
 use evoker_core::{
     config::{CaptureConfig, RecAudioMode},
     ipc::CapAction,
 };
 use thiserror::Error;
 
+use crate::sources::clock::LocalDateTime;
 use crate::sources::desktop_entries::spawn_detached;
 
 /// Default PID file name inside `$XDG_RUNTIME_DIR/evoker/`.
@@ -115,8 +115,11 @@ pub fn format_elapsed_mm_ss(elapsed: Duration) -> String {
 
 /// Formats a recording filename as `evoker-YYYYMMDD-HHMMSS.mkv`.
 #[must_use]
-pub fn format_recording_filename(now: DateTime<Local>) -> String {
-    format!("evoker-{}.mkv", now.format("%Y%m%d-%H%M%S"))
+pub fn format_recording_filename(now: LocalDateTime) -> String {
+    format!(
+        "evoker-{:04}{:02}{:02}-{:02}{:02}{:02}.mkv",
+        now.year, now.month, now.day, now.hour, now.minute, now.second
+    )
 }
 
 /// Finds an executable binary named `program` in `path_env`.
@@ -482,7 +485,7 @@ impl CaptureController {
             CaptureError::Process(msg)
         })?;
 
-        let output_path = rec_dir.join(format_recording_filename(Local::now()));
+        let output_path = rec_dir.join(format_recording_filename(LocalDateTime::now()));
         let default_sink = if config.rec_audio == RecAudioMode::System
             && !has_explicit_audio_arg(&config.rec_args)
         {

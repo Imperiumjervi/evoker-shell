@@ -222,10 +222,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
     );
 
     // 6. Minimalist Clock widget (Boceto 4 style)
-    assert_eq!(
-        format_spanish_compact_date(chrono::Weekday::Sat, 19, 12),
-        "SAB 19 DIC"
-    );
+    assert_eq!(format_spanish_compact_date(6, 19, 12), "SAB 19 DIC");
     let mut clock_pix = Pixmap::new(WIDGET_WIDTH, CLOCK_HEIGHT).expect("pixmap");
     let clock_view = ClockWidgetView {
         hour: "01".to_owned(),

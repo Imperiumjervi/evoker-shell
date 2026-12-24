@@ -2,10 +2,9 @@
 //!
 //! Zero extra timers: redraws strictly from the daemon's existing minute-aligned clock source.
 
-use chrono::{Datelike as _, Local, Timelike as _, Weekday};
-
 use super::*;
 use crate::render::draw_text_in_band_sized;
+use crate::sources::clock::LocalDateTime;
 
 /// Clickable targets inside `evoker:widget-clock`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,11 +29,11 @@ impl ClockWidgetView {
     /// Builds a live snapshot from local system time and optional cached weather.
     #[must_use]
     pub fn from_local_now(weather: Option<&str>, hovered: Option<ClockHitTarget>) -> Self {
-        let now = Local::now();
+        let now = LocalDateTime::now();
         Self {
-            hour: format!("{:02}", now.hour()),
-            minute: format!("{:02}", now.minute()),
-            date_label: format_spanish_compact_date(now.weekday(), now.day(), now.month()),
+            hour: format!("{:02}", now.hour),
+            minute: format!("{:02}", now.minute),
+            date_label: format_spanish_compact_date(now.weekday, now.day, now.month),
             weather: weather
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -44,17 +43,17 @@ impl ClockWidgetView {
     }
 }
 
-/// Formats weekday + day + month in compact Spanish Boceto 4 notation (`"SAB 19 DIC"`).
+/// Formats weekday (`0 = Sun .. 6 = Sat`) + day + month in compact Spanish Boceto 4 notation (`"SAB 19 DIC"`).
 #[must_use]
-pub fn format_spanish_compact_date(weekday: Weekday, day: u32, month: u32) -> String {
+pub fn format_spanish_compact_date(weekday: u8, day: u32, month: u32) -> String {
     let wd = match weekday {
-        Weekday::Mon => "LUN",
-        Weekday::Tue => "MAR",
-        Weekday::Wed => "MIE",
-        Weekday::Thu => "JUE",
-        Weekday::Fri => "VIE",
-        Weekday::Sat => "SAB",
-        Weekday::Sun => "DOM",
+        1 => "LUN",
+        2 => "MAR",
+        3 => "MIE",
+        4 => "JUE",
+        5 => "VIE",
+        6 => "SAB",
+        _ => "DOM",
     };
     let mon = match month {
         1 => "ENE",
