@@ -337,6 +337,20 @@ impl WaylandState {
                     );
                 }
             }
+            Some(LauncherSelection::IpcCommand(request)) => {
+                let mut stderr = io::stderr();
+                let response = self.handle_ipc_request(request, &mut stderr);
+                if !response.ok {
+                    let reason = response
+                        .error
+                        .unwrap_or_else(|| "error desconocido".to_owned());
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: launcher IPC command failed: {reason}",
+                        evoker_core::APP_ID,
+                    );
+                }
+            }
             None => {}
         }
     }
