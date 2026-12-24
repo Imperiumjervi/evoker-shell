@@ -81,3 +81,8 @@ lock_timeout_secs = 300         # bloqueo automatico (5 min)
 dpms_timeout_secs = 420         # apagar monitores (7 min)
 suspend_timeout_secs = 0        # suspender equipo por inactividad (0 = desactivado)
 lock_before_sleep = true        # bloquear sesion PAM antes de suspender/cerrar tapa
+
+[night_light]
+# Modo descanso visual nativo Wayland (zwlr_gamma_control_manager_v1; 0 procesos extra).
+enabled = false                 # activar filtro calido al iniciar sesion
+temperature = 4000              # temperatura en Kelvin, rango 2500..6000 (menor = mas calido)

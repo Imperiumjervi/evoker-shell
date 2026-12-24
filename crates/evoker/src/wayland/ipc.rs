@@ -81,6 +81,7 @@ impl WaylandState {
             IpcRequest::Rec { action } => self.handle_rec_ipc(action, stderr),
             IpcRequest::Widget { action } => self.handle_widget_ipc(action),
             IpcRequest::Settings { action } => self.handle_settings_ipc(action),
+            IpcRequest::NightLight { action } => self.handle_night_light_ipc(action, stderr),
             IpcRequest::Lock => match self.start_session_lock(stderr) {
                 Ok(()) => IpcResponse::ok(),
                 Err(err) => IpcResponse::error(err),
@@ -168,6 +169,8 @@ impl WaylandState {
                 last_wallpaper,
                 dnd: self.dnd,
                 palette_scheme: self.palette_scheme_override,
+                night_light_enabled: self.night_light_enabled_override,
+                night_light_temp: self.night_light_temp_override,
                 palette_profile: self.palette_profile_override,
             };
             if let Err(err) = persisted.save(paths) {
@@ -329,9 +332,12 @@ impl WaylandState {
         self.config = new_cfg;
         let cleared_scheme = self.palette_scheme_override.take().is_some();
         let cleared_profile = self.palette_profile_override.take().is_some();
-        if cleared_scheme || cleared_profile {
+        let cleared_nl_en = self.night_light_enabled_override.take().is_some();
+        let cleared_nl_tmp = self.night_light_temp_override.take().is_some();
+        if cleared_scheme || cleared_profile || cleared_nl_en || cleared_nl_tmp {
             self.save_shell_state(None, stderr);
         }
+        self.sync_night_light_outputs();
         if self.clipboard_history.reconfigure(
             self.config.clipboard.max_entries,
             self.config.clipboard.max_entry_bytes,

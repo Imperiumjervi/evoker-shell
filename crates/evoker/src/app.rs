@@ -139,6 +139,17 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
     if let Some(scheme_override) = initial_palette_scheme_override {
         cfg.palette.scheme = scheme_override;
     }
+    let initial_night_light_enabled_override = shell_state.night_light_enabled;
+    if let Some(enabled_override) = initial_night_light_enabled_override {
+        cfg.night_light.enabled = enabled_override;
+    }
+    let initial_night_light_temp_override = shell_state.night_light_temp;
+    if let Some(temp_override) = initial_night_light_temp_override {
+        cfg.night_light.temperature = temp_override.clamp(
+            evoker_core::config::NIGHT_LIGHT_TEMP_MIN_K,
+            evoker_core::config::NIGHT_LIGHT_TEMP_MAX_K,
+        );
+    }
     let initial_palette_profile_override = shell_state.palette_profile;
     if let Some(profile_override) = initial_palette_profile_override {
         cfg.palette.profile = profile_override;
@@ -180,6 +191,8 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
             initial_wallpaper,
             initial_dnd: shell_state.dnd,
             initial_palette_scheme_override,
+            initial_night_light_enabled_override,
+            initial_night_light_temp_override,
             initial_palette_profile_override,
             palette: initial_palette,
         },

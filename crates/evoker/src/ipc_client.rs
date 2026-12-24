@@ -11,10 +11,10 @@ use evoker_core::{
     ipc::{
         AudioAction, BarTarget, CalendarAction, CapAction, ClipAction, GalleryAction, IpcError,
         IpcRequest, IpcResponse, LauncherAction, LauncherTab, LyricsAction, MediaAction,
-        MetricsAction, NotesAction, NotificationsAction, OsdAction, OsdKind, PaletteProfileAction,
-        PaletteSchemeAction, PomodoroAction, PowerAction, PowerProfileAction, PowerProfileKind,
-        QuickAction, RecAction, SettingsAction, ToggleAction, WeatherAction, WidgetAction,
-        WidgetKind, WidgetTarget, decode_response, encode_request, encode_response,
+        MetricsAction, NightLightAction, NotesAction, NotificationsAction, OsdAction, OsdKind,
+        PaletteProfileAction, PaletteSchemeAction, PomodoroAction, PowerAction, PowerProfileAction,
+        PowerProfileKind, QuickAction, RecAction, SettingsAction, ToggleAction, WeatherAction,
+        WidgetAction, WidgetKind, WidgetTarget, decode_response, encode_request, encode_response,
     },
 };
 use thiserror::Error;
@@ -335,6 +335,30 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["settings", "status"] => IpcRequest::Settings {
             action: SettingsAction::Status,
         },
+        ["night-light"]
+        | ["night-light", "toggle"]
+        | ["night_light"]
+        | ["night_light", "toggle"] => IpcRequest::NightLight {
+            action: NightLightAction::Toggle,
+        },
+        ["night-light", "on"] | ["night_light", "on"] => IpcRequest::NightLight {
+            action: NightLightAction::On,
+        },
+        ["night-light", "off"] | ["night_light", "off"] => IpcRequest::NightLight {
+            action: NightLightAction::Off,
+        },
+        ["night-light", "status"] | ["night_light", "status"] => IpcRequest::NightLight {
+            action: NightLightAction::Status,
+        },
+        ["night-light", "temp", raw] | ["night_light", "temp", raw] => {
+            let kelvin = raw
+                .trim_end_matches(['K', 'k'])
+                .parse::<u16>()
+                .map_err(|_| format!("temperatura inválida `{raw}` (esperado 2500..=6000)"))?;
+            IpcRequest::NightLight {
+                action: NightLightAction::SetTemp { kelvin },
+            }
+        }
         ["lock"] => IpcRequest::Lock,
         [] => {
             return Err("missing subcommand for `ctl`; valid: ping, status, reload, quit, launcher, clip, gallery, wallpaper, palette, bar, osd, notifications, power-profile, power, media, lyrics, quick, dnd, caffeine, wifi, bluetooth, calendar, weather, audio, metrics, cap, rec, widget, settings, lock (try `evoker ctl --help`)".to_owned());

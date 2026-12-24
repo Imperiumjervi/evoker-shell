@@ -38,6 +38,7 @@ impl WaylandState {
             .tracker
             .on_output_added(id, name, initial_scale, logical_size);
         self.wl_outputs.insert(id, output.clone());
+        self.register_night_light_for_output(id, output);
 
         match action {
             OutputAction::CreateSurface { id, scale } => {
@@ -214,6 +215,7 @@ impl WaylandState {
                 }
             }
             OutputAction::DestroyResources { id } => {
+                self.remove_night_light_for_output(id);
                 if self
                     .notifications
                     .as_ref()

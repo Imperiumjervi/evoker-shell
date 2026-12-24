@@ -381,6 +381,14 @@ pub(super) fn step_u16(value: u16, dir: i32, min: u16, max: u16) -> u16 {
     }
 }
 
+pub(super) fn step_u16_by(value: u16, dir: i32, step: u16, min: u16, max: u16) -> u16 {
+    if dir < 0 {
+        value.saturating_sub(step).clamp(min, max)
+    } else {
+        value.saturating_add(step).clamp(min, max)
+    }
+}
+
 pub(super) fn step_u32(value: u32, dir: i32, step: u32, min: u32, max: u32) -> u32 {
     if dir < 0 {
         value.saturating_sub(step).clamp(min, max)

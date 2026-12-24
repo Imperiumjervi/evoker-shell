@@ -7,7 +7,8 @@
 
 use evoker_core::config::{
     AnimationsMode, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BarModule, Config, FONT_SIZE_MAX,
-    FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, PaletteMode, RecAudioMode,
+    FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K,
+    NIGHT_LIGHT_TEMP_MIN_K, NIGHT_LIGHT_TEMP_STEP_K, PaletteMode, RecAudioMode,
     WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,
     WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
@@ -95,8 +96,9 @@ impl SettingsTab {
             Self::Widgets => WidgetKind::ALL.len() + 4,
             // rec_dir, rec_audio, rec_remux_mp4
             Self::Capture => 3,
-            // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep
-            Self::Idle => 4,
+            // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep,
+            // night_light.enabled, night_light.temperature
+            Self::Idle => 6,
         }
     }
 
@@ -509,6 +511,10 @@ impl SettingsState {
                 self.draft.idle.lock_before_sleep = !self.draft.idle.lock_before_sleep;
                 SettingsOutcome::Redraw
             }
+            (SettingsTab::Idle, 4) => {
+                self.draft.night_light.enabled = !self.draft.night_light.enabled;
+                SettingsOutcome::Redraw
+            }
             _ => SettingsOutcome::None,
         }
     }
@@ -645,6 +651,20 @@ impl SettingsState {
                 );
                 if next != self.draft.idle.suspend_timeout_secs {
                     self.draft.idle.suspend_timeout_secs = next;
+                    self.banner = None;
+                }
+                true
+            }
+            (SettingsTab::Idle, 5) => {
+                let next = step_u16_by(
+                    self.draft.night_light.temperature,
+                    dir,
+                    NIGHT_LIGHT_TEMP_STEP_K,
+                    NIGHT_LIGHT_TEMP_MIN_K,
+                    NIGHT_LIGHT_TEMP_MAX_K,
+                );
+                if next != self.draft.night_light.temperature {
+                    self.draft.night_light.temperature = next;
                     self.banner = None;
                 }
                 true

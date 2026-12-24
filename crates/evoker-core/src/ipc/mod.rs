@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
-use crate::config::PaletteMode;
+use crate::config::{NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K, PaletteMode};
 use crate::palette::{PaletteProfile, PaletteScheme};
 
 /// Errors returned while encoding, decoding, or validating line-delimited IPC payloads.
@@ -265,6 +265,17 @@ pub enum PaletteSchemeAction {
     Status,
 }
 
+/// Action for `evoker ctl night-light <on|off|toggle|status|temp <K>>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NightLightAction {
+    On,
+    Off,
+    Toggle,
+    Status,
+    SetTemp { kelvin: u16 },
+}
+
 /// Action for `evoker ctl palette profile <auto|vivid|wide|monochrome|cycle|status>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -374,6 +385,9 @@ pub enum IpcRequest {
     Settings {
         action: SettingsAction,
     },
+    NightLight {
+        action: NightLightAction,
+    },
     Lock,
 }
 
@@ -450,6 +464,13 @@ impl IpcRequest {
             } => Err(IpcError::InvalidRequest(
                 "power_profile toggle does not accept a `profile` field".to_owned(),
             )),
+            Self::NightLight {
+                action: NightLightAction::SetTemp { kelvin },
+            } if !(NIGHT_LIGHT_TEMP_MIN_K..=NIGHT_LIGHT_TEMP_MAX_K).contains(kelvin) => {
+                Err(IpcError::InvalidRequest(format!(
+                    "night_light temperature must be within {NIGHT_LIGHT_TEMP_MIN_K}..={NIGHT_LIGHT_TEMP_MAX_K}"
+                )))
+            }
             _ => Ok(()),
         }
     }
@@ -504,6 +525,8 @@ pub struct IpcResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_updated: Option<bool>,
@@ -528,6 +551,7 @@ impl IpcResponse {
             caches: None,
             visible: None,
             enabled: None,
+            temperature: None,
             recording: None,
             palette_updated: None,
             widgets: None,
@@ -581,6 +605,15 @@ impl IpcResponse {
     pub const fn enabled(enabled: bool) -> Self {
         let mut resp = Self::ok();
         resp.enabled = Some(enabled);
+        resp
+    }
+
+    /// Night-light state response (`{"ok":true,"enabled":true|false,"temperature":4500}`).
+    #[must_use]
+    pub const fn night_light(enabled: bool, temperature: u16) -> Self {
+        let mut resp = Self::ok();
+        resp.enabled = Some(enabled);
+        resp.temperature = Some(temperature);
         resp
     }
 
