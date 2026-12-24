@@ -90,8 +90,21 @@ impl DecodedImage {
     }
 }
 
-/// Decodes a PNG, JPEG, or WebP image from `path` into an opaque [`DecodedImage`].
+/// Decodes a PNG, JPEG, or WebP image (or the first frame of a live wallpaper video/GIF) from `path` into an opaque [`DecodedImage`].
 pub fn decode_image(path: &Path) -> Result<DecodedImage, ImageError> {
+    if crate::sources::live_wallpaper::is_live_wallpaper(path) {
+        let poster = crate::sources::live_wallpaper::ensure_poster(path).map_err(|source| {
+            ImageError::Io {
+                path: path.to_path_buf(),
+                source,
+            }
+        })?;
+        return decode_still(&poster);
+    }
+    decode_still(path)
+}
+
+fn decode_still(path: &Path) -> Result<DecodedImage, ImageError> {
     let reader = ImageReader::open(path)
         .and_then(ImageReader::with_guessed_format)
         .map_err(|source| ImageError::Io {

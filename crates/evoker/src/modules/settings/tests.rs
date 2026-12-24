@@ -377,4 +377,13 @@ fn effects_tab_steppers_and_toggles_clamp_cleanly() {
     assert_eq!(st.draft().effects.blur_noise_pct, 3);
     assert_eq!(st.click(SettingsHit::StepInc(7)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().effects.blur_saturation_pct, 125);
+
+    // Live wallpaper controls: live_enabled (8), live_fps (9), live_scale_pct (10)
+    assert!(st.draft().wallpaper.live_enabled);
+    assert_eq!(st.click(SettingsHit::Row(8)), SettingsOutcome::Redraw);
+    assert!(!st.draft().wallpaper.live_enabled);
+    assert_eq!(st.click(SettingsHit::StepInc(9)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().wallpaper.live_fps, 20);
+    assert_eq!(st.click(SettingsHit::StepDec(10)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().wallpaper.live_scale_pct, 50);
 }

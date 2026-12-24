@@ -528,3 +528,22 @@ fn night_light_section_defaults_custom_and_rejects_out_of_range() -> Result<(), 
     ));
     Ok(())
 }
+
+#[test]
+fn wallpaper_live_fps_defaults_and_validates_range() {
+    let def = Config::default();
+    assert!(def.wallpaper.live_enabled);
+    assert_eq!(def.wallpaper.live_fps, LIVE_FPS_DEFAULT);
+    assert_eq!(def.wallpaper.live_scale_pct, LIVE_SCALE_PCT_DEFAULT);
+    let ok = Config::from_toml_str(
+        "[wallpaper]\nlive_enabled = false\nlive_fps = 24\nlive_scale_pct = 50\n",
+    )
+    .expect("valid live wallpaper config");
+    assert!(!ok.wallpaper.live_enabled);
+    assert_eq!(ok.wallpaper.live_fps, 24);
+    assert_eq!(ok.wallpaper.live_scale_pct, 50);
+    assert!(Config::from_toml_str("[wallpaper]\nlive_fps = 4\n").is_err());
+    assert!(Config::from_toml_str("[wallpaper]\nlive_fps = 60\n").is_err());
+    assert!(Config::from_toml_str("[wallpaper]\nlive_scale_pct = 25\n").is_err());
+    assert!(Config::from_toml_str("[wallpaper]\nlive_scale_pct = 120\n").is_err());
+}

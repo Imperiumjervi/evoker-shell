@@ -64,6 +64,7 @@ impl WaylandState {
             return Err(err);
         }
 
+        self.sync_live_wallpaper(stderr);
         self.wallpaper
             .draw_if_dirty(&self.compositor, self.palette.bg, stderr)?;
 

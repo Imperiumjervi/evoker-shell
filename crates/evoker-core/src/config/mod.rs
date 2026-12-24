@@ -281,23 +281,6 @@ impl Default for GeneralConfig {
     }
 }
 
-/// `[wallpaper]` configuration section.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct WallpaperConfig {
-    pub dir: String,
-    pub current: String,
-}
-
-impl Default for WallpaperConfig {
-    fn default() -> Self {
-        Self {
-            dir: "~/Pictures/Wallpapers".to_owned(),
-            current: String::new(),
-        }
-    }
-}
-
 /// `[palette]` configuration section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -789,8 +772,10 @@ mod persistence;
 mod tests;
 #[cfg(test)]
 mod tests_stage3;
+mod wallpaper;
 
 pub use self::effects::*;
+pub use self::wallpaper::*;
 
 pub use self::paths::{
     EvokerPaths, XdgEnv, expand_tilde, resolve_cache_dir, resolve_config_dir, resolve_data_dir,

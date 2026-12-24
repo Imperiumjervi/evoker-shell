@@ -14,6 +14,7 @@ pub mod desktop_entries;
 pub mod effects;
 pub mod http;
 pub mod idle;
+pub mod live_wallpaper;
 pub mod lyrics;
 pub mod metrics;
 pub mod mpris;

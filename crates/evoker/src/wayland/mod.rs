@@ -9,6 +9,7 @@ mod ipc;
 mod keyboard;
 mod launcher;
 mod layer_shell;
+mod live_wallpaper;
 mod lock;
 mod media;
 mod night_light;
@@ -364,6 +365,7 @@ pub struct WaylandState {
     notification_stack: NotificationStack,
     notification_timer: Option<RegistrationToken>,
     session_lock: Option<SessionLockSession>,
+    live_wp: live_wallpaper::LiveWpState,
     qh: QueueHandle<Self>,
     bar_visibility: BarVisibility,
     niri: NiriLink,
@@ -578,6 +580,7 @@ impl WaylandState {
             notification_stack: NotificationStack::new(),
             notification_timer: None,
             session_lock: None,
+            live_wp: live_wallpaper::LiveWpState::default(),
             qh: qh.clone(),
             bar_visibility: BarVisibility::new(ctx.config.bars.always_visible),
             niri: NiriLink::default(),
@@ -655,9 +658,9 @@ impl WaylandState {
     /// Explicitly destroys active timers, per-output surfaces, extension proxies, and `wl_shm` pools.
     pub fn shutdown(&mut self) {
         self.teardown_session_lock(false);
+        self.stop_live_wallpaper(false);
         self.close_notifications_surface();
         self.close_osd();
-        self.close_tray_popup();
         self.close_tray_popup();
         self.close_power_popup();
         self.close_quick_panel();

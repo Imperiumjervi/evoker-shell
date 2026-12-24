@@ -186,6 +186,23 @@ impl Config {
         validate_tilde_syntax("general.font_primary", &self.general.font_primary)?;
         validate_tilde_syntax("wallpaper.dir", &self.wallpaper.dir)?;
 
+        if !(LIVE_FPS_MIN..=LIVE_FPS_MAX).contains(&self.wallpaper.live_fps) {
+            return Err(ConfigError::OutOfRange {
+                field: "wallpaper.live_fps",
+                value: u64::from(self.wallpaper.live_fps),
+                min: u64::from(LIVE_FPS_MIN),
+                max: u64::from(LIVE_FPS_MAX),
+            });
+        }
+        if !(LIVE_SCALE_PCT_MIN..=LIVE_SCALE_PCT_MAX).contains(&self.wallpaper.live_scale_pct) {
+            return Err(ConfigError::OutOfRange {
+                field: "wallpaper.live_scale_pct",
+                value: u64::from(self.wallpaper.live_scale_pct),
+                min: u64::from(LIVE_SCALE_PCT_MIN),
+                max: u64::from(LIVE_SCALE_PCT_MAX),
+            });
+        }
+
         if !self.wallpaper.current.is_empty() {
             if self.wallpaper.current.contains('\0') {
                 return Err(ConfigError::InvalidField {
