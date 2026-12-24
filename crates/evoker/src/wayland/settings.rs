@@ -92,15 +92,48 @@ impl WaylandState {
         Ok(())
     }
 
-    /// Destroys `evoker:settings` and its dedicated `SlotPool`.
+    /// Destroys `evoker:settings` and its dedicated `SlotPool`, reverting any unsaved live bar preview.
     pub(super) fn close_settings(&mut self) {
-        let _ = self.settings.take();
+        if let Some(settings) = self.settings.take() {
+            let baseline_bars = settings.state.baseline().bars.clone();
+            if self.config.bars != baseline_bars {
+                let prev = std::mem::replace(&mut self.config.bars, baseline_bars);
+                self.apply_bars_update(&prev);
+            }
+        }
+    }
+
+    /// Mirrors unsaved `2:BARRAS` changes directly onto live bars so module toggles & styling
+    /// activate immediately like live reload (and revert cleanly on Discard / Close).
+    pub(super) fn sync_live_bars_preview(&mut self) {
+        let Some((draft_bars, is_unsaved)) = self.settings.as_ref().map(|s| {
+            (
+                s.state.draft().bars.clone(),
+                s.state.draft().bars != s.state.baseline().bars,
+            )
+        }) else {
+            return;
+        };
+        if draft_bars == self.config.bars {
+            return;
+        }
+        let prev = std::mem::replace(&mut self.config.bars, draft_bars);
+        self.apply_bars_update(&prev);
+        if is_unsaved
+            && let Some(ref mut settings) = self.settings
+            && settings.state.banner().is_none()
+        {
+            settings
+                .state
+                .set_status("Vista previa en vivo · Ctrl+S o Guardar para persistir");
+        }
     }
 
     pub(super) fn apply_settings_outcome(&mut self, outcome: SettingsOutcome) {
         match outcome {
             SettingsOutcome::None => {}
             SettingsOutcome::Redraw => {
+                self.sync_live_bars_preview();
                 if let Some(ref mut settings) = self.settings {
                     settings.surface.redraw.mark_dirty();
                 }

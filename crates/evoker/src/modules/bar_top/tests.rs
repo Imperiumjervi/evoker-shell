@@ -66,6 +66,7 @@ fn render_with_hover(
         quick_panel_open: false,
         power_open: false,
         hovered,
+        ..Default::default()
     };
     let mut painter = Painter::new(&mut pixmap, &mut text, &palette, scale);
     let layout = draw(&mut painter, &view);
@@ -245,6 +246,7 @@ fn render_power(
         quick_panel_open: false,
         power_open: false,
         hovered,
+        ..Default::default()
     };
     let mut painter = Painter::new(&mut pixmap, &mut text, &palette, scale);
     let layout = draw(&mut painter, &view);
@@ -333,6 +335,7 @@ fn tray_reserves_no_space_when_empty_and_renders_icons_badges_overflow_and_atten
                 quick_panel_open: false,
                 power_open: false,
                 hovered: None,
+                ..Default::default()
             },
         )
     };
@@ -397,6 +400,7 @@ fn tray_reserves_no_space_when_empty_and_renders_icons_badges_overflow_and_atten
                 quick_panel_open: false,
                 power_open: false,
                 hovered: None,
+                ..Default::default()
             },
         )
     };
@@ -415,4 +419,48 @@ fn tray_reserves_no_space_when_empty_and_renders_icons_badges_overflow_and_atten
         tray_layout.hit_test(overflow.x + 2, 10),
         Some(TopHitTarget::TrayOverflow)
     );
+}
+
+#[test]
+fn top_bar_renders_cross_bar_modules_launcher_metrics_and_volume() {
+    let Some(mut text) = engine() else {
+        return;
+    };
+    let palette = Palette::default();
+    let scale = ScaleFactor::default();
+    let (pw, ph) = scale.physical_size(720, 28);
+    let Ok(mut pm) = new_opaque_pixmap(pw, ph, palette.surface) else {
+        return;
+    };
+    let modules = [
+        BarModule::Launcher,
+        BarModule::Metrics,
+        BarModule::Volume,
+        BarModule::Clock,
+    ];
+    let view = TopView {
+        modules: &modules,
+        style: BarStyle::Modern,
+        clock: "12:34",
+        metrics_enabled: true,
+        metrics: Some("CPU 15% RAM 42%"),
+        volume: "VOL 65%",
+        ..Default::default()
+    };
+    let mut painter = Painter::new(&mut pm, &mut text, &palette, scale);
+    let layout = draw(&mut painter, &view);
+    assert_opaque(&pm);
+    for expected in [
+        TopHitTarget::Launcher,
+        TopHitTarget::Metrics,
+        TopHitTarget::Volume,
+        TopHitTarget::Clock,
+    ] {
+        let region = layout
+            .regions
+            .iter()
+            .find(|r| r.target == expected)
+            .unwrap_or_else(|| panic!("missing top bar region for {expected:?}"));
+        assert_eq!(layout.hit_test(region.x + 2, 10), Some(expected));
+    }
 }

@@ -332,6 +332,7 @@ impl WaylandState {
             _ => Config::default(),
         };
 
+        let prev_bars = self.config.bars.clone();
         let idle_changed = self.config.idle != new_cfg.idle;
         let effects_changed = self.config.effects != new_cfg.effects;
         let _ = evoker_core::i18n::set_language(new_cfg.general.language);
@@ -350,7 +351,7 @@ impl WaylandState {
         ) {
             self.sync_open_launcher_clipboard();
         }
-        self.apply_bar_geometry();
+        self.apply_bars_update(&prev_bars);
         self.sync_metrics_timer();
         if self.config.general.animations == AnimationsMode::Off {
             self.cancel_crossfade_timer();
@@ -520,9 +521,7 @@ impl WaylandState {
             self.start_palette_transition(next_palette);
             self.sync_quick_panel();
         }
-        if effects_changed {
-            self.mark_all_bars_dirty();
-        }
+        self.mark_all_bars_dirty();
 
         IpcResponse::ok()
     }

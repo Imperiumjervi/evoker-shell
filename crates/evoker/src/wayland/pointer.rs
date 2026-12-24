@@ -623,33 +623,83 @@ impl WaylandState {
                         .bar_bottom_layouts
                         .get(&output_id)
                         .and_then(|l| l.hit_test(px, py));
-                    match (button, target) {
+                    let niri_action = match (button, target) {
                         (BTN_LEFT, Some(BottomHitTarget::Launcher)) => {
                             let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None);
+                            None
                         }
                         (BTN_LEFT, Some(BottomHitTarget::Media)) => {
                             let _ = self.handle_media_ipc(MediaAction::Toggle);
+                            None
                         }
                         (BTN_LEFT, Some(BottomHitTarget::Metrics)) => {
                             let _ = self.handle_metrics_ipc(MetricsAction::Toggle);
+                            None
                         }
                         (BTN_LEFT, Some(BottomHitTarget::Cap)) => {
                             let mut stderr = io::stderr();
                             let _ = self.handle_cap_ipc(CapAction::Ui, &mut stderr);
+                            None
                         }
                         (BTN_LEFT, Some(BottomHitTarget::Rec)) => {
                             let mut stderr = io::stderr();
                             let _ = self.handle_rec_ipc(RecAction::Toggle, &mut stderr);
+                            None
                         }
                         (BTN_LEFT, Some(BottomHitTarget::Volume)) => {
                             let _ = self.handle_audio_ipc(AudioAction::Toggle);
+                            None
                         }
                         (BTN_MIDDLE, Some(BottomHitTarget::Volume)) => {
                             if let Some(ref audio) = self.audio_handle {
                                 audio.toggle_mute();
                             }
+                            None
                         }
-                        _ => {}
+                        (BTN_LEFT, Some(BottomHitTarget::Workspace(id))) => {
+                            Some(NiriAction::FocusWorkspace { id })
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::App(id))) => {
+                            Some(NiriAction::FocusWindow { id })
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Clock)) => {
+                            let _ = self.handle_calendar_ipc(CalendarAction::Toggle);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::TrayItem(idx))) => {
+                            self.handle_tray_bar_click(idx, false, px, py);
+                            None
+                        }
+                        (BTN_RIGHT, Some(BottomHitTarget::TrayItem(idx))) => {
+                            self.handle_tray_bar_click(idx, true, px, py);
+                            None
+                        }
+                        (BTN_LEFT | BTN_RIGHT, Some(BottomHitTarget::TrayOverflow)) => {
+                            self.toggle_tray_hidden_popup();
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::PowerProfile)) => {
+                            let _ = self.handle_power_profile_ipc(PowerProfileAction::Toggle, None);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::QuickPanel)) => {
+                            let _ = self.handle_quick_ipc(QuickAction::Toggle);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Power)) => {
+                            let _ = self.handle_power_ipc(PowerAction::Toggle);
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(action) = niri_action
+                        && let Err(err) = niri::send_action(action)
+                    {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "{}: warning: failed sending niri IPC action ({action:?}): {err}",
+                            evoker_core::APP_ID
+                        );
                     }
                 }
                 PointerEventKind::Axis { vertical, .. } => {

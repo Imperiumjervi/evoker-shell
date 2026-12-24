@@ -13,6 +13,29 @@ pub(crate) struct BarSurfaceGeometry {
     pub exclusive_zone: i32,
 }
 
+/// Returns `true` when changing from `prev` to `next` requires rebuilding layer-shell bar
+/// surfaces (anchors, dimensions, margins, exclusive zone, visibility, or Custom bar presence).
+#[must_use]
+pub(crate) fn bars_geometry_changed(prev: &BarsConfig, next: &BarsConfig) -> bool {
+    if prev.layout != next.layout
+        || prev.height != next.height
+        || prev.margin_x != next.margin_x
+        || prev.margin_y != next.margin_y
+        || prev.rail_width != next.rail_width
+        || prev.compact_width_pct != next.compact_width_pct
+        || prev.always_visible != next.always_visible
+    {
+        return true;
+    }
+    if next.layout == BarLayout::Custom
+        && (prev.top.is_empty() != next.top.is_empty()
+            || prev.bottom.is_empty() != next.bottom.is_empty())
+    {
+        return true;
+    }
+    false
+}
+
 /// Computes the exact layer-shell geometry for a bar surface given `bars`, `kind`, and output width.
 #[must_use]
 pub(crate) fn compute_bar_geometry(
@@ -205,13 +228,49 @@ impl WaylandState {
         Ok(())
     }
 
+    /// Applies a live `BarsConfig` transition: repaints existing surfaces in place when only
+    /// modules or visual chrome changed, and rebuilds layer surfaces only when geometry changed.
+    pub(super) fn apply_bars_update(&mut self, prev: &BarsConfig) {
+        if prev.always_visible != self.config.bars.always_visible {
+            self.bar_visibility = BarVisibility::new(self.config.bars.always_visible);
+        }
+        self.bar_top_hover.clear();
+        self.bar_bottom_hover.clear();
+        if bars_geometry_changed(prev, &self.config.bars) {
+            self.apply_bar_geometry();
+            self.reconfigure_widgets();
+        } else {
+            let _ = self.sync_bar_surfaces();
+            self.mark_all_bars_dirty();
+        }
+        let prev_metrics = prev.top.contains(&evoker_core::config::BarModule::Metrics)
+            || prev
+                .bottom
+                .contains(&evoker_core::config::BarModule::Metrics);
+        let next_metrics = self
+            .config
+            .bars
+            .top
+            .contains(&evoker_core::config::BarModule::Metrics)
+            || self
+                .config
+                .bars
+                .bottom
+                .contains(&evoker_core::config::BarModule::Metrics);
+        if !prev_metrics && next_metrics {
+            self.sync_metrics_timer();
+        }
+    }
+
     /// Re-applies configured bar layout, height, margins, and exclusive zone to live surfaces.
     pub(super) fn apply_bar_geometry(&mut self) {
         // Recreate bar surfaces cleanly so anchor/orientation switches (e.g. horizontal <-> LeftRail
         // or Edge <-> Compact) always get a fresh configure sequence from the compositor.
         self.surfaces.clear();
         self.bar_top_layouts.clear();
+        self.bar_top_hover.clear();
         self.bar_bottom_layouts.clear();
+        self.bar_bottom_hover.clear();
         let _ = self.sync_bar_surfaces();
     }
 

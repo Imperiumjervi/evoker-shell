@@ -105,6 +105,7 @@ fn vertical_rail_renders_opaque_and_hit_tests_all_sections() {
         quick_panel_open: false,
         power_open: false,
         hovered: None,
+        ..Default::default()
     };
     let extras = RailExtras {
         bottom_modules: &bottom_modules,
