@@ -1,6 +1,7 @@
 //! Shared bar primitives: bar kinds, visibility state, and opaque TUI cell painting.
 
 use evoker_core::{
+    config::BarStyle,
     ipc::BarTarget,
     palette::{Palette, Rgb},
     theme::{ComponentState, Theme},
@@ -327,6 +328,57 @@ impl<'a> Painter<'a> {
             tx = tx.saturating_add(seg_w);
         }
         w
+    }
+
+    /// Draws a cell using `style`: flush boceto (`Modern`) or classic `1 px`-bordered TUI box (`Classic`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_bar_cell(
+        &mut self,
+        style: BarStyle,
+        x: i32,
+        min_w_px: i32,
+        text: &str,
+        fill: Option<Rgb>,
+        fg: Rgb,
+        accent: Option<(AccentEdge, Rgb)>,
+        classic_border: Rgb,
+    ) -> i32 {
+        match style {
+            BarStyle::Modern => self.flat_cell(x, min_w_px, text, fill, fg, accent),
+            BarStyle::Classic => {
+                let colors = CellColors {
+                    fill: fill.unwrap_or(self.palette.chip_bg),
+                    border: accent.map_or(classic_border, |(_, c)| c),
+                    fg,
+                };
+                self.cell(x, min_w_px, text, colors)
+            }
+        }
+    }
+
+    /// Draws a multi-segment cell using `style`: flush boceto (`Modern`) or classic `1 px`-bordered box (`Classic`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_bar_cell_segments(
+        &mut self,
+        style: BarStyle,
+        x: i32,
+        min_w_px: i32,
+        segments: &[(&str, Rgb)],
+        fill: Option<Rgb>,
+        accent: Option<(AccentEdge, Rgb)>,
+        classic_border: Rgb,
+    ) -> i32 {
+        match style {
+            BarStyle::Modern => self.flat_cell_segments(x, min_w_px, segments, fill, accent),
+            BarStyle::Classic => {
+                let colors = CellColors {
+                    fill: fill.unwrap_or(self.palette.chip_bg),
+                    border: accent.map_or(classic_border, |(_, c)| c),
+                    fg: self.palette.fg,
+                };
+                self.cell_segments(x, min_w_px, segments, colors)
+            }
+        }
     }
 
     /// Draws a bordered cell with centered text at `x`; returns its width in pixels.

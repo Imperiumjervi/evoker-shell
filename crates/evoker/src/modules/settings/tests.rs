@@ -40,7 +40,15 @@ fn toggles_preserve_deterministic_order() {
     assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
     assert!(!st.draft().bars.always_visible);
 
-    // Toggle Workspaces off then on in bars.top (row 2).
+    // Toggle bars.style (row 2): Classic -> Modern -> Classic.
+    st.move_down();
+    assert_eq!(st.draft().bars.style, BarStyle::Classic);
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.style, BarStyle::Modern);
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.style, BarStyle::Classic);
+
+    // Toggle Workspaces off then on in bars.top (row 3).
     st.move_down();
     assert!(st.draft().bars.top.contains(&BarModule::Workspaces));
     assert_eq!(st.press_activate(), SettingsOutcome::Redraw);

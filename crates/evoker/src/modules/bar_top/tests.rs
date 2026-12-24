@@ -1,4 +1,7 @@
-use evoker_core::{config::BarModule, palette::Palette};
+use evoker_core::{
+    config::{BarModule, BarStyle},
+    palette::Palette,
+};
 use tiny_skia::Pixmap;
 
 use super::{TopHitTarget, TopLayout, TopView, draw};
@@ -45,6 +48,7 @@ fn render_with_hover(
     let mut pixmap = new_opaque_pixmap(pw, ph, palette.surface).ok()?;
     let view = TopView {
         modules: &MODULES,
+        style: BarStyle::Modern,
         workspaces,
         apps,
         clock: "07/03 09:05",
@@ -223,6 +227,7 @@ fn render_power(
     let mut pixmap = new_opaque_pixmap(pw, ph, palette.surface).ok()?;
     let view = TopView {
         modules: &MODULES,
+        style: BarStyle::Modern,
         workspaces: &[],
         apps: &[],
         clock: "07/03 09:05",
@@ -310,6 +315,7 @@ fn tray_reserves_no_space_when_empty_and_renders_icons_badges_overflow_and_atten
             &mut painter,
             &TopView {
                 modules: &MODULES,
+                style: BarStyle::Modern,
                 workspaces: &[],
                 apps: &[],
                 clock: "07/03 09:05",
@@ -373,6 +379,7 @@ fn tray_reserves_no_space_when_empty_and_renders_icons_badges_overflow_and_atten
             &mut painter,
             &TopView {
                 modules: &MODULES,
+                style: BarStyle::Modern,
                 workspaces: &[],
                 apps: &[],
                 clock: "07/03 09:05",

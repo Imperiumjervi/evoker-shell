@@ -2,14 +2,14 @@
 //! power button (opaque TUI style, `r = 0`).
 
 use evoker_core::{
-    config::BarModule,
+    config::{BarModule, BarStyle},
     palette::{Palette, Rgb},
     theme::{ComponentState, SemanticColors, Theme, contrast_fg_on},
 };
 
 use super::bar_common::{AccentEdge, CELL_GAP, EDGE_PAD, Painter};
 use super::tray_popup::draw_icon_mask;
-use crate::render::fill_rect;
+use crate::render::{fill_rect, stroke_rect_border};
 use crate::sources::niri::{AppView, WorkspaceView};
 use crate::sources::tray::{IconMask, TRAY_MAX_VISIBLE, TrayItem};
 
@@ -38,8 +38,10 @@ pub enum TopHitTarget {
     Power,
 }
 
-/// Label of the compact Quick Panel button.
+/// Label of the compact Quick Panel button in modern boceto style.
 pub const PANEL_BUTTON_LABEL: &str = ":: PANEL";
+/// Label of the compact Quick Panel button in classic boxed style.
+pub const PANEL_BUTTON_LABEL_CLASSIC: &str = "PANEL";
 
 /// Label of the compact power/session button.
 pub const POWER_BUTTON_LABEL: &str = "OFF";
@@ -83,6 +85,7 @@ impl TopLayout {
 /// Data needed to paint one top bar.
 pub struct TopView<'a> {
     pub modules: &'a [BarModule],
+    pub style: BarStyle,
     pub workspaces: &'a [WorkspaceView],
     pub apps: &'a [AppView],
     pub clock: &'a str,
@@ -265,32 +268,66 @@ fn measure_right_cell(p: &mut Painter<'_>, cell: &RightCell<'_>) -> i32 {
     }
 }
 
-fn draw_tray_icon_cell(p: &mut Painter<'_>, x: i32, mask: &IconMask, style: FlushStyle) -> i32 {
+fn draw_tray_icon_cell(
+    p: &mut Painter<'_>,
+    bar_style: BarStyle,
+    x: i32,
+    mask: &IconMask,
+    style: FlushStyle,
+) -> i32 {
     let icon_px = p.px(TRAY_ICON_LOGICAL_PX).max(8);
     let w = p.px(TRAY_CELL_W).max(icon_px.saturating_add(4));
     let bar_h = p.pixmap.height();
     let border = u32::try_from(p.px(1.0).max(1)).unwrap_or(1);
-    let inner_y = if bar_h > border.saturating_mul(2) {
-        border
-    } else {
-        0
+    let margin = match bar_style {
+        BarStyle::Modern => {
+            if bar_h > border.saturating_mul(2) {
+                border
+            } else {
+                0
+            }
+        }
+        BarStyle::Classic => {
+            let my = u32::try_from(p.px(3.0)).unwrap_or(0);
+            if bar_h > my.saturating_mul(2).saturating_add(2) {
+                my
+            } else {
+                0
+            }
+        }
     };
-    let cell_h = bar_h.saturating_sub(inner_y.saturating_mul(2)).max(1);
-    let y = i32::try_from(inner_y).unwrap_or(0);
+    let cell_h = bar_h.saturating_sub(margin.saturating_mul(2)).max(1);
+    let y = i32::try_from(margin).unwrap_or(0);
     let wu = u32::try_from(w).unwrap_or(0);
 
-    if let Some(fill) = style.fill {
-        fill_rect(p.pixmap, x, y, wu, cell_h, fill);
-    }
-    if let Some((edge, color)) = style.accent {
-        let line_h = u32::try_from(p.px(2.0).max(2)).unwrap_or(2).min(cell_h);
-        let ay = match edge {
-            AccentEdge::Top => y,
-            AccentEdge::Bottom => {
-                y.saturating_add(i32::try_from(cell_h.saturating_sub(line_h)).unwrap_or(0))
+    match bar_style {
+        BarStyle::Modern => {
+            if let Some(fill) = style.fill {
+                fill_rect(p.pixmap, x, y, wu, cell_h, fill);
             }
-        };
-        fill_rect(p.pixmap, x, ay, wu, line_h, color);
+            if let Some((edge, color)) = style.accent {
+                let line_h = u32::try_from(p.px(2.0).max(2)).unwrap_or(2).min(cell_h);
+                let ay = match edge {
+                    AccentEdge::Top => y,
+                    AccentEdge::Bottom => {
+                        y.saturating_add(i32::try_from(cell_h.saturating_sub(line_h)).unwrap_or(0))
+                    }
+                };
+                fill_rect(p.pixmap, x, ay, wu, line_h, color);
+            }
+        }
+        BarStyle::Classic => {
+            fill_rect(
+                p.pixmap,
+                x,
+                y,
+                wu,
+                cell_h,
+                style.fill.unwrap_or(p.palette.chip_bg),
+            );
+            let bcol = style.accent.map_or(p.palette.border, |(_, c)| c);
+            stroke_rect_border(p.pixmap, x, y, wu, cell_h, border, bcol);
+        }
     }
 
     let icon_u = u32::try_from(icon_px).unwrap_or(16).min(cell_h);
@@ -301,11 +338,15 @@ fn draw_tray_icon_cell(p: &mut Painter<'_>, x: i32, mask: &IconMask, style: Flus
     w
 }
 
-fn push_right_group<'a>(right: &mut Vec<RightItem<'a>>, items: Vec<RightItem<'a>>) {
+fn push_right_group<'a>(
+    right: &mut Vec<RightItem<'a>>,
+    items: Vec<RightItem<'a>>,
+    use_separators: bool,
+) {
     if items.is_empty() {
         return;
     }
-    if !right.is_empty() {
+    if use_separators && !right.is_empty() {
         right.push((RightCell::Separator, None));
     }
     right.extend(items);
@@ -315,8 +356,14 @@ fn push_right_group<'a>(right: &mut Vec<RightItem<'a>>, items: Vec<RightItem<'a>
 pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     p.paint_frame();
     let mut layout = TopLayout::default();
+    let bar_style = view.style;
+    let use_separators = bar_style == BarStyle::Modern;
     let edge = p.px(EDGE_PAD);
-    let gap = p.px(CELL_GAP).min(2);
+    let gap = if use_separators {
+        p.px(CELL_GAP).min(2)
+    } else {
+        p.px(CELL_GAP)
+    };
     let bar_h = p.pixmap.height();
     let palette = *p.palette;
     let semantic = Theme::from_palette(palette).semantic_colors();
@@ -351,7 +398,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     }
                     _ => RightCell::Text(view.clock.to_owned(), 0, style),
                 };
-                push_right_group(&mut right, vec![(cell, Some(target))]);
+                push_right_group(&mut right, vec![(cell, Some(target))], use_separators);
             }
             BarModule::Battery => {
                 if let Some(text) = view.battery {
@@ -371,6 +418,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                             ),
                             None,
                         )],
+                        use_separators,
                     );
                 }
             }
@@ -408,7 +456,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                             Some(target),
                         ));
                     }
-                    push_right_group(&mut right, group);
+                    push_right_group(&mut right, group, use_separators);
                 }
             }
             BarModule::PowerProfile => {
@@ -425,6 +473,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     push_right_group(
                         &mut right,
                         vec![(RightCell::Text(text.to_owned(), 0, style), Some(target))],
+                        use_separators,
                     );
                 }
             }
@@ -458,14 +507,18 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         None,
                     ));
                 }
-                push_right_group(&mut right, badges);
+                push_right_group(&mut right, badges, use_separators);
 
                 let panel_target = TopHitTarget::QuickPanel;
+                let panel_label = match bar_style {
+                    BarStyle::Modern => PANEL_BUTTON_LABEL,
+                    BarStyle::Classic => PANEL_BUTTON_LABEL_CLASSIC,
+                };
                 push_right_group(
                     &mut right,
                     vec![(
                         RightCell::Text(
-                            PANEL_BUTTON_LABEL.to_owned(),
+                            panel_label.to_owned(),
                             0,
                             accent_button_style(
                                 &palette,
@@ -476,6 +529,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         ),
                         Some(panel_target),
                     )],
+                    use_separators,
                 );
 
                 let target = TopHitTarget::Power;
@@ -494,6 +548,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         ),
                         Some(target),
                     )],
+                    use_separators,
                 );
             }
             _ => {}
@@ -521,7 +576,10 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     for module in view.modules {
         match module {
             BarModule::Workspaces if !view.workspaces.is_empty() => {
-                if left_drawn_any && x.saturating_add(p.separator_width()) <= limit {
+                if use_separators
+                    && left_drawn_any
+                    && x.saturating_add(p.separator_width()) <= limit
+                {
                     x = x.saturating_add(p.separator(x));
                 }
                 let min_w = p.px(WORKSPACE_MIN_W);
@@ -539,8 +597,16 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         w.urgent,
                         view.hovered == Some(target),
                     );
-                    let drawn_w =
-                        p.flat_cell(x, min_w, &w.label, style.fill, style.fg, style.accent);
+                    let drawn_w = p.draw_bar_cell(
+                        bar_style,
+                        x,
+                        min_w,
+                        &w.label,
+                        style.fill,
+                        style.fg,
+                        style.accent,
+                        palette.border,
+                    );
                     layout.regions.push(TopHitRegion {
                         x,
                         y: 0,
@@ -553,7 +619,10 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                 }
             }
             BarModule::Apps if !view.apps.is_empty() => {
-                if left_drawn_any && x.saturating_add(p.separator_width()) <= limit {
+                if use_separators
+                    && left_drawn_any
+                    && x.saturating_add(p.separator_width()) <= limit
+                {
                     x = x.saturating_add(p.separator(x));
                 }
                 let min_w = p.px(APP_MIN_W);
@@ -588,7 +657,15 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     if x.saturating_add(cell_w) > limit {
                         break;
                     }
-                    let drawn_w = p.flat_cell_segments(x, min_w, &segs, style.fill, style.accent);
+                    let drawn_w = p.draw_bar_cell_segments(
+                        bar_style,
+                        x,
+                        min_w,
+                        &segs,
+                        style.fill,
+                        style.accent,
+                        palette.border,
+                    );
                     layout.regions.push(TopHitRegion {
                         x,
                         y: 0,
@@ -614,14 +691,29 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         }
         let drawn_w = match cell {
             RightCell::Separator => p.separator(rx),
-            RightCell::Text(text, min_w, style) => {
-                p.flat_cell(rx, *min_w, text, style.fill, style.fg, style.accent)
-            }
+            RightCell::Text(text, min_w, style) => p.draw_bar_cell(
+                bar_style,
+                rx,
+                *min_w,
+                text,
+                style.fill,
+                style.fg,
+                style.accent,
+                palette.border,
+            ),
             RightCell::Segments(segs, min_w, style) => {
                 let refs: Vec<(&str, Rgb)> = segs.iter().map(|(s, c)| (s.as_str(), *c)).collect();
-                p.flat_cell_segments(rx, *min_w, &refs, style.fill, style.accent)
+                p.draw_bar_cell_segments(
+                    bar_style,
+                    rx,
+                    *min_w,
+                    &refs,
+                    style.fill,
+                    style.accent,
+                    palette.border,
+                )
             }
-            RightCell::Icon(mask, style) => draw_tray_icon_cell(p, rx, mask, *style),
+            RightCell::Icon(mask, style) => draw_tray_icon_cell(p, bar_style, rx, mask, *style),
         };
         if let Some(target) = *target {
             layout.regions.push(TopHitRegion {

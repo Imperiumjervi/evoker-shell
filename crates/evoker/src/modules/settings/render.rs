@@ -348,6 +348,21 @@ pub fn draw_settings(
                 hov == Some(SettingsHit::Row(1)),
                 false,
             );
+            y = y.saturating_add(row_step);
+
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                2,
+                y,
+                "Estilo de barras",
+                bar_style_label(draft.bars.style),
+                sel == 2,
+                hov == Some(SettingsHit::Row(2)),
+                false,
+            );
             y = y.saturating_add(row_step).saturating_add(row_gap_i);
 
             let _ = draw_text_in_band(
@@ -368,7 +383,7 @@ pub fn draw_settings(
                 &mut layout,
                 ctx,
                 y,
-                2,
+                3,
                 &draft.bars.top,
                 sel,
                 hov,
@@ -395,7 +410,7 @@ pub fn draw_settings(
                 &mut layout,
                 ctx,
                 y,
-                2 + ALL_BAR_MODULES.len(),
+                3 + ALL_BAR_MODULES.len(),
                 &draft.bars.bottom,
                 sel,
                 hov,

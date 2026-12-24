@@ -224,6 +224,15 @@ pub enum MetricsMode {
     Off,
 }
 
+/// Visual chrome style for top and bottom bars (`classic` = boxed TUI chips, `modern` = boceto flush + thin separators).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarStyle {
+    #[default]
+    Classic,
+    Modern,
+}
+
 /// Supported bar modules in Etapa 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -310,6 +319,7 @@ impl Default for PaletteConfig {
 pub struct BarsConfig {
     pub height: u16,
     pub always_visible: bool,
+    pub style: BarStyle,
     pub top: Vec<BarModule>,
     pub bottom: Vec<BarModule>,
 }
@@ -319,6 +329,7 @@ impl Default for BarsConfig {
         Self {
             height: BAR_HEIGHT_DEFAULT_PX,
             always_visible: true,
+            style: BarStyle::Classic,
             top: vec![
                 BarModule::Workspaces,
                 BarModule::Apps,

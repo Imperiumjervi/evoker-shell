@@ -487,6 +487,14 @@ pub(super) fn toggle_widget_kind(list: &mut Vec<WidgetKind>, kind: WidgetKind) {
 }
 
 #[must_use]
+pub(super) const fn bar_style_label(style: BarStyle) -> &'static str {
+    match style {
+        BarStyle::Modern => "moderno (sin cuadros)",
+        BarStyle::Classic => "clásico (con cuadros)",
+    }
+}
+
+#[must_use]
 pub(super) const fn bar_module_label(module: BarModule) -> &'static str {
     match module {
         BarModule::Workspaces => "espacios",

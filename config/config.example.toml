@@ -25,6 +25,7 @@ fixed = { bg = "#11161D", surface = "#171F29", chip_bg = "#0A0E14", border = "#2
 [bars]
 height = 28                     # u16, rango 22..36
 always_visible = true           # ocultas solo en fullscreen de niri
+style = "classic"               # "classic" (con cuadros) | "modern" (fiel al boceto, sin cuadros)
 top = ["workspaces", "apps", "clock", "battery", "tray", "power_profile", "power"]
 bottom = ["launcher", "metrics", "volume"]
 
