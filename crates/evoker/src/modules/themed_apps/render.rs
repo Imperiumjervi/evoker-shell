@@ -197,6 +197,20 @@ pub fn draw_themed_apps(
             badge: on_off(snap.desktop_apps_enabled),
             active: snap.desktop_apps_enabled,
         },
+        TileSpec {
+            idx: 10,
+            title: "Obsidian",
+            subtitle: "evoker-theme.css · bóvedas",
+            badge: on_off(snap.obsidian_enabled),
+            active: snap.obsidian_enabled,
+        },
+        TileSpec {
+            idx: 11,
+            title: "Navegadores",
+            subtitle: "Firefox/Zen CSS · Brave/Chromium",
+            badge: on_off(snap.browsers_enabled),
+            active: snap.browsers_enabled,
+        },
     ];
 
     let col_w = content_w.saturating_sub(gap) / 2;
@@ -205,7 +219,7 @@ pub fn draw_themed_apps(
     let grid_y = sub_y
         .saturating_add(i32::try_from(subtitle_h).unwrap_or(22))
         .saturating_add(gap_i);
-    let row_step = i32::try_from(tile_h).unwrap_or(52).saturating_add(gap_i);
+    let row_step = i32::try_from(tile_h).unwrap_or(48).saturating_add(gap_i);
 
     for tile in tiles {
         let row = i32::try_from(tile.idx / 2).unwrap_or(0);
