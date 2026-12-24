@@ -68,6 +68,21 @@ impl WaylandState {
         if let Some(ref mut w) = self.now_playing_widget {
             w.surface.redraw.mark_dirty();
         }
+        if let Some(ref mut w) = self.clock_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.system_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.weather_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.calendar_widget {
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut w) = self.clipboard_widget {
+            w.surface.redraw.mark_dirty();
+        }
         if let Some(ref mut osd) = self.osd {
             osd.surface.redraw.mark_dirty();
         }

@@ -411,8 +411,13 @@ fn parse_widget_kind(raw: &str) -> Result<WidgetKind, String> {
         "notes" => Ok(WidgetKind::Notes),
         "ping" => Ok(WidgetKind::Ping),
         "now_playing" | "now-playing" | "media" => Ok(WidgetKind::NowPlaying),
+        "clock" | "reloj" => Ok(WidgetKind::Clock),
+        "system" | "sys" | "sistema" => Ok(WidgetKind::System),
+        "weather" | "clima" => Ok(WidgetKind::Weather),
+        "calendar" | "calendario" => Ok(WidgetKind::Calendar),
+        "clipboard" | "clip" | "portapapeles" => Ok(WidgetKind::Clipboard),
         other => Err(format!(
-            "invalid widget `{other}`: expected `pomodoro`, `notes`, `ping`, or `now_playing`"
+            "invalid widget `{other}`: expected `pomodoro`, `notes`, `ping`, `now_playing`, `clock`, `system`, `weather`, `calendar`, or `clipboard`"
         )),
     }
 }
@@ -423,9 +428,14 @@ fn parse_widget_target(raw: &str) -> Result<WidgetTarget, String> {
         "notes" => Ok(WidgetTarget::Notes),
         "ping" => Ok(WidgetTarget::Ping),
         "now_playing" | "now-playing" | "media" => Ok(WidgetTarget::NowPlaying),
+        "clock" | "reloj" => Ok(WidgetTarget::Clock),
+        "system" | "sys" | "sistema" => Ok(WidgetTarget::System),
+        "weather" | "clima" => Ok(WidgetTarget::Weather),
+        "calendar" | "calendario" => Ok(WidgetTarget::Calendar),
+        "clipboard" | "clip" | "portapapeles" => Ok(WidgetTarget::Clipboard),
         "all" => Ok(WidgetTarget::All),
         other => Err(format!(
-            "invalid widget target `{other}`: expected `pomodoro`, `notes`, `ping`, `now_playing`, or `all`"
+            "invalid widget target `{other}`: expected `pomodoro`, `notes`, `ping`, `now_playing`, `clock`, `system`, `weather`, `calendar`, `clipboard`, or `all`"
         )),
     }
 }

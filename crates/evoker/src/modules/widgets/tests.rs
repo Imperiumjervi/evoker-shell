@@ -12,11 +12,16 @@ use crate::sources::mpris::PlaybackStatus;
 use crate::wayland::output::ScaleFactor;
 
 use super::{
-    NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget, NotesWidgetState, NowPlayingHitTarget,
-    NowPlayingView, PING_HEIGHT, POMODORO_HEIGHT, PingHitTarget, PingSample, PingWidgetState,
-    PomodoroHitTarget, PomodoroPhase, PomodoroWidgetState, WIDGET_WIDTH, WidgetPosition,
-    WidgetsLayoutStore, clamp_widget_pos, draw_notes_widget, draw_now_playing_widget,
-    draw_ping_widget, draw_pomodoro_widget, is_widget_header_y, parse_ping_output,
+    CALENDAR_WIDGET_HEIGHT, CLIPBOARD_WIDGET_HEIGHT, CLOCK_HEIGHT, CalendarWidgetHitTarget,
+    CalendarWidgetState, ClipboardWidgetHitTarget, ClipboardWidgetView, ClockHitTarget,
+    ClockWidgetView, NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget, NotesWidgetState,
+    NowPlayingHitTarget, NowPlayingView, PING_HEIGHT, POMODORO_HEIGHT, PingHitTarget, PingSample,
+    PingWidgetState, PomodoroHitTarget, PomodoroPhase, PomodoroWidgetState, SYSTEM_HEIGHT,
+    SystemHitTarget, SystemWidgetView, WEATHER_HEIGHT, WIDGET_WIDTH, WeatherHitTarget,
+    WeatherWidgetView, WidgetPosition, WidgetsLayoutStore, clamp_widget_pos, draw_calendar_widget,
+    draw_clipboard_widget, draw_clock_widget, draw_notes_widget, draw_now_playing_widget,
+    draw_ping_widget, draw_pomodoro_widget, draw_system_widget, draw_weather_widget,
+    format_spanish_compact_date, is_widget_header_y, parse_ping_output,
 };
 
 #[test]
@@ -151,11 +156,14 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         Some(PingHitTarget::ProbeNow)
     );
 
-    // 5. Now Playing (active track + empty state)
+    // 5. Now Playing (active track with album/timestamps + empty state)
     let mut pix = Pixmap::new(WIDGET_WIDTH, NOW_PLAYING_HEIGHT).expect("pixmap");
     let active_view = NowPlayingView {
-        title: "Bohemian Rhapsody (Remastered 2011)".to_owned(),
-        artist: "Queen".to_owned(),
+        title: "Feather".to_owned(),
+        artist: "Nujabes".to_owned(),
+        album: "Modal Soul".to_owned(),
+        elapsed_label: Some("01:24".to_owned()),
+        duration_label: Some("03:45".to_owned()),
         status: PlaybackStatus::Playing,
         progress: 0.42,
         can_prev: true,
@@ -184,6 +192,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
     assert_opaque(&pix);
     for target in [
         NowPlayingHitTarget::Header,
+        NowPlayingHitTarget::OpenMedia,
         NowPlayingHitTarget::Prev,
         NowPlayingHitTarget::PlayPause,
         NowPlayingHitTarget::Next,
@@ -211,6 +220,140 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
             .iter()
             .any(|r| r.target == NowPlayingHitTarget::Header)
     );
+
+    // 6. Minimalist Clock widget (Boceto 4 style)
+    assert_eq!(
+        format_spanish_compact_date(chrono::Weekday::Sat, 19, 12),
+        "SAB 19 DIC"
+    );
+    let mut clock_pix = Pixmap::new(WIDGET_WIDTH, CLOCK_HEIGHT).expect("pixmap");
+    let clock_view = ClockWidgetView {
+        hour: "01".to_owned(),
+        minute: "36".to_owned(),
+        date_label: "SAB 19 DIC".to_owned(),
+        weather: Some("18°C NUB".to_owned()),
+        hovered: Some(ClockHitTarget::Body),
+    };
+    let clock_layout = draw_clock_widget(&mut clock_pix, &mut text, &palette, scale, &clock_view);
+    assert_opaque(&clock_pix);
+    for target in [ClockHitTarget::Header, ClockHitTarget::Body] {
+        let region = clock_layout
+            .regions
+            .iter()
+            .find(|r| r.target == target)
+            .expect("clock hit region");
+        assert_eq!(
+            clock_layout.hit_test(region.x + 2, region.y + 2),
+            Some(target)
+        );
+    }
+
+    // 7. System monitor utility widget (Boceto 5 style)
+    let mut sys_pix = Pixmap::new(WIDGET_WIDTH, SYSTEM_HEIGHT).expect("pixmap");
+    let sys_view = SystemWidgetView::from_live_labels(
+        Some("CPU 14% RAM 3.2G TMP 46°"),
+        Some(42),
+        Some("BAT 86%"),
+        "VOL 72%",
+        Some("BAL"),
+        Some(SystemHitTarget::Body),
+    );
+    assert_eq!(sys_view.cpu_pct, Some(14));
+    assert_eq!(sys_view.ram_label.as_deref(), Some("3.2G"));
+    assert_eq!(sys_view.temp_label.as_deref(), Some("46°"));
+    let sys_layout = draw_system_widget(&mut sys_pix, &mut text, &palette, scale, &sys_view);
+    assert_opaque(&sys_pix);
+    for target in [SystemHitTarget::Header, SystemHitTarget::Body] {
+        let region = sys_layout
+            .regions
+            .iter()
+            .find(|r| r.target == target)
+            .expect("system hit region");
+        assert_eq!(
+            sys_layout.hit_test(region.x + 2, region.y + 2),
+            Some(target)
+        );
+    }
+
+    // 8. Weather widget
+    let mut w_pix = Pixmap::new(WIDGET_WIDTH, WEATHER_HEIGHT).expect("pixmap");
+    let w_view = WeatherWidgetView {
+        line1: "18°C · Nublado".to_owned(),
+        line2: "Sensación 17° · Viento 8 km/h".to_owned(),
+        status_badge: "LIVE".to_owned(),
+        can_refresh: true,
+        is_error: false,
+        hovered: Some(WeatherHitTarget::Refresh),
+    };
+    let w_layout = draw_weather_widget(&mut w_pix, &mut text, &palette, scale, &w_view);
+    assert_opaque(&w_pix);
+    for target in [
+        WeatherHitTarget::Header,
+        WeatherHitTarget::Body,
+        WeatherHitTarget::Refresh,
+    ] {
+        let region = w_layout
+            .regions
+            .iter()
+            .find(|r| r.target == target)
+            .expect("weather hit region");
+        assert_eq!(w_layout.hit_test(region.x + 2, region.y + 2), Some(target));
+    }
+
+    // 9. Calendar widget
+    let mut cal_pix = Pixmap::new(WIDGET_WIDTH, CALENDAR_WIDGET_HEIGHT).expect("pixmap");
+    let today = evoker_core::calendar::CalendarDate::new(2026, 12, 24).expect("date");
+    let mut cal_st = CalendarWidgetState::new(today, evoker_core::config::FirstWeekday::Monday);
+    cal_st.prev_month();
+    assert_eq!(cal_st.displayed.month, 11);
+    cal_st.jump_today();
+    assert_eq!(cal_st.displayed.month, 12);
+    let cal_layout = draw_calendar_widget(&mut cal_pix, &mut text, &palette, scale, &cal_st);
+    assert_opaque(&cal_pix);
+    for target in [
+        CalendarWidgetHitTarget::Header,
+        CalendarWidgetHitTarget::PrevMonth,
+        CalendarWidgetHitTarget::Today,
+        CalendarWidgetHitTarget::NextMonth,
+    ] {
+        let region = cal_layout
+            .regions
+            .iter()
+            .find(|r| r.target == target)
+            .expect("calendar hit region");
+        assert_eq!(
+            cal_layout.hit_test(region.x + 2, region.y + 2),
+            Some(target)
+        );
+    }
+
+    // 10. Clipboard widget
+    let mut clip_pix = Pixmap::new(WIDGET_WIDTH, CLIPBOARD_WIDGET_HEIGHT).expect("pixmap");
+    let clip_view = ClipboardWidgetView {
+        entries: vec!["hola mundo".to_owned(), "evoker ctl status".to_owned()],
+        total_count: 2,
+        copied_index: Some(0),
+        hovered: Some(ClipboardWidgetHitTarget::Item(1)),
+    };
+    let clip_layout = draw_clipboard_widget(&mut clip_pix, &mut text, &palette, scale, &clip_view);
+    assert_opaque(&clip_pix);
+    for target in [
+        ClipboardWidgetHitTarget::Header,
+        ClipboardWidgetHitTarget::Item(0),
+        ClipboardWidgetHitTarget::Item(1),
+        ClipboardWidgetHitTarget::OpenAll,
+        ClipboardWidgetHitTarget::Clear,
+    ] {
+        let region = clip_layout
+            .regions
+            .iter()
+            .find(|r| r.target == target)
+            .expect("clipboard hit region");
+        assert_eq!(
+            clip_layout.hit_test(region.x + 2, region.y + 2),
+            Some(target)
+        );
+    }
 }
 
 #[test]

@@ -174,23 +174,24 @@ fn steppers_clamp_to_config_bounds() {
     }
     assert_eq!(st.draft().bars.height, BAR_HEIGHT_MAX);
 
-    // Widgets -> ping_interval_ms (row 8, step 1000)
+    // Widgets -> ping_interval_ms (step 1000)
     st.select_tab(SettingsTab::Widgets);
+    let ping_row = WidgetKind::ALL.len() + 3;
     let initial = st.draft().widgets.ping_interval_ms;
-    st.click(SettingsHit::StepInc(7));
+    st.click(SettingsHit::StepInc(ping_row));
     assert_eq!(
         st.draft().widgets.ping_interval_ms,
         initial + PING_INTERVAL_STEP_MS
     );
     for _ in 0..100 {
-        st.click(SettingsHit::StepDec(7));
+        st.click(SettingsHit::StepDec(ping_row));
     }
     assert_eq!(
         st.draft().widgets.ping_interval_ms,
         WIDGET_PING_INTERVAL_MIN_MS
     );
     for _ in 0..100 {
-        st.click(SettingsHit::StepInc(7));
+        st.click(SettingsHit::StepInc(ping_row));
     }
     assert_eq!(
         st.draft().widgets.ping_interval_ms,

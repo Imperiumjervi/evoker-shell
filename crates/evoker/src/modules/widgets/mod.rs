@@ -25,7 +25,7 @@ use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border
 use crate::sources::mpris::PlaybackStatus;
 use crate::wayland::output::ScaleFactor;
 
-/// Logical width shared by all five desktop widgets.
+/// Logical width shared by all desktop widgets.
 pub const WIDGET_WIDTH: u32 = 276;
 /// Logical height of `evoker:widget-pomodoro`.
 pub const POMODORO_HEIGHT: u32 = 136;
@@ -34,7 +34,17 @@ pub const NOTES_HEIGHT: u32 = 196;
 /// Logical height of `evoker:widget-ping`.
 pub const PING_HEIGHT: u32 = 140;
 /// Logical height of `evoker:widget-now-playing`.
-pub const NOW_PLAYING_HEIGHT: u32 = 132;
+pub const NOW_PLAYING_HEIGHT: u32 = 144;
+/// Logical height of `evoker:widget-clock`.
+pub const CLOCK_HEIGHT: u32 = 96;
+/// Logical height of `evoker:widget-system`.
+pub const SYSTEM_HEIGHT: u32 = 128;
+/// Logical height of `evoker:widget-weather`.
+pub const WEATHER_HEIGHT: u32 = 114;
+/// Logical height of `evoker:widget-calendar`.
+pub const CALENDAR_WIDGET_HEIGHT: u32 = 186;
+/// Logical height of `evoker:widget-clipboard`.
+pub const CLIPBOARD_WIDGET_HEIGHT: u32 = 172;
 
 /// Shared logical height of the draggable `[ HEADER ]` bar on every desktop widget.
 pub const HEADER_H: f32 = 24.0;
@@ -99,17 +109,27 @@ impl<T: Copy> WidgetLayout<T> {
 // 1. Pomodoro Widget
 // ============================================================================
 
+mod calendar;
 mod chrome;
+mod clipboard;
+mod clock;
 mod notes;
 mod now_playing;
 mod ping;
 mod pomodoro;
+mod system;
+mod weather;
 
+pub use self::calendar::*;
 pub use self::chrome::*;
+pub use self::clipboard::*;
+pub use self::clock::*;
 pub use self::notes::*;
 pub use self::now_playing::*;
 pub use self::ping::*;
 pub use self::pomodoro::*;
+pub use self::system::*;
+pub use self::weather::*;
 
 #[cfg(test)]
 mod tests;

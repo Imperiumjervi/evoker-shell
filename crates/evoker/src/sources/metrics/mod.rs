@@ -262,6 +262,7 @@ pub fn format_metrics(mode: MetricsMode, snap: MetricsSnapshot) -> Option<String
 pub struct MetricsState {
     prev_cpu: Option<CpuTimes>,
     label: Option<String>,
+    last_ram_percent: Option<u8>,
     locked: bool,
 }
 
@@ -285,17 +286,25 @@ impl MetricsState {
     /// Returns `true` if a previously visible label was cleared.
     pub fn clear(&mut self) -> bool {
         self.prev_cpu = None;
+        self.last_ram_percent = None;
         self.label.take().is_some()
     }
 
     /// Updates the cached label from a [`MetricsSnapshot`]; returns `true` only if text changed.
     pub fn apply_snapshot(&mut self, mode: MetricsMode, snap: MetricsSnapshot) -> bool {
+        self.last_ram_percent = snap.ram;
         let next = format_metrics(mode, snap);
         if self.label == next {
             return false;
         }
         self.label = next;
         true
+    }
+
+    /// Last sampled RAM usage percentage (`0..=100`), if available.
+    #[must_use]
+    pub const fn last_ram_percent(&self) -> Option<u8> {
+        self.last_ram_percent
     }
 
     /// Computes CPU delta against `prev_cpu` and applies the resulting snapshot.

@@ -1,6 +1,10 @@
-//! Desktop TUI widgets (`Layer::Bottom`) lifecycle, dragging, timers, and IPC.
+//! Desktop TUI widgets (`Layer::Bottom`) drawing, layout bounds, creation, and dragging.
+
+mod pointer;
+mod timers;
 
 use super::*;
+use crate::sources::mpris::format_duration_mmss;
 
 impl WaylandState {
     pub(super) fn draw_widgets_if_dirty(&mut self) -> Result<(), WaylandError> {
@@ -67,20 +71,25 @@ impl WaylandState {
                 } else {
                     player.metadata.title.clone()
                 };
-                let progress =
-                    player
-                        .metadata
-                        .length_us
-                        .filter(|&len| len > 0)
-                        .map_or(0.0, |len| {
-                            let pos = player.extrapolated_position_us(now);
-                            #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
-                            let ratio = (pos as f64 / len as f64).clamp(0.0, 1.0) as f32;
-                            ratio
-                        });
+                let (progress, elapsed_label, duration_label) =
+                    if let Some(len) = player.metadata.length_us.filter(|&l| l > 0) {
+                        let pos = player.extrapolated_position_us(now).min(len);
+                        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                        let ratio = (pos as f64 / len as f64).clamp(0.0, 1.0) as f32;
+                        (
+                            ratio,
+                            Some(format_duration_mmss(pos)),
+                            Some(format_duration_mmss(len)),
+                        )
+                    } else {
+                        (0.0, None, None)
+                    };
                 NowPlayingView {
                     title,
                     artist: player.metadata.artist.clone(),
+                    album: player.metadata.album.clone(),
+                    elapsed_label,
+                    duration_label,
                     status: player.status,
                     progress,
                     can_prev: player.capabilities.can_go_previous,
@@ -111,7 +120,152 @@ impl WaylandState {
                 },
             )?;
         }
+        if let Some(ref mut w) = self.clock_widget {
+            let weather = self.weather.bar_label(&self.config.weather);
+            let view = ClockWidgetView::from_local_now(weather.as_deref(), self.clock_hovered);
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                opacity,
+                |pixmap, scale| {
+                    w.layout = draw_clock_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        &view,
+                    );
+                },
+            )?;
+        }
+        if let Some(ref mut w) = self.system_widget {
+            let view = SystemWidgetView::from_live_labels(
+                self.metrics.label(),
+                self.metrics.last_ram_percent(),
+                self.battery.label(),
+                self.audio.label(),
+                self.power_profiles.bar_label(),
+                self.system_hovered,
+            );
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                opacity,
+                |pixmap, scale| {
+                    w.layout = draw_system_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        &view,
+                    );
+                },
+            )?;
+        }
+        if let Some(ref mut w) = self.weather_widget {
+            let (line1, line2) = self.weather.popup_lines(&self.config.weather);
+            let can_refresh = self.config.weather.enabled
+                && !is_unset_location(self.config.weather.latitude, self.config.weather.longitude);
+            let is_error = matches!(
+                self.weather.status(),
+                WeatherStatus::Offline | WeatherStatus::ParseError | WeatherStatus::NoLocation
+            );
+            let status_badge = match self.weather.status() {
+                WeatherStatus::Ready => "LIVE",
+                WeatherStatus::Idle => "LISTO",
+                WeatherStatus::Loading => "...",
+                WeatherStatus::NoLocation => "SIN LOC",
+                WeatherStatus::Disabled => "OFF",
+                WeatherStatus::Offline | WeatherStatus::ParseError => "OFFLINE",
+            }
+            .to_owned();
+            let view = WeatherWidgetView {
+                line1,
+                line2,
+                status_badge,
+                can_refresh,
+                is_error,
+                hovered: self.weather_hovered,
+            };
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                opacity,
+                |pixmap, scale| {
+                    w.layout = draw_weather_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        &view,
+                    );
+                },
+            )?;
+        }
+        if let Some(ref mut w) = self.calendar_widget {
+            self.calendar_widget_state
+                .sync_today(Self::today_local_date(), self.config.calendar.first_weekday);
+            let state = self.calendar_widget_state;
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                opacity,
+                |pixmap, scale| {
+                    w.layout = draw_calendar_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        &state,
+                    );
+                },
+            )?;
+        }
+        if let Some(ref mut w) = self.clipboard_widget {
+            let snap = self.clipboard_history.snapshot();
+            let total_count = snap.len();
+            let entries: Vec<String> = snap.into_iter().take(CLIPBOARD_WIDGET_MAX_ITEMS).collect();
+            let view = ClipboardWidgetView {
+                entries,
+                total_count,
+                copied_index: self.clipboard_copied_index,
+                hovered: self.clipboard_hovered,
+            };
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                opacity,
+                |pixmap, scale| {
+                    w.layout = draw_clipboard_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        &view,
+                    );
+                },
+            )?;
+        }
         Ok(())
+    }
+
+    pub(super) const fn widget_size(kind: WidgetKind) -> (u32, u32) {
+        match kind {
+            WidgetKind::Pomodoro => (WIDGET_WIDTH, POMODORO_HEIGHT),
+            WidgetKind::Notes => (WIDGET_WIDTH, NOTES_HEIGHT),
+            WidgetKind::Ping => (WIDGET_WIDTH, PING_HEIGHT),
+            WidgetKind::NowPlaying => (WIDGET_WIDTH, NOW_PLAYING_HEIGHT),
+            WidgetKind::Clock => (WIDGET_WIDTH, CLOCK_HEIGHT),
+            WidgetKind::System => (WIDGET_WIDTH, SYSTEM_HEIGHT),
+            WidgetKind::Weather => (WIDGET_WIDTH, WEATHER_HEIGHT),
+            WidgetKind::Calendar => (WIDGET_WIDTH, CALENDAR_WIDGET_HEIGHT),
+            WidgetKind::Clipboard => (WIDGET_WIDTH, CLIPBOARD_WIDGET_HEIGHT),
+        }
     }
 
     pub(super) fn widget_output_bounds(&self, output_id: u64) -> (u32, u32, i32, i32) {
@@ -154,14 +308,29 @@ impl WaylandState {
             .saturating_sub(mx);
         let (raw_x, raw_y) = match kind {
             WidgetKind::Pomodoro => (left_x, top_y),
-            WidgetKind::Notes => (right_x, top_y),
+            WidgetKind::Notes => (
+                right_x,
+                top_y
+                    .saturating_add(i32::try_from(CLOCK_HEIGHT).unwrap_or(96))
+                    .saturating_add(my),
+            ),
             WidgetKind::Ping => (right_x, bottom_y),
-            WidgetKind::NowPlaying => (
+            WidgetKind::NowPlaying => (left_x, bottom_y),
+            WidgetKind::Clock => (right_x, top_y),
+            WidgetKind::System => (
                 left_x,
                 top_y
                     .saturating_add(i32::try_from(POMODORO_HEIGHT).unwrap_or(136))
                     .saturating_add(my),
             ),
+            WidgetKind::Weather => (
+                right_x,
+                top_y
+                    .saturating_add(i32::try_from(CLOCK_HEIGHT).unwrap_or(96))
+                    .saturating_add(my),
+            ),
+            WidgetKind::Calendar => (right_x.saturating_sub(wi).saturating_sub(mx), top_y),
+            WidgetKind::Clipboard => (left_x.saturating_add(wi).saturating_add(mx), bottom_y),
         };
         clamp_widget_pos(raw_x, raw_y, w, h, out_w, out_h, top_inset, bottom_inset)
     }
@@ -235,41 +404,31 @@ impl WaylandState {
         ))
     }
 
-    pub(super) fn ensure_widget_bg_channel(
-        &mut self,
-    ) -> Option<calloop::channel::Sender<WidgetBgEvent>> {
-        if let Some(ref tx) = self.widget_bg_tx {
-            return Some(tx.clone());
-        }
-        let handle = self.loop_handle.clone()?;
-        let (tx, rx) = calloop::channel::channel::<WidgetBgEvent>();
-        if let Ok(token) = handle.insert_source(rx, |event, (), st| {
-            if let calloop::channel::Event::Msg(msg) = event {
-                st.handle_widget_bg_event(msg);
-            }
-        }) {
-            self.widget_bg_tx = Some(tx.clone());
-            self.widget_bg_token = Some(token);
-            Some(tx)
-        } else {
-            None
-        }
-    }
-
-    pub(super) fn handle_widget_bg_event(&mut self, event: WidgetBgEvent) {
-        let WidgetBgEvent::PingDone { sample } = event;
-        self.ping_state.push_sample(sample);
-        if let Some(ref mut w) = self.ping_widget {
-            w.surface.redraw.mark_dirty();
-        }
-    }
-
     pub(super) fn is_widget_visible(&self, kind: WidgetKind) -> bool {
         match kind {
             WidgetKind::Pomodoro => self.pomodoro_widget.is_some(),
             WidgetKind::Notes => self.notes_widget.is_some(),
             WidgetKind::Ping => self.ping_widget.is_some(),
             WidgetKind::NowPlaying => self.now_playing_widget.is_some(),
+            WidgetKind::Clock => self.clock_widget.is_some(),
+            WidgetKind::System => self.system_widget.is_some(),
+            WidgetKind::Weather => self.weather_widget.is_some(),
+            WidgetKind::Calendar => self.calendar_widget.is_some(),
+            WidgetKind::Clipboard => self.clipboard_widget.is_some(),
+        }
+    }
+
+    pub(super) fn widget_output_id(&self, kind: WidgetKind) -> Option<u64> {
+        match kind {
+            WidgetKind::Pomodoro => self.pomodoro_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Notes => self.notes_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Ping => self.ping_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::NowPlaying => self.now_playing_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Clock => self.clock_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::System => self.system_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Weather => self.weather_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Calendar => self.calendar_widget.as_ref().map(|w| w.output_id),
+            WidgetKind::Clipboard => self.clipboard_widget.as_ref().map(|w| w.output_id),
         }
     }
 
@@ -319,6 +478,49 @@ impl WaylandState {
                 });
                 self.sync_now_playing_timer();
             }
+            WidgetKind::Clock => {
+                self.clock_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+            }
+            WidgetKind::System => {
+                self.system_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+            }
+            WidgetKind::Weather => {
+                self.weather_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+                self.trigger_weather_fetch(false);
+            }
+            WidgetKind::Calendar => {
+                self.calendar_widget_state
+                    .sync_today(Self::today_local_date(), self.config.calendar.first_weekday);
+                self.calendar_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+            }
+            WidgetKind::Clipboard => {
+                self.clipboard_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+            }
         }
         Ok(())
     }
@@ -350,6 +552,27 @@ impl WaylandState {
                 self.now_playing_widget = None;
                 self.now_playing_hovered = None;
             }
+            WidgetKind::Clock => {
+                self.clock_widget = None;
+                self.clock_hovered = None;
+            }
+            WidgetKind::System => {
+                self.system_widget = None;
+                self.system_hovered = None;
+            }
+            WidgetKind::Weather => {
+                self.weather_widget = None;
+                self.weather_hovered = None;
+            }
+            WidgetKind::Calendar => {
+                self.calendar_widget = None;
+                self.calendar_widget_state.hovered = None;
+            }
+            WidgetKind::Clipboard => {
+                self.clipboard_widget = None;
+                self.clipboard_hovered = None;
+                self.clipboard_copied_index = None;
+            }
         }
     }
 
@@ -362,13 +585,7 @@ impl WaylandState {
     }
 
     pub(super) fn begin_widget_drag(&mut self, kind: WidgetKind, grab_x: f64, grab_y: f64) {
-        let output_id = match kind {
-            WidgetKind::Pomodoro => self.pomodoro_widget.as_ref().map(|w| w.output_id),
-            WidgetKind::Notes => self.notes_widget.as_ref().map(|w| w.output_id),
-            WidgetKind::Ping => self.ping_widget.as_ref().map(|w| w.output_id),
-            WidgetKind::NowPlaying => self.now_playing_widget.as_ref().map(|w| w.output_id),
-        };
-        if let Some(output_id) = output_id {
+        if let Some(output_id) = self.widget_output_id(kind) {
             let start_pos = self.resolved_widget_pos(kind, output_id);
             self.widget_drag = Some((kind, start_pos, grab_x, grab_y));
         }
@@ -393,13 +610,7 @@ impl WaylandState {
         if dx == 0 && dy == 0 {
             return true;
         }
-        let output_id = match kind {
-            WidgetKind::Pomodoro => self.pomodoro_widget.as_ref().map(|w| w.output_id),
-            WidgetKind::Notes => self.notes_widget.as_ref().map(|w| w.output_id),
-            WidgetKind::Ping => self.ping_widget.as_ref().map(|w| w.output_id),
-            WidgetKind::NowPlaying => self.now_playing_widget.as_ref().map(|w| w.output_id),
-        };
-        let Some(output_id) = output_id else {
+        let Some(output_id) = self.widget_output_id(kind) else {
             return true;
         };
         let cur_pos = self.resolved_widget_pos(kind, output_id);
@@ -436,6 +647,26 @@ impl WaylandState {
                 .now_playing_widget
                 .as_ref()
                 .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::Clock => self
+                .clock_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::System => self
+                .system_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::Weather => self
+                .weather_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::Calendar => self
+                .calendar_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::Clipboard => self
+                .clipboard_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
         };
         if let Some(layer) = layer_opt {
             layer.set_margin(next_pos.y, 0, 0, next_pos.x);
@@ -451,289 +682,6 @@ impl WaylandState {
             let _ = self
                 .widgets_layout
                 .save_atomic(&paths.widgets_layout_file());
-        }
-    }
-
-    pub(super) fn reconfigure_widgets(&mut self) {
-        self.pomodoro_state.reconfigure(
-            self.config.widgets.pomodoro_work_mins,
-            self.config.widgets.pomodoro_break_mins,
-        );
-        self.ping_state.reconfigure(&self.config.widgets);
-
-        if let Some(output_id) = self.pomodoro_widget.as_ref().map(|w| w.output_id) {
-            let pos = self.resolved_widget_pos(WidgetKind::Pomodoro, output_id);
-            if let Some(ref mut w) = self.pomodoro_widget {
-                if let Some(ref layer) = w.surface.layer {
-                    layer.set_margin(pos.y, 0, 0, pos.x);
-                    layer.commit();
-                }
-                w.surface.redraw.mark_dirty();
-            }
-        }
-        if let Some(output_id) = self.notes_widget.as_ref().map(|w| w.output_id) {
-            let pos = self.resolved_widget_pos(WidgetKind::Notes, output_id);
-            if let Some(ref mut w) = self.notes_widget {
-                if let Some(ref layer) = w.surface.layer {
-                    layer.set_margin(pos.y, 0, 0, pos.x);
-                    layer.commit();
-                }
-                w.surface.redraw.mark_dirty();
-            }
-        }
-        if let Some(output_id) = self.ping_widget.as_ref().map(|w| w.output_id) {
-            let pos = self.resolved_widget_pos(WidgetKind::Ping, output_id);
-            if let Some(ref mut w) = self.ping_widget {
-                if let Some(ref layer) = w.surface.layer {
-                    layer.set_margin(pos.y, 0, 0, pos.x);
-                    layer.commit();
-                }
-                w.surface.redraw.mark_dirty();
-            }
-            self.arm_ping_timer();
-        }
-        if let Some(output_id) = self.now_playing_widget.as_ref().map(|w| w.output_id) {
-            let pos = self.resolved_widget_pos(WidgetKind::NowPlaying, output_id);
-            if let Some(ref mut w) = self.now_playing_widget {
-                if let Some(ref layer) = w.surface.layer {
-                    layer.set_margin(pos.y, 0, 0, pos.x);
-                    layer.commit();
-                }
-                w.surface.redraw.mark_dirty();
-            }
-        }
-    }
-
-    pub(super) fn cancel_pomodoro_timer(&mut self) {
-        if let (Some(handle), Some(token)) = (&self.loop_handle, self.pomodoro_timer.take()) {
-            handle.remove(token);
-        }
-    }
-
-    pub(super) fn sync_pomodoro_timer(&mut self) {
-        if !self.pomodoro_state.running {
-            self.cancel_pomodoro_timer();
-            return;
-        }
-        if self.pomodoro_timer.is_some() {
-            return;
-        }
-        let Some(handle) = self.loop_handle.clone() else {
-            return;
-        };
-        if let Ok(token) =
-            handle.insert_source(Timer::from_duration(Duration::from_secs(1)), |_, (), st| {
-                if !st.pomodoro_state.running {
-                    st.pomodoro_timer = None;
-                    return TimeoutAction::Drop;
-                }
-                let _transitioned = st.pomodoro_state.tick_one_sec();
-                if let Some(ref mut w) = st.pomodoro_widget {
-                    w.surface.redraw.mark_dirty();
-                }
-                if st.pomodoro_state.running {
-                    TimeoutAction::ToDuration(Duration::from_secs(1))
-                } else {
-                    st.pomodoro_timer = None;
-                    TimeoutAction::Drop
-                }
-            })
-        {
-            self.pomodoro_timer = Some(token);
-        }
-    }
-
-    pub(super) fn cancel_ping_timer(&mut self) {
-        if let (Some(handle), Some(token)) = (&self.loop_handle, self.ping_timer.take()) {
-            handle.remove(token);
-        }
-    }
-
-    pub(super) fn arm_ping_timer(&mut self) {
-        self.cancel_ping_timer();
-        if self.ping_widget.is_none() {
-            return;
-        }
-        let Some(handle) = self.loop_handle.clone() else {
-            return;
-        };
-        let interval = Duration::from_millis(self.config.widgets.ping_interval_ms);
-        if let Ok(token) = handle.insert_source(Timer::from_duration(interval), |_, (), st| {
-            if st.ping_widget.is_none() {
-                st.ping_timer = None;
-                return TimeoutAction::Drop;
-            }
-            st.trigger_ping_probe();
-            TimeoutAction::ToDuration(Duration::from_millis(st.config.widgets.ping_interval_ms))
-        }) {
-            self.ping_timer = Some(token);
-        }
-    }
-
-    pub(super) fn cancel_now_playing_timer(&mut self) {
-        if let Some(token) = self.now_playing_timer.take()
-            && let Some(ref handle) = self.loop_handle
-        {
-            handle.remove(token);
-        }
-    }
-
-    pub(super) fn sync_now_playing_timer(&mut self) {
-        self.cancel_now_playing_timer();
-        let should_tick = self.now_playing_widget.is_some()
-            && self
-                .mpris
-                .active_player()
-                .is_some_and(|p| p.status == PlaybackStatus::Playing);
-        if !should_tick {
-            return;
-        }
-        let Some(handle) = self.loop_handle.clone() else {
-            return;
-        };
-        if let Ok(token) =
-            handle.insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, st| {
-                let keep = st.now_playing_widget.is_some()
-                    && st
-                        .mpris
-                        .active_player()
-                        .is_some_and(|p| p.status == PlaybackStatus::Playing);
-                if keep {
-                    if let Some(ref mut w) = st.now_playing_widget {
-                        w.surface.redraw.mark_dirty();
-                    }
-                    TimeoutAction::ToDuration(Duration::from_secs(1))
-                } else {
-                    st.now_playing_timer = None;
-                    TimeoutAction::Drop
-                }
-            })
-        {
-            self.now_playing_timer = Some(token);
-        }
-    }
-
-    pub(super) fn trigger_ping_probe(&mut self) {
-        if self.ping_state.in_flight {
-            return;
-        }
-        let Some(tx) = self.ensure_widget_bg_channel() else {
-            return;
-        };
-        self.ping_state.in_flight = true;
-        if let Some(ref mut w) = self.ping_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        spawn_ping_probe(self.ping_state.host.clone(), tx);
-    }
-
-    pub(super) fn save_notes_state(&self) {
-        if let Some(ref paths) = self.paths {
-            let _ = self.notes_state.save_to_file(&paths.widgets_notes_file());
-        }
-    }
-
-    pub(super) fn handle_widget_ipc(&mut self, action: WidgetAction) -> IpcResponse {
-        match action {
-            WidgetAction::Show { target } => {
-                let targets: &[WidgetKind] = match target {
-                    WidgetTarget::Pomodoro => &[WidgetKind::Pomodoro],
-                    WidgetTarget::Notes => &[WidgetKind::Notes],
-                    WidgetTarget::Ping => &[WidgetKind::Ping],
-                    WidgetTarget::NowPlaying => &[WidgetKind::NowPlaying],
-                    WidgetTarget::All => &WidgetKind::ALL,
-                };
-                for &kind in targets {
-                    if let Err(err) = self.show_widget(kind) {
-                        return IpcResponse::error(err);
-                    }
-                }
-                IpcResponse::visible(true)
-            }
-            WidgetAction::Hide { target } => {
-                let targets: &[WidgetKind] = match target {
-                    WidgetTarget::Pomodoro => &[WidgetKind::Pomodoro],
-                    WidgetTarget::Notes => &[WidgetKind::Notes],
-                    WidgetTarget::Ping => &[WidgetKind::Ping],
-                    WidgetTarget::NowPlaying => &[WidgetKind::NowPlaying],
-                    WidgetTarget::All => &WidgetKind::ALL,
-                };
-                for &kind in targets {
-                    self.hide_widget(kind);
-                }
-                IpcResponse::visible(false)
-            }
-            WidgetAction::Toggle { kind } => {
-                if self.is_widget_visible(kind) {
-                    self.hide_widget(kind);
-                    IpcResponse::visible(false)
-                } else {
-                    match self.show_widget(kind) {
-                        Ok(()) => IpcResponse::visible(true),
-                        Err(err) => IpcResponse::error(err),
-                    }
-                }
-            }
-            WidgetAction::Status => {
-                let visible = WidgetKind::ALL
-                    .into_iter()
-                    .filter(|&k| self.is_widget_visible(k))
-                    .collect();
-                IpcResponse::widgets_status(WidgetsStatus {
-                    visible,
-                    pomodoro_running: self.pomodoro_state.running,
-                    pomodoro_phase: self.pomodoro_state.phase.as_str().to_owned(),
-                    pomodoro_remaining_secs: self.pomodoro_state.remaining_secs,
-                    pomodoro_cycles: self.pomodoro_state.cycles,
-                    notes_total: self.notes_state.items.len(),
-                    notes_done: self.notes_state.done_count(),
-                    ping_host: self.ping_state.host.clone(),
-                    ping_last_ms: self.ping_state.last_ms(),
-                })
-            }
-            WidgetAction::Pomodoro { action } => {
-                match action {
-                    PomodoroAction::Start => self.pomodoro_state.start(),
-                    PomodoroAction::Pause => self.pomodoro_state.pause(),
-                    PomodoroAction::Toggle => self.pomodoro_state.toggle(),
-                    PomodoroAction::Reset => self.pomodoro_state.reset(),
-                    PomodoroAction::Skip => self.pomodoro_state.skip(),
-                }
-                self.sync_pomodoro_timer();
-                if let Some(ref mut w) = self.pomodoro_widget {
-                    w.surface.redraw.mark_dirty();
-                }
-                IpcResponse::ok()
-            }
-            WidgetAction::Notes { action } => {
-                let changed = match action {
-                    NotesAction::Add { text } => self.notes_state.add(text),
-                    NotesAction::Toggle { index } => {
-                        if !self.notes_state.toggle(index) {
-                            return IpcResponse::error(format!("note index {index} out of range"));
-                        }
-                        true
-                    }
-                    NotesAction::Remove { index } => {
-                        if !self.notes_state.remove(index) {
-                            return IpcResponse::error(format!("note index {index} out of range"));
-                        }
-                        true
-                    }
-                    NotesAction::ClearDone => self.notes_state.clear_done() > 0,
-                };
-                if changed {
-                    self.save_notes_state();
-                    if let Some(ref mut w) = self.notes_widget {
-                        w.surface.redraw.mark_dirty();
-                    }
-                }
-                IpcResponse::ok()
-            }
-            WidgetAction::PingNow => {
-                self.trigger_ping_probe();
-                IpcResponse::ok()
-            }
         }
     }
 }

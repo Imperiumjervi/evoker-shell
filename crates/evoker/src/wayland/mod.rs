@@ -211,12 +211,16 @@ use crate::modules::wallpaper::{
     WallpaperSurfaceContext, extract_palette_from_decoded_with_options,
 };
 use crate::modules::widgets::{
-    NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget, NotesWidgetState, NowPlayingHitTarget,
-    NowPlayingView, PING_HEIGHT, POMODORO_HEIGHT, PingHitTarget, PingWidgetState,
-    PomodoroHitTarget, PomodoroWidgetState, WIDGET_WIDTH, WidgetBgEvent, WidgetLayout,
-    WidgetPosition, WidgetsLayoutStore, clamp_widget_pos, draw_notes_widget,
-    draw_now_playing_widget, draw_ping_widget, draw_pomodoro_widget, is_widget_header_y,
-    spawn_ping_probe,
+    CALENDAR_WIDGET_HEIGHT, CLIPBOARD_WIDGET_HEIGHT, CLIPBOARD_WIDGET_MAX_ITEMS, CLOCK_HEIGHT,
+    CalendarWidgetHitTarget, CalendarWidgetState, ClipboardWidgetHitTarget, ClipboardWidgetView,
+    ClockHitTarget, ClockWidgetView, NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget,
+    NotesWidgetState, NowPlayingHitTarget, NowPlayingView, PING_HEIGHT, POMODORO_HEIGHT,
+    PingHitTarget, PingWidgetState, PomodoroHitTarget, PomodoroWidgetState, SYSTEM_HEIGHT,
+    SystemHitTarget, SystemWidgetView, WEATHER_HEIGHT, WIDGET_WIDTH, WeatherHitTarget,
+    WeatherWidgetView, WidgetBgEvent, WidgetLayout, WidgetPosition, WidgetsLayoutStore,
+    clamp_widget_pos, draw_calendar_widget, draw_clipboard_widget, draw_clock_widget,
+    draw_notes_widget, draw_now_playing_widget, draw_ping_widget, draw_pomodoro_widget,
+    draw_system_widget, draw_weather_widget, is_widget_header_y, spawn_ping_probe,
 };
 use crate::modules::{
     bar_bottom::{self, BottomHitTarget, BottomLayout},
@@ -322,6 +326,17 @@ pub struct WaylandState {
     ping_widget: Option<WidgetSurface<PingHitTarget>>,
     now_playing_widget: Option<WidgetSurface<NowPlayingHitTarget>>,
     now_playing_hovered: Option<NowPlayingHitTarget>,
+    clock_widget: Option<WidgetSurface<ClockHitTarget>>,
+    clock_hovered: Option<ClockHitTarget>,
+    system_widget: Option<WidgetSurface<SystemHitTarget>>,
+    system_hovered: Option<SystemHitTarget>,
+    weather_widget: Option<WidgetSurface<WeatherHitTarget>>,
+    weather_hovered: Option<WeatherHitTarget>,
+    calendar_widget: Option<WidgetSurface<CalendarWidgetHitTarget>>,
+    calendar_widget_state: CalendarWidgetState,
+    clipboard_widget: Option<WidgetSurface<ClipboardWidgetHitTarget>>,
+    clipboard_hovered: Option<ClipboardWidgetHitTarget>,
+    clipboard_copied_index: Option<usize>,
     widgets_layout: WidgetsLayoutStore,
     widget_drag: Option<(WidgetKind, WidgetPosition, f64, f64)>,
     pomodoro_state: PomodoroWidgetState,
@@ -521,6 +536,20 @@ impl WaylandState {
             ping_widget: None,
             now_playing_widget: None,
             now_playing_hovered: None,
+            clock_widget: None,
+            clock_hovered: None,
+            system_widget: None,
+            system_hovered: None,
+            weather_widget: None,
+            weather_hovered: None,
+            calendar_widget: None,
+            calendar_widget_state: CalendarWidgetState::new(
+                Self::today_local_date(),
+                ctx.config.calendar.first_weekday,
+            ),
+            clipboard_widget: None,
+            clipboard_hovered: None,
+            clipboard_copied_index: None,
             widgets_layout,
             widget_drag: None,
             pomodoro_state,
@@ -732,15 +761,7 @@ impl WaylandState {
     // ---- Calendar/Weather (`evoker:calendar`), Audio (`evoker:audio`), Metrics (`evoker:metrics`) ----
 
     // ---- Stage 4A Desktop TUI Widgets (`Layer::Bottom`, `evoker:widget-*`) ----------------
-
-    const fn widget_size(kind: WidgetKind) -> (u32, u32) {
-        match kind {
-            WidgetKind::Pomodoro => (WIDGET_WIDTH, POMODORO_HEIGHT),
-            WidgetKind::Notes => (WIDGET_WIDTH, NOTES_HEIGHT),
-            WidgetKind::Ping => (WIDGET_WIDTH, PING_HEIGHT),
-            WidgetKind::NowPlaying => (WIDGET_WIDTH, NOW_PLAYING_HEIGHT),
-        }
-    }
+    // (implemented in `wayland/widgets/`)
 
     // ---- native ext-session-lock-v1 lockscreen (T16) -------------------------------------
 
