@@ -77,27 +77,18 @@ impl WaylandState {
     }
 
     pub(super) fn calendar_popup_top_margin(&self) -> i32 {
-        if self.bar_visibility.is_visible(BarKind::Top) {
-            i32::from(self.config.bars.height).saturating_add(CALENDAR_POPUP_TOP_GAP)
-        } else {
-            CALENDAR_POPUP_TOP_GAP
-        }
+        self.effective_top_bar_inset()
+            .saturating_add(CALENDAR_POPUP_TOP_GAP)
     }
 
     pub(super) fn audio_popup_bottom_margin(&self) -> i32 {
-        if self.bar_visibility.is_visible(BarKind::Bottom) {
-            i32::from(self.config.bars.height).saturating_add(AUDIO_POPUP_BOTTOM_GAP)
-        } else {
-            AUDIO_POPUP_BOTTOM_GAP
-        }
+        self.effective_bottom_bar_inset()
+            .saturating_add(AUDIO_POPUP_BOTTOM_GAP)
     }
 
     pub(super) fn metrics_popup_bottom_margin(&self) -> i32 {
-        if self.bar_visibility.is_visible(BarKind::Bottom) {
-            i32::from(self.config.bars.height).saturating_add(METRICS_POPUP_BOTTOM_GAP)
-        } else {
-            METRICS_POPUP_BOTTOM_GAP
-        }
+        self.effective_bottom_bar_inset()
+            .saturating_add(METRICS_POPUP_BOTTOM_GAP)
     }
 
     pub(super) fn today_local_date() -> CalendarDate {

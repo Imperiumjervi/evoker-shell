@@ -3,6 +3,7 @@
 pub mod audio_popup;
 pub mod bar_bottom;
 pub mod bar_common;
+pub mod bar_rail;
 pub mod bar_top;
 pub mod calendar_popup;
 pub mod gallery;

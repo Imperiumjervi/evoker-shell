@@ -34,7 +34,6 @@ pub fn draw_settings(
     let header_h = px_u32(scale, HEADER_H, 18);
     let tab_bar_h = px_u32(scale, TAB_BAR_H, 18);
     let row_h = px_u32(scale, ROW_H, 18);
-    let chip_h = px_u32(scale, CHIP_H, 16);
     let section_h = px_u32(scale, SECTION_H, 12);
     let banner_h = px_u32(scale, BANNER_H, 14);
     let footer_btn_h = px_u32(scale, FOOTER_BTN_H, 18);
@@ -315,107 +314,19 @@ pub fn draw_settings(
             );
         }
         SettingsTab::Bars => {
-            let height_str = format!("{} px", draft.bars.height);
-            draw_stepper_row(
+            draw_bars_tab(
                 pixmap,
                 text_engine,
                 &mut layout,
                 ctx,
-                0,
-                y,
-                "Altura de barras",
-                &height_str,
-                sel == 0,
-                hov,
-            );
-            y = y.saturating_add(row_step);
-
-            let vis_str = if draft.bars.always_visible {
-                "[ON]"
-            } else {
-                "[OFF]"
-            };
-            draw_key_value_row(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                1,
-                y,
-                "Barras siempre visibles",
-                vis_str,
-                sel == 1,
-                hov == Some(SettingsHit::Row(1)),
-                false,
-            );
-            y = y.saturating_add(row_step);
-
-            draw_key_value_row(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                2,
-                y,
-                "Estilo de barras",
-                bar_style_label(draft.bars.style),
-                sel == 2,
-                hov == Some(SettingsHit::Row(2)),
-                false,
-            );
-            y = y.saturating_add(row_step).saturating_add(row_gap_i);
-
-            let _ = draw_text_in_band(
-                pixmap,
-                text_engine,
-                content_x,
-                y,
-                section_h,
-                "Barra superior (módulos):",
-                palette.fg,
-            );
-            y = y
-                .saturating_add(i32::try_from(section_h).unwrap_or(18))
-                .saturating_add(row_gap_i);
-            y = draw_bar_module_grid(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                y,
-                3,
-                &draft.bars.top,
+                palette,
+                scale,
+                draft,
                 sel,
                 hov,
-                chip_h,
-                row_gap_i,
-            );
-            y = y.saturating_add(gap_i);
-
-            let _ = draw_text_in_band(
-                pixmap,
-                text_engine,
-                content_x,
                 y,
                 section_h,
-                "Barra inferior (módulos):",
-                palette.fg,
-            );
-            y = y
-                .saturating_add(i32::try_from(section_h).unwrap_or(18))
-                .saturating_add(row_gap_i);
-            let _ = draw_bar_module_grid(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                y,
-                3 + ALL_BAR_MODULES.len(),
-                &draft.bars.bottom,
-                sel,
-                hov,
-                chip_h,
-                row_gap_i,
+                gap_i,
             );
         }
         SettingsTab::Widgets => {

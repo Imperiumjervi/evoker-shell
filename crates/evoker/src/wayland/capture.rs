@@ -4,8 +4,13 @@ use super::*;
 
 impl WaylandState {
     pub(super) fn mark_bottom_bars_dirty(&mut self) {
+        let target_kind = if self.config.bars.layout.is_vertical() {
+            BarKind::Top
+        } else {
+            BarKind::Bottom
+        };
         for (&(_, kind), entry) in &mut self.surfaces {
-            if kind == BarKind::Bottom {
+            if kind == target_kind {
                 entry.redraw.mark_dirty();
             }
         }

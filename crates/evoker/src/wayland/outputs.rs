@@ -59,7 +59,7 @@ impl WaylandState {
                 }
 
                 for kind in BarKind::ALL {
-                    if !self.bar_visibility.is_visible(kind) {
+                    if !self.bar_visibility.is_visible(kind) || !self.layout_shows_bar(kind) {
                         continue;
                     }
                     if let Err(err) = self.create_bar_surface(id, kind) {

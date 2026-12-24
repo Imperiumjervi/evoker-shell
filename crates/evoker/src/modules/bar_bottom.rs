@@ -6,7 +6,7 @@ use evoker_core::{
     theme::{ComponentState, SemanticColors, Theme},
 };
 
-use super::bar_common::{AccentEdge, CELL_GAP, EDGE_PAD, Painter};
+use super::bar_common::{AccentEdge, Painter};
 use crate::sources::audio::VOLUME_UNAVAILABLE_LABEL;
 
 /// Fallback volume label when no audio backend or default sink is available.
@@ -153,7 +153,7 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     let mut layout = BottomLayout::default();
     let bar_style = view.style;
     let use_separators = bar_style == BarStyle::Modern;
-    let edge = p.px(EDGE_PAD);
+    let edge = p.edge_pad_px();
     let palette = *p.palette;
     let theme = Theme::from_palette(palette);
     let semantic = theme.semantic_colors();
@@ -162,13 +162,9 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
     let error_bg = theme.state_colors(ComponentState::Error).bg;
     let width = p.width();
     let bar_h = p.pixmap.height();
-    let gap = if use_separators {
-        p.px(CELL_GAP).min(2)
-    } else {
-        p.px(CELL_GAP)
-    };
+    let gap = p.gap_px();
     let sep_w = if use_separators {
-        p.separator_width()
+        p.separator_width().max(gap)
     } else {
         gap
     };

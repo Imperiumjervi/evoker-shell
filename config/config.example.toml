@@ -26,6 +26,18 @@ fixed = { bg = "#11161D", surface = "#171F29", chip_bg = "#0A0E14", border = "#2
 height = 28                     # u16, rango 22..36
 always_visible = true           # ocultas solo en fullscreen de niri
 style = "classic"               # "classic" (con cuadros) | "modern" (fiel al boceto, sin cuadros)
+show_border = true              # borde exterior en las barras
+accent_border = false           # usar color de acento (accent1) en el borde exterior
+border_width = 1                # grosor del borde exterior en px (1..3)
+layout = "edge"                 # "edge" | "floating" | "compact" | "top_only" | "bottom_only" | "left_rail" | "right_rail" | "custom"
+margin_x = 12                   # margen horizontal en layouts flotantes/laterales/personalizado (0..240 px)
+margin_y = 8                    # margen vertical en layouts flotantes/laterales/personalizado (0..48 px)
+module_gap = 4                  # espacio entre módulos/celdas en las barras (0..24 px)
+padding_x = 6                   # relleno horizontal interno de celdas y bordes (2..20 px)
+rail_width = 52                 # ancho de barra lateral vertical (40..84 px)
+compact_width_pct = 72          # porcentaje de ancho en layout compacto centrado (40..100)
+show_date = true                # mostrar fecha junto a la hora en el reloj
+rail_compact = false            # modo ultra-compacto en barras laterales (oculta lista de apps y fecha)
 top = ["workspaces", "apps", "clock", "battery", "tray", "power_profile", "power"]
 bottom = ["launcher", "metrics", "volume"]
 

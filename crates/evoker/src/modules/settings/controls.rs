@@ -486,6 +486,31 @@ pub(super) fn toggle_widget_kind(list: &mut Vec<WidgetKind>, kind: WidgetKind) {
     }
 }
 
+pub(super) fn cycle_bar_layout(current: BarLayout, dir: i32) -> BarLayout {
+    let all = BarLayout::ALL;
+    let pos = all.iter().position(|&l| l == current).unwrap_or(0);
+    let next = if dir < 0 {
+        (pos + all.len() - 1) % all.len()
+    } else {
+        (pos + 1) % all.len()
+    };
+    all[next]
+}
+
+#[must_use]
+pub(super) const fn bar_layout_label(layout: BarLayout) -> &'static str {
+    match layout {
+        BarLayout::Edge => "borde completo",
+        BarLayout::Floating => "flotante",
+        BarLayout::Compact => "compacto centrado",
+        BarLayout::TopOnly => "solo superior",
+        BarLayout::BottomOnly => "solo inferior",
+        BarLayout::LeftRail => "lateral izquierdo",
+        BarLayout::RightRail => "lateral derecho",
+        BarLayout::Custom => "personalizado",
+    }
+}
+
 #[must_use]
 pub(super) const fn bar_style_label(style: BarStyle) -> &'static str {
     match style {

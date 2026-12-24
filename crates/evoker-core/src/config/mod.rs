@@ -224,6 +224,9 @@ pub enum MetricsMode {
     Off,
 }
 
+mod bars;
+pub use self::bars::*;
+
 /// Visual chrome style for top and bottom bars (`classic` = boxed TUI chips, `modern` = boceto flush + thin separators).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -320,6 +323,18 @@ pub struct BarsConfig {
     pub height: u16,
     pub always_visible: bool,
     pub style: BarStyle,
+    pub show_border: bool,
+    pub accent_border: bool,
+    pub border_width: u16,
+    pub layout: BarLayout,
+    pub margin_x: u16,
+    pub margin_y: u16,
+    pub module_gap: u16,
+    pub padding_x: u16,
+    pub rail_width: u16,
+    pub compact_width_pct: u16,
+    pub show_date: bool,
+    pub rail_compact: bool,
     pub top: Vec<BarModule>,
     pub bottom: Vec<BarModule>,
 }
@@ -330,6 +345,18 @@ impl Default for BarsConfig {
             height: BAR_HEIGHT_DEFAULT_PX,
             always_visible: true,
             style: BarStyle::Classic,
+            show_border: true,
+            accent_border: false,
+            border_width: BAR_BORDER_WIDTH_DEFAULT,
+            layout: BarLayout::Edge,
+            margin_x: u16::try_from(BAR_FLOATING_MARGIN_X).unwrap_or(12),
+            margin_y: u16::try_from(BAR_FLOATING_MARGIN_Y).unwrap_or(8),
+            module_gap: BAR_MODULE_GAP_DEFAULT,
+            padding_x: BAR_PADDING_X_DEFAULT,
+            rail_width: u16::try_from(BAR_RAIL_WIDTH_PX).unwrap_or(52),
+            compact_width_pct: BAR_COMPACT_WIDTH_PCT_DEFAULT,
+            show_date: true,
+            rail_compact: false,
             top: vec![
                 BarModule::Workspaces,
                 BarModule::Apps,

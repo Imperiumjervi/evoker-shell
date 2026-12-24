@@ -2,7 +2,180 @@
 
 use super::*;
 
+/// Pure layer-shell geometry computed for one `(BarLayout, BarKind)` surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BarSurfaceGeometry {
+    pub anchor: Anchor,
+    /// Margins `(top, right, bottom, left)`.
+    pub margin: (i32, i32, i32, i32),
+    /// Requested logical `(width, height)` (`0` asks compositor to stretch along anchored axis).
+    pub size: (u32, u32),
+    pub exclusive_zone: i32,
+}
+
+/// Computes the exact layer-shell geometry for a bar surface given `bars`, `kind`, and output width.
+#[must_use]
+pub(crate) fn compute_bar_geometry(
+    bars: &BarsConfig,
+    kind: BarKind,
+    output_logical_w: Option<u32>,
+) -> BarSurfaceGeometry {
+    let h = u32::from(bars.height);
+    let hi = i32::from(bars.height);
+    let my = i32::from(bars.margin_y);
+    let mx = i32::from(bars.margin_x);
+
+    match (bars.layout, kind) {
+        (BarLayout::Edge, BarKind::Top) => BarSurfaceGeometry {
+            anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            margin: (0, 0, 0, 0),
+            size: (0, h),
+            exclusive_zone: hi,
+        },
+        (BarLayout::Edge, BarKind::Bottom) => BarSurfaceGeometry {
+            anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+            margin: (0, 0, 0, 0),
+            size: (0, h),
+            exclusive_zone: hi,
+        },
+        (BarLayout::Floating | BarLayout::TopOnly | BarLayout::Custom, BarKind::Top) => {
+            BarSurfaceGeometry {
+                anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+                margin: (my, mx, 0, mx),
+                size: (0, h),
+                exclusive_zone: hi.saturating_add(my),
+            }
+        }
+        (BarLayout::Floating | BarLayout::BottomOnly | BarLayout::Custom, BarKind::Bottom) => {
+            BarSurfaceGeometry {
+                anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                margin: (0, mx, my, mx),
+                size: (0, h),
+                exclusive_zone: hi.saturating_add(my),
+            }
+        }
+        (BarLayout::Compact, BarKind::Top) => {
+            let w = compact_bar_width(output_logical_w, bars.compact_width_pct);
+            BarSurfaceGeometry {
+                anchor: Anchor::TOP,
+                margin: (my, 0, 0, 0),
+                size: (w, h),
+                exclusive_zone: hi.saturating_add(my),
+            }
+        }
+        (BarLayout::Compact, BarKind::Bottom) => {
+            let w = compact_bar_width(output_logical_w, bars.compact_width_pct);
+            BarSurfaceGeometry {
+                anchor: Anchor::BOTTOM,
+                margin: (0, 0, my, 0),
+                size: (w, h),
+                exclusive_zone: hi.saturating_add(my),
+            }
+        }
+        (BarLayout::LeftRail, BarKind::Top) => {
+            let rw = u32::from(bars.rail_width);
+            BarSurfaceGeometry {
+                anchor: Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM,
+                margin: (my, 0, my, mx),
+                size: (rw, 0),
+                exclusive_zone: i32::from(bars.rail_width).saturating_add(mx),
+            }
+        }
+        (BarLayout::RightRail, BarKind::Top) => {
+            let rw = u32::from(bars.rail_width);
+            BarSurfaceGeometry {
+                anchor: Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
+                margin: (my, mx, my, 0),
+                size: (rw, 0),
+                exclusive_zone: i32::from(bars.rail_width).saturating_add(mx),
+            }
+        }
+        // Unused pairs (omitted by `layout_shows_bar`, safe fallback if ever queried).
+        (BarLayout::BottomOnly, BarKind::Top) => BarSurfaceGeometry {
+            anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+            margin: (my, mx, 0, mx),
+            size: (0, h),
+            exclusive_zone: 0,
+        },
+        (BarLayout::TopOnly | BarLayout::LeftRail | BarLayout::RightRail, BarKind::Bottom) => {
+            BarSurfaceGeometry {
+                anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                margin: (0, mx, my, mx),
+                size: (0, h),
+                exclusive_zone: 0,
+            }
+        }
+    }
+}
+
+fn compact_bar_width(output_logical_w: Option<u32>, width_pct: u16) -> u32 {
+    let out_w = output_logical_w.unwrap_or(1920);
+    let max_fit = out_w.saturating_sub(24).max(320);
+    let pct = u32::from(width_pct.clamp(40, 100));
+    let target = (out_w.saturating_mul(pct)) / 100;
+    target.clamp(320.min(max_fit), max_fit)
+}
+
 impl WaylandState {
+    #[must_use]
+    pub(super) fn layout_shows_bar(&self, kind: BarKind) -> bool {
+        match (self.config.bars.layout, kind) {
+            (BarLayout::Custom, BarKind::Top) => !self.config.bars.top.is_empty(),
+            (BarLayout::Custom, BarKind::Bottom) => !self.config.bars.bottom.is_empty(),
+            (layout, BarKind::Top) => layout.shows_top(),
+            (layout, BarKind::Bottom) => layout.shows_bottom(),
+        }
+    }
+
+    #[must_use]
+    pub(super) fn effective_top_bar_inset(&self) -> i32 {
+        if self.bar_visibility.is_visible(BarKind::Top) && self.layout_shows_bar(BarKind::Top) {
+            self.config
+                .bars
+                .layout
+                .top_inset_px(self.config.bars.height, self.config.bars.margin_y)
+        } else {
+            0
+        }
+    }
+
+    #[must_use]
+    pub(super) fn effective_bottom_bar_inset(&self) -> i32 {
+        if self.bar_visibility.is_visible(BarKind::Bottom) && self.layout_shows_bar(BarKind::Bottom)
+        {
+            self.config
+                .bars
+                .layout
+                .bottom_inset_px(self.config.bars.height, self.config.bars.margin_y)
+        } else {
+            0
+        }
+    }
+
+    #[must_use]
+    pub(super) fn effective_left_bar_inset(&self) -> i32 {
+        if self.bar_visibility.is_visible(BarKind::Top) && self.layout_shows_bar(BarKind::Top) {
+            self.config
+                .bars
+                .layout
+                .left_inset_px(self.config.bars.rail_width, self.config.bars.margin_x)
+        } else {
+            0
+        }
+    }
+
+    #[must_use]
+    pub(super) fn effective_right_bar_inset(&self) -> i32 {
+        if self.bar_visibility.is_visible(BarKind::Top) && self.layout_shows_bar(BarKind::Top) {
+            self.config
+                .bars
+                .layout
+                .right_inset_px(self.config.bars.rail_width, self.config.bars.margin_x)
+        } else {
+            0
+        }
+    }
+
     pub(super) fn handle_bar_toggle(&mut self, target: Option<BarTarget>) -> IpcResponse {
         let visible = self.bar_visibility.toggle(target);
         match self.sync_bar_surfaces() {
@@ -14,13 +187,13 @@ impl WaylandState {
         }
     }
 
-    /// Creates or destroys per-output bar surfaces to match [`BarVisibility`]
+    /// Creates or destroys per-output bar surfaces to match [`BarVisibility`] and [`BarLayout`]
     /// (destroying a layer surface releases its exclusive zone).
     pub(super) fn sync_bar_surfaces(&mut self) -> Result<(), ShmError> {
         let ids: Vec<u64> = self.wl_outputs.keys().copied().collect();
         for id in ids {
             for kind in BarKind::ALL {
-                let want = self.bar_visibility.is_visible(kind);
+                let want = self.bar_visibility.is_visible(kind) && self.layout_shows_bar(kind);
                 let has = self.surfaces.contains_key(&(id, kind));
                 if want && !has {
                     self.create_bar_surface(id, kind)?;
@@ -32,25 +205,25 @@ impl WaylandState {
         Ok(())
     }
 
-    /// Re-applies configured bar height/exclusive zone to live surfaces (config reload).
+    /// Re-applies configured bar layout, height, margins, and exclusive zone to live surfaces.
     pub(super) fn apply_bar_geometry(&mut self) {
-        let height = u32::from(self.config.bars.height);
-        let zone = i32::try_from(height).unwrap_or(28);
-        for entry in self.surfaces.values_mut() {
-            if let Some(ref layer) = entry.layer {
-                layer.set_size(0, height);
-                layer.set_exclusive_zone(zone);
-                layer.commit();
-            }
-            entry.redraw.mark_dirty();
-        }
+        // Recreate bar surfaces cleanly so anchor/orientation switches (e.g. horizontal <-> LeftRail
+        // or Edge <-> Compact) always get a fresh configure sequence from the compositor.
+        self.surfaces.clear();
+        self.bar_top_layouts.clear();
+        self.bar_bottom_layouts.clear();
+        let _ = self.sync_bar_surfaces();
     }
 
     pub(super) fn create_bar_surface(&mut self, id: u64, kind: BarKind) -> Result<(), ShmError> {
         let Some(output) = self.wl_outputs.get(&id).cloned() else {
             return Ok(());
         };
-        let scale = self.tracker.get(id).map(|o| o.scale).unwrap_or_default();
+        let (scale, logical_w) = self
+            .tracker
+            .get(id)
+            .map(|o| (o.scale, o.logical_size.map(|(w, _)| w)))
+            .unwrap_or_default();
         let qh = self.qh.clone();
         let canvas = ShmCanvas::new(&self.shm)?;
         let wl_surface = self.compositor.create_surface(&qh);
@@ -63,7 +236,7 @@ impl WaylandState {
                 (None, None)
             };
 
-        let height = u32::from(self.config.bars.height);
+        let geom = compute_bar_geometry(&self.config.bars, kind, logical_w);
         let layer = self.layer_shell.create_layer_surface(
             &qh,
             wl_surface,
@@ -71,12 +244,10 @@ impl WaylandState {
             Some(evoker_core::namespace(kind.surface_name())),
             Some(&output),
         );
-        layer.set_anchor(match kind {
-            BarKind::Top => Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
-            BarKind::Bottom => Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-        });
-        layer.set_size(0, height);
-        layer.set_exclusive_zone(i32::try_from(height).unwrap_or(28));
+        layer.set_anchor(geom.anchor);
+        layer.set_margin(geom.margin.0, geom.margin.1, geom.margin.2, geom.margin.3);
+        layer.set_size(geom.size.0, geom.size.1);
+        layer.set_exclusive_zone(geom.exclusive_zone);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.commit();
 

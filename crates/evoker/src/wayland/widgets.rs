@@ -115,16 +115,8 @@ impl WaylandState {
             .get(output_id)
             .and_then(|o| o.logical_size)
             .unwrap_or((1920, 1080));
-        let top_inset = if self.bar_visibility.is_visible(BarKind::Top) {
-            i32::from(self.config.bars.height)
-        } else {
-            0
-        };
-        let bottom_inset = if self.bar_visibility.is_visible(BarKind::Bottom) {
-            i32::from(self.config.bars.height)
-        } else {
-            0
-        };
+        let top_inset = self.effective_top_bar_inset();
+        let bottom_inset = self.effective_bottom_bar_inset();
         (out_w, out_h, top_inset, bottom_inset)
     }
 
@@ -148,13 +140,19 @@ impl WaylandState {
             .saturating_sub(bottom_inset)
             .saturating_sub(hi)
             .saturating_sub(my);
-        let right_x = out_wi.saturating_sub(wi).saturating_sub(mx);
+        let left_inset = self.effective_left_bar_inset();
+        let right_inset = self.effective_right_bar_inset();
+        let left_x = left_inset.saturating_add(mx);
+        let right_x = out_wi
+            .saturating_sub(right_inset)
+            .saturating_sub(wi)
+            .saturating_sub(mx);
         let (raw_x, raw_y) = match kind {
-            WidgetKind::Pomodoro => (mx, top_y),
+            WidgetKind::Pomodoro => (left_x, top_y),
             WidgetKind::Notes => (right_x, top_y),
             WidgetKind::Ping => (right_x, bottom_y),
             WidgetKind::NowPlaying => (
-                mx,
+                left_x,
                 top_y
                     .saturating_add(i32::try_from(POMODORO_HEIGHT).unwrap_or(136))
                     .saturating_add(my),

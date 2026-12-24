@@ -1,3 +1,8 @@
+use evoker_core::config::{
+    BAR_COMPACT_WIDTH_PCT_STEP, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BAR_MARGIN_X_STEP,
+    BAR_MARGIN_Y_STEP, BAR_MODULE_GAP_STEP, BAR_PADDING_X_STEP, BAR_RAIL_WIDTH_STEP, BarStyle,
+};
+
 use super::*;
 use crate::render::new_opaque_pixmap;
 
@@ -34,13 +39,14 @@ fn navigation_tabs_and_rows_work() {
 fn toggles_preserve_deterministic_order() {
     let mut st = SettingsState::new(Config::default());
     st.select_tab(SettingsTab::Bars);
-    // Toggle bars.always_visible (row 1).
-    st.move_down();
-    assert!(st.draft().bars.always_visible);
-    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
-    assert!(!st.draft().bars.always_visible);
+    // Row 0: cycle bars.layout backwards into Custom, then forward back to Edge.
+    assert_eq!(st.draft().bars.layout, BarLayout::Edge);
+    assert_eq!(st.press_left(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.layout, BarLayout::Custom);
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.layout, BarLayout::Edge);
 
-    // Toggle bars.style (row 2): Classic -> Modern -> Classic.
+    // Row 1: toggle bars.style Classic -> Modern -> Classic.
     st.move_down();
     assert_eq!(st.draft().bars.style, BarStyle::Classic);
     assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
@@ -48,7 +54,59 @@ fn toggles_preserve_deterministic_order() {
     assert_eq!(st.press_right(), SettingsOutcome::Redraw);
     assert_eq!(st.draft().bars.style, BarStyle::Classic);
 
-    // Toggle Workspaces off then on in bars.top (row 3).
+    // Step height (2), rail_width (3), margin_x (4), margin_y (5), module_gap (6),
+    // padding_x (7), compact_width_pct (8), border_width (9).
+    st.move_down();
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.height, 29);
+    st.move_down();
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.rail_width, 52 + BAR_RAIL_WIDTH_STEP);
+    st.move_down();
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.margin_x, 12 + BAR_MARGIN_X_STEP);
+    st.move_down();
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.margin_y, 8 + BAR_MARGIN_Y_STEP);
+    st.move_down();
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.module_gap, 4 + BAR_MODULE_GAP_STEP);
+    st.move_down();
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.padding_x, 6 + BAR_PADDING_X_STEP);
+    st.move_down();
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(
+        st.draft().bars.compact_width_pct,
+        72 + BAR_COMPACT_WIDTH_PCT_STEP
+    );
+    st.move_down();
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.border_width, 2);
+
+    // Toggle always_visible (10), show_border (11), accent_border (12), show_date (13), rail_compact (14).
+    st.move_down();
+    assert!(st.draft().bars.always_visible);
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert!(!st.draft().bars.always_visible);
+    st.move_down();
+    assert!(st.draft().bars.show_border);
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert!(!st.draft().bars.show_border);
+    st.move_down();
+    assert!(!st.draft().bars.accent_border);
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert!(st.draft().bars.accent_border);
+    st.move_down();
+    assert!(st.draft().bars.show_date);
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert!(!st.draft().bars.show_date);
+    st.move_down();
+    assert!(!st.draft().bars.rail_compact);
+    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
+    assert!(st.draft().bars.rail_compact);
+
+    // Toggle Workspaces off then on in bars.top (row 15).
     st.move_down();
     assert!(st.draft().bars.top.contains(&BarModule::Workspaces));
     assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
@@ -105,14 +163,14 @@ fn steppers_clamp_to_config_bounds() {
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.profile, PaletteProfile::Auto);
 
-    // Bars -> height (row 0)
+    // Bars -> height (row 2)
     st.select_tab(SettingsTab::Bars);
     for _ in 0..40 {
-        st.click(SettingsHit::StepDec(0));
+        st.click(SettingsHit::StepDec(2));
     }
     assert_eq!(st.draft().bars.height, BAR_HEIGHT_MIN);
     for _ in 0..40 {
-        st.click(SettingsHit::StepInc(0));
+        st.click(SettingsHit::StepInc(2));
     }
     assert_eq!(st.draft().bars.height, BAR_HEIGHT_MAX);
 

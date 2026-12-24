@@ -7,7 +7,7 @@ use evoker_core::{
     theme::{ComponentState, SemanticColors, Theme, contrast_fg_on},
 };
 
-use super::bar_common::{AccentEdge, CELL_GAP, EDGE_PAD, Painter};
+use super::bar_common::{AccentEdge, Painter};
 use super::tray_popup::draw_icon_mask;
 use crate::render::{fill_rect, stroke_rect_border};
 use crate::sources::niri::{AppView, WorkspaceView};
@@ -19,9 +19,11 @@ const APP_MIN_W: f32 = 42.0;
 const TRAY_CELL_W: f32 = 22.0;
 const TRAY_ICON_LOGICAL_PX: f32 = 16.0;
 
-/// Interactive target inside `evoker:bar-top`.
+/// Interactive target inside `evoker:bar-top` (and vertical rails).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopHitTarget {
+    /// Launcher button on vertical rails (`LeftRail` / `RightRail`).
+    Launcher,
     Workspace(u64),
     App(u64),
     /// Clock (plus optional cached weather) opening `evoker:calendar`.
@@ -30,12 +32,27 @@ pub enum TopHitTarget {
     TrayItem(usize),
     /// `+N` overflow chip opening `[ TRAY · +N OCULTOS ]`.
     TrayOverflow,
+    /// Compact media button on vertical rails opening `evoker:media`.
+    Media,
+    /// Compact metrics button on vertical rails opening `evoker:metrics`.
+    Metrics,
+    /// Compact volume button on vertical rails opening `evoker:audio` (scroll/middle-click supported).
+    Volume,
     /// Compact `PWR` / `BAL` / `PRF` indicator opening `evoker:power-profile`.
     PowerProfile,
     /// Compact `PANEL` button opening `evoker:quick`.
     QuickPanel,
     /// Compact power button opening `evoker:power`.
     Power,
+}
+
+/// Strips the leading date token from `"DD/MM HH:MM"` when `show_date` is `false`.
+#[must_use]
+pub fn clock_display_text(clock: &str, show_date: bool) -> &str {
+    if show_date {
+        return clock;
+    }
+    clock.split_whitespace().last().unwrap_or(clock)
 }
 
 /// Label of the compact Quick Panel button in modern boceto style.
@@ -358,12 +375,8 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
     let mut layout = TopLayout::default();
     let bar_style = view.style;
     let use_separators = bar_style == BarStyle::Modern;
-    let edge = p.px(EDGE_PAD);
-    let gap = if use_separators {
-        p.px(CELL_GAP).min(2)
-    } else {
-        p.px(CELL_GAP)
-    };
+    let edge = p.edge_pad_px();
+    let gap = p.gap_px();
     let bar_h = p.pixmap.height();
     let palette = *p.palette;
     let semantic = Theme::from_palette(palette).semantic_colors();

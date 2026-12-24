@@ -16,6 +16,7 @@ use crate::wayland::output::ScaleFactor;
 /// Logical gap between cells.
 pub const CELL_GAP: f32 = 4.0;
 /// Logical padding at the bar edges.
+#[allow(dead_code)]
 pub const EDGE_PAD: f32 = 6.0;
 /// Logical horizontal slot width occupied by a thin vertical separator (`1 px` line + padding).
 pub const SEPARATOR_SLOT_W: f32 = 9.0;
@@ -152,6 +153,11 @@ pub struct Painter<'a> {
     text: &'a mut TextEngine,
     pub palette: &'a Palette,
     scale: ScaleFactor,
+    cell_gap_logical: f32,
+    cell_pad_x_logical: f32,
+    show_border: bool,
+    accent_border: bool,
+    border_width_logical: u16,
 }
 
 impl<'a> Painter<'a> {
@@ -166,7 +172,49 @@ impl<'a> Painter<'a> {
             text,
             palette,
             scale,
+            cell_gap_logical: CELL_GAP,
+            cell_pad_x_logical: CELL_PAD_X,
+            show_border: true,
+            accent_border: false,
+            border_width_logical: 1,
         }
+    }
+
+    /// Overrides the logical spacing between bar cells/modules (from `bars.module_gap`).
+    pub fn set_cell_gap(&mut self, logical_gap: f32) {
+        self.cell_gap_logical = logical_gap.max(0.0);
+    }
+
+    /// Overrides horizontal inner padding for cells and bar edges (from `bars.padding_x`).
+    pub fn set_padding_x(&mut self, logical_pad_x: f32) {
+        self.cell_pad_x_logical = logical_pad_x.clamp(2.0, 20.0);
+    }
+
+    /// Controls whether the outer bar border frame is painted (from `bars.show_border`).
+    pub fn set_show_border(&mut self, show: bool) {
+        self.show_border = show;
+    }
+
+    /// Uses `palette.accent1` instead of `palette.border` for the outer bar frame.
+    pub fn set_accent_border(&mut self, accent: bool) {
+        self.accent_border = accent;
+    }
+
+    /// Sets outer border thickness in logical pixels (`1..=3`).
+    pub fn set_border_width(&mut self, width_logical: u16) {
+        self.border_width_logical = width_logical.clamp(1, 3);
+    }
+
+    /// Configured physical spacing between cells/modules.
+    #[must_use]
+    pub fn gap_px(&self) -> i32 {
+        self.px(self.cell_gap_logical)
+    }
+
+    /// Configured physical horizontal edge padding.
+    #[must_use]
+    pub fn edge_pad_px(&self) -> i32 {
+        self.px(self.cell_pad_x_logical)
     }
 
     /// Logical → physical pixels (snapped, never negative).
@@ -180,24 +228,27 @@ impl<'a> Painter<'a> {
         i32::try_from(self.pixmap.width()).unwrap_or(i32::MAX)
     }
 
-    /// Fills the bar with `palette.bg` and a crisp `1 px` outer border.
+    /// Fills the bar with `palette.bg` and optional crisp outer border.
     pub fn paint_frame(&mut self) {
         let (w, h) = (self.pixmap.width(), self.pixmap.height());
         fill_rect(self.pixmap, 0, 0, w, h, self.palette.bg);
-        stroke_rect_border(
-            self.pixmap,
-            0,
-            0,
-            w,
-            h,
-            self.scale.border_width_px(),
-            self.palette.border,
-        );
+        if self.show_border {
+            let bw = self
+                .scale
+                .border_width_px()
+                .saturating_mul(u32::from(self.border_width_logical));
+            let color = if self.accent_border {
+                self.palette.accent1
+            } else {
+                self.palette.border
+            };
+            stroke_rect_border(self.pixmap, 0, 0, w, h, bw, color);
+        }
     }
 
     fn cell_width(&mut self, text: &str, min_w_px: i32) -> (i32, crate::render::text::ShapedLine) {
         let shaped = self.text.shape_line(text);
-        let pad = self.px(CELL_PAD_X).max(1);
+        let pad = self.px(self.cell_pad_x_logical).max(1);
         let text_w = i32::try_from(shaped.width_px).unwrap_or(i32::MAX / 4);
         let w = text_w.saturating_add(pad.saturating_mul(2)).max(min_w_px);
         (w, shaped)
@@ -243,7 +294,11 @@ impl<'a> Painter<'a> {
         accent: Option<(AccentEdge, Rgb)>,
     ) -> (i32, u32) {
         let bar_h = self.pixmap.height();
-        let border = self.scale.border_width_px();
+        let border = if self.show_border {
+            self.scale.border_width_px()
+        } else {
+            0
+        };
         let inner_y = if bar_h > border.saturating_mul(2) {
             border
         } else {
@@ -303,7 +358,7 @@ impl<'a> Painter<'a> {
         fill: Option<Rgb>,
         accent: Option<(AccentEdge, Rgb)>,
     ) -> i32 {
-        let pad = self.px(CELL_PAD_X).max(1);
+        let pad = self.px(self.cell_pad_x_logical).max(1);
         let mut shaped_segs = Vec::with_capacity(segments.len());
         let mut text_w = 0i32;
         for &(seg, fg) in segments {
@@ -419,7 +474,7 @@ impl<'a> Painter<'a> {
 
     /// Width a multi-segment colored cell would occupy.
     pub fn measure_segments(&mut self, segments: &[(&str, Rgb)], min_w_px: i32) -> i32 {
-        let pad = self.px(CELL_PAD_X).max(1);
+        let pad = self.px(self.cell_pad_x_logical).max(1);
         let mut text_w = 0i32;
         for (seg, _) in segments {
             if seg.is_empty() {
@@ -440,7 +495,7 @@ impl<'a> Painter<'a> {
         segments: &[(&str, Rgb)],
         colors: CellColors,
     ) -> i32 {
-        let pad = self.px(CELL_PAD_X).max(1);
+        let pad = self.px(self.cell_pad_x_logical).max(1);
         let mut shaped_segs = Vec::with_capacity(segments.len());
         let mut text_w = 0i32;
         for &(seg, fg) in segments {
