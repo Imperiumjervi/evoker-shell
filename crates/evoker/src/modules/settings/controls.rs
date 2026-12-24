@@ -489,31 +489,41 @@ pub(super) fn toggle_widget_kind(list: &mut Vec<WidgetKind>, kind: WidgetKind) {
 #[must_use]
 pub(super) const fn bar_module_label(module: BarModule) -> &'static str {
     match module {
-        BarModule::Workspaces => "workspaces",
+        BarModule::Workspaces => "espacios",
         BarModule::Apps => "apps",
-        BarModule::Clock => "clock",
-        BarModule::Battery => "battery",
-        BarModule::Launcher => "launcher",
-        BarModule::Metrics => "metrics",
-        BarModule::Volume => "volume",
-        BarModule::Tray => "tray",
-        BarModule::PowerProfile => "profile",
-        BarModule::Power => "power",
+        BarModule::Clock => "reloj",
+        BarModule::Battery => "batería",
+        BarModule::Launcher => "lanzador",
+        BarModule::Metrics => "métricas",
+        BarModule::Volume => "volumen",
+        BarModule::Tray => "bandeja",
+        BarModule::PowerProfile => "energía",
+        BarModule::Power => "apagado",
+    }
+}
+
+#[must_use]
+pub(super) const fn widget_kind_label(kind: WidgetKind) -> &'static str {
+    match kind {
+        WidgetKind::Pomodoro => "Pomodoro",
+        WidgetKind::Notes => "Notas",
+        WidgetKind::Ping => "Ping de red",
+        WidgetKind::NowPlaying => "Música (MPRIS)",
     }
 }
 
 #[must_use]
 pub(super) const fn palette_mode_label(mode: PaletteMode) -> &'static str {
     match mode {
-        PaletteMode::Auto => "auto",
-        PaletteMode::Fixed => "fixed",
+        PaletteMode::Auto => "automático",
+        PaletteMode::Fixed => "fijo",
     }
 }
 
 #[must_use]
 pub(super) const fn palette_scheme_label(scheme: PaletteScheme) -> &'static str {
     match scheme {
-        PaletteScheme::Auto => "auto",
+        PaletteScheme::Auto => "automático",
         PaletteScheme::Dark => "oscuro",
         PaletteScheme::Light => "claro",
     }
@@ -532,16 +542,16 @@ pub(super) const fn palette_profile_label(profile: PaletteProfile) -> &'static s
 #[must_use]
 pub(super) const fn animations_mode_label(mode: AnimationsMode) -> &'static str {
     match mode {
-        AnimationsMode::Short => "short",
-        AnimationsMode::Off => "off",
+        AnimationsMode::Short => "suaves",
+        AnimationsMode::Off => "desactivadas",
     }
 }
 
 #[must_use]
 pub(super) const fn rec_audio_label(mode: RecAudioMode) -> &'static str {
     match mode {
-        RecAudioMode::None => "none",
-        RecAudioMode::System => "system",
-        RecAudioMode::Mic => "mic",
+        RecAudioMode::None => "ninguno",
+        RecAudioMode::System => "sistema",
+        RecAudioMode::Mic => "micrófono",
     }
 }
