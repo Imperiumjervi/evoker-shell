@@ -1,4 +1,5 @@
 mod app;
+mod cli;
 mod ipc_client;
 mod ipc_server;
 mod modules;
@@ -27,6 +28,9 @@ USAGE:
 COMMANDS:
     daemon      Start the Evoker daemon (default when no command is given)
     ctl         Control a running Evoker daemon (use `evoker ctl --help`)
+    restart     Restart Evoker cleanly (respecting niri-shell-switcher)
+    update      Check or install verified GitHub Releases updates
+    fixer       Run diagnostics for logs, socket, config, fonts, D-Bus, and PAM
 
 OPTIONS:
     -h, --help     Show this help message
@@ -90,9 +94,15 @@ SUBCOMMANDS:
 enum Command {
     Daemon,
     Ctl(IpcRequest),
+    Restart(cli::RestartArgs),
+    Update(cli::UpdateArgs),
+    Fixer(cli::FixerArgs),
     MainHelp,
     DaemonHelp,
     CtlHelp,
+    RestartHelp,
+    UpdateHelp,
+    FixerHelp,
     Version,
 }
 
@@ -110,7 +120,13 @@ where
         ["--version"] | ["-V"] => Ok(Command::Version),
         ["daemon", "--help"] | ["daemon", "-h"] => Ok(Command::DaemonHelp),
         ["ctl", "--help"] | ["ctl", "-h"] => Ok(Command::CtlHelp),
+        ["restart", "--help"] | ["restart", "-h"] => Ok(Command::RestartHelp),
+        ["update", "--help"] | ["update", "-h"] => Ok(Command::UpdateHelp),
+        ["fixer", "--help"] | ["fixer", "-h"] => Ok(Command::FixerHelp),
         ["ctl", rest @ ..] => ipc_client::parse_ctl_subcommand(rest).map(Command::Ctl),
+        ["restart", rest @ ..] => cli::parse_restart_args(rest).map(Command::Restart),
+        ["update", rest @ ..] => cli::parse_update_args(rest).map(Command::Update),
+        ["fixer", rest @ ..] => cli::parse_fixer_args(rest).map(Command::Fixer),
         other => Err(format!(
             "invalid arguments: {} (try `evoker --help`)",
             other.join(" ")
@@ -294,6 +310,18 @@ fn main() -> ExitCode {
             let _ = write!(stdout, "{CTL_HELP}");
             ExitCode::from(0)
         }
+        Ok(Command::RestartHelp) => {
+            let _ = write!(stdout, "{}", cli::RESTART_HELP);
+            ExitCode::from(0)
+        }
+        Ok(Command::UpdateHelp) => {
+            let _ = write!(stdout, "{}", cli::UPDATE_HELP);
+            ExitCode::from(0)
+        }
+        Ok(Command::FixerHelp) => {
+            let _ = write!(stdout, "{}", cli::FIXER_HELP);
+            ExitCode::from(0)
+        }
         Ok(Command::Version) => {
             let _ = writeln!(
                 stdout,
@@ -302,6 +330,15 @@ fn main() -> ExitCode {
                 env!("CARGO_PKG_VERSION")
             );
             ExitCode::from(0)
+        }
+        Ok(Command::Restart(args)) => {
+            ExitCode::from(cli::restart::run_restart(args, &mut stdout, &mut stderr))
+        }
+        Ok(Command::Update(args)) => {
+            ExitCode::from(cli::update::run_update(args, &mut stdout, &mut stderr))
+        }
+        Ok(Command::Fixer(args)) => {
+            ExitCode::from(cli::fixer::run_fixer(args, &mut stdout, &mut stderr))
         }
         Ok(Command::Ctl(request)) => {
             let xdg_runtime = env::var_os("XDG_RUNTIME_DIR")

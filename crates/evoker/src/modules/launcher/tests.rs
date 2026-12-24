@@ -425,3 +425,95 @@ fn shell_and_web_prefixes_and_url_encoding() {
         "https://duckduckgo.com/?q=a%2Bb%26c%3D1"
     );
 }
+
+#[test]
+fn ipc_prefix_catalog_filtering_custom_commands_and_opaque_render() -> Result<(), String> {
+    use evoker_core::ipc::{IpcRequest, NotesAction, SettingsAction, WidgetAction};
+
+    // Every built-in preset must parse cleanly through `parse_ctl_subcommand`.
+    for preset in super::IPC_COMMAND_PRESETS {
+        super::parse_ipc_command_line(preset.command)
+            .map_err(|err| format!("preset `{}` inválido: {err}", preset.command))?;
+    }
+
+    let mut state = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
+
+    // Bare `:` lists all built-in presets and selects the first (`settings`).
+    assert!(state.push_text(":"));
+    assert_eq!(state.match_count(), super::IPC_COMMAND_PRESETS.len());
+    assert_eq!(
+        state.activate(),
+        Some(LauncherSelection::IpcCommand(IpcRequest::Settings {
+            action: SettingsAction::Toggle,
+        }))
+    );
+
+    // Navigation and scrolling work across IPC command matches.
+    assert!(state.move_down());
+    assert_eq!(state.selected_index(), 1);
+    assert!(state.scroll_rows(2));
+    assert_eq!(state.scroll_offset(), 2);
+
+    // Filtering by Spanish description matches (`bloquear` -> `lock`).
+    let mut desc_state = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
+    assert!(desc_state.push_text(":bloquear"));
+    assert_eq!(desc_state.match_count(), 1);
+    assert_eq!(
+        desc_state.activate(),
+        Some(LauncherSelection::IpcCommand(IpcRequest::Lock))
+    );
+
+    // Custom quoted IPC command not in preset list parses and activates directly.
+    let mut custom = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
+    assert!(custom.push_text(":wallpaper set \"/tmp/mi fondo.png\""));
+    assert_eq!(custom.match_count(), 1);
+    assert_eq!(
+        custom.activate(),
+        Some(LauncherSelection::IpcCommand(IpcRequest::WallpaperSet {
+            path: "/tmp/mi fondo.png".to_owned(),
+        }))
+    );
+
+    let mut notes = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
+    assert!(notes.push_text(":widget notes add comprar pan"));
+    assert_eq!(
+        notes.activate(),
+        Some(LauncherSelection::IpcCommand(IpcRequest::Widget {
+            action: WidgetAction::Notes {
+                action: NotesAction::Add {
+                    text: "comprar pan".to_owned(),
+                },
+            },
+        }))
+    );
+
+    // Unknown or unclosed-quote IPC command yields 0 matches and refuses activation.
+    let mut invalid = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
+    assert!(invalid.push_text(":comando-inexistente"));
+    assert_eq!(invalid.match_count(), 0);
+    assert_eq!(invalid.activate(), None);
+    assert!(super::split_ipc_args("wallpaper set \"sin cerrar").is_err());
+
+    // Opaque rendering + hit-testing in `:` IPC mode.
+    let mut log = Vec::new();
+    if let Ok(mut engine) = TextEngine::load_default(&mut log) {
+        let palette = Palette::fallback_accessible();
+        let mut pixmap = new_opaque_pixmap(LAUNCHER_WIDTH, LAUNCHER_HEIGHT, palette.bg)
+            .map_err(|err| format!("pixmap allocation failed: {err}"))?;
+        let layout = draw_launcher(
+            &mut pixmap,
+            &mut engine,
+            &state,
+            &palette,
+            ScaleFactor::default(),
+        );
+        assert!(pixmap.pixels().iter().all(|px| px.alpha() == 255));
+        assert!(
+            layout
+                .regions
+                .iter()
+                .any(|r| matches!(r.target, super::LauncherHitTarget::Item(_)))
+        );
+    }
+    Ok(())
+}

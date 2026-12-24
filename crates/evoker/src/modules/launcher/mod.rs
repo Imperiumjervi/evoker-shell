@@ -1,7 +1,7 @@
 //! Compact ephemeral launcher (`evoker:launcher`, `460x352 px`) with `APPS`, `ASCII`, and `CLIP`
 //! tabs, UTF-8 safe query editing (`ñ`/accents), and 100 % opaque TUI rendering (`r = 0`, `1 px` borders).
 
-use evoker_core::ipc::LauncherTab;
+use evoker_core::ipc::{IpcRequest, LauncherTab};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
 use tiny_skia::Pixmap;
@@ -37,6 +37,9 @@ pub const ASCII_VISIBLE_CELLS: usize = ASCII_GRID_COLS * ASCII_GRID_ROWS;
 
 /// Explicit empty-state label rendered when the active filter yields zero matches.
 pub const EMPTY_MATCHES_LABEL: &str = "0 coincidencias";
+
+/// Explicit empty-state label rendered in `:` IPC mode when no command matches.
+pub const EMPTY_IPC_LABEL: &str = "Comando IPC no reconocido";
 
 /// Explicit empty-state label rendered in `CLIP` when no clipboard entries have been captured yet.
 pub const EMPTY_CLIP_LABEL: &str = "Sin historial";
@@ -95,6 +98,7 @@ pub enum LauncherSelection {
     CopyClip(String),
     ShellCommand(String),
     WebSearch(String),
+    IpcCommand(IpcRequest),
 }
 
 /// Active prefix command mode when `tab == LauncherTab::Apps`.
@@ -102,6 +106,7 @@ pub enum LauncherSelection {
 enum PrefixAction<'a> {
     Shell(&'a str),
     Web(&'a str),
+    Ipc(&'a str),
 }
 
 /// Builds a DuckDuckGo web search URL with UTF-8 percent-encoding (no extra crates).
@@ -131,6 +136,7 @@ pub struct LauncherState {
     filtered_apps: Vec<usize>,
     filtered_ascii: Vec<usize>,
     filtered_clip: Vec<usize>,
+    filtered_ipc: Vec<IpcLauncherMatch>,
     selected: usize,
     scroll_offset: usize,
     hovered: Option<LauncherHitTarget>,
@@ -148,6 +154,7 @@ impl LauncherState {
             filtered_apps: Vec::new(),
             filtered_ascii: Vec::new(),
             filtered_clip: Vec::new(),
+            filtered_ipc: Vec::new(),
             selected: 0,
             scroll_offset: 0,
             hovered: None,
@@ -266,7 +273,7 @@ impl LauncherState {
         }
     }
 
-    /// Detects `$` (shell command) or `?` (web search) prefix mode in the `APPS` tab.
+    /// Detects `$` (shell command), `?` (web search), or `:` (Evoker IPC) prefix mode in `APPS`.
     #[must_use]
     fn prefix_action(&self) -> Option<PrefixAction<'_>> {
         if self.tab != LauncherTab::Apps {
@@ -275,10 +282,12 @@ impl LauncherState {
         let trimmed = self.query.trim_start();
         if let Some(rest) = trimmed.strip_prefix('$') {
             Some(PrefixAction::Shell(rest.trim()))
+        } else if let Some(rest) = trimmed.strip_prefix('?') {
+            Some(PrefixAction::Web(rest.trim()))
         } else {
             trimmed
-                .strip_prefix('?')
-                .map(|rest| PrefixAction::Web(rest.trim()))
+                .strip_prefix(':')
+                .map(|rest| PrefixAction::Ipc(rest.trim()))
         }
     }
 
@@ -286,13 +295,11 @@ impl LauncherState {
     #[must_use]
     pub fn match_count(&self) -> usize {
         match self.tab {
-            LauncherTab::Apps => {
-                if self.prefix_action().is_some() {
-                    1
-                } else {
-                    self.filtered_apps.len()
-                }
-            }
+            LauncherTab::Apps => match self.prefix_action() {
+                Some(PrefixAction::Shell(_) | PrefixAction::Web(_)) => 1,
+                Some(PrefixAction::Ipc(_)) => self.filtered_ipc.len(),
+                None => self.filtered_apps.len(),
+            },
             LauncherTab::Ascii => self.filtered_ascii.len(),
             LauncherTab::Clip => self.filtered_clip.len(),
         }
@@ -438,6 +445,10 @@ impl LauncherState {
                         PrefixAction::Web(query) if !query.is_empty() => {
                             Some(LauncherSelection::WebSearch(query.to_owned()))
                         }
+                        PrefixAction::Ipc(_) => self
+                            .filtered_ipc
+                            .get(self.selected)
+                            .map(|m| LauncherSelection::IpcCommand(m.request.clone())),
                         PrefixAction::Shell(_) | PrefixAction::Web(_) => None,
                     };
                 }
@@ -487,6 +498,17 @@ impl LauncherState {
             .collect()
     }
 
+    /// Visible slice of filtered IPC command entries `(filtered_position, &IpcLauncherMatch)`.
+    #[must_use]
+    pub fn visible_ipc(&self) -> Vec<(usize, &IpcLauncherMatch)> {
+        self.filtered_ipc
+            .iter()
+            .enumerate()
+            .skip(self.scroll_offset)
+            .take(MAX_VISIBLE_ROWS)
+            .collect()
+    }
+
     /// Visible slice of filtered clipboard entries `(filtered_position, &str)`.
     #[must_use]
     pub fn visible_clip(&self) -> Vec<(usize, &str)> {
@@ -503,6 +525,11 @@ impl LauncherState {
         self.filtered_apps = filter_apps(&self.apps, &self.query);
         self.filtered_ascii = filter_ascii_emoticons(&self.query);
         self.filtered_clip = filter_clip(&self.clip_entries, &self.query);
+        self.filtered_ipc = self
+            .query
+            .trim_start()
+            .strip_prefix(':')
+            .map_or_else(Vec::new, resolve_ipc_matches);
         self.clamp_selection();
     }
 
@@ -567,6 +594,9 @@ fn filter_clip(entries: &[String], query: &str) -> Vec<usize> {
         .map(|(idx, _)| idx)
         .collect()
 }
+
+mod ipc_commands;
+pub use self::ipc_commands::*;
 
 mod render;
 pub use self::render::*;
