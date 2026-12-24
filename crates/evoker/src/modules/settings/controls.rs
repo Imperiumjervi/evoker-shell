@@ -498,55 +498,55 @@ pub(super) fn cycle_bar_layout(current: BarLayout, dir: i32) -> BarLayout {
 }
 
 #[must_use]
-pub(super) const fn bar_layout_label(layout: BarLayout) -> &'static str {
+pub(super) fn bar_layout_label(layout: BarLayout) -> &'static str {
     match layout {
-        BarLayout::Edge => "borde completo",
-        BarLayout::Floating => "flotante",
-        BarLayout::Compact => "compacto centrado",
-        BarLayout::TopOnly => "solo superior",
-        BarLayout::BottomOnly => "solo inferior",
-        BarLayout::LeftRail => "lateral izquierdo",
-        BarLayout::RightRail => "lateral derecho",
-        BarLayout::Custom => "personalizado",
+        BarLayout::Edge => tr_settings(SettingsKey::LayoutEdge),
+        BarLayout::Floating => tr_settings(SettingsKey::LayoutFloating),
+        BarLayout::Compact => tr_settings(SettingsKey::LayoutCompact),
+        BarLayout::TopOnly => tr_settings(SettingsKey::LayoutTopOnly),
+        BarLayout::BottomOnly => tr_settings(SettingsKey::LayoutBottomOnly),
+        BarLayout::LeftRail => tr_settings(SettingsKey::LayoutLeftRail),
+        BarLayout::RightRail => tr_settings(SettingsKey::LayoutRightRail),
+        BarLayout::Custom => tr_settings(SettingsKey::LayoutCustom),
     }
 }
 
 #[must_use]
-pub(super) const fn bar_style_label(style: BarStyle) -> &'static str {
+pub(super) fn bar_style_label(style: BarStyle) -> &'static str {
     match style {
-        BarStyle::Modern => "moderno (sin cuadros)",
-        BarStyle::Classic => "clásico (con cuadros)",
+        BarStyle::Modern => tr_settings(SettingsKey::StyleModern),
+        BarStyle::Classic => tr_settings(SettingsKey::StyleClassic),
     }
 }
 
 #[must_use]
-pub(super) const fn bar_module_label(module: BarModule) -> &'static str {
+pub(super) fn bar_module_label(module: BarModule) -> &'static str {
     match module {
-        BarModule::Workspaces => "espacios",
-        BarModule::Apps => "apps",
-        BarModule::Clock => "reloj",
-        BarModule::Battery => "batería",
-        BarModule::Launcher => "lanzador",
-        BarModule::Metrics => "métricas",
-        BarModule::Volume => "volumen",
-        BarModule::Tray => "bandeja",
-        BarModule::PowerProfile => "energía",
-        BarModule::Power => "apagado",
+        BarModule::Workspaces => tr_settings(SettingsKey::ModWorkspaces),
+        BarModule::Apps => tr_settings(SettingsKey::ModApps),
+        BarModule::Clock => tr_settings(SettingsKey::ModClock),
+        BarModule::Battery => tr_settings(SettingsKey::ModBattery),
+        BarModule::Launcher => tr_settings(SettingsKey::ModLauncher),
+        BarModule::Metrics => tr_settings(SettingsKey::ModMetrics),
+        BarModule::Volume => tr_settings(SettingsKey::ModVolume),
+        BarModule::Tray => tr_settings(SettingsKey::ModTray),
+        BarModule::PowerProfile => tr_settings(SettingsKey::ModPowerProfile),
+        BarModule::Power => tr_settings(SettingsKey::ModPower),
     }
 }
 
 #[must_use]
-pub(super) const fn widget_kind_label(kind: WidgetKind) -> &'static str {
+pub(super) fn widget_kind_label(kind: WidgetKind) -> &'static str {
     match kind {
-        WidgetKind::Pomodoro => "Pomodoro",
-        WidgetKind::Notes => "Notas",
-        WidgetKind::Ping => "Ping de red",
-        WidgetKind::NowPlaying => "Música (MPRIS)",
-        WidgetKind::Clock => "Reloj minimalista",
-        WidgetKind::System => "Monitor de sistema",
-        WidgetKind::Weather => "Clima",
-        WidgetKind::Calendar => "Calendario",
-        WidgetKind::Clipboard => "Portapapeles",
+        WidgetKind::Pomodoro => tr_settings(SettingsKey::WidgetPomodoro),
+        WidgetKind::Notes => tr_settings(SettingsKey::WidgetNotes),
+        WidgetKind::Ping => tr_settings(SettingsKey::WidgetPing),
+        WidgetKind::NowPlaying => tr_settings(SettingsKey::WidgetNowPlaying),
+        WidgetKind::Clock => tr_settings(SettingsKey::WidgetClock),
+        WidgetKind::System => tr_settings(SettingsKey::WidgetSystem),
+        WidgetKind::Weather => tr_settings(SettingsKey::WidgetWeather),
+        WidgetKind::Calendar => tr_settings(SettingsKey::WidgetCalendar),
+        WidgetKind::Clipboard => tr_settings(SettingsKey::WidgetClipboard),
     }
 }
 
@@ -586,10 +586,10 @@ pub(super) fn animations_mode_label(mode: AnimationsMode) -> &'static str {
 }
 
 #[must_use]
-pub(super) const fn rec_audio_label(mode: RecAudioMode) -> &'static str {
+pub(super) fn rec_audio_label(mode: RecAudioMode) -> &'static str {
     match mode {
-        RecAudioMode::None => "ninguno",
-        RecAudioMode::System => "sistema",
-        RecAudioMode::Mic => "micrófono",
+        RecAudioMode::None => tr_settings(SettingsKey::RecAudioNone),
+        RecAudioMode::System => tr_settings(SettingsKey::RecAudioSystem),
+        RecAudioMode::Mic => tr_settings(SettingsKey::RecAudioMic),
     }
 }

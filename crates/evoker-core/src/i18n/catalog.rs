@@ -232,12 +232,12 @@ pub const fn tr_for(lang: ResolvedLang, key: TextKey) -> &'static str {
         ),
         TextKey::HintDefault => l!(
             lang,
-            "1-6 TABS  CTRL+S GUARDAR",
-            "1-6 TABS  CTRL+S SAVE",
-            "1-6 ABAS  CTRL+S SALVAR",
-            "1-6 ONGL.  CTRL+S ENREG.",
-            "1-6 TABS  STRG+S SPEICH.",
-            "1-6 SCHEDE  CTRL+S SALVA"
+            "1-7 TABS  CTRL+S GUARDAR",
+            "1-7 TABS  CTRL+S SAVE",
+            "1-7 ABAS  CTRL+S SALVAR",
+            "1-7 ONGL.  CTRL+S ENREG.",
+            "1-7 TABS  STRG+S SPEICH.",
+            "1-7 SCHEDE  CTRL+S SALVA"
         ),
         TextKey::BtnSaveApply => l!(
             lang,
