@@ -396,22 +396,7 @@ impl WaylandState {
                             if already_selected {
                                 self.apply_gallery_selection();
                             } else {
-                                let now = Instant::now();
-                                let moved = self
-                                    .gallery
-                                    .as_mut()
-                                    .is_some_and(|g| g.state.select_index(idx, now));
-                                if moved {
-                                    if let Some(ref mut g) = self.gallery {
-                                        g.surface.redraw.mark_dirty();
-                                        if let Some(ref loader) = g.loader {
-                                            loader.set_center(g.state.selected_index());
-                                        }
-                                    }
-                                    if self.config.general.animations == AnimationsMode::Short {
-                                        self.schedule_gallery_slide_timer();
-                                    }
-                                }
+                                self.gallery_select_card(idx);
                             }
                         }
                         Some(GalleryHitTarget::Prev) => self.gallery_step_left(),

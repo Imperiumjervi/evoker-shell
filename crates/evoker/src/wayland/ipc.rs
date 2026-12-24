@@ -115,7 +115,15 @@ impl WaylandState {
         stderr: &mut dyn io::Write,
     ) -> Result<bool, String> {
         let decoded = decode_image(&resolved_path).map_err(|err| err.to_string())?;
+        self.apply_wallpaper_decoded(resolved_path, decoded, stderr)
+    }
 
+    pub(super) fn apply_wallpaper_decoded(
+        &mut self,
+        resolved_path: PathBuf,
+        decoded: DecodedImage,
+        stderr: &mut dyn io::Write,
+    ) -> Result<bool, String> {
         let auto_palette = if self.config.palette.mode == PaletteMode::Auto {
             Some(
                 extract_palette_from_decoded_with_options(

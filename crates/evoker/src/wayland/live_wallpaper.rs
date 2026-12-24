@@ -43,31 +43,36 @@ impl WaylandState {
 
     /// Reconciles the running stream with the desired one; cheap no-op when nothing changed.
     pub(super) fn sync_live_wallpaper(&mut self, stderr: &mut dyn io::Write) {
-        let desired: Option<LiveKey> =
-            if self.session_lock.is_some() || !self.config.wallpaper.live_enabled {
-                None
-            } else {
-                self.wallpaper
-                    .current_path()
-                    .filter(|p| is_live_wallpaper(p))
-                    .and_then(|p| {
-                        self.wallpaper
-                            .primary_live_target(self.config.wallpaper.live_scale_pct)
-                            .map(|(phys, stream)| {
-                                (
-                                    p.to_path_buf(),
-                                    phys,
-                                    stream,
-                                    self.config.wallpaper.live_fps,
-                                )
-                            })
-                    })
-            };
+        let gallery_previewing = self.wallpaper.is_preview_active();
+        let desired: Option<LiveKey> = if self.session_lock.is_some()
+            || gallery_previewing
+            || !self.config.wallpaper.live_enabled
+        {
+            None
+        } else {
+            self.wallpaper
+                .current_path()
+                .filter(|p| is_live_wallpaper(p))
+                .and_then(|p| {
+                    self.wallpaper
+                        .primary_live_target(self.config.wallpaper.live_scale_pct)
+                        .map(|(phys, stream)| {
+                            (
+                                p.to_path_buf(),
+                                phys,
+                                stream,
+                                self.config.wallpaper.live_fps,
+                            )
+                        })
+                })
+        };
         if self.live_wp.running.as_ref().map(|r| &r.key) == desired.as_ref() {
             return;
         }
-        // Restore crisp static poster if the user paused live playback on the same video.
+        // Restore crisp static poster if the user paused live playback on the same video,
+        // unless gallery live preview is currently displaying another image on `evoker:wallpaper`.
         let restore_poster = desired.is_none()
+            && !gallery_previewing
             && self.session_lock.is_none()
             && self.wallpaper.current_path().is_some_and(is_live_wallpaper);
         self.stop_live_wallpaper(restore_poster);
