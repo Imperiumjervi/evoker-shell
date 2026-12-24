@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use evoker_core::config::{EffectsConfig, EvokerPaths};
 
 /// Layer-shell namespace regex covering interactive Evoker surfaces (never wallpaper/backdrop/lock).
-pub const NIRI_BLUR_NAMESPACE_REGEX: &str = "^evoker:(bar-|launcher|quick|settings|media|lyrics|calendar|audio|metrics|power|tray|osd|notifications|widget-|gallery)";
+pub const NIRI_BLUR_NAMESPACE_REGEX: &str = "^evoker:(bar-|launcher|quick|settings|apps|media|lyrics|calendar|audio|metrics|power|tray|osd|notifications|widget-|gallery)";
 
 /// Outcome of synchronizing `[effects]` with `$XDG_CONFIG_HOME/evoker/niri-effects.kdl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

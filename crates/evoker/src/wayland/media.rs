@@ -362,6 +362,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_power_menu();
         self.close_settings();
+        self.close_themed_apps();
         self.close_media_popup();
         self.close_quick_panel();
         self.close_t20_t25_popups();

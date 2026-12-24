@@ -1,6 +1,7 @@
 //! Unix IPC request dispatch, config reload, wallpaper application, and palette export.
 
 use super::*;
+use crate::modules::themed_apps::sync_active_optin_apps;
 
 impl WaylandState {
     /// Dispatches a validated [`IpcRequest`] against live daemon state (`0` panics).
@@ -81,6 +82,7 @@ impl WaylandState {
             IpcRequest::Rec { action } => self.handle_rec_ipc(action, stderr),
             IpcRequest::Widget { action } => self.handle_widget_ipc(action),
             IpcRequest::Settings { action } => self.handle_settings_ipc(action),
+            IpcRequest::ThemedApps { action } => self.handle_themed_apps_ipc(action),
             IpcRequest::NightLight { action } => self.handle_night_light_ipc(action, stderr),
             IpcRequest::Lock => match self.start_session_lock(stderr) {
                 Ok(()) => IpcResponse::ok(),
@@ -569,6 +571,7 @@ impl WaylandState {
         if let Some(ref paths) = self.paths
             && write_palette_json_atomic(&paths.cache_dir, &palette).is_ok()
         {
+            sync_active_optin_apps(&palette);
             spawn_palette_change_hook(&paths.config_dir);
         }
     }

@@ -111,6 +111,7 @@ pub enum QuickActionKind {
     ToggleCaffeine,
     ToggleThemeScheme,
     ToggleNightLight,
+    OpenThemedApps,
     CyclePowerProfile(PowerProfileKind),
     WifiToggle(bool),
     WifiConnect {
@@ -162,6 +163,7 @@ pub struct QuickPanelData<'a> {
     pub theme_is_light: bool,
     pub night_light_enabled: bool,
     pub night_light_temp: u16,
+    pub themed_apps_active: usize,
     pub power_profiles: &'a PowerProfilesState,
     pub wifi: &'a WifiState,
     pub bluetooth: &'a BluetoothState,
@@ -379,6 +381,17 @@ fn build_rows(data: &QuickPanelData<'_>) -> Vec<QuickRow> {
         }),
         active: data.night_light_enabled,
         action: QuickActionKind::ToggleNightLight,
+    });
+    rows.push(QuickRow::Action {
+        id: "themed_apps".to_owned(),
+        label: "Apps tematizadas".to_owned(),
+        tag: Some(if data.themed_apps_active > 0 {
+            format!("{}/9", data.themed_apps_active)
+        } else {
+            "ABRIR".to_owned()
+        }),
+        active: data.themed_apps_active > 0,
+        action: QuickActionKind::OpenThemedApps,
     });
 
     if data.power_profiles.is_present()

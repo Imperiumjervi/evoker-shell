@@ -390,6 +390,10 @@ pub enum IpcRequest {
     Settings {
         action: SettingsAction,
     },
+    #[serde(rename = "apps")]
+    ThemedApps {
+        action: SettingsAction,
+    },
     NightLight {
         action: NightLightAction,
     },

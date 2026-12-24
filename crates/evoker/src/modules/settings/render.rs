@@ -77,7 +77,7 @@ pub fn draw_settings(
     } else if state.has_unsaved_changes() {
         "* MODIFICADO  CTRL+S"
     } else {
-        "1-5 TABS  CTRL+S GUARDAR"
+        "1-6 TABS  CTRL+S GUARDAR"
     };
     let hint_w = i32::try_from(text_engine.shape_line(hint).width_px).unwrap_or(0);
     let hint_x = content_x
@@ -310,6 +310,21 @@ pub fn draw_settings(
                 },
                 sel == 9,
                 hov == Some(SettingsHit::Row(9)),
+                false,
+            );
+            y = y.saturating_add(row_step);
+
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                10,
+                y,
+                "Apps tematizadas",
+                "[ABRIR VENTANA]",
+                sel == 10,
+                hov == Some(SettingsHit::Row(10)),
                 false,
             );
         }

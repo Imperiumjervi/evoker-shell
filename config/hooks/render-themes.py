@@ -8,8 +8,9 @@ import subprocess
 import sys
 
 HOME = pathlib.Path.home()
-CACHE_DIR = HOME / ".cache/evoker"
-STATE_DIR = HOME / ".local/state/evoker"
+CONFIG_HOME = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or (HOME / ".config"))
+CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or (HOME / ".cache")) / "evoker"
+STATE_DIR = pathlib.Path(os.environ.get("XDG_STATE_HOME") or (HOME / ".local/state")) / "evoker"
 BACKUP_DIR = STATE_DIR / "backups"
 ACTIVE_FLAG = STATE_DIR / "theme-active"
 
@@ -29,8 +30,11 @@ QT6CT_CONF = HOME / ".config/qt6ct/qt6ct.conf"
 QT5CT_CONF = HOME / ".config/qt5ct/qt5ct.conf"
 SDDM_THEME_CONF_USER = pathlib.Path("/usr/share/sddm/themes/evoker/theme.conf.user")
 SDDM_CACHE_CONF = CACHE_DIR / "sddm-theme.conf"
-RMPC_EVOKER_DIR = HOME / ".config/evoker/rmpc"
+RMPC_EVOKER_DIR = CONFIG_HOME / "evoker/rmpc"
 RMPC_EVOKER_THEME = RMPC_EVOKER_DIR / "themes/evoker.ron"
+FASTFETCH_EVOKER_DIR = CONFIG_HOME / "evoker/fastfetch"
+FASTFETCH_EVOKER_CONF = FASTFETCH_EVOKER_DIR / "config.jsonc"
+FASTFETCH_USER_OVERRIDES = FASTFETCH_EVOKER_DIR / "user.json"
 
 Q = chr(34)
 NL = chr(10)
@@ -212,6 +216,15 @@ def is_light_hex(hex_col):
     b = int(clean[4:6], 16) / 255.0
     return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.5
 
+def contrast_on_hex(hex_col):
+    return "#11161D" if is_light_hex(hex_col) else "#F4F7FA"
+
+def write_text_atomic(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
 def render_sddm_theme_conf(pal):
     bg, surf, chip, brd, fg, muted, acc1, acc2 = unpack_pal(pal)
     light = is_light_hex(bg)
@@ -270,6 +283,8 @@ def notify_evoker_rmpc(theme_path):
 
 def write_rmpc_theme(pal):
     bg, surf, chip, brd, fg, muted, acc1, acc2 = unpack_pal(pal)
+    on_acc1 = contrast_on_hex(acc1)
+    err_col = "#B42318" if is_light_hex(bg) else "#E06C75"
     RMPC_EVOKER_THEME.parent.mkdir(parents=True, exist_ok=True)
     sq = chr(39)
     bars = ", ".join(f"{sq}{c}{sq}" for c in ["⡀", "⣀", "⣄", "⣤", "⣦", "⣶", "⣷", "⣿"])
@@ -286,13 +301,13 @@ def write_rmpc_theme(pal):
     preview_label_style: (fg: "{acc2}"),
     preview_metadata_group_style: (fg: "{acc2}", modifiers: "Bold"),
     highlighted_item_style: (fg: "{acc1}", modifiers: "Bold"),
-    current_item_style: (fg: "{bg}", bg: "{acc1}", modifiers: "Bold"),
+    current_item_style: (fg: "{on_acc1}", bg: "{acc1}", modifiers: "Bold"),
     borders_style: (fg: "{brd}"),
     highlight_border_style: (fg: "{acc1}"),
     level_styles: (
         info: (fg: "{acc1}", bg: "{bg}"),
         warn: (fg: "{acc2}", bg: "{bg}"),
-        error: (fg: "#E06C75", bg: "{bg}"),
+        error: (fg: "{err_col}", bg: "{bg}"),
         debug: (fg: "{muted}", bg: "{bg}"),
         trace: (fg: "{muted}", bg: "{bg}"),
     ),
@@ -310,7 +325,7 @@ def write_rmpc_theme(pal):
         thumb_style: (fg: "{acc1}"),
     ),
     tab_bar: (
-        active_style: (fg: "{bg}", bg: "{acc1}", modifiers: "Bold"),
+        active_style: (fg: "{on_acc1}", bg: "{acc1}", modifiers: "Bold"),
         inactive_style: (fg: "{muted}"),
     ),
     browser_column_widths: [18, 32, 50],
@@ -368,8 +383,146 @@ def write_rmpc_theme(pal):
     ),
 )
 """
-    RMPC_EVOKER_THEME.write_text(theme_ron, encoding="utf-8")
+    write_text_atomic(RMPC_EVOKER_THEME, theme_ron)
     notify_evoker_rmpc(RMPC_EVOKER_THEME)
+
+FASTFETCH_DEFAULT_MODULES = [
+    "title",
+    "separator",
+    "os",
+    "host",
+    "kernel",
+    "uptime",
+    "packages",
+    "shell",
+    "wm",
+    "terminal",
+    "cpu",
+    "memory",
+]
+
+FASTFETCH_KEY_LABELS = {
+    "os": "OS",
+    "host": "HOST",
+    "kernel": "KER",
+    "uptime": "UP",
+    "packages": "PKG",
+    "shell": "SH",
+    "wm": "WM",
+    "de": "DE",
+    "terminal": "TERM",
+    "cpu": "CPU",
+    "gpu": "GPU",
+    "memory": "MEM",
+    "disk": "DISK",
+    "battery": "BAT",
+    "localip": "IP",
+}
+
+def _build_fastfetch_module(item, acc1, acc2, muted):
+    if isinstance(item, dict):
+        return item
+    if not isinstance(item, str):
+        return None
+    name = item.strip().lower()
+    if not name:
+        return None
+    if name == "title":
+        return {"type": "title", "color": {"user": acc1, "at": muted, "host": acc2}}
+    if name == "separator":
+        return {"type": "separator", "string": "─"}
+    if name == "colors":
+        return {"type": "colors", "symbol": "square"}
+    if name in FASTFETCH_KEY_LABELS:
+        return {"type": name, "key": FASTFETCH_KEY_LABELS[name]}
+    return name
+
+def load_fastfetch_overrides():
+    if not FASTFETCH_USER_OVERRIDES.is_file():
+        return {}
+    try:
+        data = json.loads(FASTFETCH_USER_OVERRIDES.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+def render_fastfetch_config(pal, overrides=None):
+    bg, surf, chip, brd, fg, muted, acc1, acc2 = unpack_pal(pal)
+    ov = overrides if isinstance(overrides, dict) else {}
+
+    logo_type = ov.get("logo_type")
+    if not isinstance(logo_type, str) or not logo_type.strip():
+        logo_type = "auto"
+
+    raw_pad = ov.get("padding") if isinstance(ov.get("padding"), dict) else {}
+    pad = {
+        "top": int(raw_pad.get("top", 1)),
+        "left": int(raw_pad.get("left", 2)),
+        "right": int(raw_pad.get("right", 3)),
+    }
+
+    logo_color = {"1": acc1, "2": acc2}
+    if isinstance(ov.get("logo_color"), dict):
+        for k, v in ov["logo_color"].items():
+            if isinstance(k, str) and isinstance(v, str) and v.strip():
+                logo_color[k] = v.strip()
+
+    logo_cfg = {
+        "type": logo_type.strip(),
+        "color": logo_color,
+        "padding": pad,
+    }
+    logo_source = ov.get("logo_source")
+    if isinstance(logo_source, str) and logo_source.strip():
+        logo_cfg["source"] = logo_source.strip()
+
+    separator = ov.get("separator")
+    if not isinstance(separator, str):
+        separator = "  "
+
+    key_width = ov.get("key_width", 8)
+    try:
+        key_width = max(0, int(key_width))
+    except (TypeError, ValueError):
+        key_width = 8
+
+    display_colors = {
+        "keys": acc1,
+        "title": acc2,
+        "separator": muted,
+    }
+    output_color = ov.get("output_color")
+    if isinstance(output_color, str) and output_color.strip():
+        display_colors["output"] = output_color.strip()
+
+    raw_modules = ov.get("modules")
+    if not isinstance(raw_modules, list) or not raw_modules:
+        raw_modules = FASTFETCH_DEFAULT_MODULES
+
+    modules = []
+    for item in raw_modules:
+        built = _build_fastfetch_module(item, acc1, acc2, muted)
+        if built is not None:
+            modules.append(built)
+
+    cfg = {
+        "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+        "logo": logo_cfg,
+        "display": {
+            "separator": separator,
+            "color": display_colors,
+            "key": {"width": key_width},
+        },
+        "modules": modules,
+    }
+    return json.dumps(cfg, indent=2, ensure_ascii=False) + NL
+
+def write_fastfetch_config(pal, force=False):
+    if not force and not FASTFETCH_EVOKER_DIR.is_dir():
+        return
+    overrides = load_fastfetch_overrides()
+    content = render_fastfetch_config(pal, overrides)
+    write_text_atomic(FASTFETCH_EVOKER_CONF, content)
 
 def write_standalone_themes(pal):
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -521,6 +674,7 @@ def write_standalone_themes(pal):
     ]
     (BTOP_THEMES / "evoker.theme").write_text(NL.join(btop_lines) + NL)
     write_rmpc_theme(pal)
+    write_fastfetch_config(pal)
 
 def broadcast_osc(seq_path):
     if not seq_path.is_file():
@@ -758,6 +912,12 @@ def main():
         return
     force_wp = "--from-wallpaper" in args
     pal = load_palette(force_wallpaper=force_wp)
+    if "--only-fastfetch" in args:
+        write_fastfetch_config(pal, force=True)
+        return
+    if "--only-rmpc" in args:
+        write_rmpc_theme(pal)
+        return
     write_standalone_themes(pal)
     if "--enable" in args or ACTIVE_FLAG.is_file():
         apply_live_shared_configs(pal)
