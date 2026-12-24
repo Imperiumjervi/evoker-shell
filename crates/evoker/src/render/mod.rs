@@ -378,14 +378,14 @@ fn premultiply_channel(channel: u8, alpha: u8) -> u8 {
 ///
 /// - When `alpha == 0xFF`, delegates directly to the zero-overhead opaque fast path
 ///   [`rgba_to_wl_shm_bgra`].
-/// - When `preserve_bg` is `Some(bg)` and `alpha < 0xFF`, background pixels close to `bg`
-///   (`bg`, `surface`, `chip_bg`) use `alpha` while high-contrast text, icons, and accents
-///   smoothly ramp up to `0xFF` so typography stays crisp over translucent backgrounds.
+/// - When `preserve_bg` is `Some([bg, surface, chip_bg])` and `alpha < 0xFF`, background pixels
+///   close to any of the 3 palette surface tones use `alpha`, while high-contrast text, icons,
+///   and accents smoothly ramp up to `0xFF` so typography stays crisp over translucent glass.
 pub fn rgba_to_wl_shm_bgra_alpha(
     src_rgba: &[u8],
     dst_bgra: &mut [u8],
     alpha: u8,
-    preserve_bg: Option<Rgb>,
+    preserve_bg: Option<[Rgb; 3]>,
 ) -> Result<usize, RenderError> {
     if alpha == 0xFF {
         return rgba_to_wl_shm_bgra(src_rgba, dst_bgra);
@@ -413,20 +413,26 @@ pub fn rgba_to_wl_shm_bgra_alpha(
                 *dst = [b, g, r, alpha];
             }
         }
-        Some(bg) => {
+        Some(bg_tones) => {
             let base = u16::from(alpha);
             let span = 255u16.saturating_sub(base);
             for (src, dst) in src_pixels.iter().zip(dst_pixels.iter_mut()) {
-                let dr = src[0].abs_diff(bg.r);
-                let dg = src[1].abs_diff(bg.g);
-                let db = src[2].abs_diff(bg.b);
-                let delta = dr.max(dg).max(db);
-                let px_alpha = if delta <= 28 {
+                let mut delta = u8::MAX;
+                for tone in bg_tones {
+                    let d = src[0]
+                        .abs_diff(tone.r)
+                        .max(src[1].abs_diff(tone.g))
+                        .max(src[2].abs_diff(tone.b));
+                    if d < delta {
+                        delta = d;
+                    }
+                }
+                let px_alpha = if delta <= 18 {
                     alpha
-                } else if delta >= 96 {
+                } else if delta >= 84 {
                     0xFF
                 } else {
-                    let boost = (span.saturating_mul(u16::from(delta - 28))) / 68;
+                    let boost = (span.saturating_mul(u16::from(delta - 18))) / 66;
                     u8::try_from(base.saturating_add(boost)).unwrap_or(0xFF)
                 };
                 if px_alpha == 0xFF {
@@ -454,7 +460,7 @@ pub fn pixmap_to_wl_shm_bgra_alpha(
     pixmap: &Pixmap,
     dst_bgra: &mut [u8],
     alpha: u8,
-    preserve_bg: Option<Rgb>,
+    preserve_bg: Option<[Rgb; 3]>,
 ) -> Result<usize, RenderError> {
     rgba_to_wl_shm_bgra_alpha(pixmap.data(), dst_bgra, alpha, preserve_bg)
 }
@@ -639,12 +645,14 @@ mod tests {
         assert_eq!(opacity_percent_to_alpha(50), 128);
         assert_eq!(opacity_percent_to_alpha(10), opacity_percent_to_alpha(30));
 
-        let bg = Rgb::new(16, 20, 28);
-        let surface = Rgb::new(24, 30, 40);
-        let mid = Rgb::new(72, 80, 92);
-        let fg = Rgb::new(230, 236, 242);
+        let bg = Rgb::new(234, 207, 215);
+        let surface = Rgb::new(231, 182, 196);
+        let chip_bg = Rgb::new(229, 156, 177);
+        let mid = Rgb::new(180, 130, 145);
+        let fg = Rgb::new(29, 17, 20);
+        let tones = [bg, surface, chip_bg];
         let src = [
-            bg.r, bg.g, bg.b, 0xFF, surface.r, surface.g, surface.b, 0xFF, mid.r, mid.g, mid.b,
+            bg.r, bg.g, bg.b, 0xFF, chip_bg.r, chip_bg.g, chip_bg.b, 0xFF, mid.r, mid.g, mid.b,
             0xFF, fg.r, fg.g, fg.b, 0xFF,
         ];
 
@@ -652,7 +660,7 @@ mod tests {
         let mut via_alpha = [0u8; 16];
         assert_eq!(rgba_to_wl_shm_bgra(&src, &mut opaque), Ok(4));
         assert_eq!(
-            rgba_to_wl_shm_bgra_alpha(&src, &mut via_alpha, 0xFF, Some(bg)),
+            rgba_to_wl_shm_bgra_alpha(&src, &mut via_alpha, 0xFF, Some(tones)),
             Ok(4)
         );
         assert_eq!(opaque, via_alpha);
@@ -670,7 +678,7 @@ mod tests {
 
         let mut crisp = [0u8; 16];
         assert_eq!(
-            rgba_to_wl_shm_bgra_alpha(&src, &mut crisp, a, Some(bg)),
+            rgba_to_wl_shm_bgra_alpha(&src, &mut crisp, a, Some(tones)),
             Ok(4)
         );
         assert_eq!(crisp[3], a);

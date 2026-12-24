@@ -3,11 +3,11 @@
 use super::*;
 use crate::render::opacity_percent_to_alpha;
 
-/// Resolved Wayland alpha and optional background hint for crisp-text translucency.
+/// Resolved Wayland alpha and optional palette surface tones for crisp-text translucency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SurfaceOpacity {
     pub(super) alpha: u8,
-    pub(super) preserve_bg: Option<Rgb>,
+    pub(super) preserve_bg: Option<[Rgb; 3]>,
 }
 
 impl WaylandState {
@@ -15,7 +15,7 @@ impl WaylandState {
     pub(super) fn surface_opacity_for(&self, opacity_pct: u8) -> SurfaceOpacity {
         let alpha = opacity_percent_to_alpha(opacity_pct);
         let preserve_bg = if alpha < 0xFF && self.config.effects.preserve_text_opacity {
-            Some(self.palette.bg)
+            Some([self.palette.bg, self.palette.surface, self.palette.chip_bg])
         } else {
             None
         };

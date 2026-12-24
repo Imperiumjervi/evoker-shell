@@ -175,7 +175,7 @@ impl ShmCanvas {
         surface: &WlSurface,
         pixmap: &Pixmap,
         alpha: u8,
-        preserve_bg: Option<Rgb>,
+        preserve_bg: Option<[Rgb; 3]>,
     ) -> Result<(), ShmError> {
         let layout = self.prepare_pool(pixmap.width(), pixmap.height())?;
         let (buffer, canvas) = self
