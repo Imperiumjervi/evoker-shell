@@ -35,6 +35,8 @@ pub struct CpuTimes {
 pub struct MetricsSnapshot {
     pub cpu: Option<u8>,
     pub ram: Option<u8>,
+    /// Used RAM in tenths of GiB (e.g. `32` -> `3.2G`), when parsed from `/proc/meminfo`.
+    pub ram_used_tenths_gb: Option<u16>,
     pub temp_c: Option<i32>,
     pub gpu: Option<u8>,
 }
@@ -84,9 +86,9 @@ pub fn cpu_usage_percent(prev: CpuTimes, curr: CpuTimes) -> u8 {
     u8::try_from(pct.min(100)).unwrap_or(100)
 }
 
-/// Parses used RAM percentage (`0..=100`) from `/proc/meminfo` using `MemTotal` and `MemAvailable`.
+/// Parses used RAM percentage (`0..=100`) and used GiB (in tenths) from `/proc/meminfo`.
 #[must_use]
-pub fn parse_proc_meminfo(content: &str) -> Option<u8> {
+pub fn parse_proc_meminfo_usage(content: &str) -> Option<(u8, u16)> {
     let mut total_kb: Option<u64> = None;
     let mut avail_kb: Option<u64> = None;
 
@@ -114,7 +116,18 @@ pub fn parse_proc_meminfo(content: &str) -> Option<u8> {
     let avail = avail_kb?.min(total);
     let used = total - avail;
     let pct = (used.saturating_mul(100).saturating_add(total / 2)) / total;
-    Some(u8::try_from(pct.min(100)).unwrap_or(100))
+    // 1 GiB = 1_048_576 KiB -> tenths of GiB with rounding.
+    let tenths_gb = (used.saturating_mul(10).saturating_add(524_288)) / 1_048_576;
+    Some((
+        u8::try_from(pct.min(100)).unwrap_or(100),
+        u16::try_from(tenths_gb.min(u64::from(u16::MAX))).unwrap_or(u16::MAX),
+    ))
+}
+
+/// Parses used RAM percentage (`0..=100`) from `/proc/meminfo` using `MemTotal` and `MemAvailable`.
+#[must_use]
+pub fn parse_proc_meminfo(content: &str) -> Option<u8> {
+    parse_proc_meminfo_usage(content).map(|(pct, _)| pct)
 }
 
 /// Parses a `hwmon` `temp*_input` value in milli-°C and converts it to rounded °C.
@@ -207,34 +220,37 @@ pub fn read_gpu_busy_percent(drm_root: &Path) -> Option<u8> {
 /// Formats a [`MetricsSnapshot`] according to [`MetricsMode`].
 ///
 /// - `Off` -> `None`
-/// - `BarTimer` / `Basic` -> `CPU xx% RAM yy%`
-/// - `Extended` -> `CPU xx% RAM yy%` + optional `TEMP zzC` + optional `GPU gg%`
+/// - `BarTimer` / `Basic` -> `CPU xx% RAM 3.2G` (or `RAM yy%` when GiB is unavailable)
+/// - `Extended` -> adds optional `GPU gg%` and `TMP zz°`
 #[must_use]
 pub fn format_metrics(mode: MetricsMode, snap: MetricsSnapshot) -> Option<String> {
     if mode == MetricsMode::Off {
         return None;
     }
-    if snap.cpu.is_none() && snap.ram.is_none() {
+    if snap.cpu.is_none() && snap.ram.is_none() && snap.ram_used_tenths_gb.is_none() {
         return None;
     }
 
-    let mut out = String::with_capacity(32);
+    let mut out = String::with_capacity(40);
     match snap.cpu {
         Some(c) => out.push_str(&format!("CPU {c}%")),
         None => out.push_str("CPU --"),
     }
     out.push(' ');
-    match snap.ram {
-        Some(r) => out.push_str(&format!("RAM {r}%")),
-        None => out.push_str("RAM --"),
+    if let Some(tenths) = snap.ram_used_tenths_gb {
+        out.push_str(&format!("RAM {}.{}G", tenths / 10, tenths % 10));
+    } else if let Some(r) = snap.ram {
+        out.push_str(&format!("RAM {r}%"));
+    } else {
+        out.push_str("RAM --");
     }
 
     if mode == MetricsMode::Extended {
-        if let Some(temp) = snap.temp_c {
-            out.push_str(&format!(" TEMP {temp}C"));
-        }
         if let Some(gpu) = snap.gpu {
             out.push_str(&format!(" GPU {gpu}%"));
+        }
+        if let Some(temp) = snap.temp_c {
+            out.push_str(&format!(" TMP {temp}°"));
         }
     }
 
@@ -288,6 +304,7 @@ impl MetricsState {
         mode: MetricsMode,
         cpu_sample: Option<CpuTimes>,
         ram: Option<u8>,
+        ram_used_tenths_gb: Option<u16>,
         temp_c: Option<i32>,
         gpu: Option<u8>,
     ) -> bool {
@@ -304,6 +321,7 @@ impl MetricsState {
             MetricsSnapshot {
                 cpu,
                 ram,
+                ram_used_tenths_gb,
                 temp_c,
                 gpu,
             },
@@ -318,9 +336,13 @@ impl MetricsState {
         let cpu_sample = fs::read_to_string(PROC_STAT_PATH)
             .ok()
             .and_then(|s| parse_proc_stat(&s));
-        let ram = fs::read_to_string(PROC_MEMINFO_PATH)
+        let (ram, ram_gb) = match fs::read_to_string(PROC_MEMINFO_PATH)
             .ok()
-            .and_then(|s| parse_proc_meminfo(&s));
+            .and_then(|s| parse_proc_meminfo_usage(&s))
+        {
+            Some((pct, tenths)) => (Some(pct), Some(tenths)),
+            None => (None, None),
+        };
         let (temp_c, gpu) = if mode == MetricsMode::Extended {
             (
                 read_hwmon_temp_c(Path::new(SYSFS_HWMON_DIR)),
@@ -329,7 +351,7 @@ impl MetricsState {
         } else {
             (None, None)
         };
-        self.apply_raw(mode, cpu_sample, ram, temp_c, gpu)
+        self.apply_raw(mode, cpu_sample, ram, ram_gb, temp_c, gpu)
     }
 
     /// Current formatted metrics label, or `None` when disabled/unavailable.
