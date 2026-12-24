@@ -564,6 +564,22 @@ pub fn draw_settings(
                 palette.muted,
             );
         }
+        SettingsTab::Effects => {
+            effects_tab::draw_effects_tab(
+                pixmap,
+                text_engine,
+                &mut layout,
+                ctx,
+                palette,
+                draft,
+                sel,
+                hov,
+                y,
+                row_step,
+                section_h,
+                gap_i,
+            );
+        }
     }
 
     // Footer: inline status/error banner + 3 action buttons.

@@ -4,6 +4,7 @@ use super::*;
 
 impl WaylandState {
     pub(super) fn draw_notifications_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let opacity = self.popups_opacity();
         let Some(ref mut notif) = self.notifications else {
             return Ok(());
         };
@@ -18,12 +19,13 @@ impl WaylandState {
         };
         let wl_surface = layer.wl_surface();
 
-        if let Ok(region) = Region::new(&self.compositor) {
-            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
-                region.add(0, 0, lw, lh);
-            }
-            wl_surface.set_opaque_region(Some(region.wl_region()));
-        }
+        Self::apply_surface_opaque_region(
+            &self.compositor,
+            wl_surface,
+            logical_w,
+            logical_h,
+            opacity.alpha,
+        );
 
         let render_scale = if let Some(ref viewport) = notif.surface.viewport {
             wl_surface.set_buffer_scale(1);
@@ -55,7 +57,12 @@ impl WaylandState {
                 &self.palette,
                 render_scale,
             );
-            notif.surface.canvas.paint_pixmap(wl_surface, pixmap)?;
+            notif.surface.canvas.paint_pixmap_alpha(
+                wl_surface,
+                pixmap,
+                opacity.alpha,
+                opacity.preserve_bg,
+            )?;
         }
         Ok(())
     }

@@ -352,9 +352,117 @@ pub fn rgba_to_wl_shm_bgra(src_rgba: &[u8], dst_bgra: &mut [u8]) -> Result<usize
     Ok(src_pixels.len())
 }
 
+/// Converts an opacity percentage (`30..=100`) into a Wayland alpha byte (`0..=255`).
+/// `100` maps strictly to `0xFF` so callers can take the zero-overhead opaque fast path.
+#[must_use]
+pub fn opacity_percent_to_alpha(opacity_pct: u8) -> u8 {
+    if opacity_pct >= 100 {
+        return 0xFF;
+    }
+    let clamped = u16::from(opacity_pct.clamp(30, 100));
+    u8::try_from((clamped.saturating_mul(255).saturating_add(50)) / 100).unwrap_or(0xFF)
+}
+
+#[inline]
+fn premultiply_channel(channel: u8, alpha: u8) -> u8 {
+    u8::try_from(
+        (u16::from(channel)
+            .saturating_mul(u16::from(alpha))
+            .saturating_add(127))
+            / 255,
+    )
+    .unwrap_or(0)
+}
+
+/// Converts packed `RGBA` bytes into Wayland `wl_shm` `ARGB8888` premultiplied `BGRA`.
+///
+/// - When `alpha == 0xFF`, delegates directly to the zero-overhead opaque fast path
+///   [`rgba_to_wl_shm_bgra`].
+/// - When `preserve_bg` is `Some([bg, surface, chip_bg])` and `alpha < 0xFF`, background pixels
+///   close to any of the 3 palette surface tones use `alpha`, while high-contrast text, icons,
+///   and accents smoothly ramp up to `0xFF` so typography stays crisp over translucent glass.
+pub fn rgba_to_wl_shm_bgra_alpha(
+    src_rgba: &[u8],
+    dst_bgra: &mut [u8],
+    alpha: u8,
+    preserve_bg: Option<[Rgb; 3]>,
+) -> Result<usize, RenderError> {
+    if alpha == 0xFF {
+        return rgba_to_wl_shm_bgra(src_rgba, dst_bgra);
+    }
+    let (src_pixels, remainder) = src_rgba.as_chunks::<4>();
+    if !remainder.is_empty() {
+        return Err(RenderError::InvalidRgbaLength {
+            len: src_rgba.len(),
+        });
+    }
+    if dst_bgra.len() < src_rgba.len() {
+        return Err(RenderError::DestinationTooSmall {
+            expected_bytes: src_rgba.len(),
+            actual_bytes: dst_bgra.len(),
+        });
+    }
+
+    let (dst_pixels, _) = dst_bgra.as_chunks_mut::<4>();
+    match preserve_bg {
+        None => {
+            for (src, dst) in src_pixels.iter().zip(dst_pixels.iter_mut()) {
+                let b = premultiply_channel(src[2], alpha);
+                let g = premultiply_channel(src[1], alpha);
+                let r = premultiply_channel(src[0], alpha);
+                *dst = [b, g, r, alpha];
+            }
+        }
+        Some(bg_tones) => {
+            let base = u16::from(alpha);
+            let span = 255u16.saturating_sub(base);
+            for (src, dst) in src_pixels.iter().zip(dst_pixels.iter_mut()) {
+                let mut delta = u8::MAX;
+                for tone in bg_tones {
+                    let d = src[0]
+                        .abs_diff(tone.r)
+                        .max(src[1].abs_diff(tone.g))
+                        .max(src[2].abs_diff(tone.b));
+                    if d < delta {
+                        delta = d;
+                    }
+                }
+                let px_alpha = if delta <= 18 {
+                    alpha
+                } else if delta >= 84 {
+                    0xFF
+                } else {
+                    let boost = (span.saturating_mul(u16::from(delta - 18))) / 66;
+                    u8::try_from(base.saturating_add(boost)).unwrap_or(0xFF)
+                };
+                if px_alpha == 0xFF {
+                    *dst = [src[2], src[1], src[0], 0xFF];
+                } else {
+                    let b = premultiply_channel(src[2], px_alpha);
+                    let g = premultiply_channel(src[1], px_alpha);
+                    let r = premultiply_channel(src[0], px_alpha);
+                    *dst = [b, g, r, px_alpha];
+                }
+            }
+        }
+    }
+
+    Ok(src_pixels.len())
+}
+
 /// Converts a `tiny_skia::Pixmap` (`RGBA`) into a `wl_shm` `Xrgb8888`/`Argb8888` buffer (`BGRA`, alpha `0xFF`).
 pub fn pixmap_to_wl_shm_bgra(pixmap: &Pixmap, dst_bgra: &mut [u8]) -> Result<usize, RenderError> {
     rgba_to_wl_shm_bgra(pixmap.data(), dst_bgra)
+}
+
+/// Converts a `tiny_skia::Pixmap` (`RGBA`) into premultiplied `wl_shm` `ARGB8888` (`BGRA`).
+pub fn pixmap_to_wl_shm_bgra_alpha(
+    pixmap: &Pixmap,
+    dst_bgra: &mut [u8],
+    alpha: u8,
+    preserve_bg: Option<[Rgb; 3]>,
+) -> Result<usize, RenderError> {
+    rgba_to_wl_shm_bgra_alpha(pixmap.data(), dst_bgra, alpha, preserve_bg)
 }
 
 pub fn center_y_in_band(band_y: i32, band_height: u32, content_height: u32) -> i32 {
@@ -529,6 +637,58 @@ mod tests {
             rgba_to_wl_shm_bgra(&[1, 2, 3], &mut dst_bgra),
             Err(RenderError::InvalidRgbaLength { len: 3 })
         );
+    }
+
+    #[test]
+    fn premultiplied_alpha_preserves_opaque_fast_path_and_text_crispness() {
+        assert_eq!(opacity_percent_to_alpha(100), 0xFF);
+        assert_eq!(opacity_percent_to_alpha(50), 128);
+        assert_eq!(opacity_percent_to_alpha(10), opacity_percent_to_alpha(30));
+
+        let bg = Rgb::new(234, 207, 215);
+        let surface = Rgb::new(231, 182, 196);
+        let chip_bg = Rgb::new(229, 156, 177);
+        let mid = Rgb::new(180, 130, 145);
+        let fg = Rgb::new(29, 17, 20);
+        let tones = [bg, surface, chip_bg];
+        let src = [
+            bg.r, bg.g, bg.b, 0xFF, chip_bg.r, chip_bg.g, chip_bg.b, 0xFF, mid.r, mid.g, mid.b,
+            0xFF, fg.r, fg.g, fg.b, 0xFF,
+        ];
+
+        let mut opaque = [0u8; 16];
+        let mut via_alpha = [0u8; 16];
+        assert_eq!(rgba_to_wl_shm_bgra(&src, &mut opaque), Ok(4));
+        assert_eq!(
+            rgba_to_wl_shm_bgra_alpha(&src, &mut via_alpha, 0xFF, Some(tones)),
+            Ok(4)
+        );
+        assert_eq!(opaque, via_alpha);
+
+        let mut uniform = [0u8; 16];
+        let a = opacity_percent_to_alpha(50);
+        assert_eq!(
+            rgba_to_wl_shm_bgra_alpha(&src, &mut uniform, a, None),
+            Ok(4)
+        );
+        for px in uniform.as_chunks::<4>().0 {
+            assert_eq!(px[3], a);
+            assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
+        }
+
+        let mut crisp = [0u8; 16];
+        assert_eq!(
+            rgba_to_wl_shm_bgra_alpha(&src, &mut crisp, a, Some(tones)),
+            Ok(4)
+        );
+        assert_eq!(crisp[3], a);
+        assert_eq!(crisp[7], a);
+        assert!(crisp[11] > a && crisp[11] < 0xFF);
+        assert_eq!(crisp[15], 0xFF);
+        assert_eq!(&crisp[12..16], &[fg.b, fg.g, fg.r, 0xFF]);
+        for px in crisp.as_chunks::<4>().0 {
+            assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3]);
+        }
     }
 
     #[test]

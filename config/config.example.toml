@@ -99,3 +99,15 @@ lock_before_sleep = true        # bloquear sesion PAM antes de suspender/cerrar 
 # Modo descanso visual nativo Wayland (zwlr_gamma_control_manager_v1; 0 procesos extra).
 enabled = false                 # activar filtro calido al iniciar sesion
 temperature = 4000              # temperatura en Kelvin, rango 2500..6000 (menor = mas calido)
+
+[effects]
+# Transparencias opcionales (alfa real premultiplicado en wl_shm; 100 = 100% opaco sin overhead)
+# y regla opcional de blur del compositor Niri ($XDG_CONFIG_HOME/evoker/niri-effects.kdl).
+bars_opacity = 100              # opacidad de barras (30..100%)
+popups_opacity = 100            # opacidad de launcher, panel, ajustes, popups, OSD y avisos (30..100%)
+widgets_opacity = 100           # opacidad de widgets de escritorio (30..100%)
+preserve_text_opacity = true    # mantiene texto, iconos y acentos nitidos sobre fondos translucidos
+compositor_blur = false         # genera niri-effects.kdl con layer-rule blur para Niri
+blur_xray = false               # modo xray en background-effect de Niri
+blur_noise_pct = 2              # grano del blur en Niri (0..15 -> 0.00..0.15)
+blur_saturation_pct = 120       # saturacion del blur en Niri (100..200 -> 1.00..2.00)

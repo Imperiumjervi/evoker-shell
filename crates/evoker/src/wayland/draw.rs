@@ -1,8 +1,63 @@
 //! Main `draw_if_dirty` frame loop and shared overlay surface painting helper.
 
 use super::*;
+use crate::render::opacity_percent_to_alpha;
+
+/// Resolved Wayland alpha and optional palette surface tones for crisp-text translucency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SurfaceOpacity {
+    pub(super) alpha: u8,
+    pub(super) preserve_bg: Option<[Rgb; 3]>,
+}
 
 impl WaylandState {
+    #[must_use]
+    pub(super) fn surface_opacity_for(&self, opacity_pct: u8) -> SurfaceOpacity {
+        let alpha = opacity_percent_to_alpha(opacity_pct);
+        let preserve_bg = if alpha < 0xFF && self.config.effects.preserve_text_opacity {
+            Some([self.palette.bg, self.palette.surface, self.palette.chip_bg])
+        } else {
+            None
+        };
+        SurfaceOpacity { alpha, preserve_bg }
+    }
+
+    #[must_use]
+    pub(super) fn bars_opacity(&self) -> SurfaceOpacity {
+        self.surface_opacity_for(self.config.effects.bars_opacity)
+    }
+
+    #[must_use]
+    pub(super) fn popups_opacity(&self) -> SurfaceOpacity {
+        self.surface_opacity_for(self.config.effects.popups_opacity)
+    }
+
+    #[must_use]
+    pub(super) fn widgets_opacity(&self) -> SurfaceOpacity {
+        self.surface_opacity_for(self.config.effects.widgets_opacity)
+    }
+
+    /// Sets `wl_surface.set_opaque_region`: full region when 100 % opaque (`0xFF`), or `None`
+    /// when translucent so Wayland/Niri compositors blend and apply backdrop blur cleanly.
+    pub(super) fn apply_surface_opaque_region(
+        compositor: &CompositorState,
+        wl_surface: &wl_surface::WlSurface,
+        logical_w: u32,
+        logical_h: u32,
+        alpha: u8,
+    ) {
+        if alpha == 0xFF {
+            if let Ok(region) = Region::new(compositor) {
+                if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
+                    region.add(0, 0, lw, lh);
+                }
+                wl_surface.set_opaque_region(Some(region.wl_region()));
+            }
+        } else {
+            wl_surface.set_opaque_region(None);
+        }
+    }
+
     /// Paints one frame per output whose wallpaper or bar `Redraw` is dirty and configured.
     pub fn draw_if_dirty(&mut self, stderr: &mut dyn io::Write) -> Result<(), WaylandError> {
         if let Some(err) = self.pending_error.take() {
@@ -12,6 +67,7 @@ impl WaylandState {
         self.wallpaper
             .draw_if_dirty(&self.compositor, self.palette.bg, stderr)?;
 
+        let bars_opacity = self.bars_opacity();
         for (&(id, kind), entry) in &mut self.surfaces {
             let Some((logical_w, logical_h)) = entry.redraw.take() else {
                 continue;
@@ -24,12 +80,13 @@ impl WaylandState {
             };
             let wl_surface = layer.wl_surface();
 
-            if let Ok(region) = Region::new(&self.compositor) {
-                if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
-                    region.add(0, 0, lw, lh);
-                }
-                wl_surface.set_opaque_region(Some(region.wl_region()));
-            }
+            Self::apply_surface_opaque_region(
+                &self.compositor,
+                wl_surface,
+                logical_w,
+                logical_h,
+                bars_opacity.alpha,
+            );
 
             let render_scale = if let Some(ref viewport) = entry.viewport {
                 wl_surface.set_buffer_scale(1);
@@ -194,7 +251,12 @@ impl WaylandState {
                         self.bar_bottom_layouts.insert(id, layout);
                     }
                 }
-                entry.canvas.paint_pixmap(wl_surface, pixmap)?;
+                entry.canvas.paint_pixmap_alpha(
+                    wl_surface,
+                    pixmap,
+                    bars_opacity.alpha,
+                    bars_opacity.preserve_bg,
+                )?;
             }
         }
 
@@ -223,6 +285,7 @@ impl WaylandState {
         compositor: &CompositorState,
         surface: &mut OutputSurface,
         bg: Rgb,
+        opacity: SurfaceOpacity,
         draw: F,
     ) -> Result<(), WaylandError>
     where
@@ -239,12 +302,13 @@ impl WaylandState {
         };
         let wl_surface = layer.wl_surface();
 
-        if let Ok(region) = Region::new(compositor) {
-            if let (Ok(lw), Ok(lh)) = (i32::try_from(logical_w), i32::try_from(logical_h)) {
-                region.add(0, 0, lw, lh);
-            }
-            wl_surface.set_opaque_region(Some(region.wl_region()));
-        }
+        Self::apply_surface_opaque_region(
+            compositor,
+            wl_surface,
+            logical_w,
+            logical_h,
+            opacity.alpha,
+        );
 
         let render_scale = if let Some(ref viewport) = surface.viewport {
             wl_surface.set_buffer_scale(1);
@@ -268,7 +332,12 @@ impl WaylandState {
         }
         if let Some(ref mut pixmap) = surface.pixmap {
             draw(pixmap, render_scale);
-            surface.canvas.paint_pixmap(wl_surface, pixmap)?;
+            surface.canvas.paint_pixmap_alpha(
+                wl_surface,
+                pixmap,
+                opacity.alpha,
+                opacity.preserve_bg,
+            )?;
         }
         Ok(())
     }

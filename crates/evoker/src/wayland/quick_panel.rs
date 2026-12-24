@@ -4,6 +4,7 @@ use super::*;
 
 impl WaylandState {
     pub(super) fn draw_quick_panel_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let opacity = self.popups_opacity();
         let Some(ref mut popup) = self.quick_panel else {
             return Ok(());
         };
@@ -11,6 +12,7 @@ impl WaylandState {
             &self.compositor,
             &mut popup.surface,
             self.palette.bg,
+            opacity,
             |pixmap, scale| {
                 popup.layout = draw_quick_panel(
                     pixmap,

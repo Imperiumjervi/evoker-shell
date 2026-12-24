@@ -50,6 +50,12 @@ impl EvokerPaths {
         self.config_dir.join("swayidle.conf")
     }
 
+    /// `$XDG_CONFIG_HOME/evoker/niri-effects.kdl`
+    #[must_use]
+    pub fn niri_effects_file(&self) -> PathBuf {
+        self.config_dir.join("niri-effects.kdl")
+    }
+
     /// `$XDG_CACHE_HOME/evoker/thumbs`
     #[must_use]
     pub fn thumbs_dir(&self) -> PathBuf {

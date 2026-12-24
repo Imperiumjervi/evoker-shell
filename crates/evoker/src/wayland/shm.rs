@@ -8,7 +8,9 @@ use smithay_client_toolkit::shm::{
 };
 use tiny_skia::Pixmap;
 
-use crate::render::{RenderError, image::blend_bgra, pixmap_to_wl_shm_bgra};
+use crate::render::{
+    RenderError, image::blend_bgra, pixmap_to_wl_shm_bgra, pixmap_to_wl_shm_bgra_alpha,
+};
 use evoker_core::palette::Rgb;
 
 /// Pixel format used for every Evoker buffer (alpha always `0xFF`).
@@ -162,12 +164,29 @@ impl ShmCanvas {
 
     /// Converts an opaque `Pixmap` (`RGBA`) into `BGRA` (`0xFF` alpha) and commits it on `surface`.
     pub fn paint_pixmap(&mut self, surface: &WlSurface, pixmap: &Pixmap) -> Result<(), ShmError> {
+        self.paint_pixmap_alpha(surface, pixmap, 0xFF, None)
+    }
+
+    /// Converts a `Pixmap` (`RGBA`) into premultiplied `ARGB8888` (`BGRA`) and commits it on `surface`.
+    ///
+    /// When `alpha == 0xFF`, runs the exact opaque fast path with zero per-pixel premultiplication.
+    pub fn paint_pixmap_alpha(
+        &mut self,
+        surface: &WlSurface,
+        pixmap: &Pixmap,
+        alpha: u8,
+        preserve_bg: Option<[Rgb; 3]>,
+    ) -> Result<(), ShmError> {
         let layout = self.prepare_pool(pixmap.width(), pixmap.height())?;
         let (buffer, canvas) = self
             .pool
             .create_buffer(layout.width, layout.height, layout.stride, FORMAT)
             .map_err(|e: CreateBufferError| ShmError::Pool(e.to_string()))?;
-        pixmap_to_wl_shm_bgra(pixmap, canvas)?;
+        if alpha == 0xFF {
+            pixmap_to_wl_shm_bgra(pixmap, canvas)?;
+        } else {
+            pixmap_to_wl_shm_bgra_alpha(pixmap, canvas, alpha, preserve_bg)?;
+        }
         buffer
             .attach_to(surface)
             .map_err(|e| ShmError::Pool(e.to_string()))?;

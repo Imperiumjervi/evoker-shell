@@ -362,6 +362,39 @@ impl Config {
             });
         }
 
+        for (field, value) in [
+            ("effects.bars_opacity", self.effects.bars_opacity),
+            ("effects.popups_opacity", self.effects.popups_opacity),
+            ("effects.widgets_opacity", self.effects.widgets_opacity),
+        ] {
+            if !(EFFECTS_OPACITY_MIN_PCT..=EFFECTS_OPACITY_MAX_PCT).contains(&value) {
+                return Err(ConfigError::OutOfRange {
+                    field,
+                    value: u64::from(value),
+                    min: u64::from(EFFECTS_OPACITY_MIN_PCT),
+                    max: u64::from(EFFECTS_OPACITY_MAX_PCT),
+                });
+            }
+        }
+        if self.effects.blur_noise_pct > EFFECTS_BLUR_NOISE_MAX_PCT {
+            return Err(ConfigError::OutOfRange {
+                field: "effects.blur_noise_pct",
+                value: u64::from(self.effects.blur_noise_pct),
+                min: u64::from(EFFECTS_BLUR_NOISE_MIN_PCT),
+                max: u64::from(EFFECTS_BLUR_NOISE_MAX_PCT),
+            });
+        }
+        if !(EFFECTS_BLUR_SATURATION_MIN_PCT..=EFFECTS_BLUR_SATURATION_MAX_PCT)
+            .contains(&self.effects.blur_saturation_pct)
+        {
+            return Err(ConfigError::OutOfRange {
+                field: "effects.blur_saturation_pct",
+                value: u64::from(self.effects.blur_saturation_pct),
+                min: u64::from(EFFECTS_BLUR_SATURATION_MIN_PCT),
+                max: u64::from(EFFECTS_BLUR_SATURATION_MAX_PCT),
+            });
+        }
+
         Ok(())
     }
 }

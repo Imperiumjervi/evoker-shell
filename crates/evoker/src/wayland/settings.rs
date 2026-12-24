@@ -4,6 +4,7 @@ use super::*;
 
 impl WaylandState {
     pub(super) fn draw_settings_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let opacity = self.popups_opacity();
         let Some(ref mut settings) = self.settings else {
             return Ok(());
         };
@@ -11,6 +12,7 @@ impl WaylandState {
             &self.compositor,
             &mut settings.surface,
             self.palette.bg,
+            opacity,
             |pixmap, scale| {
                 settings.layout = draw_settings(
                     pixmap,
@@ -117,11 +119,13 @@ impl WaylandState {
                 }
             }
             SettingsOutcome::SaveAndApply => {
-                let Some((draft, on_idle_tab)) = self
-                    .settings
-                    .as_ref()
-                    .map(|s| (s.state.draft().clone(), s.state.tab() == SettingsTab::Idle))
-                else {
+                let Some((draft, on_idle_tab, on_effects_tab)) = self.settings.as_ref().map(|s| {
+                    (
+                        s.state.draft().clone(),
+                        s.state.tab() == SettingsTab::Idle,
+                        s.state.tab() == SettingsTab::Effects,
+                    )
+                }) else {
                     return;
                 };
                 if let Err(err) = draft.validate() {
@@ -148,6 +152,7 @@ impl WaylandState {
                     return;
                 }
                 let idle_changed = self.config.idle != draft.idle;
+                let effects_changed = self.config.effects != draft.effects;
                 let mut stderr = io::stderr();
                 let resp = self.reload_config_inner(&mut stderr, false);
                 if !resp.ok {
@@ -177,6 +182,16 @@ impl WaylandState {
                 } else {
                     None
                 };
+                let effects_sync = if (effects_changed || on_effects_tab)
+                    && let Some(ref paths) = self.paths
+                {
+                    Some(crate::sources::effects::sync_niri_effects(
+                        &self.config.effects,
+                        paths,
+                    ))
+                } else {
+                    None
+                };
                 let applied = self.config.clone();
                 if let Some(ref mut settings) = self.settings {
                     settings.state.mark_saved(applied);
@@ -201,7 +216,29 @@ impl WaylandState {
                                 .state
                                 .set_error(format!("config.toml guardado, fallo swayidle: {err}"));
                         }
-                        None => {}
+                        None => match effects_sync {
+                            Some(Ok(crate::sources::effects::EffectsSyncStatus::ActiveInNiri)) => {
+                                settings
+                                    .state
+                                    .set_status("Efectos aplicados (blur activo en Niri)");
+                            }
+                            Some(Ok(
+                                crate::sources::effects::EffectsSyncStatus::NeedsNiriInclude,
+                            )) => {
+                                settings.state.set_status(
+                                    "Guardado · añade include \"../evoker/niri-effects.kdl\" en Niri",
+                                );
+                            }
+                            Some(Ok(crate::sources::effects::EffectsSyncStatus::Disabled)) => {
+                                settings.state.set_status("Efectos guardados y aplicados");
+                            }
+                            Some(Err(err)) => {
+                                settings.state.set_error(format!(
+                                    "config.toml guardado, fallo niri-effects.kdl: {err}"
+                                ));
+                            }
+                            None => {}
+                        },
                     }
                     settings.surface.redraw.mark_dirty();
                 }
