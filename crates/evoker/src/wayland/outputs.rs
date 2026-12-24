@@ -141,6 +141,12 @@ impl WaylandState {
                     settings.surface.scale = scale;
                     settings.surface.redraw.mark_dirty();
                 }
+                if let Some(ref mut modal) = self.themed_apps
+                    && modal.output_id == id
+                {
+                    modal.surface.scale = scale;
+                    modal.surface.redraw.mark_dirty();
+                }
                 if let Some(ref mut popup) = self.media_popup
                     && popup.output_id == id
                 {
@@ -270,6 +276,9 @@ impl WaylandState {
                 }
                 if self.settings.as_ref().is_some_and(|s| s.output_id == id) {
                     self.close_settings();
+                }
+                if self.themed_apps.as_ref().is_some_and(|m| m.output_id == id) {
+                    self.close_themed_apps();
                 }
                 if self.media_popup.as_ref().is_some_and(|p| p.output_id == id) {
                     self.close_media_popup();
@@ -445,6 +454,12 @@ impl WaylandState {
                     .as_ref()
                     .filter(|s| s.surface.matches_wl_surface(surface))
                     .map(|s| s.output_id)
+            })
+            .or_else(|| {
+                self.themed_apps
+                    .as_ref()
+                    .filter(|m| m.surface.matches_wl_surface(surface))
+                    .map(|m| m.output_id)
             })
             .or_else(|| {
                 self.media_popup

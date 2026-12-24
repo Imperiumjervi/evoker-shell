@@ -66,6 +66,7 @@ impl WaylandState {
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
         self.close_quick_panel();
+        self.close_themed_apps();
         self.close_settings();
 
         let output_id = self
@@ -104,6 +105,9 @@ impl WaylandState {
                 }
             }
             SettingsOutcome::Close => self.close_settings(),
+            SettingsOutcome::OpenThemedApps => {
+                let _ = self.open_themed_apps();
+            }
             SettingsOutcome::RefreshPalette => {
                 let resp = self.handle_palette_refresh();
                 if let Some(ref mut settings) = self.settings {

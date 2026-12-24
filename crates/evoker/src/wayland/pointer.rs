@@ -202,6 +202,10 @@ impl WaylandState {
             return;
         }
 
+        if self.handle_themed_apps_pointer(surface, event) {
+            return;
+        }
+
         if self
             .settings
             .as_ref()

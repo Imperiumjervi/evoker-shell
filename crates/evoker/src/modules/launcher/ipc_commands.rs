@@ -19,6 +19,10 @@ pub const IPC_COMMAND_PRESETS: &[IpcCommandPreset] = &[
         description: "Abrir Ajustes",
     },
     IpcCommandPreset {
+        command: "apps",
+        description: "Apps tematizadas (opt-in)",
+    },
+    IpcCommandPreset {
         command: "gallery",
         description: "Galería de fondos",
     },

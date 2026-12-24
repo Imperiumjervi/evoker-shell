@@ -104,6 +104,12 @@ impl LayerShellHandler for WaylandState {
         {
             self.close_settings();
         } else if self
+            .themed_apps
+            .as_ref()
+            .is_some_and(|m| m.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_themed_apps();
+        } else if self
             .media_popup
             .as_ref()
             .is_some_and(|p| p.surface.matches_wl_surface(wl_surface))
@@ -572,6 +578,24 @@ impl LayerShellHandler for WaylandState {
             };
             if w > 0 && h > 0 {
                 settings.surface.redraw.configure(w, h);
+            }
+            return;
+        }
+        if let Some(ref mut modal) = self.themed_apps
+            && modal.surface.matches_wl_surface(wl_surface)
+        {
+            let w = if configure.new_size.0 == 0 {
+                modal.requested_size.0
+            } else {
+                configure.new_size.0
+            };
+            let h = if configure.new_size.1 == 0 {
+                modal.requested_size.1
+            } else {
+                configure.new_size.1
+            };
+            if w > 0 && h > 0 {
+                modal.surface.redraw.configure(w, h);
             }
             return;
         }

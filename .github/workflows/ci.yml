@@ -55,8 +55,14 @@ jobs:
         run: |
           sh -n scripts/install.sh
           sh -n scripts/install-sddm.sh
-          shellcheck scripts/install.sh scripts/install-sddm.sh
-          python3 -m py_compile config/hooks/render-themes.py scripts/check-line-limits.py
+          sh -n scripts/install-apps.sh
+          sh -n config/apps/fastfetch/evoker-fastfetch.sh
+          sh -n config/apps/rmpc/evoker-rmpc.sh
+          sh -n config/apps/lazygit/evoker-lazygit.sh
+          sh -n config/apps/yazi/evoker-yazi.sh
+          shellcheck scripts/install.sh scripts/install-sddm.sh scripts/install-apps.sh config/apps/fastfetch/evoker-fastfetch.sh config/apps/rmpc/evoker-rmpc.sh config/apps/lazygit/evoker-lazygit.sh config/apps/yazi/evoker-yazi.sh
+          python3 -m py_compile config/hooks/render-themes.py scripts/check-line-limits.py scripts/test-themed-apps.py
+          python3 scripts/test-themed-apps.py
 
       - name: Gate 7 — Rust file line limit (<= 800 lines)
         run: python3 scripts/check-line-limits.py

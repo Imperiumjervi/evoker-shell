@@ -25,6 +25,7 @@ mod quick_panel;
 mod settings;
 pub mod shm;
 mod sources;
+mod themed_apps;
 mod tray;
 mod types;
 #[cfg(test)]
@@ -306,6 +307,7 @@ pub struct WaylandState {
     power_popup: Option<PowerPopupOverlay>,
     power_menu: Option<PowerMenuOverlay>,
     settings: Option<SettingsOverlay>,
+    themed_apps: Option<ThemedAppsOverlay>,
     dnd: bool,
     caffeine: bool,
     wifi: WifiState,
@@ -516,6 +518,7 @@ impl WaylandState {
             power_popup: None,
             power_menu: None,
             settings: None,
+            themed_apps: None,
             dnd: ctx.initial_dnd,
             caffeine: false,
             wifi: WifiState::default(),
@@ -660,6 +663,7 @@ impl WaylandState {
         self.close_quick_panel();
         self.close_power_menu();
         self.close_settings();
+        self.close_themed_apps();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();

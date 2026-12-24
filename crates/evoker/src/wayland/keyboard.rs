@@ -16,6 +16,10 @@ impl WaylandState {
             return;
         }
 
+        if self.handle_themed_apps_key(event) {
+            return;
+        }
+
         if self.settings.is_some() {
             let ctrl = self.keyboard_modifiers.ctrl;
             let alt = self.keyboard_modifiers.alt;

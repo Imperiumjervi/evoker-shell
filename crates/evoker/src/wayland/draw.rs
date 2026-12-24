@@ -267,6 +267,7 @@ impl WaylandState {
         self.draw_tray_popup_if_dirty()?;
         self.draw_power_menu_if_dirty()?;
         self.draw_settings_if_dirty()?;
+        self.draw_themed_apps_if_dirty()?;
         self.draw_media_popup_if_dirty()?;
         self.draw_lyrics_popup_if_dirty()?;
         self.draw_calendar_popup_if_dirty()?;

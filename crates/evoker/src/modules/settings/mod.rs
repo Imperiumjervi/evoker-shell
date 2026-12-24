@@ -91,8 +91,9 @@ impl SettingsTab {
     #[must_use]
     pub const fn row_count(self) -> usize {
         match self {
-            // wallpaper.dir, palette.mode, palette.scheme, palette.profile, [REFRESCAR PALETA], font_primary, font_size, animations, terminal, lock_on_startup
-            Self::General => 10,
+            // wallpaper.dir, palette.mode, palette.scheme, palette.profile, [REFRESCAR PALETA],
+            // font_primary, font_size, animations, terminal, lock_on_startup, [APPS TEMATIZADAS]
+            Self::General => 11,
             // layout, style, height, rail_width, margin_x, margin_y, module_gap, padding_x, compact_width_pct,
             // border_width, always_visible, show_border, accent_border, show_date, rail_compact + 20 modules
             Self::Bars => bars_tab::BARS_FIXED_ROWS + ALL_BAR_MODULES.len() * 2,
@@ -163,6 +164,8 @@ pub enum SettingsOutcome {
     SaveAndApply,
     /// Trigger live palette refresh.
     RefreshPalette,
+    /// Open the dedicated `evoker:apps` (`Apps tematizadas`) modal.
+    OpenThemedApps,
     /// Close the modal.
     Close,
 }
@@ -491,6 +494,7 @@ impl SettingsState {
                 self.draft.general.lock_on_startup = !self.draft.general.lock_on_startup;
                 SettingsOutcome::Redraw
             }
+            (SettingsTab::General, 10) => SettingsOutcome::OpenThemedApps,
             (SettingsTab::Bars, i) => bars_tab::activate_bars_row(&mut self.draft.bars, i),
             (SettingsTab::Widgets, i) if i < WidgetKind::ALL.len() => {
                 let kind = WidgetKind::ALL[i];

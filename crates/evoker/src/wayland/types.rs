@@ -1,6 +1,7 @@
 //! Internal Wayland overlay, surface, and error types shared across `wayland` submodules.
 
 use super::*;
+use crate::modules::themed_apps::{ThemedAppsLayout, ThemedAppsState};
 
 #[derive(Debug, thiserror::Error)]
 pub enum WaylandError {
@@ -169,6 +170,16 @@ pub(super) struct SettingsOverlay {
     pub(super) surface: OutputSurface,
     pub(super) state: SettingsState,
     pub(super) layout: SettingsLayout,
+}
+
+/// Ephemeral centered `evoker:apps` modal (`Apps tematizadas`); owns a dedicated
+/// `wl_shm` `SlotPool` created on open and destroyed immediately on close.
+pub(super) struct ThemedAppsOverlay {
+    pub(super) output_id: u64,
+    pub(super) requested_size: (u32, u32),
+    pub(super) surface: OutputSurface,
+    pub(super) state: ThemedAppsState,
+    pub(super) layout: ThemedAppsLayout,
 }
 
 /// Ephemeral `evoker:media` popup (Now Playing via MPRIS); owns its `SlotPool`, a single

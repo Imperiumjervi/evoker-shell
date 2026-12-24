@@ -1,0 +1,25 @@
+{
+  "logo_type": "auto",
+  "logo_source": null,
+  "separator": "  ",
+  "key_width": 8,
+  "padding": {
+    "top": 1,
+    "left": 2,
+    "right": 3
+  },
+  "modules": [
+    "title",
+    "separator",
+    "os",
+    "host",
+    "kernel",
+    "uptime",
+    "packages",
+    "shell",
+    "wm",
+    "terminal",
+    "cpu",
+    "memory"
+  ]
+}

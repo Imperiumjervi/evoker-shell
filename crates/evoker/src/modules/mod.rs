@@ -18,6 +18,7 @@ pub mod power_menu;
 pub mod power_popup;
 pub mod quick_panel;
 pub mod settings;
+pub mod themed_apps;
 pub mod tray_popup;
 pub mod wallpaper;
 pub mod widgets;

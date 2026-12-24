@@ -1,6 +1,7 @@
 //! `evoker:quick` Quick Panel lifecycle, DND, caffeine, Wi-Fi, and Bluetooth IPC.
 
 use super::*;
+use crate::modules::themed_apps::ThemedAppsSnapshot;
 
 impl WaylandState {
     pub(super) fn draw_quick_panel_if_dirty(&mut self) -> Result<(), WaylandError> {
@@ -175,6 +176,7 @@ impl WaylandState {
         self.close_power_popup();
         self.close_power_menu();
         self.close_settings();
+        self.close_themed_apps();
         self.close_media_popup();
         self.close_lyrics_popup();
         self.close_t20_t25_popups();
@@ -193,6 +195,7 @@ impl WaylandState {
             theme_is_light: self.effective_palette_is_light(),
             night_light_enabled: self.config.night_light.enabled,
             night_light_temp: self.config.night_light.temperature,
+            themed_apps_active: ThemedAppsSnapshot::detect().active_count(),
             power_profiles: &self.power_profiles,
             wifi: &self.wifi,
             bluetooth: &self.bluetooth,
@@ -246,6 +249,7 @@ impl WaylandState {
             theme_is_light,
             night_light_enabled: self.config.night_light.enabled,
             night_light_temp: self.config.night_light.temperature,
+            themed_apps_active: ThemedAppsSnapshot::detect().active_count(),
             power_profiles: &self.power_profiles,
             wifi: &self.wifi,
             bluetooth: &self.bluetooth,
@@ -286,6 +290,9 @@ impl WaylandState {
             }
             QuickActionKind::ToggleNightLight => {
                 let _ = self.handle_night_light_ipc(NightLightAction::Toggle, &mut stderr);
+            }
+            QuickActionKind::OpenThemedApps => {
+                let _ = self.open_themed_apps();
             }
             QuickActionKind::CyclePowerProfile(next_profile) => {
                 let _ = self.send_system_command(SystemBusCommand::SetPowerProfile(next_profile));

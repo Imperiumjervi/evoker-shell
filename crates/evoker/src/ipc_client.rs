@@ -335,6 +335,18 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["settings", "status"] => IpcRequest::Settings {
             action: SettingsAction::Status,
         },
+        ["apps"] | ["apps", "toggle"] => IpcRequest::ThemedApps {
+            action: SettingsAction::Toggle,
+        },
+        ["apps", "open"] => IpcRequest::ThemedApps {
+            action: SettingsAction::Open,
+        },
+        ["apps", "close"] => IpcRequest::ThemedApps {
+            action: SettingsAction::Close,
+        },
+        ["apps", "status"] => IpcRequest::ThemedApps {
+            action: SettingsAction::Status,
+        },
         ["night-light"]
         | ["night-light", "toggle"]
         | ["night_light"]
