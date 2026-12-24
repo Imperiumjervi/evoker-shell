@@ -4,12 +4,14 @@ use super::*;
 
 impl WaylandState {
     pub(super) fn draw_widgets_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let opacity = self.widgets_opacity();
         if let Some(ref mut w) = self.pomodoro_widget {
             let state = &self.pomodoro_state;
             Self::paint_overlay_surface(
                 &self.compositor,
                 &mut w.surface,
                 self.palette.bg,
+                opacity,
                 |pixmap, scale| {
                     w.layout = draw_pomodoro_widget(
                         pixmap,
@@ -27,6 +29,7 @@ impl WaylandState {
                 &self.compositor,
                 &mut w.surface,
                 self.palette.bg,
+                opacity,
                 |pixmap, scale| {
                     w.layout = draw_notes_widget(
                         pixmap,
@@ -44,6 +47,7 @@ impl WaylandState {
                 &self.compositor,
                 &mut w.surface,
                 self.palette.bg,
+                opacity,
                 |pixmap, scale| {
                     w.layout = draw_ping_widget(
                         pixmap,
@@ -95,6 +99,7 @@ impl WaylandState {
                 &self.compositor,
                 &mut w.surface,
                 self.palette.bg,
+                opacity,
                 |pixmap, scale| {
                     w.layout = draw_now_playing_widget(
                         pixmap,

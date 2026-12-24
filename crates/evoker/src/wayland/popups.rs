@@ -4,6 +4,7 @@ use super::*;
 
 impl WaylandState {
     pub(super) fn draw_calendar_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let opacity = self.popups_opacity();
         let Some(ref mut popup) = self.calendar_popup else {
             return Ok(());
         };
@@ -25,6 +26,7 @@ impl WaylandState {
             &self.compositor,
             &mut popup.surface,
             self.palette.bg,
+            opacity,
             |pixmap, scale| {
                 popup.layout = draw_calendar_popup(
                     pixmap,
@@ -39,6 +41,7 @@ impl WaylandState {
     }
 
     pub(super) fn draw_audio_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let opacity = self.popups_opacity();
         let Some(ref mut popup) = self.audio_popup else {
             return Ok(());
         };
@@ -47,6 +50,7 @@ impl WaylandState {
             &self.compositor,
             &mut popup.surface,
             self.palette.bg,
+            opacity,
             |pixmap, scale| {
                 popup.layout =
                     draw_audio_popup(pixmap, &mut self.text_engine, &self.palette, scale, state);
@@ -55,6 +59,7 @@ impl WaylandState {
     }
 
     pub(super) fn draw_metrics_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let opacity = self.popups_opacity();
         let Some(ref mut popup) = self.metrics_popup else {
             return Ok(());
         };
@@ -63,6 +68,7 @@ impl WaylandState {
             &self.compositor,
             &mut popup.surface,
             self.palette.bg,
+            opacity,
             |pixmap, scale| {
                 popup.layout =
                     draw_metrics_popup(pixmap, &mut self.text_engine, &self.palette, scale, state);

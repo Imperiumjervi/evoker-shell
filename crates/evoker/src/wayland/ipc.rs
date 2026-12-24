@@ -329,6 +329,7 @@ impl WaylandState {
         };
 
         let idle_changed = self.config.idle != new_cfg.idle;
+        let effects_changed = self.config.effects != new_cfg.effects;
         self.config = new_cfg;
         let cleared_scheme = self.palette_scheme_override.take().is_some();
         let cleared_profile = self.palette_profile_override.take().is_some();
@@ -450,6 +451,18 @@ impl WaylandState {
             )
         });
         if sync_idle_if_changed
+            && effects_changed
+            && let Some(ref paths) = self.paths
+            && let Err(err) =
+                crate::sources::effects::sync_niri_effects(&self.config.effects, paths)
+        {
+            let _ = writeln!(
+                stderr,
+                "{}: warning: failed syncing niri-effects.kdl: {err}",
+                evoker_core::APP_ID
+            );
+        }
+        if sync_idle_if_changed
             && idle_changed
             && let Some(ref paths) = self.paths
             && let Err(err) = crate::sources::idle::sync_swayidle(&self.config.idle, paths)
@@ -501,6 +514,9 @@ impl WaylandState {
         if let Ok(next_palette) = self.resolve_active_palette() {
             self.start_palette_transition(next_palette);
             self.sync_quick_panel();
+        }
+        if effects_changed {
+            self.mark_all_bars_dirty();
         }
 
         IpcResponse::ok()

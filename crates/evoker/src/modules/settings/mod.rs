@@ -55,7 +55,7 @@ const GAP: f32 = 6.0;
 const STEP_BTN_W: f32 = 24.0;
 const TEXT_MAX_CHARS: usize = 256;
 
-/// The 5 top-level tabs of `Ajustes de Evoker Shell`.
+/// The 6 top-level tabs of `Ajustes de Evoker Shell`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
@@ -63,15 +63,17 @@ pub enum SettingsTab {
     Widgets,
     Capture,
     Idle,
+    Effects,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Bars,
         Self::Widgets,
         Self::Capture,
         Self::Idle,
+        Self::Effects,
     ];
 
     #[must_use]
@@ -82,6 +84,7 @@ impl SettingsTab {
             Self::Widgets => "3:WIDGETS",
             Self::Capture => "4:CAPTURA",
             Self::Idle => "5:ENERGÍA",
+            Self::Effects => "6:EFECTOS",
         }
     }
 
@@ -100,17 +103,20 @@ impl SettingsTab {
             // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep,
             // night_light.enabled, night_light.temperature
             Self::Idle => 6,
+            // bars/popups/widgets opacity, preserve_text, compositor_blur, xray, noise, saturation
+            Self::Effects => effects_tab::EFFECTS_ROW_COUNT,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::General => Self::Idle,
+            Self::General => Self::Effects,
             Self::Bars => Self::General,
             Self::Widgets => Self::Bars,
             Self::Capture => Self::Widgets,
             Self::Idle => Self::Capture,
+            Self::Effects => Self::Idle,
         }
     }
 
@@ -121,7 +127,8 @@ impl SettingsTab {
             Self::Bars => Self::Widgets,
             Self::Widgets => Self::Capture,
             Self::Capture => Self::Idle,
-            Self::Idle => Self::General,
+            Self::Idle => Self::Effects,
+            Self::Effects => Self::General,
         }
     }
 }
@@ -501,6 +508,9 @@ impl SettingsState {
                 self.draft.night_light.enabled = !self.draft.night_light.enabled;
                 SettingsOutcome::Redraw
             }
+            (SettingsTab::Effects, i) => {
+                effects_tab::activate_effects_row(&mut self.draft.effects, i)
+            }
             _ => SettingsOutcome::None,
         }
     }
@@ -654,6 +664,14 @@ impl SettingsState {
                 }
                 true
             }
+            (SettingsTab::Effects, i) => {
+                let (handled, changed) =
+                    effects_tab::step_effects_row(&mut self.draft.effects, i, dir);
+                if changed {
+                    self.banner = None;
+                }
+                handled
+            }
             _ => false,
         }
     }
@@ -663,6 +681,7 @@ mod bars_tab;
 use self::bars_tab::draw_bars_tab;
 
 mod controls;
+mod effects_tab;
 mod render;
 pub use self::controls::*;
 pub use self::render::*;

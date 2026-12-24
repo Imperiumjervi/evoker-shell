@@ -736,14 +736,18 @@ pub struct Config {
     pub widgets: WidgetsConfig,
     pub idle: IdleConfig,
     pub night_light: NightLightConfig,
+    pub effects: EffectsConfig,
 }
 
+mod effects;
 mod paths;
 mod persistence;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_stage3;
+
+pub use self::effects::*;
 
 pub use self::paths::{
     EvokerPaths, XdgEnv, expand_tilde, resolve_cache_dir, resolve_config_dir, resolve_data_dir,

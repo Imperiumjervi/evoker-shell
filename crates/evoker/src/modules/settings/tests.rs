@@ -245,13 +245,14 @@ fn draw_all_five_tabs_opaque_with_valid_hit_testing() {
         let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
         assert_opaque(&pixmap);
 
-        // Every tab must expose all 5 tab buttons and all 3 footer buttons within bounds.
+        // Every tab must expose all 6 tab buttons and all 3 footer buttons within bounds.
         for expected in [
             SettingsHit::Tab(SettingsTab::General),
             SettingsHit::Tab(SettingsTab::Bars),
             SettingsHit::Tab(SettingsTab::Widgets),
             SettingsHit::Tab(SettingsTab::Capture),
             SettingsHit::Tab(SettingsTab::Idle),
+            SettingsHit::Tab(SettingsTab::Effects),
             SettingsHit::SaveApply,
             SettingsHit::Discard,
             SettingsHit::Close,
@@ -279,7 +280,7 @@ fn idle_tab_steppers_toggle_and_label_formatting() {
     assert_eq!(st.select_tab(SettingsTab::Idle), SettingsOutcome::Redraw);
     assert_eq!(st.tab(), SettingsTab::Idle);
     assert_eq!(st.tab().prev(), SettingsTab::Capture);
-    assert_eq!(st.tab().next(), SettingsTab::General);
+    assert_eq!(st.tab().next(), SettingsTab::Effects);
 
     // Row 0: lock_timeout_secs (default 300, step 60)
     assert_eq!(st.click(SettingsHit::StepInc(0)), SettingsOutcome::Redraw);
@@ -336,4 +337,43 @@ fn readable_spanish_labels_avoid_raw_config_keys() {
     assert_eq!(rec_audio_label(RecAudioMode::None), "ninguno");
     assert_eq!(rec_audio_label(RecAudioMode::System), "sistema");
     assert_eq!(rec_audio_label(RecAudioMode::Mic), "micrófono");
+}
+
+#[test]
+fn effects_tab_steppers_and_toggles_clamp_cleanly() {
+    let mut st = SettingsState::new(Config::default());
+    assert_eq!(st.select_tab(SettingsTab::Effects), SettingsOutcome::Redraw);
+    assert_eq!(st.tab().prev(), SettingsTab::Idle);
+    assert_eq!(st.tab().next(), SettingsTab::General);
+
+    // Bars opacity (row 0): 100 -> 95 -> clamp 30 -> clamp 100
+    assert_eq!(st.click(SettingsHit::StepDec(0)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().effects.bars_opacity, 95);
+    for _ in 0..30 {
+        st.click(SettingsHit::StepDec(0));
+    }
+    assert_eq!(st.draft().effects.bars_opacity, 30);
+
+    // Popups (row 1) & Widgets (row 2) opacity
+    assert_eq!(st.click(SettingsHit::StepDec(1)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().effects.popups_opacity, 95);
+    assert_eq!(st.click(SettingsHit::StepDec(2)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().effects.widgets_opacity, 95);
+
+    // Toggles: preserve_text (3), compositor_blur (4), blur_xray (5)
+    assert!(st.draft().effects.preserve_text_opacity);
+    assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+    assert!(!st.draft().effects.preserve_text_opacity);
+    assert!(!st.draft().effects.compositor_blur);
+    assert_eq!(st.click(SettingsHit::Row(4)), SettingsOutcome::Redraw);
+    assert!(st.draft().effects.compositor_blur);
+    assert!(!st.draft().effects.blur_xray);
+    assert_eq!(st.click(SettingsHit::Row(5)), SettingsOutcome::Redraw);
+    assert!(st.draft().effects.blur_xray);
+
+    // Noise (6) & Saturation (7)
+    assert_eq!(st.click(SettingsHit::StepInc(6)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().effects.blur_noise_pct, 3);
+    assert_eq!(st.click(SettingsHit::StepInc(7)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().effects.blur_saturation_pct, 125);
 }
