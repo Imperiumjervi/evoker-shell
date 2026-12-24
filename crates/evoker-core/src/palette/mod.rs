@@ -6,6 +6,9 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
+mod extract;
+pub(crate) use self::extract::ensure_contrast_against;
+
 /// Minimum WCAG AA contrast ratio for normal text.
 pub const WCAG_AA_TEXT_RATIO: f64 = 4.5;
 
@@ -35,6 +38,48 @@ impl PaletteScheme {
             Self::Auto => "auto",
             Self::Dark => "dark",
             Self::Light => "light",
+        }
+    }
+}
+
+/// Chromatic extraction profile for dynamic and fallback palettes (`[palette] profile`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaletteProfile {
+    /// Balanced WCAG AA adaptation (also renders pure grayscale on B&N wallpapers).
+    #[default]
+    Auto,
+    /// Richer surface tinting and higher-saturation accents from the wallpaper hues.
+    Vivid,
+    /// Wide-gamut complementary/triadic accent harmony across the color wheel.
+    Wide,
+    /// Pure achromatic grayscale (blacks, grays, whites — zero chromatic tint).
+    Monochrome,
+}
+
+impl PaletteProfile {
+    /// All four palette profiles in deterministic cycle order.
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Vivid, Self::Wide, Self::Monochrome];
+
+    /// Canonical lowercase identifier (`"auto"`, `"vivid"`, `"wide"`, `"monochrome"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Vivid => "vivid",
+            Self::Wide => "wide",
+            Self::Monochrome => "monochrome",
+        }
+    }
+
+    /// Returns the next profile in cycle order (`auto -> vivid -> wide -> monochrome -> auto`).
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Vivid,
+            Self::Vivid => Self::Wide,
+            Self::Wide => Self::Monochrome,
+            Self::Monochrome => Self::Auto,
         }
     }
 }
@@ -218,6 +263,36 @@ impl Palette {
         }
     }
 
+    /// Pure achromatic dark WCAG AA monochrome palette (zero chromatic tint).
+    #[must_use]
+    pub const fn default_monochrome_dark() -> Self {
+        Self {
+            bg: Rgb::new(0x14, 0x14, 0x14),
+            surface: Rgb::new(0x20, 0x20, 0x20),
+            chip_bg: Rgb::new(0x0B, 0x0B, 0x0B),
+            border: Rgb::new(0x6E, 0x6E, 0x6E),
+            fg: Rgb::new(0xEE, 0xEE, 0xEE),
+            muted: Rgb::new(0x9E, 0x9E, 0x9E),
+            accent1: Rgb::new(0xDC, 0xDC, 0xDC),
+            accent2: Rgb::new(0xB8, 0xB8, 0xB8),
+        }
+    }
+
+    /// Pure achromatic light WCAG AA monochrome palette (zero chromatic tint).
+    #[must_use]
+    pub const fn default_monochrome_light() -> Self {
+        Self {
+            bg: Rgb::new(0xE2, 0xE2, 0xE2),
+            surface: Rgb::new(0xD4, 0xD4, 0xD4),
+            chip_bg: Rgb::new(0xC5, 0xC5, 0xC5),
+            border: Rgb::new(0x66, 0x66, 0x66),
+            fg: Rgb::new(0x14, 0x14, 0x14),
+            muted: Rgb::new(0x4B, 0x4B, 0x4B),
+            accent1: Rgb::new(0x24, 0x24, 0x24),
+            accent2: Rgb::new(0x42, 0x42, 0x42),
+        }
+    }
+
     /// Deterministic dark fallback palette that strictly satisfies every WCAG AA threshold.
     #[must_use]
     pub const fn fallback_accessible() -> Self {
@@ -236,9 +311,22 @@ impl Palette {
     /// Deterministic fallback palette honoring a requested [`PaletteScheme`].
     #[must_use]
     pub const fn fallback_accessible_for_scheme(scheme: PaletteScheme) -> Self {
-        match scheme {
-            PaletteScheme::Light => Self::default_fixed_light(),
-            PaletteScheme::Auto | PaletteScheme::Dark => Self::fallback_accessible(),
+        Self::fallback_accessible_for_options(scheme, PaletteProfile::Auto)
+    }
+
+    /// Deterministic fallback palette honoring both [`PaletteScheme`] and [`PaletteProfile`].
+    #[must_use]
+    pub const fn fallback_accessible_for_options(
+        scheme: PaletteScheme,
+        profile: PaletteProfile,
+    ) -> Self {
+        match (profile, scheme) {
+            (PaletteProfile::Monochrome, PaletteScheme::Light) => Self::default_monochrome_light(),
+            (PaletteProfile::Monochrome, PaletteScheme::Auto | PaletteScheme::Dark) => {
+                Self::default_monochrome_dark()
+            }
+            (_, PaletteScheme::Light) => Self::default_fixed_light(),
+            (_, PaletteScheme::Auto | PaletteScheme::Dark) => Self::fallback_accessible(),
         }
     }
 
@@ -247,7 +335,13 @@ impl Palette {
     /// built-in light/dark counterpart.
     #[must_use]
     pub fn fixed_for_scheme(fixed: Self, scheme: PaletteScheme) -> Self {
-        match scheme {
+        Self::fixed_for_options(fixed, scheme, PaletteProfile::Auto)
+    }
+
+    /// Resolves a fixed palette against `scheme` and `profile`.
+    #[must_use]
+    pub fn fixed_for_options(fixed: Self, scheme: PaletteScheme, profile: PaletteProfile) -> Self {
+        let base = match scheme {
             PaletteScheme::Auto => fixed,
             PaletteScheme::Dark => {
                 if fixed.is_light() {
@@ -263,6 +357,15 @@ impl Palette {
                     Self::default_fixed_light()
                 }
             }
+        };
+        if profile == PaletteProfile::Monochrome {
+            if base.is_light() {
+                Self::default_monochrome_light()
+            } else {
+                Self::default_monochrome_dark()
+            }
+        } else {
+            base
         }
     }
 
@@ -300,20 +403,37 @@ impl Palette {
     }
 
     /// Extracts an adaptive light or dark WCAG AA palette from a flat RGB thumbnail buffer
-    /// using [`PaletteScheme::Auto`].
+    /// using [`PaletteScheme::Auto`] and [`PaletteProfile::Auto`].
     pub fn from_rgb_buffer(rgb: &[u8], width: usize, height: usize) -> Result<Self, PaletteError> {
-        Self::from_rgb_buffer_with_scheme(rgb, width, height, PaletteScheme::Auto)
+        Self::from_rgb_buffer_with_options(
+            rgb,
+            width,
+            height,
+            PaletteScheme::Auto,
+            PaletteProfile::Auto,
+        )
     }
 
-    /// Extracts a WCAG AA palette from a flat RGB thumbnail buffer honoring `scheme`
-    /// (`Auto`, forced `Dark`, or forced `Light`) while preserving wallpaper hues.
-    ///
-    /// Expects `rgb.len() == width * height * 3` with `width > 0` and `height > 0`.
+    /// Extracts a WCAG AA palette honoring `scheme` with [`PaletteProfile::Auto`].
     pub fn from_rgb_buffer_with_scheme(
         rgb: &[u8],
         width: usize,
         height: usize,
         scheme: PaletteScheme,
+    ) -> Result<Self, PaletteError> {
+        Self::from_rgb_buffer_with_options(rgb, width, height, scheme, PaletteProfile::Auto)
+    }
+
+    /// Extracts a WCAG AA palette honoring both `scheme` (`Auto`/`Dark`/`Light`) and
+    /// `profile` (`Auto`/`Vivid`/`Wide`/`Monochrome`).
+    ///
+    /// Expects `rgb.len() == width * height * 3` with `width > 0` and `height > 0`.
+    pub fn from_rgb_buffer_with_options(
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        scheme: PaletteScheme,
+        profile: PaletteProfile,
     ) -> Result<Self, PaletteError> {
         if width == 0 || height == 0 {
             return Err(PaletteError::EmptyBuffer { width, height });
@@ -331,15 +451,21 @@ impl Palette {
             });
         }
 
-        let stats = analyze_rgb_buffer(rgb);
-        Ok(build_accessible_palette(&stats, scheme))
+        let stats = extract::analyze_rgb_buffer(rgb);
+        Ok(extract::build_accessible_palette(&stats, scheme, profile))
     }
 
     /// Extracts a palette from `rgb`, falling back deterministically to
     /// [`Palette::fallback_accessible`] if the buffer is empty or malformed.
     #[must_use]
     pub fn from_rgb_buffer_or_fallback(rgb: &[u8], width: usize, height: usize) -> Self {
-        Self::from_rgb_buffer_or_fallback_with_scheme(rgb, width, height, PaletteScheme::Auto)
+        Self::from_rgb_buffer_or_fallback_with_options(
+            rgb,
+            width,
+            height,
+            PaletteScheme::Auto,
+            PaletteProfile::Auto,
+        )
     }
 
     /// Extracts a palette from `rgb` honoring `scheme`, falling back deterministically to
@@ -351,353 +477,28 @@ impl Palette {
         height: usize,
         scheme: PaletteScheme,
     ) -> Self {
-        Self::from_rgb_buffer_with_scheme(rgb, width, height, scheme)
-            .unwrap_or_else(|_| Self::fallback_accessible_for_scheme(scheme))
-    }
-}
-
-/// Adjusts `candidate` lightness so it reaches at least `min_ratio` against every color in
-/// `backgrounds`, preferring lighter or darker output depending on `prefer_lighter`.
-#[must_use]
-pub(crate) fn ensure_contrast_against(
-    candidate: Rgb,
-    backgrounds: &[Rgb],
-    min_ratio: f64,
-    prefer_lighter: bool,
-) -> Rgb {
-    if meets_all(candidate, backgrounds, min_ratio) {
-        return candidate;
-    }
-
-    let (hue, sat, lightness) = rgb_to_hsl(candidate);
-
-    if let Some(found) =
-        search_lightness(hue, sat, lightness, prefer_lighter, backgrounds, min_ratio)
-    {
-        return found;
-    }
-
-    if let Some(found) =
-        search_lightness(hue, sat, lightness, !prefer_lighter, backgrounds, min_ratio)
-    {
-        return found;
-    }
-
-    let white = Rgb::new(255, 255, 255);
-    let black = Rgb::new(0, 0, 0);
-    if min_contrast(white, backgrounds) >= min_contrast(black, backgrounds) {
-        white
-    } else {
-        black
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct BufferStats {
-    mean_lum: f64,
-    mean_sat: f64,
-    dominant_hue: f64,
-    dominant_sat: f64,
-    secondary_hue: f64,
-    secondary_sat: f64,
-}
-
-fn analyze_rgb_buffer(rgb: &[u8]) -> BufferStats {
-    const BUCKETS: usize = 12;
-
-    let mut sum_lum = 0.0_f64;
-    let mut sum_sat = 0.0_f64;
-    let mut sum_r = 0.0_f64;
-    let mut sum_g = 0.0_f64;
-    let mut sum_b = 0.0_f64;
-    let mut bucket_weight = [0.0_f64; BUCKETS];
-    let mut bucket_sin = [0.0_f64; BUCKETS];
-    let mut bucket_cos = [0.0_f64; BUCKETS];
-    let mut bucket_sat_sum = [0.0_f64; BUCKETS];
-    let mut count = 0_usize;
-
-    let (pixels, _) = rgb.as_chunks::<3>();
-    for &[r, g, b] in pixels {
-        let color = Rgb::new(r, g, b);
-        let lum = color.relative_luminance();
-        let (h, s, l) = rgb_to_hsl(color);
-
-        sum_lum += lum;
-        sum_sat += s;
-        sum_r += f64::from(color.r);
-        sum_g += f64::from(color.g);
-        sum_b += f64::from(color.b);
-        count += 1;
-
-        if s > 0.08 {
-            let bucket = ((h / 30.0).floor() as usize) % BUCKETS;
-            let mid_tone_bonus = 1.0 - (2.0 * l - 1.0).abs() * 0.5;
-            let weight = s * mid_tone_bonus;
-            let rad = h.to_radians();
-            bucket_weight[bucket] += weight;
-            bucket_sin[bucket] += rad.sin() * weight;
-            bucket_cos[bucket] += rad.cos() * weight;
-            bucket_sat_sum[bucket] += s * weight;
-        }
-    }
-
-    let inv_count = if count == 0 {
-        1.0
-    } else {
-        1.0 / (count as f64)
-    };
-    let mean_lum = sum_lum * inv_count;
-    let mean_sat = sum_sat * inv_count;
-
-    let mut best_bucket = 0_usize;
-    let mut best_weight = 0.0_f64;
-    for (idx, &weight) in bucket_weight.iter().enumerate() {
-        if weight > best_weight {
-            best_weight = weight;
-            best_bucket = idx;
-        }
-    }
-
-    let (dominant_hue, dominant_sat) = if best_weight > 0.0 {
-        let angle = bucket_sin[best_bucket]
-            .atan2(bucket_cos[best_bucket])
-            .to_degrees();
-        (
-            angle.rem_euclid(360.0),
-            bucket_sat_sum[best_bucket] / best_weight,
+        Self::from_rgb_buffer_or_fallback_with_options(
+            rgb,
+            width,
+            height,
+            scheme,
+            PaletteProfile::Auto,
         )
-    } else {
-        let mean_rgb = Rgb::new(
-            (sum_r * inv_count).round().clamp(0.0, 255.0) as u8,
-            (sum_g * inv_count).round().clamp(0.0, 255.0) as u8,
-            (sum_b * inv_count).round().clamp(0.0, 255.0) as u8,
-        );
-        let (h, s, _) = rgb_to_hsl(mean_rgb);
-        if s > 0.02 { (h, s) } else { (205.0, 0.0) }
-    };
-
-    let mut second_bucket = None;
-    let mut second_weight = 0.0_f64;
-    for (idx, &weight) in bucket_weight.iter().enumerate() {
-        if weight <= second_weight {
-            continue;
-        }
-        let candidate_hue = if weight > 0.0 {
-            bucket_sin[idx]
-                .atan2(bucket_cos[idx])
-                .to_degrees()
-                .rem_euclid(360.0)
-        } else {
-            (idx as f64) * 30.0 + 15.0
-        };
-        if angular_distance_deg(dominant_hue, candidate_hue) >= 55.0 {
-            second_weight = weight;
-            second_bucket = Some((candidate_hue, bucket_sat_sum[idx] / weight));
-        }
     }
 
-    let (secondary_hue, secondary_sat) =
-        second_bucket.unwrap_or_else(|| ((dominant_hue + 45.0).rem_euclid(360.0), dominant_sat));
-
-    BufferStats {
-        mean_lum,
-        mean_sat,
-        dominant_hue,
-        dominant_sat,
-        secondary_hue,
-        secondary_sat,
+    /// Extracts a palette from `rgb` honoring `scheme` and `profile`, falling back
+    /// deterministically to [`Palette::fallback_accessible_for_options`] on empty/malformed input.
+    #[must_use]
+    pub fn from_rgb_buffer_or_fallback_with_options(
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+        scheme: PaletteScheme,
+        profile: PaletteProfile,
+    ) -> Self {
+        Self::from_rgb_buffer_with_options(rgb, width, height, scheme, profile)
+            .unwrap_or_else(|_| Self::fallback_accessible_for_options(scheme, profile))
     }
-}
-
-fn build_accessible_palette(stats: &BufferStats, scheme: PaletteScheme) -> Palette {
-    let is_light = match scheme {
-        PaletteScheme::Auto => stats.mean_lum >= 0.42,
-        PaletteScheme::Dark => false,
-        PaletteScheme::Light => true,
-    };
-
-    let prefer_lighter = !is_light;
-    let text_target = WCAG_AA_TEXT_RATIO + 0.1;
-    let ui_target = WCAG_AA_UI_RATIO + 0.1;
-
-    if is_light {
-        return build_light_palette(stats, text_target, ui_target);
-    }
-
-    let base_sat = if stats.mean_sat < 0.03 {
-        0.0
-    } else {
-        (stats.mean_sat * 0.34).clamp(0.06, 0.28)
-    };
-
-    let lum_norm = (stats.mean_lum / 0.42).clamp(0.0, 1.0);
-    let bg_l = 0.065 + lum_norm * 0.055;
-    let surface_l = bg_l + 0.045;
-    let chip_l = (bg_l - 0.03).max(0.025);
-    let bg = hsl_to_rgb(stats.dominant_hue, base_sat, bg_l);
-    let surface = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.05).min(0.30), surface_l);
-    let mut chip_bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.15).min(0.34), chip_l);
-
-    if chip_bg == FORBIDDEN_STATIC_CHIP_BG {
-        chip_bg = Rgb::new(chip_bg.r, chip_bg.g.saturating_add(1), chip_bg.b);
-    }
-
-    let fg_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.45).min(0.14), 0.91);
-    let fg = ensure_contrast_against(
-        fg_seed,
-        &[bg, surface, chip_bg],
-        text_target,
-        prefer_lighter,
-    );
-
-    let muted_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.65).min(0.18), 0.63);
-    let muted = ensure_contrast_against(muted_seed, &[bg, surface], ui_target, prefer_lighter);
-
-    let border_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.90).min(0.24), 0.44);
-    let border = ensure_contrast_against(border_seed, &[bg], ui_target, prefer_lighter);
-
-    let accent_sat = if stats.mean_sat < 0.05 {
-        0.48
-    } else {
-        stats.mean_sat.clamp(0.45, 0.80)
-    };
-    let accent1_seed = hsl_to_rgb(stats.dominant_hue, accent_sat, 0.64);
-    let accent1 = ensure_contrast_against(accent1_seed, &[bg], ui_target, prefer_lighter);
-
-    let accent2_seed = hsl_to_rgb(
-        stats.secondary_hue,
-        (accent_sat * 0.92).clamp(0.40, 0.76),
-        0.66,
-    );
-    let accent2 = ensure_contrast_against(accent2_seed, &[bg], ui_target, prefer_lighter);
-
-    Palette {
-        bg,
-        surface,
-        chip_bg,
-        border,
-        fg,
-        muted,
-        accent1,
-        accent2,
-    }
-}
-
-/// Builds a crisp, high-contrast light WCAG AA palette tinted with the wallpaper's dominant
-/// and secondary hues (rich tinted paper surfaces instead of stark white, deep ink, vivid accents).
-fn build_light_palette(stats: &BufferStats, text_target: f64, ui_target: f64) -> Palette {
-    let has_chroma = stats.dominant_sat >= 0.05 || stats.mean_sat >= 0.03;
-    let chroma_ref = stats.dominant_sat.max(stats.mean_sat);
-    let base_sat = if has_chroma {
-        (chroma_ref * 0.62).clamp(0.26, 0.44)
-    } else {
-        0.0
-    };
-
-    let lum_norm = ((stats.mean_lum - 0.42) / 0.58).clamp(0.0, 1.0);
-    let bg_l = 0.865 + lum_norm * 0.030;
-    let surface_l = bg_l - 0.055;
-    let chip_l = bg_l - 0.110;
-
-    let bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.90).min(0.40), bg_l);
-    let surface = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.12).min(0.48), surface_l);
-    let mut chip_bg = hsl_to_rgb(stats.dominant_hue, (base_sat * 1.32).min(0.55), chip_l);
-
-    if chip_bg == FORBIDDEN_STATIC_CHIP_BG {
-        chip_bg = Rgb::new(chip_bg.r, chip_bg.g.saturating_add(1), chip_bg.b);
-    }
-
-    // Crisp AAA-grade dark ink subtly tinted with dominant hue.
-    let fg_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.60).min(0.24), 0.09);
-    let fg = ensure_contrast_against(fg_seed, &[bg, surface, chip_bg], 7.0, false);
-
-    // Clear secondary text readable on both `bg` and `surface` (>= 4.6:1).
-    let muted_seed = hsl_to_rgb(stats.dominant_hue, (base_sat * 0.85).min(0.30), 0.29);
-    let muted = ensure_contrast_against(muted_seed, &[bg, surface], text_target, false);
-
-    // Distinct tinted 1 px borders (>= 3.5:1 against `bg`, crisp against `surface`).
-    let border_sat = if has_chroma {
-        (base_sat * 1.25).clamp(0.28, 0.50)
-    } else {
-        0.0
-    };
-    let border_seed = hsl_to_rgb(stats.dominant_hue, border_sat, 0.39);
-    let border = ensure_contrast_against(border_seed, &[bg], ui_target + 0.4, false);
-
-    // Vivid, rich accents derived from the dominant and secondary hue buckets, guaranteed
-    // >= 4.6:1 against both `bg` and `surface` so active tabs/chips/text pop sharply.
-    let accent1_sat = if has_chroma {
-        (stats.dominant_sat * 1.20).clamp(0.66, 0.90)
-    } else {
-        0.52
-    };
-    let accent1_seed = hsl_to_rgb(stats.dominant_hue, accent1_sat, 0.33);
-    let accent1 = ensure_contrast_against(accent1_seed, &[bg, surface], text_target, false);
-
-    let accent2_sat = if has_chroma {
-        (stats.secondary_sat * 1.16).clamp(0.62, 0.88)
-    } else {
-        0.50
-    };
-    let accent2_seed = hsl_to_rgb(stats.secondary_hue, accent2_sat, 0.33);
-    let accent2 = ensure_contrast_against(accent2_seed, &[bg, surface], text_target, false);
-
-    Palette {
-        bg,
-        surface,
-        chip_bg,
-        border,
-        fg,
-        muted,
-        accent1,
-        accent2,
-    }
-}
-
-fn meets_all(color: Rgb, backgrounds: &[Rgb], min_ratio: f64) -> bool {
-    backgrounds
-        .iter()
-        .all(|&bg| color.contrast_ratio(bg) >= min_ratio)
-}
-
-fn min_contrast(color: Rgb, backgrounds: &[Rgb]) -> f64 {
-    backgrounds
-        .iter()
-        .map(|&bg| color.contrast_ratio(bg))
-        .fold(f64::INFINITY, f64::min)
-}
-
-fn search_lightness(
-    hue: f64,
-    sat: f64,
-    start_l: f64,
-    towards_white: bool,
-    backgrounds: &[Rgb],
-    min_ratio: f64,
-) -> Option<Rgb> {
-    let end_l = if towards_white { 1.0 } else { 0.0 };
-    let endpoint = hsl_to_rgb(hue, sat, end_l);
-    if !meets_all(endpoint, backgrounds, min_ratio) {
-        return None;
-    }
-
-    let mut lo = 0.0_f64;
-    let mut hi = 1.0_f64;
-    let mut best = endpoint;
-
-    for _ in 0..24 {
-        let mid = 0.5 * (lo + hi);
-        let candidate_l = start_l + (end_l - start_l) * mid;
-        let candidate = hsl_to_rgb(hue, sat, candidate_l);
-        if meets_all(candidate, backgrounds, min_ratio) {
-            best = candidate;
-            hi = mid;
-        } else {
-            lo = mid;
-        }
-    }
-
-    Some(best)
 }
 
 fn linearize_channel(channel: u8) -> f64 {
@@ -722,70 +523,6 @@ fn parse_hex_byte(hi: u8, lo: u8) -> Option<u8> {
     let h = parse_hex_nibble(hi)?;
     let l = parse_hex_nibble(lo)?;
     Some((h << 4) | l)
-}
-
-fn angular_distance_deg(a: f64, b: f64) -> f64 {
-    let diff = (a - b).abs().rem_euclid(360.0);
-    if diff > 180.0 { 360.0 - diff } else { diff }
-}
-
-fn rgb_to_hsl(rgb: Rgb) -> (f64, f64, f64) {
-    let r = f64::from(rgb.r) / 255.0;
-    let g = f64::from(rgb.g) / 255.0;
-    let b = f64::from(rgb.b) / 255.0;
-
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let delta = max - min;
-    let lightness = 0.5 * (max + min);
-
-    if delta <= f64::EPSILON {
-        return (0.0, 0.0, lightness);
-    }
-
-    let sat = delta / (1.0 - (2.0 * lightness - 1.0).abs()).max(f64::EPSILON);
-    let mut hue = if (max - r).abs() <= f64::EPSILON {
-        60.0 * (((g - b) / delta).rem_euclid(6.0))
-    } else if (max - g).abs() <= f64::EPSILON {
-        60.0 * (((b - r) / delta) + 2.0)
-    } else {
-        60.0 * (((r - g) / delta) + 4.0)
-    };
-    if hue < 0.0 {
-        hue += 360.0;
-    }
-
-    (hue, sat.clamp(0.0, 1.0), lightness.clamp(0.0, 1.0))
-}
-
-fn hsl_to_rgb(hue_deg: f64, sat: f64, lightness: f64) -> Rgb {
-    let h = hue_deg.rem_euclid(360.0);
-    let s = sat.clamp(0.0, 1.0);
-    let l = lightness.clamp(0.0, 1.0);
-
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
-    let m = l - 0.5 * c;
-
-    let (r1, g1, b1) = if h < 60.0 {
-        (c, x, 0.0)
-    } else if h < 120.0 {
-        (x, c, 0.0)
-    } else if h < 180.0 {
-        (0.0, c, x)
-    } else if h < 240.0 {
-        (0.0, x, c)
-    } else if h < 300.0 {
-        (x, 0.0, c)
-    } else {
-        (c, 0.0, x)
-    };
-
-    Rgb::new(
-        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-    )
 }
 
 #[cfg(test)]

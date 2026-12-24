@@ -61,6 +61,7 @@ fn startup_resolution_honors_config_then_state_then_dir_then_solid()
         last_wallpaper: Some(img_state.clone()),
         dnd: false,
         palette_scheme: None,
+        palette_profile: None,
     };
 
     let mut log = Vec::new();

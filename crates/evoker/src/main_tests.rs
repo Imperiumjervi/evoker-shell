@@ -125,6 +125,30 @@ fn cli_parses_supported_arguments() {
         }))
     );
     assert_eq!(
+        parse_args(["ctl", "palette", "profile"]),
+        Ok(Command::Ctl(IpcRequest::PaletteProfile {
+            action: evoker_core::ipc::PaletteProfileAction::Status,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "palette", "vivid"]),
+        Ok(Command::Ctl(IpcRequest::PaletteProfile {
+            action: evoker_core::ipc::PaletteProfileAction::Vivid,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "palette", "profile", "wide"]),
+        Ok(Command::Ctl(IpcRequest::PaletteProfile {
+            action: evoker_core::ipc::PaletteProfileAction::Wide,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "palette", "monochrome"]),
+        Ok(Command::Ctl(IpcRequest::PaletteProfile {
+            action: evoker_core::ipc::PaletteProfileAction::Monochrome,
+        }))
+    );
+    assert_eq!(
         parse_args(["ctl", "bar", "toggle"]),
         Ok(Command::Ctl(IpcRequest::BarToggle { target: None }))
     );
