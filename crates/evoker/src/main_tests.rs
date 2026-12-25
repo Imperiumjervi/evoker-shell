@@ -738,4 +738,29 @@ fn parses_maintenance_cli_subcommands() {
         parse_switcher_current_file("inir\n"),
         Some("inir".to_owned())
     );
+    assert_eq!(parse_args(["profile", "--help"]), Ok(Command::ProfileHelp));
+    assert_eq!(
+        parse_args(["profile", "list"]),
+        Ok(Command::Profile(crate::cli::ProfileArgs::List))
+    );
+}
+
+#[test]
+fn memory_and_wakeup_budget_invariants_hold() {
+    use std::time::Duration;
+
+    use crate::sources::gallery_preview::{PREVIEW_LRU_MAX_BYTES, PREVIEW_LRU_MAX_ENTRIES};
+    use crate::sources::live_wallpaper::{FrameAssembler, LIVE_RESUME_HYSTERESIS};
+    use crate::sources::mpris::{COVER_LRU_MAX_BYTES, COVER_LRU_MAX_ENTRIES};
+
+    const {
+        assert!(PREVIEW_LRU_MAX_ENTRIES <= 5);
+        assert!(PREVIEW_LRU_MAX_BYTES <= 32 * 1024 * 1024);
+        assert!(COVER_LRU_MAX_ENTRIES <= 8);
+        assert!(COVER_LRU_MAX_BYTES <= 2 * 1024 * 1024);
+    }
+    let asm = FrameAssembler::new(1440, 810).expect("assembler");
+    assert_eq!(asm.frame().len(), 1440 * 810 * 4);
+    assert!(LIVE_RESUME_HYSTERESIS >= Duration::from_secs(1));
+    assert!(LIVE_RESUME_HYSTERESIS <= Duration::from_secs(2));
 }
