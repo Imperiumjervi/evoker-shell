@@ -24,7 +24,7 @@ impl Config {
     ///
     /// The written file has owner-only permissions (0600) because the
     /// configuration can contain secrets such as the AI `api_key`.
-    /// rejected before touching the filesystem.
+    /// Invalid configuration are rejected before touching the filesystem.
     pub fn save_atomic(&self, path: &Path) -> Result<(), ConfigError> {
         static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -456,7 +456,7 @@ fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
         OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600) // owner read/write only; not affected by the umask
+            .mode(0o600) // owner read/write only (still masked by umask)
             .open(path)
     }
 
