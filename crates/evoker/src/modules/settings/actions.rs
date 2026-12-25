@@ -7,7 +7,7 @@ impl SettingsState {
         let wbase = WidgetKind::ALL.len();
         matches!(
             (self.tab, idx),
-            (SettingsTab::General, 0 | 5 | 8) | (SettingsTab::Capture, 0)
+            (SettingsTab::General, 0 | 6 | 11) | (SettingsTab::Capture, 0)
         ) || (self.tab == SettingsTab::Widgets
             && (idx == wbase + 2 || idx == wbase + 5 || idx == wbase + 6))
             || (self.tab == SettingsTab::System && system_tab::is_system_text_row(idx))
@@ -17,8 +17,8 @@ impl SettingsState {
         let wbase = WidgetKind::ALL.len();
         match (self.tab, self.selected) {
             (SettingsTab::General, 0) => Some(&mut self.draft.wallpaper.dir),
-            (SettingsTab::General, 5) => Some(&mut self.draft.general.font_primary),
-            (SettingsTab::General, 8) => Some(&mut self.draft.general.terminal),
+            (SettingsTab::General, 6) => Some(&mut self.draft.general.font_primary),
+            (SettingsTab::General, 11) => Some(&mut self.draft.general.terminal),
             (SettingsTab::Widgets, i) if i == wbase + 2 => Some(&mut self.draft.widgets.ping_host),
             (SettingsTab::Widgets, i) if i == wbase + 5 => Some(&mut self.draft.ai.model),
             (SettingsTab::Widgets, i) if i == wbase + 6 => Some(&mut self.draft.ai.api_key),
@@ -50,8 +50,12 @@ impl SettingsState {
                 self.draft.palette.profile = cycle_palette_profile(self.draft.palette.profile, 1);
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::General, 4) => SettingsOutcome::RefreshPalette,
-            (SettingsTab::General, 7) => {
+            (SettingsTab::General, 4) => {
+                self.draft.palette.accent = self.draft.palette.accent.cycle(1);
+                SettingsOutcome::Redraw
+            }
+            (SettingsTab::General, 5) => SettingsOutcome::RefreshPalette,
+            (SettingsTab::General, 8) => {
                 self.draft.general.animations = match self.draft.general.animations {
                     AnimationsMode::Short => AnimationsMode::Off,
                     AnimationsMode::Off => AnimationsMode::Short,
@@ -66,7 +70,7 @@ impl SettingsState {
                 self.draft.general.language = self.draft.general.language.cycle(1);
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::General, 11) => SettingsOutcome::OpenThemedApps,
+            (SettingsTab::General, 12) => SettingsOutcome::OpenThemedApps,
             (SettingsTab::Bars, i) => bars_tab::activate_bars_row(&mut self.draft.bars, i),
             (SettingsTab::Widgets, i) if i < WidgetKind::ALL.len() => {
                 let kind = WidgetKind::ALL[i];
@@ -123,7 +127,12 @@ impl SettingsState {
                 self.banner = None;
                 true
             }
-            (SettingsTab::General, 6) => {
+            (SettingsTab::General, 4) => {
+                self.draft.palette.accent = self.draft.palette.accent.cycle(dir);
+                self.banner = None;
+                true
+            }
+            (SettingsTab::General, 7) => {
                 let next = step_u16(
                     self.draft.general.font_size,
                     dir,
@@ -136,7 +145,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::General, 7) => {
+            (SettingsTab::General, 8) => {
                 self.draft.general.animations = match self.draft.general.animations {
                     AnimationsMode::Short => AnimationsMode::Off,
                     AnimationsMode::Off => AnimationsMode::Short,

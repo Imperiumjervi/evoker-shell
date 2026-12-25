@@ -133,13 +133,13 @@ fn toggles_preserve_deterministic_order() {
 #[test]
 fn steppers_clamp_to_config_bounds() {
     let mut st = SettingsState::new(Config::default());
-    // General -> font_size (row 6)
+    // General -> font_size (row 7)
     for _ in 0..40 {
-        assert_eq!(st.click(SettingsHit::StepDec(6)), SettingsOutcome::Redraw);
+        assert_eq!(st.click(SettingsHit::StepDec(7)), SettingsOutcome::Redraw);
     }
     assert_eq!(st.draft().general.font_size, FONT_SIZE_MIN);
     for _ in 0..40 {
-        assert_eq!(st.click(SettingsHit::StepInc(6)), SettingsOutcome::Redraw);
+        assert_eq!(st.click(SettingsHit::StepInc(7)), SettingsOutcome::Redraw);
     }
     assert_eq!(st.draft().general.font_size, FONT_SIZE_MAX);
 
@@ -152,16 +152,29 @@ fn steppers_clamp_to_config_bounds() {
     assert_eq!(st.click(SettingsHit::Row(2)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.scheme, PaletteScheme::Auto);
 
-    // General -> palette.profile (row 3) cycles Auto -> Vivid -> Wide -> Monochrome -> Auto
+    // General -> palette.profile (row 3) cycles Auto -> Vivid -> Wide -> Neon -> Monochrome -> Auto
     assert_eq!(st.draft().palette.profile, PaletteProfile::Auto);
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.profile, PaletteProfile::Vivid);
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.profile, PaletteProfile::Wide);
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().palette.profile, PaletteProfile::Neon);
+    assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.profile, PaletteProfile::Monochrome);
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.profile, PaletteProfile::Auto);
+
+    // General -> palette.accent (row 4) cycles Auto -> NeonCyan -> NeonMagenta
+    assert_eq!(
+        st.draft().palette.accent,
+        evoker_core::palette::AccentOverride::Auto
+    );
+    assert_eq!(st.click(SettingsHit::Row(4)), SettingsOutcome::Redraw);
+    assert_eq!(
+        st.draft().palette.accent,
+        evoker_core::palette::AccentOverride::NeonCyan
+    );
 
     // Bars -> height (row 2)
     st.select_tab(SettingsTab::Bars);
@@ -220,9 +233,9 @@ fn text_editing_and_discard_and_save() {
     assert!(!st.has_unsaved_changes());
     // Ctrl+S triggers SaveAndApply.
     assert_eq!(st.press_save(), SettingsOutcome::SaveAndApply);
-    // Refresh palette action row (General row 4).
+    // Refresh palette action row (General row 5).
     assert_eq!(
-        st.click(SettingsHit::Row(4)),
+        st.click(SettingsHit::Row(5)),
         SettingsOutcome::RefreshPalette
     );
 }
@@ -398,4 +411,47 @@ fn system_tab_opens_dedicated_windows_and_edits_input() {
     assert_eq!(st.draft().system.mouse_speed_pct, 10);
     assert_eq!(st.click(SettingsHit::Row(10)), SettingsOutcome::Redraw);
     assert!(st.is_editing_text());
+}
+
+#[test]
+fn stage4_settings_ux_helpers_and_layout_presets() {
+    assert_eq!(
+        short_font_display_name("/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"),
+        "JetBrains Mono"
+    );
+    assert_eq!(
+        short_font_display_name("/usr/share/fonts/TTF/JetBrainsMonoNL-Regular.ttf"),
+        "JetBrains Mono NL"
+    );
+    assert_eq!(
+        short_font_display_name("/usr/share/fonts/TTF/JetBrainsMonoNerdFontMono-Regular.ttf"),
+        "JetBrains Mono Nerd"
+    );
+    assert_eq!(
+        short_font_display_name("/usr/share/fonts/FiraCode-Medium.ttf"),
+        "Fira Code"
+    );
+
+    // Content-fitted tab heights remove the empty gap on shorter tabs.
+    assert!(SettingsTab::Capture.preferred_height() < SettingsTab::Idle.preferred_height());
+    assert!(SettingsTab::Idle.preferred_height() < SettingsTab::General.preferred_height());
+    for tab in SettingsTab::ALL {
+        assert!(tab.preferred_height() <= 600);
+        assert!(!tr_settings(contextual_help_key(tab, 0)).is_empty());
+    }
+
+    // Layout applicability dimming rules.
+    let mut bars = evoker_core::config::BarsConfig {
+        layout: BarLayout::Edge,
+        ..Default::default()
+    };
+    assert!(bars_tab::is_bars_row_applicable(&bars, 2)); // height
+    assert!(!bars_tab::is_bars_row_applicable(&bars, 3)); // rail_width
+    assert!(!bars_tab::is_bars_row_applicable(&bars, 4)); // margin_x
+    assert!(!bars_tab::is_bars_row_applicable(&bars, 8)); // compact_width_pct
+
+    bars.switch_layout(BarLayout::LeftRail);
+    assert!(!bars_tab::is_bars_row_applicable(&bars, 2)); // height inapplicable on rail
+    assert!(bars_tab::is_bars_row_applicable(&bars, 3)); // rail_width
+    assert!(bars_tab::is_bars_row_applicable(&bars, 14)); // rail_compact
 }

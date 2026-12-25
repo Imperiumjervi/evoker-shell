@@ -198,8 +198,8 @@ use crate::modules::quick_panel::{
     is_caffeine_active, remove_caffeine_marker, set_caffeine_marker, terminal_tool_argv,
 };
 use crate::modules::settings::{
-    SETTINGS_HEIGHT, SETTINGS_WIDTH, SettingsHit, SettingsLayout, SettingsOutcome, SettingsState,
-    SettingsTab, draw_settings,
+    SETTINGS_WIDTH, SettingsHit, SettingsLayout, SettingsOutcome, SettingsState, SettingsTab,
+    draw_settings,
 };
 use crate::modules::tray_popup::{
     TRAY_POPUP_RIGHT_MARGIN, TRAY_POPUP_TOP_GAP, TRAY_POPUP_WIDTH, TrayPopupAction,
@@ -243,8 +243,12 @@ use crate::sources::{
     capture::{CaptureController, CaptureError, PollOutcome, rec_pid_path},
     clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
     clock::{self, ClockState},
-    desktop_entries::{build_launch_argv, scan_desktop_entries, spawn_detached},
-    gallery_preview::{GalleryPreviewWorker, PREFETCH_RADIUS, PreparedWallpaper},
+    desktop_entries::{
+        PinnedApp, build_launch_argv, resolve_pinned_apps, scan_desktop_entries, spawn_detached,
+    },
+    gallery_preview::{
+        GalleryPreviewLru, GalleryPreviewWorker, PREFETCH_RADIUS, PreparedWallpaper,
+    },
     http::{HttpClient, HttpEvent, HttpRequest},
     lyrics::{
         LyricsCache, LyricsResolution, LyricsStatus, apply_lrclib_http_result, resolve_lyrics,
@@ -288,6 +292,7 @@ pub struct WaylandState {
     surfaces: BTreeMap<(u64, BarKind), OutputSurface>,
     bar_top_layouts: HashMap<u64, TopLayout>,
     bar_top_hover: HashMap<u64, TopHitTarget>,
+    pinned_apps: Vec<PinnedApp>,
     bar_bottom_layouts: HashMap<u64, BottomLayout>,
     bar_bottom_hover: HashMap<u64, BottomHitTarget>,
     wl_outputs: HashMap<u64, wl_output::WlOutput>,

@@ -61,6 +61,23 @@ impl WaylandState {
                             Some(NiriAction::FocusWorkspace { id })
                         }
                         Some(TopHitTarget::App(id)) => Some(NiriAction::FocusWindow { id }),
+                        Some(TopHitTarget::PinnedApp(idx)) => {
+                            if let Some(pinned) = self.pinned_apps.get(idx) {
+                                let argv =
+                                    build_launch_argv(&pinned.entry, &self.config.general.terminal);
+                                if let Err(err) =
+                                    spawn_detached(&argv, pinned.entry.path.as_deref())
+                                {
+                                    let _ = writeln!(
+                                        io::stderr(),
+                                        "{}: warning: failed launching pinned app `{}`: {err}",
+                                        evoker_core::APP_ID,
+                                        pinned.entry.desktop_id
+                                    );
+                                }
+                            }
+                            None
+                        }
                         Some(TopHitTarget::Clock) => {
                             let _ = self.handle_calendar_ipc(CalendarAction::Toggle);
                             None

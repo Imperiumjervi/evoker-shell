@@ -282,13 +282,14 @@ pub enum NightLightAction {
     SetTemp { kelvin: u16 },
 }
 
-/// Action for `evoker ctl palette profile <auto|vivid|wide|monochrome|cycle|status>`.
+/// Action for `evoker ctl palette profile <auto|vivid|wide|neon|monochrome|cycle|status>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaletteProfileAction {
     Auto,
     Vivid,
     Wide,
+    Neon,
     Monochrome,
     Cycle,
     Status,

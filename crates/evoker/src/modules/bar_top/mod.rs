@@ -26,6 +26,8 @@ pub enum TopHitTarget {
     Launcher,
     Workspace(u64),
     App(u64),
+    /// Pinned desktop app chip (`0..pinned_apps.len()`) resolved via `desktop_entries`.
+    PinnedApp(usize),
     /// Clock (plus optional cached weather) opening `evoker:calendar`.
     Clock,
     /// Visible tray item index (`0..TRAY_MAX_VISIBLE`).
@@ -106,6 +108,8 @@ pub struct TopView<'a> {
     pub style: BarStyle,
     pub workspaces: &'a [WorkspaceView],
     pub apps: &'a [AppView],
+    /// Short labels for optional `BarModule::PinnedApps` desktop launchers.
+    pub pinned_apps: &'a [&'a str],
     pub clock: &'a str,
     /// Last cached weather temperature (no network requests from the bar).
     pub weather: Option<&'a str>,
@@ -484,6 +488,57 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         &w.label,
                         style.fill,
                         style.fg,
+                        style.accent,
+                        palette.border,
+                    );
+                    layout.regions.push(TopHitRegion {
+                        x,
+                        y: 0,
+                        w: u32::try_from(drawn_w).unwrap_or(0),
+                        h: bar_h,
+                        target,
+                    });
+                    x = x.saturating_add(drawn_w).saturating_add(gap);
+                    left_drawn_any = true;
+                }
+            }
+            BarModule::PinnedApps if !view.pinned_apps.is_empty() => {
+                if use_separators
+                    && left_drawn_any
+                    && x.saturating_add(p.separator_width()) <= limit
+                {
+                    x = x.saturating_add(p.separator(x));
+                }
+                for (idx, &label) in view.pinned_apps.iter().enumerate() {
+                    let target = TopHitTarget::PinnedApp(idx);
+                    let hovered = view.hovered == Some(target);
+                    let segs = [
+                        ("◆ ", palette.accent2),
+                        (label, if hovered { palette.accent1 } else { palette.fg }),
+                    ];
+                    let cell_w = p.measure_segments(&segs, 0);
+                    if x.saturating_add(cell_w) > limit {
+                        break;
+                    }
+                    let style = if hovered {
+                        FlushStyle {
+                            fill: Some(hover_bg),
+                            fg: palette.accent1,
+                            accent: Some((AccentEdge::Bottom, palette.accent2)),
+                        }
+                    } else {
+                        FlushStyle {
+                            fill: None,
+                            fg: palette.fg,
+                            accent: None,
+                        }
+                    };
+                    let drawn_w = p.draw_bar_cell_segments(
+                        bar_style,
+                        x,
+                        0,
+                        &segs,
+                        style.fill,
                         style.accent,
                         palette.border,
                     );

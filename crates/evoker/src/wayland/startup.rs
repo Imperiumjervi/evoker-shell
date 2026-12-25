@@ -84,6 +84,18 @@ impl WaylandState {
             .map(|p| WidgetsLayoutStore::load_from_file(&p.widgets_layout_file()))
             .unwrap_or_default();
 
+        let pinned_apps = if ctx
+            .config
+            .bars
+            .top
+            .contains(&evoker_core::config::BarModule::PinnedApps)
+            && !ctx.config.bars.pinned_apps.is_empty()
+        {
+            let entries = scan_desktop_entries(ctx.home_dir.as_deref());
+            resolve_pinned_apps(&ctx.config.bars.pinned_apps, &entries)
+        } else {
+            Vec::new()
+        };
         let mut state = Self {
             registry_state: RegistryState::new(globals),
             output_state: OutputState::new(globals, qh),
@@ -103,6 +115,7 @@ impl WaylandState {
             surfaces: BTreeMap::new(),
             bar_top_layouts: HashMap::new(),
             bar_top_hover: HashMap::new(),
+            pinned_apps,
             bar_bottom_layouts: HashMap::new(),
             bar_bottom_hover: HashMap::new(),
             wl_outputs: HashMap::new(),

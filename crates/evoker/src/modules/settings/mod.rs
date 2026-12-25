@@ -23,16 +23,18 @@ use crate::wayland::output::ScaleFactor;
 /// Logical width of `evoker:settings` in pixels.
 pub const SETTINGS_WIDTH: u32 = 680;
 
-/// Logical height of `evoker:settings` in pixels.
-pub const SETTINGS_HEIGHT: u32 = 548;
+/// Default logical height of `evoker:settings` (runtime resizes per tab via [`SettingsTab::preferred_height`]).
+#[cfg(test)]
+pub const SETTINGS_HEIGHT: u32 = 560;
 
 /// Step size in milliseconds for `widgets.ping_interval_ms`.
 pub const PING_INTERVAL_STEP_MS: u64 = 1000;
 
 /// All supported bar modules in deterministic display/persistence order.
-pub const ALL_BAR_MODULES: [BarModule; 10] = [
+pub const ALL_BAR_MODULES: [BarModule; 11] = [
     BarModule::Workspaces,
     BarModule::Apps,
+    BarModule::PinnedApps,
     BarModule::Clock,
     BarModule::Battery,
     BarModule::Launcher,
@@ -45,10 +47,10 @@ pub const ALL_BAR_MODULES: [BarModule; 10] = [
 
 const HEADER_H: f32 = 30.0;
 const TAB_BAR_H: f32 = 28.0;
-const ROW_H: f32 = 28.0;
-const ROW_GAP: f32 = 4.0;
-const CHIP_H: f32 = 22.0;
-const SECTION_H: f32 = 18.0;
+const ROW_H: f32 = 25.0;
+const ROW_GAP: f32 = 3.0;
+const CHIP_H: f32 = 21.0;
+const SECTION_H: f32 = 17.0;
 const BANNER_H: f32 = 22.0;
 const FOOTER_BTN_H: f32 = 28.0;
 const PAD: f32 = 10.0;
@@ -95,11 +97,13 @@ impl SettingsTab {
     #[must_use]
     pub const fn row_count(self) -> usize {
         match self {
-            // wallpaper.dir, palette.mode, palette.scheme, palette.profile, [REFRESCAR PALETA],
-            // font_primary, font_size, animations, terminal, lock_on_startup, language, [APPS TEMATIZADAS]
-            Self::General => 12,
+            // Apariencia: wallpaper.dir, palette.mode, palette.scheme, palette.profile, palette.accent,
+            //   [REFRESCAR PALETA], font_primary, font_size
+            // Comportamiento: animations, lock_on_startup, language
+            // Apps: terminal, [APPS TEMATIZADAS]
+            Self::General => 13,
             // layout, style, height, rail_width, margin_x, margin_y, module_gap, padding_x, compact_width_pct,
-            // border_width, always_visible, show_border, accent_border, show_date, rail_compact + 20 modules
+            // border_width, always_visible, show_border, accent_border, show_date, rail_compact + 22 modules
             Self::Bars => bars_tab::BARS_FIXED_ROWS + ALL_BAR_MODULES.len() * 2,
             // 10 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
             // + ai.provider + ai.model + ai.api_key
@@ -109,10 +113,24 @@ impl SettingsTab {
             // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep,
             // night_light.enabled, night_light.temperature
             Self::Idle => 6,
-            // bars/popups/widgets opacity, preserve_text, compositor_blur, xray, noise, saturation
+            // bars/popups/widgets opacity, preserve_text, compositor_blur, xray, noise, saturation, live wp
             Self::Effects => effects_tab::EFFECTS_ROW_COUNT,
-            // Niri monitors, mouse/touchpad, keyboard XKB/repeat, and 8 Evoker shortcuts
+            // Niri monitors, mouse/touchpad, keyboard XKB/repeat, and shortcuts
             Self::System => system_tab::SYSTEM_ROW_COUNT,
+        }
+    }
+
+    /// Tight content-fitted logical window height for `self` (eliminates empty voids above footer).
+    #[must_use]
+    pub const fn preferred_height(self) -> u32 {
+        match self {
+            Self::General => 566,
+            Self::Bars => 572,
+            Self::Widgets => 474,
+            Self::Capture => 264,
+            Self::Idle => 364,
+            Self::Effects => 506,
+            Self::System => 456,
         }
     }
 

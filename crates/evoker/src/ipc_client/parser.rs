@@ -41,6 +41,9 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["palette", "profile", "wide"] | ["palette", "wide"] => IpcRequest::PaletteProfile {
             action: PaletteProfileAction::Wide,
         },
+        ["palette", "profile", "neon"] | ["palette", "neon"] => IpcRequest::PaletteProfile {
+            action: PaletteProfileAction::Neon,
+        },
         ["palette", "profile", "monochrome"]
         | ["palette", "profile", "mono"]
         | ["palette", "monochrome"]

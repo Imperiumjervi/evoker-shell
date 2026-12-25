@@ -464,3 +464,39 @@ fn top_bar_renders_cross_bar_modules_launcher_metrics_and_volume() {
         assert_eq!(layout.hit_test(region.x + 2, 10), Some(expected));
     }
 }
+
+#[test]
+fn top_bar_renders_optional_pinned_apps_with_hit_regions() {
+    let Some(mut text) = engine() else {
+        return;
+    };
+    let palette = Palette::default();
+    let scale = ScaleFactor::default();
+    let (pw, ph) = scale.physical_size(720, 28);
+    let Ok(mut pm) = new_opaque_pixmap(pw, ph, palette.surface) else {
+        return;
+    };
+    let modules = [BarModule::PinnedApps, BarModule::Clock];
+    let pinned = ["Firefox", "Alacritty"];
+    let view = TopView {
+        modules: &modules,
+        style: BarStyle::Modern,
+        pinned_apps: &pinned,
+        clock: "12:34",
+        ..Default::default()
+    };
+    let mut painter = Painter::new(&mut pm, &mut text, &palette, scale);
+    let layout = draw(&mut painter, &view);
+    assert_opaque(&pm);
+    for idx in 0..pinned.len() {
+        let region = layout
+            .regions
+            .iter()
+            .find(|r| r.target == TopHitTarget::PinnedApp(idx))
+            .unwrap_or_else(|| panic!("missing pinned app region {idx}"));
+        assert_eq!(
+            layout.hit_test(region.x + 2, 10),
+            Some(TopHitTarget::PinnedApp(idx))
+        );
+    }
+}

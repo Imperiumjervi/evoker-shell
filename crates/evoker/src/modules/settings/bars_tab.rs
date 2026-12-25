@@ -17,7 +17,8 @@ pub(super) const BARS_FIXED_ROWS: usize = 15;
 pub(super) fn activate_bars_row(bars: &mut BarsConfig, idx: usize) -> SettingsOutcome {
     match idx {
         0 => {
-            bars.layout = cycle_bar_layout(bars.layout, 1);
+            let next = cycle_bar_layout(bars.layout, 1);
+            bars.switch_layout(next);
             SettingsOutcome::Redraw
         }
         1 => {
@@ -68,7 +69,8 @@ pub(super) fn activate_bars_row(bars: &mut BarsConfig, idx: usize) -> SettingsOu
 pub(super) fn step_bars_row(bars: &mut BarsConfig, idx: usize, dir: i32) -> (bool, bool) {
     match idx {
         0 => {
-            bars.layout = cycle_bar_layout(bars.layout, dir);
+            let next = cycle_bar_layout(bars.layout, dir);
+            bars.switch_layout(next);
             (true, true)
         }
         1 => {
@@ -159,11 +161,35 @@ pub(super) fn step_bars_row(bars: &mut BarsConfig, idx: usize, dir: i32) -> (boo
     }
 }
 
+/// Returns `false` when row `idx` on `2:BARRAS` does not apply to the active layout/style
+/// (used to visually dim inapplicable controls in Settings).
+#[must_use]
+pub fn is_bars_row_applicable(bars: &BarsConfig, idx: usize) -> bool {
+    match idx {
+        2 => !bars.layout.is_vertical(),
+        3 | 14 => bars.layout.is_vertical(),
+        4 | 5 => bars.layout != BarLayout::Edge,
+        8 => bars.layout == BarLayout::Compact,
+        9 => bars.show_border,
+        i if (BARS_FIXED_ROWS..BARS_FIXED_ROWS + ALL_BAR_MODULES.len()).contains(&i) => {
+            bars.layout.shows_top()
+        }
+        i if (BARS_FIXED_ROWS + ALL_BAR_MODULES.len()
+            ..BARS_FIXED_ROWS + ALL_BAR_MODULES.len() * 2)
+            .contains(&i) =>
+        {
+            bars.layout.shows_bottom()
+        }
+        _ => true,
+    }
+}
+
 fn on_off(flag: bool) -> &'static str {
     if flag { "[ON]" } else { "[OFF]" }
 }
 
-/// Renders the `2:BARRAS` tab in a clean 2-column TUI grid.
+/// Renders the `2:BARRAS` tab in a clean grouped 2-column TUI grid with dimming for
+/// layout-inapplicable controls.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_bars_tab(
     pixmap: &mut Pixmap,
@@ -184,7 +210,7 @@ pub(super) fn draw_bars_tab(
     let row_step = i32::try_from(row_h)
         .unwrap_or(21)
         .saturating_add(compact_gap);
-    let chip_h = u32::try_from(scale.snap_px(CHIP_H).max(16)).unwrap_or(22);
+    let chip_h = u32::try_from(scale.snap_px(CHIP_H).max(16)).unwrap_or(21);
     let col_gap_i = scale.snap_px(6.0).max(4);
     let col_gap_u = u32::try_from(col_gap_i).unwrap_or(6);
     let col_w = base_ctx
@@ -213,44 +239,56 @@ pub(super) fn draw_bars_tab(
         row_h,
         ..base_ctx
     };
+    let bars = &draft.bars;
     let mut y = start_y;
 
+    y = draw_section_header(
+        pixmap,
+        text_engine,
+        full_ctx,
+        y,
+        section_h,
+        tr_settings(SettingsKey::SecStyleLayout),
+        palette,
+    )
+    .saturating_add(compact_gap);
+
+    let layout_val = format_cycle_value(bar_layout_label(bars.layout));
     draw_key_value_row(
         pixmap,
         text_engine,
         layout,
-        full_ctx,
+        left_ctx,
         0,
         y,
         tr_settings(SettingsKey::BarLayout),
-        bar_layout_label(draft.bars.layout),
+        &layout_val,
         sel == 0,
         hov == Some(SettingsHit::Row(0)),
         false,
     );
-    y = y.saturating_add(row_step);
-
+    let style_val = format_cycle_value(bar_style_label(bars.style));
     draw_key_value_row(
         pixmap,
         text_engine,
         layout,
-        full_ctx,
+        right_ctx,
         1,
         y,
         tr_settings(SettingsKey::BarStyle),
-        bar_style_label(draft.bars.style),
+        &style_val,
         sel == 1,
         hov == Some(SettingsHit::Row(1)),
         false,
     );
     y = y.saturating_add(row_step);
 
-    let height_str = format!("{} px", draft.bars.height);
+    let height_str = format!("{} px", bars.height);
     draw_stepper_row(
         pixmap,
         text_engine,
         layout,
-        left_ctx,
+        left_ctx.with_applicable(is_bars_row_applicable(bars, 2)),
         2,
         y,
         tr_settings(SettingsKey::BarHeight),
@@ -258,12 +296,12 @@ pub(super) fn draw_bars_tab(
         sel == 2,
         hov,
     );
-    let rail_str = format!("{} px", draft.bars.rail_width);
+    let rail_str = format!("{} px", bars.rail_width);
     draw_stepper_row(
         pixmap,
         text_engine,
         layout,
-        right_ctx,
+        right_ctx.with_applicable(is_bars_row_applicable(bars, 3)),
         3,
         y,
         tr_settings(SettingsKey::BarRailWidth),
@@ -273,12 +311,12 @@ pub(super) fn draw_bars_tab(
     );
     y = y.saturating_add(row_step);
 
-    let mx_str = format!("{} px", draft.bars.margin_x);
+    let mx_str = format!("{} px", bars.margin_x);
     draw_stepper_row(
         pixmap,
         text_engine,
         layout,
-        left_ctx,
+        left_ctx.with_applicable(is_bars_row_applicable(bars, 4)),
         4,
         y,
         tr_settings(SettingsKey::BarMarginX),
@@ -286,12 +324,12 @@ pub(super) fn draw_bars_tab(
         sel == 4,
         hov,
     );
-    let my_str = format!("{} px", draft.bars.margin_y);
+    let my_str = format!("{} px", bars.margin_y);
     draw_stepper_row(
         pixmap,
         text_engine,
         layout,
-        right_ctx,
+        right_ctx.with_applicable(is_bars_row_applicable(bars, 5)),
         5,
         y,
         tr_settings(SettingsKey::BarMarginY),
@@ -301,7 +339,7 @@ pub(super) fn draw_bars_tab(
     );
     y = y.saturating_add(row_step);
 
-    let gap_str = format!("{} px", draft.bars.module_gap);
+    let gap_str = format!("{} px", bars.module_gap);
     draw_stepper_row(
         pixmap,
         text_engine,
@@ -314,7 +352,7 @@ pub(super) fn draw_bars_tab(
         sel == 6,
         hov,
     );
-    let pad_str = format!("{} px", draft.bars.padding_x);
+    let pad_str = format!("{} px", bars.padding_x);
     draw_stepper_row(
         pixmap,
         text_engine,
@@ -329,12 +367,12 @@ pub(super) fn draw_bars_tab(
     );
     y = y.saturating_add(row_step);
 
-    let cmp_str = format!("{}%", draft.bars.compact_width_pct);
+    let cmp_str = format!("{}%", bars.compact_width_pct);
     draw_stepper_row(
         pixmap,
         text_engine,
         layout,
-        left_ctx,
+        left_ctx.with_applicable(is_bars_row_applicable(bars, 8)),
         8,
         y,
         tr_settings(SettingsKey::BarCompactWidth),
@@ -342,12 +380,12 @@ pub(super) fn draw_bars_tab(
         sel == 8,
         hov,
     );
-    let bw_str = format!("{} px", draft.bars.border_width);
+    let bw_str = format!("{} px", bars.border_width);
     draw_stepper_row(
         pixmap,
         text_engine,
         layout,
-        right_ctx,
+        right_ctx.with_applicable(is_bars_row_applicable(bars, 9)),
         9,
         y,
         tr_settings(SettingsKey::BarBorderWidth),
@@ -355,7 +393,18 @@ pub(super) fn draw_bars_tab(
         sel == 9,
         hov,
     );
-    y = y.saturating_add(row_step);
+    y = y.saturating_add(row_step).saturating_add(compact_gap);
+
+    y = draw_section_header(
+        pixmap,
+        text_engine,
+        full_ctx,
+        y,
+        section_h,
+        tr_settings(SettingsKey::SecBehavior),
+        palette,
+    )
+    .saturating_add(compact_gap);
 
     draw_key_value_row(
         pixmap,
@@ -365,7 +414,7 @@ pub(super) fn draw_bars_tab(
         10,
         y,
         tr_settings(SettingsKey::BarAlwaysVisible),
-        on_off(draft.bars.always_visible),
+        on_off(bars.always_visible),
         sel == 10,
         hov == Some(SettingsHit::Row(10)),
         false,
@@ -378,7 +427,7 @@ pub(super) fn draw_bars_tab(
         11,
         y,
         tr_settings(SettingsKey::BarShowBorder),
-        on_off(draft.bars.show_border),
+        on_off(bars.show_border),
         sel == 11,
         hov == Some(SettingsHit::Row(11)),
         false,
@@ -393,7 +442,7 @@ pub(super) fn draw_bars_tab(
         12,
         y,
         tr_settings(SettingsKey::BarAccentBorder),
-        on_off(draft.bars.accent_border),
+        on_off(bars.accent_border),
         sel == 12,
         hov == Some(SettingsHit::Row(12)),
         false,
@@ -406,7 +455,7 @@ pub(super) fn draw_bars_tab(
         13,
         y,
         tr_settings(SettingsKey::BarShowDate),
-        on_off(draft.bars.show_date),
+        on_off(bars.show_date),
         sel == 13,
         hov == Some(SettingsHit::Row(13)),
         false,
@@ -417,17 +466,29 @@ pub(super) fn draw_bars_tab(
         pixmap,
         text_engine,
         layout,
-        full_ctx,
+        full_ctx.with_applicable(is_bars_row_applicable(bars, 14)),
         14,
         y,
         tr_settings(SettingsKey::BarRailCompact),
-        on_off(draft.bars.rail_compact),
+        on_off(bars.rail_compact),
         sel == 14,
         hov == Some(SettingsHit::Row(14)),
         false,
     );
     y = y.saturating_add(row_step).saturating_add(compact_gap);
 
+    y = draw_section_header(
+        pixmap,
+        text_engine,
+        full_ctx,
+        y,
+        section_h,
+        tr_settings(SettingsKey::SecModules),
+        palette,
+    )
+    .saturating_add(compact_gap);
+
+    let top_applicable = bars.layout.shows_top();
     let _ = draw_text_in_band(
         pixmap,
         text_engine,
@@ -435,19 +496,23 @@ pub(super) fn draw_bars_tab(
         y,
         section_h,
         tr_settings(SettingsKey::BarTopModulesHeader),
-        palette.fg,
+        if top_applicable {
+            palette.fg
+        } else {
+            palette.muted
+        },
     );
     y = y
-        .saturating_add(i32::try_from(section_h).unwrap_or(18))
+        .saturating_add(i32::try_from(section_h).unwrap_or(17))
         .saturating_add(compact_gap);
     y = draw_bar_module_grid(
         pixmap,
         text_engine,
         layout,
-        full_ctx,
+        full_ctx.with_applicable(top_applicable),
         y,
         BARS_FIXED_ROWS,
-        &draft.bars.top,
+        &bars.top,
         sel,
         hov,
         chip_h,
@@ -455,6 +520,7 @@ pub(super) fn draw_bars_tab(
     );
     y = y.saturating_add(gap_i);
 
+    let bottom_applicable = bars.layout.shows_bottom();
     let _ = draw_text_in_band(
         pixmap,
         text_engine,
@@ -462,19 +528,23 @@ pub(super) fn draw_bars_tab(
         y,
         section_h,
         tr_settings(SettingsKey::BarBottomModulesHeader),
-        palette.fg,
+        if bottom_applicable {
+            palette.fg
+        } else {
+            palette.muted
+        },
     );
     y = y
-        .saturating_add(i32::try_from(section_h).unwrap_or(18))
+        .saturating_add(i32::try_from(section_h).unwrap_or(17))
         .saturating_add(compact_gap);
     let _ = draw_bar_module_grid(
         pixmap,
         text_engine,
         layout,
-        full_ctx,
+        full_ctx.with_applicable(bottom_applicable),
         y,
         BARS_FIXED_ROWS + ALL_BAR_MODULES.len(),
-        &draft.bars.bottom,
+        &bars.bottom,
         sel,
         hov,
         chip_h,

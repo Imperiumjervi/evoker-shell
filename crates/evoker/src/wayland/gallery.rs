@@ -65,6 +65,18 @@ impl WaylandState {
                 wl_surface.frame(&self.qh, FrameCallbackData(wl_surface.clone()));
                 gallery.frame_pending = true;
             }
+            if let Some(accent) = opacity.accent_border {
+                let bw = render_scale.border_width_px();
+                crate::render::stroke_rect_border(
+                    pixmap,
+                    0,
+                    0,
+                    pixmap.width(),
+                    pixmap.height(),
+                    bw,
+                    accent,
+                );
+            }
             gallery.surface.canvas.paint_pixmap_alpha(
                 wl_surface,
                 pixmap,
@@ -213,8 +225,11 @@ impl WaylandState {
         };
 
         let preview_targets = self.wallpaper.output_physical_targets();
-        let auto_palette = (self.config.palette.mode == PaletteMode::Auto)
-            .then_some((self.config.palette.scheme, self.config.palette.profile));
+        let auto_palette = (self.config.palette.mode == PaletteMode::Auto).then_some((
+            self.config.palette.scheme,
+            self.config.palette.profile,
+            self.config.palette.accent,
+        ));
         let (preview_worker, preview_rx_token) = if !state.is_empty()
             && !preview_targets.is_empty()
             && let Some(ref handle) = self.loop_handle
@@ -267,7 +282,7 @@ impl WaylandState {
             full_preview_index: None,
             preview_worker,
             preview_rx_token,
-            preview_cache: HashMap::new(),
+            preview_cache: GalleryPreviewLru::new(),
         });
 
         Ok(())
@@ -306,21 +321,12 @@ impl WaylandState {
         // crossfade back smoothly with zero disk I/O before releasing the gallery cache.
         let cached_committed = if revert_preview && self.wallpaper.is_preview_active() {
             let committed = self.wallpaper.current_path().map(Path::to_path_buf);
-            committed.and_then(|cur| {
-                gallery
-                    .preview_cache
-                    .values()
-                    .find(|p| {
-                        p.path == cur || std::fs::canonicalize(&p.path).is_ok_and(|c| c == cur)
-                    })
-                    .cloned()
-            })
+            committed.and_then(|cur| gallery.preview_cache.find_by_path(&cur))
         } else {
             None
         };
 
         gallery.preview_cache.clear();
-        gallery.preview_cache.shrink_to_fit();
         gallery.state.clear_thumbnails();
         // Dropping `gallery` destroys `OutputSurface` (WpFractionalScaleV1, WpViewport,
         // LayerSurface, and dedicated `ShmCanvas`/`SlotPool`).
@@ -420,8 +426,6 @@ impl WaylandState {
 
         if let Some(ref mut g) = self.gallery {
             g.preview_cache.insert(idx, prepared);
-            g.preview_cache
-                .retain(|&k, _| k.abs_diff(selected) <= PREFETCH_RADIUS);
         }
 
         if idx == selected {
@@ -443,8 +447,8 @@ impl WaylandState {
             if self.wallpaper.is_preview_active() {
                 let cached_outputs = self
                     .gallery
-                    .as_ref()
-                    .and_then(|g| g.preview_cache.get(&idx))
+                    .as_mut()
+                    .and_then(|g| g.preview_cache.get(idx))
                     .map(|p| p.outputs.clone());
                 let needs_timer = self.wallpaper.restore_committed_with_prepared(
                     cached_outputs.as_deref(),
@@ -474,8 +478,8 @@ impl WaylandState {
 
         let Some(outputs) = self
             .gallery
-            .as_ref()
-            .and_then(|g| g.preview_cache.get(&idx))
+            .as_mut()
+            .and_then(|g| g.preview_cache.get(idx))
             .map(|p| p.outputs.clone())
         else {
             return;
@@ -495,12 +499,10 @@ impl WaylandState {
     }
 
     /// Updates background workers and triggers an instant zero-stall crossfade if the selected
-    /// wallpaper is already pre-scaled in the 3-entry gallery prefetch cache.
+    /// wallpaper is already pre-scaled in the bounded gallery LRU cache.
     pub(super) fn trigger_gallery_live_preview(&mut self) {
         let Some(idx) = self.gallery.as_mut().map(|g| {
             let sel = g.state.selected_index();
-            g.preview_cache
-                .retain(|&k, _| k.abs_diff(sel) <= PREFETCH_RADIUS);
             if let Some(ref worker) = g.preview_worker {
                 worker.set_center(sel);
             }
@@ -518,7 +520,7 @@ impl WaylandState {
                 let path = g.state.selected_path().map(Path::to_path_buf);
                 let already =
                     g.full_preview_index == Some(idx) && self.wallpaper.is_preview_active();
-                let cached = g.preview_cache.remove(&idx);
+                let cached = g.preview_cache.remove(idx);
                 (path, idx, already, cached)
             });
         self.close_gallery_inner(false);
@@ -613,6 +615,7 @@ impl WaylandState {
                     self.config.palette.profile,
                 )
                 .map_err(|err| err.to_string())?
+                .with_accent_override(self.config.palette.accent)
             }
         };
         self.start_palette_transition(next_palette);

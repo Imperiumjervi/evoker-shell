@@ -94,11 +94,29 @@ pub(super) struct DrawCtx {
     pub(super) normal: StateColors,
     pub(super) hover: StateColors,
     pub(super) focus: StateColors,
+    pub(super) disabled: StateColors,
+    pub(super) accent: evoker_core::palette::Rgb,
+    pub(super) applicable: bool,
 }
 
 impl DrawCtx {
+    pub(super) fn with_applicable(mut self, applicable: bool) -> Self {
+        self.applicable = applicable;
+        self
+    }
+
     pub(super) fn row_colors(self, selected: bool, hovered: bool) -> StateColors {
-        if selected {
+        if !self.applicable {
+            if selected {
+                StateColors {
+                    fg: self.disabled.fg,
+                    border: self.disabled.border,
+                    ..self.focus
+                }
+            } else {
+                self.disabled
+            }
+        } else if selected {
             self.focus
         } else if hovered {
             self.hover
@@ -106,6 +124,113 @@ impl DrawCtx {
             self.normal
         }
     }
+}
+
+/// Formats an enum/cycle control value as `< value >`.
+#[must_use]
+pub(super) fn format_cycle_value(value: &str) -> String {
+    format!("< {value} >")
+}
+
+/// Formats a sub-window/action trigger as `Label >`.
+#[must_use]
+pub(super) fn format_action_value(label: &str) -> String {
+    let trimmed = label.trim().trim_matches(['[', ']']).trim();
+    format!("{trimmed} >")
+}
+
+/// Formats a font file path into a readable short display name (e.g. `"JetBrains Mono"`).
+#[must_use]
+pub fn short_font_display_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let file = std::path::Path::new(trimmed)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(trimmed);
+    let base = file.split('-').next().unwrap_or(file).replace('_', " ");
+    if base.eq_ignore_ascii_case("JetBrainsMono") {
+        return "JetBrains Mono".to_owned();
+    }
+    if base.eq_ignore_ascii_case("JetBrainsMonoNL") {
+        return "JetBrains Mono NL".to_owned();
+    }
+    if base.eq_ignore_ascii_case("JetBrainsMonoNerdFontMono")
+        || base.eq_ignore_ascii_case("JetBrainsMonoNerdFont")
+    {
+        return "JetBrains Mono Nerd".to_owned();
+    }
+    let mut out = String::with_capacity(base.len() + 4);
+    let mut prev_lower = false;
+    for ch in base.chars() {
+        if prev_lower && ch.is_uppercase() {
+            out.push(' ');
+        }
+        out.push(ch);
+        prev_lower = ch.is_lowercase();
+    }
+    out
+}
+
+/// Returns the localized contextual help key for the currently focused `(tab, selected)` row.
+#[must_use]
+pub const fn contextual_help_key(tab: SettingsTab, selected: usize) -> SettingsKey {
+    match tab {
+        SettingsTab::General => match selected {
+            0..=7 => SettingsKey::HelpGeneralAppearance,
+            8..=10 => SettingsKey::HelpGeneralBehavior,
+            _ => SettingsKey::HelpGeneralApps,
+        },
+        SettingsTab::Bars => match selected {
+            0 => SettingsKey::HelpBarsLayout,
+            1..=9 => SettingsKey::HelpBarsStyle,
+            10..=14 => SettingsKey::HelpBarsBehavior,
+            _ => SettingsKey::HelpBarsModules,
+        },
+        SettingsTab::Widgets => SettingsKey::HelpWidgets,
+        SettingsTab::Capture => SettingsKey::HelpCapture,
+        SettingsTab::Idle => SettingsKey::HelpIdle,
+        SettingsTab::Effects => SettingsKey::HelpEffects,
+        SettingsTab::System => SettingsKey::HelpSystem,
+    }
+}
+
+/// Draws a lightweight uppercase section heading with a subtle right hairline divider.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_section_header(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    ctx: DrawCtx,
+    y: i32,
+    section_h: u32,
+    title: &str,
+    palette: &Palette,
+) -> i32 {
+    let tw = text_engine.measure_line_width(title);
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        ctx.content_x,
+        y,
+        section_h,
+        title,
+        palette.accent1,
+    );
+    let rule_x = ctx
+        .content_x
+        .saturating_add(i32::try_from(tw).unwrap_or(60))
+        .saturating_add(8);
+    let right_edge = ctx
+        .content_x
+        .saturating_add(i32::try_from(ctx.content_w).unwrap_or(0));
+    if right_edge > rule_x.saturating_add(8) {
+        let rule_w = u32::try_from(right_edge.saturating_sub(rule_x)).unwrap_or(0);
+        let rule_y = y.saturating_add(i32::try_from(section_h / 2).unwrap_or(8));
+        fill_rect(pixmap, rule_x, rule_y, rule_w, 1, palette.border);
+    }
+    y.saturating_add(i32::try_from(section_h).unwrap_or(17))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -170,6 +295,11 @@ pub(super) fn draw_key_value_row(
         .saturating_add(i32::try_from(ctx.content_w).unwrap_or(0))
         .saturating_sub(val_w)
         .saturating_sub(ctx.pad_i);
+    let val_fg = if ctx.applicable && (value == "[ON]" || value == "[x]") {
+        ctx.accent
+    } else {
+        colors.fg
+    };
     let _ = draw_text_in_band(
         pixmap,
         text_engine,
@@ -177,7 +307,7 @@ pub(super) fn draw_key_value_row(
         y,
         ctx.row_h,
         &shown,
-        colors.fg,
+        val_fg,
     );
 
     layout.regions.push(SettingsHitRegion {
@@ -260,12 +390,16 @@ pub(super) fn draw_stepper_row(
     let val_x = inc_x.saturating_sub(val_slot_w + 4);
     let dec_x = val_x.saturating_sub(btn_w_i + 4);
 
-    let dec_colors = if hovered_hit == Some(SettingsHit::StepDec(row_idx)) {
+    let dec_colors = if !ctx.applicable {
+        ctx.disabled
+    } else if hovered_hit == Some(SettingsHit::StepDec(row_idx)) {
         ctx.hover
     } else {
         ctx.normal
     };
-    let inc_colors = if hovered_hit == Some(SettingsHit::StepInc(row_idx)) {
+    let inc_colors = if !ctx.applicable {
+        ctx.disabled
+    } else if hovered_hit == Some(SettingsHit::StepInc(row_idx)) {
         ctx.hover
     } else {
         ctx.normal
@@ -328,9 +462,9 @@ pub(super) fn draw_bar_module_grid(
     chip_h: u32,
     gap_i: i32,
 ) -> i32 {
-    const COLS: usize = 5;
-    let total_gaps = u32::try_from(gap_i.saturating_mul(4)).unwrap_or(16);
-    let chip_w = ctx.content_w.saturating_sub(total_gaps) / 5;
+    const COLS: usize = 6;
+    let total_gaps = u32::try_from(gap_i.saturating_mul(5)).unwrap_or(20);
+    let chip_w = ctx.content_w.saturating_sub(total_gaps) / 6;
     let chip_w_i = i32::try_from(chip_w).unwrap_or(100);
     let chip_h_i = i32::try_from(chip_h).unwrap_or(24);
     let mut y = start_y;
@@ -527,6 +661,7 @@ pub(super) fn bar_module_label(module: BarModule) -> &'static str {
     match module {
         BarModule::Workspaces => tr_settings(SettingsKey::ModWorkspaces),
         BarModule::Apps => tr_settings(SettingsKey::ModApps),
+        BarModule::PinnedApps => tr_settings(SettingsKey::ModPinnedApps),
         BarModule::Clock => tr_settings(SettingsKey::ModClock),
         BarModule::Battery => tr_settings(SettingsKey::ModBattery),
         BarModule::Launcher => tr_settings(SettingsKey::ModLauncher),
@@ -577,6 +712,7 @@ pub(super) fn palette_profile_label(profile: PaletteProfile) -> &'static str {
         PaletteProfile::Auto => tr(TextKey::ValAuto),
         PaletteProfile::Vivid => tr(TextKey::ValVivid),
         PaletteProfile::Wide => tr(TextKey::ValWide),
+        PaletteProfile::Neon => tr_settings(SettingsKey::ValNeon),
         PaletteProfile::Monochrome => tr(TextKey::ValMonochrome),
     }
 }

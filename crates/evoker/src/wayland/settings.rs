@@ -74,7 +74,8 @@ impl WaylandState {
             .tracker
             .active_overlay_output()
             .ok_or_else(|| "no active Wayland output available for settings".to_owned())?;
-        let requested_size = (SETTINGS_WIDTH, SETTINGS_HEIGHT);
+        let state = SettingsState::new(self.config.clone());
+        let requested_size = (SETTINGS_WIDTH, state.tab().preferred_height());
         let surface = self.create_overlay_surface(
             output_id,
             "settings",
@@ -86,23 +87,46 @@ impl WaylandState {
             output_id,
             requested_size,
             surface,
-            state: SettingsState::new(self.config.clone()),
+            state,
             layout: SettingsLayout::default(),
         });
         Ok(())
     }
 
-    /// Destroys `evoker:settings` and its dedicated `SlotPool`, reverting any unsaved live bar
-    /// or interface-language preview.
+    /// Resizes the `evoker:settings` layer surface to match the active tab's content height.
+    fn sync_settings_surface_height(&mut self) {
+        let Some(ref mut settings) = self.settings else {
+            return;
+        };
+        let target_h = settings.state.tab().preferred_height();
+        if settings.requested_size.1 != target_h {
+            settings.requested_size = (SETTINGS_WIDTH, target_h);
+            if let Some(ref layer) = settings.surface.layer {
+                layer.set_size(SETTINGS_WIDTH, target_h);
+                layer.commit();
+            }
+            settings.surface.redraw.mark_dirty();
+        }
+    }
+
+    /// Destroys `evoker:settings` and its dedicated `SlotPool`, reverting any unsaved live bar,
+    /// accent override, or interface-language preview.
     pub(super) fn close_settings(&mut self) {
         if let Some(settings) = self.settings.take() {
             let baseline = settings.state.baseline();
             let baseline_lang = baseline.general.language;
             let baseline_bars = baseline.bars.clone();
+            let baseline_palette = baseline.palette.clone();
             if self.config.general.language != baseline_lang {
                 self.config.general.language = baseline_lang;
                 let _ = evoker_core::i18n::set_language(baseline_lang);
                 self.mark_all_bars_dirty();
+            }
+            if self.config.palette != baseline_palette {
+                self.config.palette = baseline_palette;
+                if let Ok(restored) = self.resolve_active_palette() {
+                    self.start_palette_transition(restored);
+                }
             }
             if self.config.bars != baseline_bars {
                 let prev = std::mem::replace(&mut self.config.bars, baseline_bars);
@@ -111,20 +135,28 @@ impl WaylandState {
         }
     }
 
-    /// Mirrors unsaved `2:BARRAS` and `1:GENERAL` language changes directly onto the live UI
-    /// (and reverts cleanly on Discard / Close).
+    /// Mirrors unsaved `2:BARRAS`, `1:GENERAL` language, and palette accent/profile changes
+    /// directly onto the live UI (and reverts cleanly on Discard / Close).
     pub(super) fn sync_live_bars_preview(&mut self) {
-        let Some((draft_bars, bars_unsaved, draft_lang, lang_unsaved)) =
-            self.settings.as_ref().map(|s| {
-                let d = s.state.draft();
-                let b = s.state.baseline();
-                (
-                    d.bars.clone(),
-                    d.bars != b.bars,
-                    d.general.language,
-                    d.general.language != b.general.language,
-                )
-            })
+        let Some((
+            draft_bars,
+            bars_unsaved,
+            draft_lang,
+            lang_unsaved,
+            draft_palette,
+            palette_unsaved,
+        )) = self.settings.as_ref().map(|s| {
+            let d = s.state.draft();
+            let b = s.state.baseline();
+            (
+                d.bars.clone(),
+                d.bars != b.bars,
+                d.general.language,
+                d.general.language != b.general.language,
+                d.palette.clone(),
+                d.palette != b.palette,
+            )
+        })
         else {
             return;
         };
@@ -134,6 +166,13 @@ impl WaylandState {
             let _ = evoker_core::i18n::set_language(draft_lang);
             self.mark_all_bars_dirty();
             previewed |= lang_unsaved;
+        }
+        if draft_palette != self.config.palette {
+            self.config.palette = draft_palette;
+            if let Ok(next_palette) = self.resolve_active_palette() {
+                self.start_palette_transition(next_palette);
+            }
+            previewed |= palette_unsaved;
         }
         if draft_bars != self.config.bars {
             let prev = std::mem::replace(&mut self.config.bars, draft_bars);
@@ -154,6 +193,7 @@ impl WaylandState {
         match outcome {
             SettingsOutcome::None => {}
             SettingsOutcome::Redraw => {
+                self.sync_settings_surface_height();
                 self.sync_live_bars_preview();
                 if let Some(ref mut settings) = self.settings {
                     settings.surface.redraw.mark_dirty();

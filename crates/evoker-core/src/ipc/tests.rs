@@ -681,6 +681,7 @@ fn palette_scheme_request_and_response_round_trip() -> Result<(), IpcError> {
         super::PaletteProfileAction::Auto,
         super::PaletteProfileAction::Vivid,
         super::PaletteProfileAction::Wide,
+        super::PaletteProfileAction::Neon,
         super::PaletteProfileAction::Monochrome,
         super::PaletteProfileAction::Cycle,
         super::PaletteProfileAction::Status,

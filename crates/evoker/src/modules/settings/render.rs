@@ -22,6 +22,7 @@ pub fn draw_settings(
     let normal = theme.state_colors(ComponentState::Normal);
     let hover = theme.state_colors(ComponentState::Hover);
     let focus = theme.state_colors(ComponentState::Focus);
+    let disabled = theme.state_colors(ComponentState::Disabled);
     let error = theme.state_colors(ComponentState::Error);
     let border_px = scale.border_width_px();
     let border_i = i32::try_from(border_px).unwrap_or(1);
@@ -151,8 +152,11 @@ pub fn draw_settings(
         normal,
         hover,
         focus,
+        disabled,
+        accent: palette.accent1,
+        applicable: true,
     };
-    let row_step = i32::try_from(row_h).unwrap_or(28).saturating_add(row_gap_i);
+    let row_step = i32::try_from(row_h).unwrap_or(25).saturating_add(row_gap_i);
     let mut y = tab_div_y.saturating_add(border_i).saturating_add(pad_i);
     let sel = state.selected();
     let hov = state.hovered();
@@ -160,11 +164,33 @@ pub fn draw_settings(
 
     match state.tab() {
         SettingsTab::General => {
+            let gen_row_h = px_u32(scale, 23.0, 17);
+            let gen_gap = scale.snap_px(3.0).max(2);
+            let gen_step = i32::try_from(gen_row_h)
+                .unwrap_or(23)
+                .saturating_add(gen_gap);
+            let gctx = DrawCtx {
+                row_h: gen_row_h,
+                ..ctx
+            };
+            let is_auto_pal = draft.palette.mode == PaletteMode::Auto;
+
+            y = draw_section_header(
+                pixmap,
+                text_engine,
+                gctx,
+                y,
+                section_h,
+                tr_settings(SettingsKey::SecAppearance),
+                palette,
+            )
+            .saturating_add(gen_gap);
+
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx,
                 0,
                 y,
                 tr(TextKey::RowWallpaperDir),
@@ -173,133 +199,157 @@ pub fn draw_settings(
                 hov == Some(SettingsHit::Row(0)),
                 sel == 0 && state.is_editing_text(),
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let pal_mode_val = format_cycle_value(palette_mode_label(draft.palette.mode));
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx,
                 1,
                 y,
                 tr(TextKey::RowPaletteMode),
-                palette_mode_label(draft.palette.mode),
+                &pal_mode_val,
                 sel == 1,
                 hov == Some(SettingsHit::Row(1)),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let pal_scheme_val = format_cycle_value(palette_scheme_label(draft.palette.scheme));
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx,
                 2,
                 y,
                 tr(TextKey::RowPaletteScheme),
-                palette_scheme_label(draft.palette.scheme),
+                &pal_scheme_val,
                 sel == 2,
                 hov == Some(SettingsHit::Row(2)),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let pal_profile_val = format_cycle_value(palette_profile_label(draft.palette.profile));
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx.with_applicable(is_auto_pal),
                 3,
                 y,
                 tr(TextKey::RowPaletteProfile),
-                palette_profile_label(draft.palette.profile),
+                &pal_profile_val,
                 sel == 3,
                 hov == Some(SettingsHit::Row(3)),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let accent_label = draft.palette.accent.display_label();
+            let accent_val = format_cycle_value(&accent_label);
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx,
                 4,
                 y,
-                tr(TextKey::RowRefreshPalette),
-                tr(TextKey::BtnRefreshPalette),
+                tr_settings(SettingsKey::RowAccentOverride),
+                &accent_val,
                 sel == 4,
                 hov == Some(SettingsHit::Row(4)),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let refresh_val = format_action_value(tr(TextKey::BtnRefreshPalette));
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx.with_applicable(is_auto_pal),
                 5,
                 y,
-                tr(TextKey::RowFontPrimary),
-                &draft.general.font_primary,
+                tr(TextKey::RowRefreshPalette),
+                &refresh_val,
                 sel == 5,
                 hov == Some(SettingsHit::Row(5)),
-                sel == 5 && state.is_editing_text(),
+                false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
+
+            let editing_font = sel == 6 && state.is_editing_text();
+            let font_display = if editing_font {
+                draft.general.font_primary.clone()
+            } else {
+                short_font_display_name(&draft.general.font_primary)
+            };
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                gctx,
+                6,
+                y,
+                tr(TextKey::RowFontPrimary),
+                &font_display,
+                sel == 6,
+                hov == Some(SettingsHit::Row(6)),
+                editing_font,
+            );
+            y = y.saturating_add(gen_step);
 
             let font_size_str = format!("{} pt", draft.general.font_size);
             draw_stepper_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
-                6,
+                gctx,
+                7,
                 y,
                 tr(TextKey::RowFontSize),
                 &font_size_str,
-                sel == 6,
+                sel == 7,
                 hov,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step).saturating_add(gen_gap);
 
-            draw_key_value_row(
+            y = draw_section_header(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
-                7,
+                gctx,
                 y,
-                tr(TextKey::RowAnimations),
-                animations_mode_label(draft.general.animations),
-                sel == 7,
-                hov == Some(SettingsHit::Row(7)),
-                false,
-            );
-            y = y.saturating_add(row_step);
+                section_h,
+                tr_settings(SettingsKey::SecBehavior),
+                palette,
+            )
+            .saturating_add(gen_gap);
 
+            let anim_val = format_cycle_value(animations_mode_label(draft.general.animations));
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx,
                 8,
                 y,
-                tr(TextKey::RowTerminal),
-                &draft.general.terminal,
+                tr(TextKey::RowAnimations),
+                &anim_val,
                 sel == 8,
                 hov == Some(SettingsHit::Row(8)),
-                sel == 8 && state.is_editing_text(),
+                false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx,
                 9,
                 y,
                 tr(TextKey::RowLockOnStartup),
@@ -312,14 +362,14 @@ pub fn draw_settings(
                 hov == Some(SettingsHit::Row(9)),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
-            let lang_label = draft.general.language.settings_label();
+            let lang_label = format_cycle_value(&draft.general.language.settings_label());
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx,
                 10,
                 y,
                 tr(TextKey::RowLanguage),
@@ -328,19 +378,46 @@ pub fn draw_settings(
                 hov == Some(SettingsHit::Row(10)),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step).saturating_add(gen_gap);
+
+            y = draw_section_header(
+                pixmap,
+                text_engine,
+                gctx,
+                y,
+                section_h,
+                tr_settings(SettingsKey::SecApps),
+                palette,
+            )
+            .saturating_add(gen_gap);
 
             draw_key_value_row(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                gctx,
                 11,
                 y,
-                tr(TextKey::RowThemedApps),
-                tr(TextKey::BtnOpenWindow),
+                tr(TextKey::RowTerminal),
+                &draft.general.terminal,
                 sel == 11,
                 hov == Some(SettingsHit::Row(11)),
+                sel == 11 && state.is_editing_text(),
+            );
+            y = y.saturating_add(gen_step);
+
+            let apps_val = format_action_value(tr(TextKey::BtnOpenWindow));
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                &mut layout,
+                gctx,
+                12,
+                y,
+                tr(TextKey::RowThemedApps),
+                &apps_val,
+                sel == 12,
+                hov == Some(SettingsHit::Row(12)),
                 false,
             );
         }
@@ -391,6 +468,7 @@ pub fn draw_settings(
             );
             y = y.saturating_add(row_step);
 
+            let rec_audio_val = format_cycle_value(rec_audio_label(draft.capture.rec_audio));
             draw_key_value_row(
                 pixmap,
                 text_engine,
@@ -399,7 +477,7 @@ pub fn draw_settings(
                 1,
                 y,
                 tr_settings(SettingsKey::CapRecAudio),
-                rec_audio_label(draft.capture.rec_audio),
+                &rec_audio_val,
                 sel == 1,
                 hov == Some(SettingsHit::Row(1)),
                 false,
@@ -513,7 +591,7 @@ pub fn draw_settings(
                 pixmap,
                 text_engine,
                 &mut layout,
-                ctx,
+                ctx.with_applicable(draft.night_light.enabled),
                 5,
                 y,
                 tr_settings(SettingsKey::IdleColorTemp),
@@ -613,14 +691,46 @@ pub fn draw_settings(
             &shown,
             banner_colors.fg,
         );
+    } else {
+        // Fixed localized contextual help line for the focused control/section.
+        let help = tr_settings(contextual_help_key(state.tab(), sel));
+        fill_rect(
+            pixmap,
+            content_x,
+            banner_y,
+            content_w,
+            banner_h,
+            palette.surface,
+        );
+        let shown = truncate_for_width(text_engine, help, content_w.saturating_sub(12));
+        let _ = draw_text_in_band(
+            pixmap,
+            text_engine,
+            content_x.saturating_add(6),
+            banner_y,
+            banner_h,
+            &shown,
+            palette.muted,
+        );
     }
 
     let gap_u = u32::try_from(gap_i).unwrap_or(6);
     let btn_w = content_w.saturating_sub(gap_u.saturating_mul(2)) / 3;
     let btn_w_i = i32::try_from(btn_w).unwrap_or(180);
+    let dirty = state.has_unsaved_changes();
+    let save_colors = if dirty { focus } else { normal };
+    let discard_colors = if dirty { normal } else { disabled };
     let buttons = [
-        (SettingsHit::SaveApply, tr(TextKey::BtnSaveApply), focus),
-        (SettingsHit::Discard, tr(TextKey::BtnDiscard), normal),
+        (
+            SettingsHit::SaveApply,
+            tr(TextKey::BtnSaveApply),
+            save_colors,
+        ),
+        (
+            SettingsHit::Discard,
+            tr(TextKey::BtnDiscard),
+            discard_colors,
+        ),
         (SettingsHit::Close, tr(TextKey::BtnClose), normal),
     ];
     for (idx, (hit, label, base_colors)) in buttons.into_iter().enumerate() {

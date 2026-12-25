@@ -280,3 +280,39 @@ fn parse_exec_drops_empty_flatpak_forwarding_markers_and_keeps_non_empty() {
         ]
     );
 }
+
+#[test]
+fn resolve_pinned_apps_matches_id_stem_and_name_in_order_without_duplicates() {
+    let entries = vec![
+        DesktopEntry {
+            desktop_id: "firefox.desktop".to_owned(),
+            name: "Mozilla Firefox".to_owned(),
+            generic_name: None,
+            keywords: Vec::new(),
+            exec_argv: vec!["firefox".to_owned()],
+            terminal: false,
+            path: None,
+        },
+        DesktopEntry {
+            desktop_id: "Alacritty.desktop".to_owned(),
+            name: "Alacritty".to_owned(),
+            generic_name: None,
+            keywords: Vec::new(),
+            exec_argv: vec!["alacritty".to_owned()],
+            terminal: false,
+            path: None,
+        },
+    ];
+    let selectors = vec![
+        "alacritty".to_owned(),
+        "firefox.desktop".to_owned(),
+        "Alacritty.desktop".to_owned(), // duplicate stem should be skipped
+        "missing-app".to_owned(),
+    ];
+    let resolved = super::resolve_pinned_apps(&selectors, &entries);
+    assert_eq!(resolved.len(), 2);
+    assert_eq!(resolved[0].entry.desktop_id, "Alacritty.desktop");
+    assert_eq!(resolved[0].label, "Alacritty");
+    assert_eq!(resolved[1].entry.desktop_id, "firefox.desktop");
+    assert_eq!(resolved[1].label, "Mozilla");
+}

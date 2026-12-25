@@ -4,10 +4,18 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use image::{DynamicImage, GenericImageView as _, ImageFormat, ImageReader, RgbImage, imageops};
+use image::{
+    DynamicImage, GenericImageView as _, ImageFormat, ImageReader, Limits, RgbImage, imageops,
+};
 use thiserror::Error;
 
 const BYTES_PER_BGRA_PIXEL: u32 = 4;
+
+/// Maximum image width/height allowed during decoding (`8K` safety cap against decompression bombs).
+pub const MAX_DECODE_DIM: u32 = 8192;
+
+/// Maximum memory allocation allowed inside the image decoder (`128 MiB`).
+pub const MAX_DECODE_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Errors returned while decoding, resizing, or sampling wallpaper/gallery images.
 #[derive(Debug, Error)]
@@ -124,6 +132,16 @@ impl DecodedImage {
 
 /// Decodes a PNG, JPEG, or WebP image (or the first frame of a live wallpaper video/GIF) from `path` into an opaque [`DecodedImage`].
 pub fn decode_image(path: &Path) -> Result<DecodedImage, ImageError> {
+    decode_image_bounded(path, MAX_DECODE_DIM, MAX_DECODE_ALLOC_BYTES)
+}
+
+/// Decodes an image from `path` with explicit dimension and memory-allocation caps so previews,
+/// thumbnails, and album covers can never spike RAM on malformed or oversized files.
+pub fn decode_image_bounded(
+    path: &Path,
+    max_dim: u32,
+    max_alloc_bytes: u64,
+) -> Result<DecodedImage, ImageError> {
     if crate::sources::live_wallpaper::is_live_wallpaper(path) {
         let poster = crate::sources::live_wallpaper::ensure_poster(path).map_err(|source| {
             ImageError::Io {
@@ -131,13 +149,17 @@ pub fn decode_image(path: &Path) -> Result<DecodedImage, ImageError> {
                 source,
             }
         })?;
-        return decode_still(&poster);
+        return decode_still(&poster, max_dim, max_alloc_bytes);
     }
-    decode_still(path)
+    decode_still(path, max_dim, max_alloc_bytes)
 }
 
-fn decode_still(path: &Path) -> Result<DecodedImage, ImageError> {
-    let reader = ImageReader::open(path)
+fn decode_still(
+    path: &Path,
+    max_dim: u32,
+    max_alloc_bytes: u64,
+) -> Result<DecodedImage, ImageError> {
+    let mut reader = ImageReader::open(path)
         .and_then(ImageReader::with_guessed_format)
         .map_err(|source| ImageError::Io {
             path: path.to_path_buf(),
@@ -152,6 +174,12 @@ fn decode_still(path: &Path) -> Result<DecodedImage, ImageError> {
             });
         }
     }
+
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(max_dim);
+    limits.max_image_height = Some(max_dim);
+    limits.max_alloc = Some(max_alloc_bytes);
+    reader.limits(limits);
 
     let decoded = reader.decode().map_err(|source| ImageError::Decode {
         path: path.to_path_buf(),

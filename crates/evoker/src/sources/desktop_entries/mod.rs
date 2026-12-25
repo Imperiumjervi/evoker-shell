@@ -288,6 +288,62 @@ fn unescape_desktop_string(value: &str) -> String {
     out
 }
 
+/// Resolved pinned bar shortcut backed by a [`DesktopEntry`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedApp {
+    pub label: String,
+    pub entry: DesktopEntry,
+}
+
+/// Resolves configured `bars.pinned_apps` selectors (desktop ID with or without `.desktop`, or
+/// case-insensitive app name) against scanned `entries`, preserving user order and deduplicating.
+#[must_use]
+pub fn resolve_pinned_apps(selectors: &[String], entries: &[DesktopEntry]) -> Vec<PinnedApp> {
+    let mut out = Vec::new();
+    let mut seen_ids = HashSet::new();
+    for raw in selectors {
+        let needle = raw.trim();
+        if needle.is_empty() {
+            continue;
+        }
+        let needle_lower = needle.to_ascii_lowercase();
+        let needle_stem = needle_lower
+            .strip_suffix(".desktop")
+            .unwrap_or(&needle_lower);
+        let matched = entries
+            .iter()
+            .find(|e| {
+                let id_lower = e.desktop_id.to_ascii_lowercase();
+                let id_stem = id_lower.strip_suffix(".desktop").unwrap_or(&id_lower);
+                id_lower == needle_lower || id_stem == needle_stem
+            })
+            .or_else(|| {
+                entries
+                    .iter()
+                    .find(|e| e.name.to_ascii_lowercase() == needle_lower)
+            });
+        if let Some(entry) = matched
+            && seen_ids.insert(entry.desktop_id.clone())
+        {
+            out.push(PinnedApp {
+                label: short_pinned_label(&entry.name),
+                entry: entry.clone(),
+            });
+        }
+    }
+    out
+}
+
+fn short_pinned_label(name: &str) -> String {
+    let trimmed = name.trim();
+    let first = trimmed.split_whitespace().next().unwrap_or(trimmed);
+    let mut out: String = first.chars().take(10).collect();
+    if out.is_empty() {
+        out.push_str("APP");
+    }
+    out
+}
+
 mod exec;
 pub use self::exec::*;
 

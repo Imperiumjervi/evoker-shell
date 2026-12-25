@@ -139,7 +139,8 @@ impl WaylandState {
                     self.config.palette.scheme,
                     self.config.palette.profile,
                 )
-                .map_err(|err| err.to_string())?,
+                .map_err(|err| err.to_string())?
+                .with_accent_override(self.config.palette.accent),
             )
         } else {
             None
@@ -213,7 +214,8 @@ impl WaylandState {
     pub(super) fn resolve_active_palette(&self) -> Result<Palette, String> {
         let scheme = self.config.palette.scheme;
         let profile = self.config.palette.profile;
-        match self.config.palette.mode {
+        let accent = self.config.palette.accent;
+        let base = match self.config.palette.mode {
             PaletteMode::Fixed => Ok(Palette::fixed_for_options(
                 self.config.palette.fixed,
                 scheme,
@@ -230,7 +232,8 @@ impl WaylandState {
                     Ok(Palette::fallback_accessible_for_options(scheme, profile))
                 }
             }
-        }
+        }?;
+        Ok(base.with_accent_override(accent))
     }
 
     pub(super) fn set_palette_scheme(
@@ -304,6 +307,7 @@ impl WaylandState {
             PaletteProfileAction::Auto => self.set_palette_profile(PaletteProfile::Auto, stderr),
             PaletteProfileAction::Vivid => self.set_palette_profile(PaletteProfile::Vivid, stderr),
             PaletteProfileAction::Wide => self.set_palette_profile(PaletteProfile::Wide, stderr),
+            PaletteProfileAction::Neon => self.set_palette_profile(PaletteProfile::Neon, stderr),
             PaletteProfileAction::Monochrome => {
                 self.set_palette_profile(PaletteProfile::Monochrome, stderr)
             }

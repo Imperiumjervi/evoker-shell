@@ -5,19 +5,31 @@
 //! into physical-output BGRA buffers so arrow/scroll navigation triggers instant, zero-stall
 //! crossfades on the Wayland main thread.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
-use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
+use evoker_core::palette::{AccentOverride, Palette, PaletteProfile, PaletteScheme};
 
 use crate::modules::wallpaper::extract_palette_from_decoded_with_options;
-use crate::render::image::{cover_resize_bgra, decode_image};
+use crate::render::image::{cover_resize_bgra, decode_image_bounded};
 use crate::sources::thumbs::trim_allocator_heap;
 
-/// Half-width of the pre-scaled full-resolution gallery cache (`selected ± 1` -> at most 3 items).
+/// Half-width of the pre-scaled full-resolution gallery prefetch window (`selected ± 1`).
 pub const PREFETCH_RADIUS: usize = 1;
+
+/// Maximum decoded preview entries retained simultaneously in the gallery LRU cache.
+pub const PREVIEW_LRU_MAX_ENTRIES: usize = 5;
+
+/// Maximum BGRA byte budget retained simultaneously in the gallery preview LRU cache (`32 MiB`).
+pub const PREVIEW_LRU_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum source dimension allowed when decoding a live gallery preview (`6144 px`).
+pub const PREVIEW_DECODE_MAX_DIM: u32 = 6144;
+
+/// Maximum decoder working allocation for a single live gallery preview (`96 MiB`).
+pub const PREVIEW_DECODE_MAX_ALLOC: u64 = 96 * 1024 * 1024;
 
 /// Physical BGRA buffer pre-scaled for one connected Wayland output (`Arc`-shared, zero deep clones).
 #[derive(Debug, Clone)]
@@ -36,6 +48,128 @@ pub struct PreparedWallpaper {
     pub path: PathBuf,
     pub outputs: Vec<PreparedOutputBgra>,
     pub palette: Option<Palette>,
+}
+
+impl PreparedWallpaper {
+    /// Total BGRA pixel bytes held by this prepared wallpaper across all outputs.
+    #[must_use]
+    pub fn byte_size(&self) -> usize {
+        self.outputs.iter().map(|o| o.bgra.len()).sum()
+    }
+}
+
+/// Bounded LRU cache for pre-scaled gallery wallpaper previews (capped by entry count and RAM bytes).
+#[derive(Debug, Default)]
+pub struct GalleryPreviewLru {
+    entries: HashMap<usize, PreparedWallpaper>,
+    order: VecDeque<usize>,
+    total_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl GalleryPreviewLru {
+    /// Creates an LRU cache with the default gallery limits (`5` entries, `32 MiB`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_limits(PREVIEW_LRU_MAX_ENTRIES, PREVIEW_LRU_MAX_BYTES)
+    }
+
+    /// Creates an LRU cache with explicit entry and byte caps.
+    #[must_use]
+    pub fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            total_bytes: 0,
+            max_entries: max_entries.max(1),
+            max_bytes,
+        }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+
+    /// Retrieves `index` and marks it most-recently-used.
+    pub fn get(&mut self, index: usize) -> Option<&PreparedWallpaper> {
+        if !self.entries.contains_key(&index) {
+            return None;
+        }
+        self.touch(index);
+        self.entries.get(&index)
+    }
+
+    /// Inserts or replaces `index` as most-recently-used and evicts LRU entries until both
+    /// `max_entries` and `max_bytes` budgets hold (always preserving the newly inserted entry).
+    pub fn insert(&mut self, index: usize, prepared: PreparedWallpaper) {
+        let new_bytes = prepared.byte_size();
+        if let Some(prev) = self.entries.insert(index, prepared) {
+            self.total_bytes = self.total_bytes.saturating_sub(prev.byte_size());
+        }
+        self.total_bytes = self.total_bytes.saturating_add(new_bytes);
+        self.touch(index);
+
+        while self.entries.len() > 1
+            && (self.entries.len() > self.max_entries || self.total_bytes > self.max_bytes)
+        {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if oldest == index {
+                self.order.push_back(oldest);
+                break;
+            }
+            if let Some(evicted) = self.entries.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(evicted.byte_size());
+            }
+        }
+    }
+
+    /// Removes and returns `index` if present.
+    pub fn remove(&mut self, index: usize) -> Option<PreparedWallpaper> {
+        let removed = self.entries.remove(&index)?;
+        self.total_bytes = self.total_bytes.saturating_sub(removed.byte_size());
+        self.order.retain(|&k| k != index);
+        Some(removed)
+    }
+
+    /// Finds a cached entry matching `path` (or its canonicalized path).
+    #[must_use]
+    pub fn find_by_path(&self, path: &Path) -> Option<PreparedWallpaper> {
+        self.entries
+            .values()
+            .find(|p| p.path == path || std::fs::canonicalize(&p.path).is_ok_and(|c| c == path))
+            .cloned()
+    }
+
+    /// Releases all cached buffers and resets the byte counter.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+        self.order.clear();
+        self.order.shrink_to_fit();
+        self.total_bytes = 0;
+    }
+
+    fn touch(&mut self, index: usize) {
+        self.order.retain(|&k| k != index);
+        self.order.push_back(index);
+    }
 }
 
 /// Computes priority order inside `center ± radius`, favoring `direction` (`>= 0` right-first,
@@ -74,21 +208,24 @@ pub fn prefetch_order(len: usize, center: usize, radius: usize, direction: i8) -
     order
 }
 
-/// Decodes `path` once, pre-scales it to every connected output size, and optionally extracts its
-/// dynamic palette off-thread.
+/// Decodes `path` once (with bounded dimension & allocation caps), pre-scales it to every
+/// connected output size, and optionally extracts its dynamic palette off-thread.
 pub fn prepare_wallpaper_for_outputs(
     generation: u64,
     index: usize,
     path: &Path,
     targets: &[(u64, u32, u32)],
-    auto_palette: Option<(PaletteScheme, PaletteProfile)>,
+    auto_palette: Option<(PaletteScheme, PaletteProfile, AccentOverride)>,
 ) -> Option<PreparedWallpaper> {
     if targets.is_empty() {
         return None;
     }
-    let decoded = decode_image(path).ok()?;
-    let palette = auto_palette.and_then(|(scheme, profile)| {
-        extract_palette_from_decoded_with_options(&decoded, scheme, profile).ok()
+    let decoded =
+        decode_image_bounded(path, PREVIEW_DECODE_MAX_DIM, PREVIEW_DECODE_MAX_ALLOC).ok()?;
+    let palette = auto_palette.and_then(|(scheme, profile, accent)| {
+        extract_palette_from_decoded_with_options(&decoded, scheme, profile)
+            .ok()
+            .map(|p| p.with_accent_override(accent))
     });
     let mut outputs = Vec::with_capacity(targets.len());
     for &(output_id, width, height) in targets {
@@ -145,7 +282,7 @@ impl GalleryPreviewWorker {
         paths: Vec<PathBuf>,
         targets: Vec<(u64, u32, u32)>,
         initial_center: usize,
-        auto_palette: Option<(PaletteScheme, PaletteProfile)>,
+        auto_palette: Option<(PaletteScheme, PaletteProfile, AccentOverride)>,
         tx: calloop::channel::Sender<PreparedWallpaper>,
     ) -> Self {
         let shared = Arc::new((
@@ -297,10 +434,13 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use evoker_core::palette::{PaletteProfile, PaletteScheme};
+    use evoker_core::palette::{AccentOverride, PaletteProfile, PaletteScheme};
     use image::{ImageFormat, Rgb, RgbImage};
 
-    use super::{PREFETCH_RADIUS, prefetch_order, prepare_wallpaper_for_outputs};
+    use super::{
+        GalleryPreviewLru, PREFETCH_RADIUS, PreparedOutputBgra, PreparedWallpaper, prefetch_order,
+        prepare_wallpaper_for_outputs,
+    };
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -335,7 +475,11 @@ mod tests {
             2,
             &img_path,
             &[(1, 16, 9), (2, 8, 8)],
-            Some((PaletteScheme::Auto, PaletteProfile::Auto)),
+            Some((
+                PaletteScheme::Auto,
+                PaletteProfile::Auto,
+                AccentOverride::Auto,
+            )),
         );
         let _ = fs::remove_dir_all(&dir);
 
@@ -347,5 +491,41 @@ mod tests {
         assert_eq!(prepared.outputs[1].bgra.len(), 8 * 8 * 4);
         assert!(prepared.palette.is_some_and(|p| p.meets_wcag_aa()));
         Ok(())
+    }
+
+    #[test]
+    fn gallery_preview_lru_enforces_entry_and_byte_budgets() {
+        let make = |idx: usize, bytes: usize| PreparedWallpaper {
+            generation: 1,
+            index: idx,
+            path: PathBuf::from(format!("/tmp/w{idx}.png")),
+            outputs: vec![PreparedOutputBgra {
+                output_id: 1,
+                width: 1,
+                height: 1,
+                bgra: std::sync::Arc::new(vec![0u8; bytes]),
+            }],
+            palette: None,
+        };
+
+        let mut lru = GalleryPreviewLru::with_limits(3, 250);
+        lru.insert(0, make(0, 100));
+        lru.insert(1, make(1, 100));
+        assert_eq!(lru.len(), 2);
+        assert_eq!(lru.total_bytes(), 200);
+
+        // Promote index 0 so index 1 becomes least-recently-used.
+        assert!(lru.get(0).is_some());
+        // Inserting index 2 (100 B) exceeds 250 B -> evicts LRU (1), keeps 0 and 2.
+        lru.insert(2, make(2, 100));
+        assert_eq!(lru.len(), 2);
+        assert_eq!(lru.total_bytes(), 200);
+        assert!(lru.get(1).is_none());
+        assert!(lru.get(0).is_some());
+        assert!(lru.get(2).is_some());
+
+        lru.clear();
+        assert!(lru.is_empty());
+        assert_eq!(lru.total_bytes(), 0);
     }
 }

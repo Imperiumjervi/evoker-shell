@@ -121,7 +121,7 @@ pub(super) struct GalleryOverlay {
     pub(super) full_preview_index: Option<usize>,
     pub(super) preview_worker: Option<GalleryPreviewWorker>,
     pub(super) preview_rx_token: Option<RegistrationToken>,
-    pub(super) preview_cache: HashMap<usize, PreparedWallpaper>,
+    pub(super) preview_cache: GalleryPreviewLru,
 }
 
 /// Ephemeral `evoker:launcher` overlay state (`460x352 px`); owns a dedicated `wl_shm` `SlotPool`

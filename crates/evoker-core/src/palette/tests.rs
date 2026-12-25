@@ -368,3 +368,39 @@ fn grayscale_wallpapers_stay_monochrome_and_extra_profiles_meet_wcag_aa() -> Res
 
     Ok(())
 }
+
+#[test]
+fn neon_profile_and_accent_overrides_keep_saturation_and_wcag_aa() {
+    use super::AccentOverride;
+
+    let dark = Palette::default_fixed();
+    let light = Palette::default_fixed_light();
+    assert_eq!(dark.with_accent_override(AccentOverride::Auto), dark);
+
+    let all_overrides = [
+        AccentOverride::NeonCyan,
+        AccentOverride::NeonMagenta,
+        AccentOverride::NeonLime,
+        AccentOverride::NeonAmber,
+        AccentOverride::NeonViolet,
+        AccentOverride::NeonCoral,
+        AccentOverride::Custom(Rgb::new(0x00, 0xFF, 0x88)),
+        AccentOverride::Custom(Rgb::new(0xFF, 0x00, 0xCC)),
+    ];
+    for accent in all_overrides {
+        let on_dark = dark.with_accent_override(accent);
+        let on_light = light.with_accent_override(accent);
+        assert_wcag_aa(&accent.to_config_str(), &on_dark);
+        assert_wcag_aa(&accent.to_config_str(), &on_light);
+        let (_, sat_dark, _) = rgb_to_hsl(on_dark.accent1);
+        assert!(
+            sat_dark >= 0.70,
+            "expected vivid neon sat for {accent:?}, got {sat_dark}"
+        );
+
+        // Roundtrip string parsing for presets and custom #RRGGBB.
+        let encoded = accent.to_config_str();
+        let parsed: AccentOverride = encoded.parse().expect("parse accent override");
+        assert_eq!(parsed, accent);
+    }
+}

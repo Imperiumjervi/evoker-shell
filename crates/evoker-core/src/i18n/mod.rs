@@ -20,6 +20,7 @@ mod settings_catalog;
 mod settings_data_a;
 mod settings_data_b;
 mod settings_data_c;
+mod settings_data_d;
 #[cfg(test)]
 mod tests;
 

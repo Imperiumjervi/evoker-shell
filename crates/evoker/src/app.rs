@@ -175,7 +175,8 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
                 Palette::fallback_accessible_for_options(cfg.palette.scheme, cfg.palette.profile)
             }
         },
-    };
+    }
+    .with_accent_override(cfg.palette.accent);
 
     let conn = Connection::connect_to_env().map_err(|e| WaylandError::Connect(e.to_string()))?;
     let (globals, event_queue) =

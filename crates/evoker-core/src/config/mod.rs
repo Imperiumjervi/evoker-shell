@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::i18n::Language;
-use crate::palette::{Palette, PaletteProfile, PaletteScheme};
+use crate::palette::{AccentOverride, Palette, PaletteProfile, PaletteScheme};
 use crate::theme::BAR_HEIGHT_DEFAULT_PX;
 use crate::{APP_ID, CRASH_LOG_FILENAME};
 
@@ -259,6 +259,9 @@ pub struct PaletteConfig {
     pub mode: PaletteMode,
     pub scheme: PaletteScheme,
     pub profile: PaletteProfile,
+    /// Optional curated neon preset or `#RRGGBB` custom accent override (WCAG AA enforced).
+    #[serde(default)]
+    pub accent: AccentOverride,
     pub fixed: Palette,
 }
 
@@ -268,6 +271,7 @@ impl Default for PaletteConfig {
             mode: PaletteMode::Auto,
             scheme: PaletteScheme::Auto,
             profile: PaletteProfile::Auto,
+            accent: AccentOverride::Auto,
             fixed: Palette::default_fixed(),
         }
     }

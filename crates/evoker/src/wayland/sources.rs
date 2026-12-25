@@ -228,11 +228,38 @@ impl WaylandState {
         Ok(())
     }
 
+    /// Refreshes cached desktop entries for optional `BarModule::PinnedApps` only when enabled.
+    pub(super) fn refresh_pinned_apps_cache(&mut self) {
+        if self
+            .config
+            .bars
+            .top
+            .contains(&evoker_core::config::BarModule::PinnedApps)
+            && !self.config.bars.pinned_apps.is_empty()
+        {
+            let entries = scan_desktop_entries(self.home_dir.as_deref());
+            self.pinned_apps = resolve_pinned_apps(&self.config.bars.pinned_apps, &entries);
+        } else {
+            self.pinned_apps.clear();
+        }
+    }
+
     /// Applies a live `BarsConfig` transition: repaints existing surfaces in place when only
     /// modules or visual chrome changed, and rebuilds layer surfaces only when geometry changed.
     pub(super) fn apply_bars_update(&mut self, prev: &BarsConfig) {
         if prev.always_visible != self.config.bars.always_visible {
             self.bar_visibility = BarVisibility::new(self.config.bars.always_visible);
+        }
+        let prev_pinned = prev
+            .top
+            .contains(&evoker_core::config::BarModule::PinnedApps);
+        let next_pinned = self
+            .config
+            .bars
+            .top
+            .contains(&evoker_core::config::BarModule::PinnedApps);
+        if prev_pinned != next_pinned || prev.pinned_apps != self.config.bars.pinned_apps {
+            self.refresh_pinned_apps_cache();
         }
         self.bar_top_hover.clear();
         self.bar_bottom_hover.clear();

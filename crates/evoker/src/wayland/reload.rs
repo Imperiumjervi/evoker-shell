@@ -253,6 +253,7 @@ impl WaylandState {
             }
         }
 
+        self.refresh_pinned_apps_cache();
         if let Ok(next_palette) = self.resolve_active_palette() {
             self.start_palette_transition(next_palette);
         }

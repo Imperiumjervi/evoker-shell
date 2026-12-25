@@ -4,6 +4,7 @@ use super::ResolvedLang;
 use super::settings_data_a::SETTINGS_TABLE_A;
 use super::settings_data_b::SETTINGS_TABLE_B;
 use super::settings_data_c::SETTINGS_TABLE_C;
+use super::settings_data_d::SETTINGS_TABLE_D;
 
 /// Typed translation keys for Settings tabs 2..7, enum labels, and live-preview banners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,11 +114,31 @@ pub enum SettingsKey {
     SysRepeatDelay = 101,
     SysRepeatRate = 102,
     BannerLivePreview = 103,
+    ModPinnedApps = 104,
+    RowAccentOverride = 105,
+    ValNeon = 106,
+    SecAppearance = 107,
+    SecBehavior = 108,
+    SecApps = 109,
+    SecStyleLayout = 110,
+    SecModules = 111,
+    HelpGeneralAppearance = 112,
+    HelpGeneralBehavior = 113,
+    HelpGeneralApps = 114,
+    HelpBarsLayout = 115,
+    HelpBarsStyle = 116,
+    HelpBarsBehavior = 117,
+    HelpBarsModules = 118,
+    HelpWidgets = 119,
+    HelpCapture = 120,
+    HelpIdle = 121,
+    HelpEffects = 122,
+    HelpSystem = 123,
 }
 
 impl SettingsKey {
     /// Total number of `SettingsKey` variants.
-    pub const COUNT: usize = 104;
+    pub const COUNT: usize = 124;
 
     /// All `SettingsKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -225,11 +246,35 @@ impl SettingsKey {
         Self::SysRepeatDelay,
         Self::SysRepeatRate,
         Self::BannerLivePreview,
+        Self::ModPinnedApps,
+        Self::RowAccentOverride,
+        Self::ValNeon,
+        Self::SecAppearance,
+        Self::SecBehavior,
+        Self::SecApps,
+        Self::SecStyleLayout,
+        Self::SecModules,
+        Self::HelpGeneralAppearance,
+        Self::HelpGeneralBehavior,
+        Self::HelpGeneralApps,
+        Self::HelpBarsLayout,
+        Self::HelpBarsStyle,
+        Self::HelpBarsBehavior,
+        Self::HelpBarsModules,
+        Self::HelpWidgets,
+        Self::HelpCapture,
+        Self::HelpIdle,
+        Self::HelpEffects,
+        Self::HelpSystem,
     ];
 }
 
 const _: () = assert!(
-    SETTINGS_TABLE_A.len() + SETTINGS_TABLE_B.len() + SETTINGS_TABLE_C.len() == SettingsKey::COUNT
+    SETTINGS_TABLE_A.len()
+        + SETTINGS_TABLE_B.len()
+        + SETTINGS_TABLE_C.len()
+        + SETTINGS_TABLE_D.len()
+        == SettingsKey::COUNT
 );
 
 /// Looks up a Settings translation in the currently active language.
@@ -243,11 +288,16 @@ pub fn tr_settings(key: SettingsKey) -> &'static str {
 pub const fn tr_settings_for(lang: ResolvedLang, key: SettingsKey) -> &'static str {
     let idx = key as usize;
     let lang_idx = lang as usize;
-    if idx < SETTINGS_TABLE_A.len() {
+    let a = SETTINGS_TABLE_A.len();
+    let b = SETTINGS_TABLE_B.len();
+    let c = SETTINGS_TABLE_C.len();
+    if idx < a {
         SETTINGS_TABLE_A[idx][lang_idx]
-    } else if idx < SETTINGS_TABLE_A.len() + SETTINGS_TABLE_B.len() {
-        SETTINGS_TABLE_B[idx - SETTINGS_TABLE_A.len()][lang_idx]
+    } else if idx < a + b {
+        SETTINGS_TABLE_B[idx - a][lang_idx]
+    } else if idx < a + b + c {
+        SETTINGS_TABLE_C[idx - a - b][lang_idx]
     } else {
-        SETTINGS_TABLE_C[idx - SETTINGS_TABLE_A.len() - SETTINGS_TABLE_B.len()][lang_idx]
+        SETTINGS_TABLE_D[idx - a - b - c][lang_idx]
     }
 }

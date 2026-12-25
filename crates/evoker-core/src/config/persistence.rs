@@ -169,6 +169,20 @@ impl Config {
                 max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
             });
         }
+        if self.bars.pinned_apps.len() > BAR_PINNED_APPS_MAX {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.pinned_apps",
+                value: u64::try_from(self.bars.pinned_apps.len()).unwrap_or(u64::MAX),
+                min: 0,
+                max: u64::try_from(BAR_PINNED_APPS_MAX).unwrap_or(u64::MAX),
+            });
+        }
+        for app in &self.bars.pinned_apps {
+            validate_non_empty_field("bars.pinned_apps", app)?;
+        }
+        for preset in self.bars.layout_presets.values() {
+            validate_bar_preset_ranges(preset)?;
+        }
 
         if !(METRICS_INTERVAL_MIN_MS..=METRICS_INTERVAL_MAX_MS)
             .contains(&self.modules.metrics_interval_ms)
@@ -466,6 +480,91 @@ impl Config {
 
         Ok(())
     }
+}
+
+fn validate_bar_preset_ranges(preset: &BarStylePreset) -> Result<(), ConfigError> {
+    if !(BAR_HEIGHT_MIN..=BAR_HEIGHT_MAX).contains(&preset.height) {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.height",
+            value: u64::from(preset.height),
+            min: u64::from(BAR_HEIGHT_MIN),
+            max: u64::from(BAR_HEIGHT_MAX),
+        });
+    }
+    if preset.margin_x > BAR_MARGIN_X_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.margin_x",
+            value: u64::from(preset.margin_x),
+            min: 0,
+            max: u64::from(BAR_MARGIN_X_MAX),
+        });
+    }
+    if preset.margin_y > BAR_MARGIN_Y_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.margin_y",
+            value: u64::from(preset.margin_y),
+            min: 0,
+            max: u64::from(BAR_MARGIN_Y_MAX),
+        });
+    }
+    if preset.module_gap > BAR_MODULE_GAP_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.module_gap",
+            value: u64::from(preset.module_gap),
+            min: 0,
+            max: u64::from(BAR_MODULE_GAP_MAX),
+        });
+    }
+    if !(BAR_PADDING_X_MIN..=BAR_PADDING_X_MAX).contains(&preset.padding_x) {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.padding_x",
+            value: u64::from(preset.padding_x),
+            min: u64::from(BAR_PADDING_X_MIN),
+            max: u64::from(BAR_PADDING_X_MAX),
+        });
+    }
+    if !(BAR_RAIL_WIDTH_MIN..=BAR_RAIL_WIDTH_MAX).contains(&preset.rail_width) {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.rail_width",
+            value: u64::from(preset.rail_width),
+            min: u64::from(BAR_RAIL_WIDTH_MIN),
+            max: u64::from(BAR_RAIL_WIDTH_MAX),
+        });
+    }
+    if !(BAR_COMPACT_WIDTH_PCT_MIN..=BAR_COMPACT_WIDTH_PCT_MAX).contains(&preset.compact_width_pct)
+    {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.compact_width_pct",
+            value: u64::from(preset.compact_width_pct),
+            min: u64::from(BAR_COMPACT_WIDTH_PCT_MIN),
+            max: u64::from(BAR_COMPACT_WIDTH_PCT_MAX),
+        });
+    }
+    if !(BAR_BORDER_WIDTH_MIN..=BAR_BORDER_WIDTH_MAX).contains(&preset.border_width) {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.border_width",
+            value: u64::from(preset.border_width),
+            min: u64::from(BAR_BORDER_WIDTH_MIN),
+            max: u64::from(BAR_BORDER_WIDTH_MAX),
+        });
+    }
+    if preset.top.len() > BAR_MODULES_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.top",
+            value: u64::try_from(preset.top.len()).unwrap_or(u64::MAX),
+            min: 0,
+            max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+        });
+    }
+    if preset.bottom.len() > BAR_MODULES_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.bottom",
+            value: u64::try_from(preset.bottom.len()).unwrap_or(u64::MAX),
+            min: 0,
+            max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+        });
+    }
+    Ok(())
 }
 
 fn validate_non_empty_field(field: &'static str, value: &str) -> Result<(), ConfigError> {
