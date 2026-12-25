@@ -443,6 +443,7 @@ impl WaylandState {
         let focused = self.niri.state.focused_output().map(str::to_owned);
         let _ = self.tracker.set_niri_focused_by_name(focused.as_deref());
         self.mark_bars_dirty();
+        self.evaluate_live_pause();
     }
 
     pub(super) fn start_clock(&mut self) {
@@ -507,15 +508,19 @@ impl WaylandState {
                             if let Some(ref mut w) = state.system_widget {
                                 w.surface.redraw.mark_dirty();
                             }
+                            state.evaluate_live_pause();
                         }
                     }
                     SystemBusEvent::Locked(locked) => {
+                        state.system_locked = locked;
                         if state.metrics.set_locked(locked) {
                             state.sync_metrics_timer();
                         }
+                        state.evaluate_live_pause();
                     }
                     SystemBusEvent::PowerProfiles(status) => {
                         state.on_power_profiles_event(status);
+                        state.evaluate_live_pause();
                     }
                     SystemBusEvent::Wifi(status) => {
                         if state.wifi.update(status) {

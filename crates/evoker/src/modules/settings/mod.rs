@@ -126,10 +126,10 @@ impl SettingsTab {
         match self {
             Self::General => 566,
             Self::Bars => 572,
-            Self::Widgets => 474,
+            Self::Widgets => 500,
             Self::Capture => 264,
             Self::Idle => 364,
-            Self::Effects => 506,
+            Self::Effects => 532,
             Self::System => 456,
         }
     }

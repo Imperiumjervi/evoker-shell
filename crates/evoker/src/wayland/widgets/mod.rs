@@ -1,10 +1,12 @@
 //! Desktop TUI widgets (`Layer::Bottom`) drawing, layout bounds, creation, and dragging.
 
 mod ai;
+mod lyrics;
 mod pointer;
 mod timers;
 
 pub(super) use self::ai::AiWidgetSlot;
+pub(super) use self::lyrics::LyricsWidgetSlot;
 
 use super::*;
 use crate::sources::mpris::format_duration_mmss;
@@ -107,6 +109,7 @@ impl WaylandState {
                     can_next: player.capabilities.can_go_next,
                     can_seek: player.metadata.length_us.is_some_and(|l| l > 0),
                     has_player: true,
+                    cover: self.now_playing_cover.clone(),
                     hovered: self.now_playing_hovered,
                 }
             } else {
@@ -273,6 +276,7 @@ impl WaylandState {
             )?;
         }
         self.draw_ai_widget_if_dirty()?;
+        self.draw_lyrics_widget_if_dirty()?;
         Ok(())
     }
 
@@ -288,6 +292,7 @@ impl WaylandState {
             WidgetKind::Calendar => (WIDGET_WIDTH, CALENDAR_WIDGET_HEIGHT),
             WidgetKind::Clipboard => (WIDGET_WIDTH, CLIPBOARD_WIDGET_HEIGHT),
             WidgetKind::Ai => (AI_WIDGET_WIDTH, AI_WIDGET_HEIGHT),
+            WidgetKind::Lyrics => (WIDGET_WIDTH, LYRICS_WIDGET_HEIGHT),
         }
     }
 
@@ -355,6 +360,12 @@ impl WaylandState {
             WidgetKind::Calendar => (right_x.saturating_sub(wi).saturating_sub(mx), top_y),
             WidgetKind::Clipboard => (left_x.saturating_add(wi).saturating_add(mx), bottom_y),
             WidgetKind::Ai => (right_x, bottom_y),
+            WidgetKind::Lyrics => (
+                left_x,
+                bottom_y
+                    .saturating_sub(i32::try_from(NOW_PLAYING_HEIGHT).unwrap_or(144))
+                    .saturating_sub(my),
+            ),
         };
         clamp_widget_pos(raw_x, raw_y, w, h, out_w, out_h, top_inset, bottom_inset)
     }
@@ -440,6 +451,7 @@ impl WaylandState {
             WidgetKind::Calendar => self.calendar_widget.is_some(),
             WidgetKind::Clipboard => self.clipboard_widget.is_some(),
             WidgetKind::Ai => self.ai_widget.surface.is_some(),
+            WidgetKind::Lyrics => self.lyrics_widget.surface.is_some(),
         }
     }
 
@@ -455,6 +467,7 @@ impl WaylandState {
             WidgetKind::Calendar => self.calendar_widget.as_ref().map(|w| w.output_id),
             WidgetKind::Clipboard => self.clipboard_widget.as_ref().map(|w| w.output_id),
             WidgetKind::Ai => self.ai_widget.surface.as_ref().map(|w| w.output_id),
+            WidgetKind::Lyrics => self.lyrics_widget.surface.as_ref().map(|w| w.output_id),
         }
     }
 
@@ -502,6 +515,7 @@ impl WaylandState {
                     surface,
                     layout: WidgetLayout::default(),
                 });
+                self.refresh_now_playing_widget_cover();
                 self.sync_now_playing_timer();
             }
             WidgetKind::Clock => {
@@ -555,6 +569,15 @@ impl WaylandState {
                     layout: WidgetLayout::default(),
                 });
             }
+            WidgetKind::Lyrics => {
+                self.lyrics_widget.surface = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+                self.refresh_lyrics_widget_for_active_track();
+            }
         }
         Ok(())
     }
@@ -585,6 +608,8 @@ impl WaylandState {
                 self.cancel_now_playing_timer();
                 self.now_playing_widget = None;
                 self.now_playing_hovered = None;
+                self.now_playing_cover = None;
+                self.now_playing_cover_url = None;
             }
             WidgetKind::Clock => {
                 self.clock_widget = None;
@@ -611,6 +636,13 @@ impl WaylandState {
                 self.ai_widget.surface = None;
                 self.ai_widget.state.focused = false;
                 self.ai_widget.state.set_hovered(None);
+            }
+            WidgetKind::Lyrics => {
+                self.cancel_lyrics_widget_timer();
+                self.lyrics_widget.surface = None;
+                self.lyrics_widget.hovered = None;
+                self.lyrics_widget.track_key = None;
+                self.lyrics_widget.status = LyricsStatus::Idle;
             }
         }
     }
@@ -709,6 +741,11 @@ impl WaylandState {
                 .and_then(|s| s.surface.layer.as_ref()),
             WidgetKind::Ai => self
                 .ai_widget
+                .surface
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::Lyrics => self
+                .lyrics_widget
                 .surface
                 .as_ref()
                 .and_then(|s| s.surface.layer.as_ref()),

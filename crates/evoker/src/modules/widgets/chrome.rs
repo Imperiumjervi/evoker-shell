@@ -39,6 +39,7 @@ impl WidgetsLayoutStore {
                 "calendar" => Some(WidgetKind::Calendar),
                 "clipboard" => Some(WidgetKind::Clipboard),
                 "ai" => Some(WidgetKind::Ai),
+                "lyrics" => Some(WidgetKind::Lyrics),
                 _ => None,
             };
             if let Some(kind) = kind {

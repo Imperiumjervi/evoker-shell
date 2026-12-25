@@ -15,6 +15,7 @@ impl WaylandState {
         let session_lock_manager = globals
             .bind::<ExtSessionLockManagerV1, _, _>(qh, 1..=1, ())
             .ok();
+        let idle_notifier = globals.bind::<ExtIdleNotifierV1, _, _>(qh, 1..=1, ()).ok();
         let gamma_control_manager = globals
             .bind::<ZwlrGammaControlManagerV1, _, _>(qh, 1..=1, ())
             .ok();
@@ -104,6 +105,10 @@ impl WaylandState {
             compositor,
             layer_shell,
             session_lock_manager,
+            idle_notifier,
+            idle_notification: None,
+            idle_paused: false,
+            system_locked: false,
             gamma_control_manager,
             night_light_controls: HashMap::new(),
             night_light_enabled_override: ctx.initial_night_light_enabled_override,
@@ -159,6 +164,9 @@ impl WaylandState {
             ping_widget: None,
             now_playing_widget: None,
             now_playing_hovered: None,
+            now_playing_cover: None,
+            now_playing_cover_url: None,
+            cover_lru: CoverArtLru::default(),
             clock_widget: None,
             clock_hovered: None,
             system_widget: None,
@@ -174,6 +182,7 @@ impl WaylandState {
             clipboard_hovered: None,
             clipboard_copied_index: None,
             ai_widget: widgets::AiWidgetSlot::default(),
+            lyrics_widget: widgets::LyricsWidgetSlot::default(),
             widgets_layout,
             widget_drag: None,
             pomodoro_state,

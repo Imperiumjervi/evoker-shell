@@ -134,11 +134,16 @@ pub enum SettingsKey {
     HelpIdle = 121,
     HelpEffects = 122,
     HelpSystem = 123,
+    EffLivePause = 124,
+    LivePauseNever = 125,
+    LivePauseMaximized = 126,
+    LivePauseAnyWindow = 127,
+    WidgetLyrics = 128,
 }
 
 impl SettingsKey {
     /// Total number of `SettingsKey` variants.
-    pub const COUNT: usize = 124;
+    pub const COUNT: usize = 129;
 
     /// All `SettingsKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -266,6 +271,11 @@ impl SettingsKey {
         Self::HelpIdle,
         Self::HelpEffects,
         Self::HelpSystem,
+        Self::EffLivePause,
+        Self::LivePauseNever,
+        Self::LivePauseMaximized,
+        Self::LivePauseAnyWindow,
+        Self::WidgetLyrics,
     ];
 }
 

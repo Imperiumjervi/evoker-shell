@@ -202,7 +202,7 @@ pub(super) struct MediaPopupOverlay {
     pub(super) surface: OutputSurface,
     pub(super) state: MediaPopupState,
     pub(super) layout: MediaPopupLayout,
-    pub(super) cover: Option<CoverImage>,
+    pub(super) cover: Option<std::sync::Arc<CoverImage>>,
     pub(super) cover_art_url: Option<String>,
     pub(super) progress_timer: Option<RegistrationToken>,
     pub(super) last_end_refresh: Option<Instant>,

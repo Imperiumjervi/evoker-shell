@@ -22,6 +22,12 @@ impl SeatHandler for WaylandState {
 
     fn new_seat(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
         self.clipboard.register_seat(qh, &seat);
+        if self.idle_notification.is_none()
+            && let Some(ref notifier) = self.idle_notifier
+        {
+            // 60 s user-inactivity notification to freeze live wallpapers at 0 % CPU.
+            self.idle_notification = Some(notifier.get_idle_notification(60_000, &seat, qh, ()));
+        }
     }
 
     fn new_capability(
@@ -323,6 +329,41 @@ impl Dispatch<ZwlrDataControlOfferV1, ()> for WaylandState {
     ) {
         if let zwlr_data_control_offer_v1::Event::Offer { mime_type } = event {
             state.clipboard.record_offer_mime(proxy.id(), mime_type);
+        }
+    }
+}
+
+impl Dispatch<ExtIdleNotifierV1, ()> for WaylandState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ExtIdleNotifierV1,
+        _event: ext_idle_notifier_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtIdleNotificationV1, ()> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _proxy: &ExtIdleNotificationV1,
+        event: ext_idle_notification_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_idle_notification_v1::Event::Idled if !state.idle_paused => {
+                state.idle_paused = true;
+                state.evaluate_live_pause();
+            }
+            ext_idle_notification_v1::Event::Resumed if state.idle_paused => {
+                state.idle_paused = false;
+                state.evaluate_live_pause();
+            }
+            _ => {}
         }
     }
 }

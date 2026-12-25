@@ -1,6 +1,7 @@
 //! `niri` IPC `EventStream` source: pure state machine (`NiriState`), line framing, backoff,
 //! and connection bookkeeping (`NiriLink`). The `calloop` wiring lives in `WaylandState`.
 
+use evoker_core::config::LivePauseMode;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -24,6 +25,16 @@ struct Workspace {
     is_focused: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct WindowLayout {
+    #[serde(default)]
+    tile_size: Option<[f64; 2]>,
+    #[serde(default)]
+    window_size: Option<[i32; 2]>,
+}
+
+impl Eq for WindowLayout {}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct Window {
     id: u64,
@@ -36,7 +47,11 @@ struct Window {
     #[serde(default)]
     is_focused: bool,
     #[serde(default)]
+    is_floating: bool,
+    #[serde(default)]
     is_urgent: bool,
+    #[serde(default)]
+    layout: Option<WindowLayout>,
 }
 
 #[derive(Deserialize)]
@@ -84,6 +99,17 @@ struct WindowUrgencyChanged {
     id: u64,
     #[serde(default)]
     urgent: bool,
+}
+
+#[derive(Deserialize)]
+struct WindowLayoutsChanged {
+    changes: Vec<(u64, WindowLayout)>,
+}
+
+#[derive(Deserialize)]
+struct OverviewOpenedOrClosed {
+    #[serde(default)]
+    is_open: bool,
 }
 
 /// Workspace cell data for one output.
@@ -152,6 +178,7 @@ fn clean_app_name(raw: &str) -> Option<String> {
 pub struct NiriState {
     workspaces: Vec<Workspace>,
     windows: Vec<Window>,
+    overview_open: bool,
 }
 
 impl NiriState {
@@ -240,6 +267,30 @@ impl NiriState {
                     && w.is_urgent != p.urgent
                 {
                     w.is_urgent = p.urgent;
+                    return true;
+                }
+                false
+            }
+            "WindowLayoutsChanged" => {
+                if let Ok(p) = WindowLayoutsChanged::deserialize(payload) {
+                    let mut changed = false;
+                    for (id, layout) in p.changes {
+                        if let Some(w) = self.windows.iter_mut().find(|w| w.id == id)
+                            && w.layout.as_ref() != Some(&layout)
+                        {
+                            w.layout = Some(layout);
+                            changed = true;
+                        }
+                    }
+                    return changed;
+                }
+                false
+            }
+            "OverviewOpenedOrClosed" => {
+                if let Ok(p) = OverviewOpenedOrClosed::deserialize(payload)
+                    && self.overview_open != p.is_open
+                {
+                    self.overview_open = p.is_open;
                     return true;
                 }
                 false
@@ -368,6 +419,64 @@ impl NiriState {
                 urgent: w.is_urgent,
             })
             .collect()
+    }
+    /// Returns `true` when `output_name`'s wallpaper is occluded according to `mode`.
+    ///
+    /// While Niri's overview is open the wallpaper/backdrop is always visible (`false`).
+    /// For [`LivePauseMode::MaximizedOrFullscreen`], a non-floating or fullscreen window
+    /// covering `>= 90%` width and `>= 85%` height of `usable_size` counts as occluding.
+    #[must_use]
+    pub fn is_output_occluded(
+        &self,
+        output_name: Option<&str>,
+        mode: LivePauseMode,
+        usable_size: Option<(u32, u32)>,
+    ) -> bool {
+        if mode == LivePauseMode::Never || self.overview_open {
+            return false;
+        }
+        let Some(name) = output_name else {
+            return false;
+        };
+        let Some(active) = self
+            .workspaces
+            .iter()
+            .find(|w| w.is_active && w.output.as_deref() == Some(name))
+        else {
+            return false;
+        };
+        let mut active_windows = self
+            .windows
+            .iter()
+            .filter(|w| w.workspace_id == Some(active.id));
+        match mode {
+            LivePauseMode::Never => false,
+            LivePauseMode::AnyWindow => active_windows.next().is_some(),
+            LivePauseMode::MaximizedOrFullscreen => {
+                let Some((avail_w, avail_h)) = usable_size.filter(|&(w, h)| w > 0 && h > 0) else {
+                    return false;
+                };
+                let min_w = f64::from(avail_w) * 0.90;
+                let min_h = f64::from(avail_h) * 0.85;
+                active_windows.any(|w| {
+                    let Some(ref layout) = w.layout else {
+                        return false;
+                    };
+                    let (ww, wh) = if let Some([tw, th]) = layout.tile_size {
+                        (tw, th)
+                    } else if let Some([iw, ih]) = layout.window_size {
+                        (f64::from(iw.max(0)), f64::from(ih.max(0)))
+                    } else {
+                        return false;
+                    };
+                    let covers = ww >= min_w && wh >= min_h;
+                    // Floating windows only occlude if fullscreen-sized; tiled columns occlude when maximized.
+                    covers
+                        && (!w.is_floating
+                            || (ww >= f64::from(avail_w) * 0.98 && wh >= f64::from(avail_h) * 0.98))
+                })
+            }
+        }
     }
 }
 

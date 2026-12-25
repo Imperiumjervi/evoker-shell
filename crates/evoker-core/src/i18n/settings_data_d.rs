@@ -1,6 +1,6 @@
 //! Flat 12-language static table for `SettingsKey` (part D: Stage 4 UX, accents, pinned apps, contextual help).
 
-pub(super) const SETTINGS_TABLE_D: [[&str; 12]; 20] = [
+pub(super) const SETTINGS_TABLE_D: [[&str; 12]; 25] = [
     // ModPinnedApps
     [
         "Fijadas",
@@ -300,5 +300,80 @@ pub(super) const SETTINGS_TABLE_D: [[&str; 12]; 20] = [
         "Yönetilen Niri ekran, fare, klavye düzeni ve kısayol ayarları.",
         "Niriのモニター、ポインタ、キーボード配列、ショートカットを管理します。",
         "管理 Niri 显示器、指针、键盘布局与快捷键配置。",
+    ],
+    // EffLivePause
+    [
+        "Pausa inteligente",
+        "Smart pause",
+        "Pausa inteligente",
+        "Pause intelligente",
+        "Smarte Pause",
+        "Pausa intelligente",
+        "Умная пауза",
+        "Inteligentna pauza",
+        "Slimme pauze",
+        "Akıllı duraklatma",
+        "スマート一時停止",
+        "智能暂停",
+    ],
+    // LivePauseNever
+    [
+        "Nunca",
+        "Never",
+        "Nunca",
+        "Jamais",
+        "Nie",
+        "Mai",
+        "Никогда",
+        "Nigdy",
+        "Nooit",
+        "Asla",
+        "しない",
+        "从不",
+    ],
+    // LivePauseMaximized
+    [
+        "Max / Pantalla comp.",
+        "Max / Fullscreen",
+        "Max / Tela cheia",
+        "Max / Plein écran",
+        "Max / Vollbild",
+        "Max / Schermo intero",
+        "Макс. / Полный экран",
+        "Maks. / Pełny ekran",
+        "Max / Volledig scherm",
+        "Maks / Tam ekran",
+        "最大化 / 全画面",
+        "最大化 / 全屏",
+    ],
+    // LivePauseAnyWindow
+    [
+        "Cualquier ventana",
+        "Any window",
+        "Qualquer janela",
+        "Toute fenêtre",
+        "Jedes Fenster",
+        "Qualsiasi finestra",
+        "Любое окно",
+        "Dowolne okno",
+        "Elk venster",
+        "Herhangi bir pencere",
+        "任意のウィンドウ",
+        "任意窗口",
+    ],
+    // WidgetLyrics
+    [
+        "Letras (Lyrics)",
+        "Lyrics",
+        "Letras",
+        "Paroles",
+        "Songtext",
+        "Testi",
+        "Текст песни",
+        "Tekst utworu",
+        "Songtekst",
+        "Şarkı sözleri",
+        "歌詞",
+        "歌词",
     ],
 ];

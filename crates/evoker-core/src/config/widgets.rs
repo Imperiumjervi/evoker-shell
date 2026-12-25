@@ -23,11 +23,12 @@ pub enum WidgetKind {
     Calendar,
     Clipboard,
     Ai,
+    Lyrics,
 }
 
 impl WidgetKind {
-    /// All ten built-in desktop widgets in deterministic order.
-    pub const ALL: [Self; 10] = [
+    /// All eleven built-in desktop widgets in deterministic order.
+    pub const ALL: [Self; 11] = [
         Self::Pomodoro,
         Self::Notes,
         Self::Ping,
@@ -38,6 +39,7 @@ impl WidgetKind {
         Self::Calendar,
         Self::Clipboard,
         Self::Ai,
+        Self::Lyrics,
     ];
 
     /// Canonical lowercase identifier.
@@ -54,6 +56,7 @@ impl WidgetKind {
             Self::Calendar => "calendar",
             Self::Clipboard => "clipboard",
             Self::Ai => "ai",
+            Self::Lyrics => "lyrics",
         }
     }
 
@@ -71,6 +74,7 @@ impl WidgetKind {
             Self::Calendar => "widget-calendar",
             Self::Clipboard => "widget-clipboard",
             Self::Ai => "widget-ai",
+            Self::Lyrics => "widget-lyrics",
         }
     }
 }
@@ -108,6 +112,7 @@ where
             "calendar" => out.push(WidgetKind::Calendar),
             "clipboard" => out.push(WidgetKind::Clipboard),
             "ai" => out.push(WidgetKind::Ai),
+            "lyrics" => out.push(WidgetKind::Lyrics),
             // Legacy v0.2.0 widget removed for security; ignore cleanly on load.
             "command" => {}
             other => {
@@ -124,6 +129,7 @@ where
                         "calendar",
                         "clipboard",
                         "ai",
+                        "lyrics",
                     ],
                 ));
             }

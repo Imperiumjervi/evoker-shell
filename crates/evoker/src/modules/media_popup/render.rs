@@ -432,7 +432,7 @@ pub(super) fn draw_footer(
     );
 }
 
-pub(super) fn blit_cover_centered(
+pub(crate) fn blit_cover_centered(
     pixmap: &mut Pixmap,
     box_x: i32,
     box_y: i32,

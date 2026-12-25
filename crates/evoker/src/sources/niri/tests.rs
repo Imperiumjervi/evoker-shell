@@ -224,3 +224,30 @@ fn niri_actions_serialize_valid_ipc_json_and_roundtrip_socket() {
     assert!(sender.join().is_ok_and(|res| res.is_ok()));
     let _ = std::fs::remove_file(&sock_path);
 }
+
+#[test]
+fn output_occlusion_handles_never_maximized_any_window_and_overview() {
+    use evoker_core::config::LivePauseMode;
+
+    let mut s = loaded();
+    let usable = Some((1920, 1040));
+    // Initial kitty window is 1144x590 -> not maximized, but counts for AnyWindow.
+    assert!(!s.is_output_occluded(Some("eDP-1"), LivePauseMode::Never, usable));
+    assert!(!s.is_output_occluded(Some("eDP-1"), LivePauseMode::MaximizedOrFullscreen, usable));
+    assert!(s.is_output_occluded(Some("eDP-1"), LivePauseMode::AnyWindow, usable));
+    assert!(!s.is_output_occluded(Some("HDMI-A-1"), LivePauseMode::AnyWindow, usable));
+
+    // Maximize window via WindowLayoutsChanged.
+    let layout_ev = r#"{"WindowLayoutsChanged":{"changes":[[31,{"pos_in_scrolling_layout":[1,1],"tile_size":[1900.0,1020.0],"window_size":[1896,1016]}]]}}"#;
+    assert_eq!(s.apply_line(layout_ev).ok(), Some(true));
+    assert!(s.is_output_occluded(Some("eDP-1"), LivePauseMode::MaximizedOrFullscreen, usable));
+
+    // Opening overview reveals wallpaper/backdrop -> never occluded.
+    assert_eq!(
+        s.apply_line(r#"{"OverviewOpenedOrClosed":{"is_open":true}}"#)
+            .ok(),
+        Some(true)
+    );
+    assert!(!s.is_output_occluded(Some("eDP-1"), LivePauseMode::MaximizedOrFullscreen, usable));
+    assert!(!s.is_output_occluded(Some("eDP-1"), LivePauseMode::AnyWindow, usable));
+}

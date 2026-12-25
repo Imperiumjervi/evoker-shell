@@ -28,6 +28,7 @@ macro_rules! for_each_overlay_ref {
         if let Some(ref $slot) = $self.calendar_widget $body
         if let Some(ref $slot) = $self.clipboard_widget $body
         if let Some(ref $slot) = $self.ai_widget.surface $body
+        if let Some(ref $slot) = $self.lyrics_widget.surface $body
         if let Some(ref $slot) = $self.launcher $body
         if let Some(ref $slot) = $self.gallery $body
     };
@@ -58,6 +59,7 @@ macro_rules! for_each_overlay_mut {
         if let Some(ref mut $slot) = $self.calendar_widget $body
         if let Some(ref mut $slot) = $self.clipboard_widget $body
         if let Some(ref mut $slot) = $self.ai_widget.surface $body
+        if let Some(ref mut $slot) = $self.lyrics_widget.surface $body
         if let Some(ref mut $slot) = $self.launcher $body
         if let Some(ref mut $slot) = $self.gallery $body
     };
@@ -270,6 +272,11 @@ impl WaylandState {
                 .is_some_and(|w| w.surface.matches_wl_surface(wl_surface)),
             WidgetKind::Ai => self
                 .ai_widget
+                .surface
+                .as_ref()
+                .is_some_and(|w| w.surface.matches_wl_surface(wl_surface)),
+            WidgetKind::Lyrics => self
+                .lyrics_widget
                 .surface
                 .as_ref()
                 .is_some_and(|w| w.surface.matches_wl_surface(wl_surface)),

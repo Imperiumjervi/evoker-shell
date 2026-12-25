@@ -15,7 +15,7 @@ impl WaylandState {
         let now = Instant::now();
         let position_us = player.map_or(0, |p| p.extrapolated_position_us(now));
         let lyrics_enabled = self.config.lyrics.enabled;
-        let cover = popup.cover.as_ref();
+        let cover = popup.cover.as_deref();
         let state = &popup.state;
         Self::paint_overlay_surface(
             &self.compositor,
@@ -288,73 +288,94 @@ impl WaylandState {
         }
     }
 
+    /// Resolves `art_url` from the shared bounded [`CoverArtLru`], local `file://`, or HTTP cache,
+    /// scheduling an async HTTPS fetch only on cache miss.
+    fn resolve_or_fetch_cover(
+        &mut self,
+        url: &str,
+        max_px: u32,
+    ) -> Option<std::sync::Arc<CoverImage>> {
+        if let Some(hit) = self.cover_lru.get(url, max_px) {
+            return Some(hit);
+        }
+        if let Some(path) = percent_decode_file_url(url) {
+            let loaded = load_local_cover(&path, max_px).map(std::sync::Arc::new)?;
+            self.cover_lru
+                .insert(url.to_owned(), max_px, std::sync::Arc::clone(&loaded));
+            return Some(loaded);
+        }
+        if url.starts_with("https://") {
+            if let Some(ref cache) = self.http_cache
+                && let Ok(Some(bytes)) = cache.get(url)
+                && let Some(loaded) = decode_cover_bytes(&bytes, max_px).map(std::sync::Arc::new)
+            {
+                self.cover_lru
+                    .insert(url.to_owned(), max_px, std::sync::Arc::clone(&loaded));
+                return Some(loaded);
+            }
+            let already_inflight = self
+                .pending_http
+                .values()
+                .any(|k| matches!(k, PendingHttpKind::MediaCover { art_url } if art_url == url));
+            if !already_inflight {
+                let id = self.next_http_request_id();
+                self.pending_http.insert(
+                    id,
+                    PendingHttpKind::MediaCover {
+                        art_url: url.to_owned(),
+                    },
+                );
+                let req = HttpRequest::image(id, url.to_owned());
+                if !self.submit_http_request(req) {
+                    self.pending_http.remove(&id);
+                }
+            }
+        }
+        None
+    }
+
     pub(super) fn refresh_media_popup_cover(&mut self) {
         let art_url = self
             .mpris
             .active_player()
             .and_then(|p| p.metadata.art_url.clone());
-        let already_matches = self
+        if self
             .media_popup
             .as_ref()
-            .is_some_and(|p| p.cover_art_url == art_url);
-        if already_matches {
+            .is_some_and(|p| p.cover_art_url == art_url)
+        {
             return;
         }
         let max_px = self.config.media.cover_max_px;
-        let Some(url) = art_url else {
-            if let Some(ref mut popup) = self.media_popup {
-                popup.cover = None;
-                popup.cover_art_url = None;
-                popup.surface.redraw.mark_dirty();
-            }
-            return;
-        };
-
-        if let Some(path) = percent_decode_file_url(&url) {
-            let loaded = load_local_cover(&path, max_px);
-            if let Some(ref mut popup) = self.media_popup {
-                popup.cover = loaded;
-                popup.cover_art_url = Some(url);
-                popup.surface.redraw.mark_dirty();
-            }
-            return;
-        }
-
-        if url.starts_with("https://") {
-            if let Some(ref cache) = self.http_cache
-                && let Ok(Some(bytes)) = cache.get(&url)
-                && let Some(loaded) = decode_cover_bytes(&bytes, max_px)
-            {
-                if let Some(ref mut popup) = self.media_popup {
-                    popup.cover = Some(loaded);
-                    popup.cover_art_url = Some(url);
-                    popup.surface.redraw.mark_dirty();
-                }
-                return;
-            }
-            if let Some(ref mut popup) = self.media_popup {
-                popup.cover = None;
-                popup.cover_art_url = Some(url.clone());
-                popup.surface.redraw.mark_dirty();
-            }
-            let id = self.next_http_request_id();
-            self.pending_http.insert(
-                id,
-                PendingHttpKind::MediaCover {
-                    art_url: url.clone(),
-                },
-            );
-            let req = HttpRequest::image(id, url);
-            if !self.submit_http_request(req) {
-                self.pending_http.remove(&id);
-            }
-            return;
-        }
-
+        let loaded = art_url
+            .as_deref()
+            .and_then(|u| self.resolve_or_fetch_cover(u, max_px));
         if let Some(ref mut popup) = self.media_popup {
-            popup.cover = None;
-            popup.cover_art_url = Some(url);
+            popup.cover = loaded;
+            popup.cover_art_url = art_url;
             popup.surface.redraw.mark_dirty();
+        }
+    }
+
+    pub(super) fn refresh_now_playing_widget_cover(&mut self) {
+        if self.now_playing_widget.is_none() {
+            return;
+        }
+        let art_url = self
+            .mpris
+            .active_player()
+            .and_then(|p| p.metadata.art_url.clone());
+        if self.now_playing_cover_url == art_url {
+            return;
+        }
+        let max_px = self.config.media.cover_max_px;
+        let loaded = art_url
+            .as_deref()
+            .and_then(|u| self.resolve_or_fetch_cover(u, max_px));
+        self.now_playing_cover = loaded;
+        self.now_playing_cover_url = art_url;
+        if let Some(ref mut w) = self.now_playing_widget {
+            w.surface.redraw.mark_dirty();
         }
     }
 
@@ -548,7 +569,13 @@ impl WaylandState {
         self.mark_all_bars_dirty();
 
         if let Some(ref mut w) = self.now_playing_widget {
+            if change.track_changed {
+                self.now_playing_cover_url = None;
+            }
             w.surface.redraw.mark_dirty();
+        }
+        if self.now_playing_widget.is_some() && (change.art_changed || change.track_changed) {
+            self.refresh_now_playing_widget_cover();
         }
 
         if change.status_changed || change.active_changed || change.track_changed {
@@ -585,6 +612,16 @@ impl WaylandState {
                     popup.surface.redraw.mark_dirty();
                 }
                 self.sync_lyrics_timer();
+            }
+        }
+        if self.lyrics_widget.surface.is_some() {
+            if change.track_changed {
+                self.refresh_lyrics_widget_for_active_track();
+            } else if change.seeked || change.status_changed {
+                if let Some(ref mut w) = self.lyrics_widget.surface {
+                    w.surface.redraw.mark_dirty();
+                }
+                self.sync_lyrics_widget_timer();
             }
         }
     }
@@ -628,17 +665,29 @@ impl WaylandState {
                 if let Some(ref cache) = self.http_cache {
                     let _ = cache.put(&art_url, &resp.body, Duration::from_secs(24 * 3600));
                 }
-                let still_wanted = self
+                let max_px = self.config.media.cover_max_px;
+                let popup_wants = self
                     .media_popup
                     .as_ref()
                     .is_some_and(|p| p.cover_art_url.as_deref() == Some(art_url.as_str()));
-                if still_wanted
+                let widget_wants = self.now_playing_widget.is_some()
+                    && self.now_playing_cover_url.as_deref() == Some(art_url.as_str());
+                if (popup_wants || widget_wants)
                     && let Some(loaded) =
-                        decode_cover_bytes(&resp.body, self.config.media.cover_max_px)
-                    && let Some(ref mut popup) = self.media_popup
+                        decode_cover_bytes(&resp.body, max_px).map(std::sync::Arc::new)
                 {
-                    popup.cover = Some(loaded);
-                    popup.surface.redraw.mark_dirty();
+                    self.cover_lru
+                        .insert(art_url, max_px, std::sync::Arc::clone(&loaded));
+                    if popup_wants && let Some(ref mut popup) = self.media_popup {
+                        popup.cover = Some(std::sync::Arc::clone(&loaded));
+                        popup.surface.redraw.mark_dirty();
+                    }
+                    if widget_wants {
+                        self.now_playing_cover = Some(loaded);
+                        if let Some(ref mut w) = self.now_playing_widget {
+                            w.surface.redraw.mark_dirty();
+                        }
+                    }
                 }
             }
             PendingHttpKind::LyricsLrcLib {
@@ -649,11 +698,13 @@ impl WaylandState {
             } => {
                 let status =
                     apply_lrclib_http_result(event.result, self.lyrics_cache.as_ref(), &cache_key);
-                let still_wanted = self
+                let popup_wants = self
                     .lyrics_popup
                     .as_ref()
                     .is_some_and(|p| p.track_key.as_deref() == Some(track_key.as_str()));
-                if still_wanted {
+                let widget_wants = self.lyrics_widget.surface.is_some()
+                    && self.lyrics_widget.track_key.as_deref() == Some(track_key.as_str());
+                if popup_wants || widget_wants {
                     if status == LyricsStatus::NotFound
                         && let Some(search_url) = fallback_search_url
                     {
@@ -672,12 +723,21 @@ impl WaylandState {
                         }
                         self.pending_http.remove(&id);
                     }
-                    if let Some(ref mut popup) = self.lyrics_popup {
-                        popup.status = status;
-                        popup.state.reset_scroll();
-                        popup.surface.redraw.mark_dirty();
+                    if popup_wants {
+                        if let Some(ref mut popup) = self.lyrics_popup {
+                            popup.status = status.clone();
+                            popup.state.reset_scroll();
+                            popup.surface.redraw.mark_dirty();
+                        }
+                        self.sync_lyrics_timer();
                     }
-                    self.sync_lyrics_timer();
+                    if widget_wants {
+                        self.lyrics_widget.status = status;
+                        if let Some(ref mut w) = self.lyrics_widget.surface {
+                            w.surface.redraw.mark_dirty();
+                        }
+                        self.sync_lyrics_widget_timer();
+                    }
                 }
             }
             PendingHttpKind::LyricsLrcLibSearch {
@@ -691,17 +751,26 @@ impl WaylandState {
                     &cache_key,
                     expected_duration_secs,
                 );
-                let still_wanted = self
+                let popup_wants = self
                     .lyrics_popup
                     .as_ref()
                     .is_some_and(|p| p.track_key.as_deref() == Some(track_key.as_str()));
-                if still_wanted {
+                let widget_wants = self.lyrics_widget.surface.is_some()
+                    && self.lyrics_widget.track_key.as_deref() == Some(track_key.as_str());
+                if popup_wants {
                     if let Some(ref mut popup) = self.lyrics_popup {
-                        popup.status = status;
+                        popup.status = status.clone();
                         popup.state.reset_scroll();
                         popup.surface.redraw.mark_dirty();
                     }
                     self.sync_lyrics_timer();
+                }
+                if widget_wants {
+                    self.lyrics_widget.status = status;
+                    if let Some(ref mut w) = self.lyrics_widget.surface {
+                        w.surface.redraw.mark_dirty();
+                    }
+                    self.sync_lyrics_widget_timer();
                 }
             }
             PendingHttpKind::Weather => {

@@ -223,6 +223,7 @@ pub enum WidgetTarget {
     Calendar,
     Clipboard,
     Ai,
+    Lyrics,
     All,
 }
 

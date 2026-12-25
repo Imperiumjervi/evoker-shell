@@ -1,5 +1,10 @@
 //! Now Playing MPRIS desktop TUI widget layout and renderer (Bocetos 1/2/4/5 style).
 
+use std::sync::Arc;
+
+use crate::modules::media_popup::blit_cover_centered;
+use crate::sources::mpris::CoverImage;
+
 use super::*;
 
 /// Clickable targets inside `evoker:widget-now-playing`.
@@ -56,6 +61,7 @@ pub struct NowPlayingView {
     pub can_next: bool,
     pub can_seek: bool,
     pub has_player: bool,
+    pub cover: Option<Arc<CoverImage>>,
     pub hovered: Option<NowPlayingHitTarget>,
 }
 
@@ -73,6 +79,7 @@ impl Default for NowPlayingView {
             can_next: false,
             can_seek: false,
             has_player: false,
+            cover: None,
             hovered: None,
         }
     }
@@ -129,10 +136,49 @@ pub fn draw_now_playing_widget(
         target: NowPlayingHitTarget::Header,
     });
 
-    // Track info block (title + artist · album), clickable to open full `evoker:media` popup.
+    // Track info block (optional bounded cover art + title + artist · album),
+    // clickable to open full `evoker:media` popup.
     let info_y = y;
     let title_h = scale.snap_px(17.0).max(1);
     let title_hu = u32::try_from(title_h).unwrap_or(1);
+    let artist_h = scale.snap_px(15.0).max(1);
+    let artist_hu = u32::try_from(artist_h).unwrap_or(1);
+    let text_gap = scale.snap_px(1.0);
+    let cover_gap = scale.snap_px(8.0).max(4);
+    let cover_box_px = u32::try_from(scale.snap_px(36.0).max(20)).unwrap_or(36);
+    let (text_x, title_max_chars, sub_max_chars) = if let Some(ref cover) = view.cover {
+        fill_rect(
+            pixmap,
+            inner_x,
+            info_y,
+            cover_box_px,
+            cover_box_px,
+            palette.chip_bg,
+        );
+        blit_cover_centered(pixmap, inner_x, info_y, cover_box_px, cover);
+        stroke_rect_border(
+            pixmap,
+            inner_x,
+            info_y,
+            cover_box_px,
+            cover_box_px,
+            border_px,
+            if is_playing {
+                palette.accent1
+            } else {
+                palette.border
+            },
+        );
+        (
+            inner_x
+                .saturating_add(i32::try_from(cover_box_px).unwrap_or(36))
+                .saturating_add(cover_gap),
+            22,
+            24,
+        )
+    } else {
+        (inner_x, 30, 33)
+    };
     let (title_text, title_fg) = if !view.has_player || view.title.trim().is_empty() {
         ("Sin reproducción".to_owned(), palette.muted)
     } else {
@@ -141,27 +187,29 @@ pub fn draw_now_playing_widget(
         } else {
             palette.fg
         };
-        (truncate_chars(view.title.trim(), 30), fg)
+        (truncate_chars(view.title.trim(), title_max_chars), fg)
     };
-    let _ = draw_text_in_band(pixmap, text, inner_x, y, title_hu, &title_text, title_fg);
-    y = y.saturating_add(title_h).saturating_add(scale.snap_px(1.0));
+    let _ = draw_text_in_band(pixmap, text, text_x, y, title_hu, &title_text, title_fg);
+    y = y.saturating_add(title_h).saturating_add(text_gap);
 
-    let artist_h = scale.snap_px(15.0).max(1);
-    let artist_hu = u32::try_from(artist_h).unwrap_or(1);
     let subline = if !view.has_player {
         "MPRIS inactivo".to_owned()
     } else {
         let artist = view.artist.trim();
         let album = view.album.trim();
         match (artist.is_empty(), album.is_empty()) {
-            (false, false) => truncate_chars(&format!("{artist} · {album}"), 33),
-            (false, true) => truncate_chars(artist, 33),
-            (true, false) => truncate_chars(album, 33),
+            (false, false) => truncate_chars(&format!("{artist} · {album}"), sub_max_chars),
+            (false, true) => truncate_chars(artist, sub_max_chars),
+            (true, false) => truncate_chars(album, sub_max_chars),
             (true, true) => "—".to_owned(),
         }
     };
-    let _ = draw_text_in_band(pixmap, text, inner_x, y, artist_hu, &subline, palette.muted);
+    let _ = draw_text_in_band(pixmap, text, text_x, y, artist_hu, &subline, palette.muted);
     y = y.saturating_add(artist_h);
+    if view.cover.is_some() {
+        let cover_bottom = info_y.saturating_add(i32::try_from(cover_box_px).unwrap_or(36));
+        y = y.max(cover_bottom);
+    }
 
     let inner_wu = u32::try_from(inner_w).unwrap_or(1);
     if view.has_player {

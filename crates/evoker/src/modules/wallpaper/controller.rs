@@ -78,8 +78,9 @@ impl WallpaperController {
         })
     }
 
-    /// Paints one decoded live frame onto every configured output, using `wp_viewporter`
-    /// GPU scaling so mismatched secondary monitors stay synchronized with the primary stream.
+    /// Paints one decoded live frame onto every non-occluded configured output, using
+    /// `wp_viewporter` GPU scaling so mismatched secondary monitors stay synchronized.
+    /// Outputs where `skip_output(output_id)` returns `true` keep their last committed frame frozen.
     pub fn paint_live_frame(
         &mut self,
         phys_w: u32,
@@ -87,8 +88,12 @@ impl WallpaperController {
         stream_w: u32,
         stream_h: u32,
         bgra: &[u8],
+        skip_output: impl Fn(u64) -> bool,
     ) {
-        for entry in self.outputs.values_mut() {
+        for (&id, entry) in &mut self.outputs {
+            if skip_output(id) {
+                continue;
+            }
             let Some(out_phys) = entry.effective_physical_size() else {
                 continue;
             };

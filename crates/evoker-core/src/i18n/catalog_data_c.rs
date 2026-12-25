@@ -1,6 +1,6 @@
 //! Flat 12-language static table for `TextKey` (part C: secondary modals, popups, widgets, and Settings banners).
 
-pub(super) const TEXT_TABLE_C: [[&str; 12]; 30] = [
+pub(super) const TEXT_TABLE_C: [[&str; 12]; 31] = [
     // CalendarTitle
     [
         "[ CALENDARIO ]",
@@ -440,5 +440,20 @@ pub(super) const TEXT_TABLE_C: [[&str; 12]; 30] = [
         "Niri sistem yöneticisi devre dışı",
         "Niri システム管理は無効です",
         "Niri 系统管理已禁用",
+    ],
+    // WidgetLyricsTitle
+    [
+        "LETRAS",
+        "LYRICS",
+        "LETRAS",
+        "PAROLES",
+        "SONGTEXT",
+        "TESTI",
+        "ТЕКСТ",
+        "TEKST",
+        "TEKST",
+        "ŞARKI SÖZÜ",
+        "歌詞",
+        "歌词",
     ],
 ];
