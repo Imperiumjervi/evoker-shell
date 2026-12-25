@@ -43,6 +43,7 @@ impl LocalDateTime {
     pub fn from_unix_secs(secs: i64, nanosecond: u32) -> Self {
         let raw_time = libc::time_t::try_from(secs).unwrap_or(0);
         let mut tm = MaybeUninit::<libc::tm>::zeroed();
+        // SAFETY: `&raw_time` and `tm.as_mut_ptr()` are valid non-null pointers for `localtime_r`.
         #[allow(unsafe_code)]
         let ptr = unsafe { libc::localtime_r(&raw_time, tm.as_mut_ptr()) };
         if ptr.is_null() {
@@ -57,6 +58,7 @@ impl LocalDateTime {
                 nanosecond: 0,
             };
         }
+        // SAFETY: `localtime_r` returned non-null, guaranteeing `tm` is fully initialized.
         #[allow(unsafe_code)]
         let tm = unsafe { tm.assume_init() };
         Self {

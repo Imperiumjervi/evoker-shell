@@ -61,6 +61,7 @@ impl WaylandState {
         }
         let id = self.next_http_request_id();
         let provider = self.config.ai.provider;
+        let request_gen = self.ai_widget.state.request_gen;
         match build_ai_http_request(
             id,
             &self.config.ai,
@@ -68,8 +69,13 @@ impl WaylandState {
             &self.ai_widget.state.messages,
         ) {
             Ok(req) => {
-                self.pending_http
-                    .insert(id, PendingHttpKind::AiChat { provider });
+                self.pending_http.insert(
+                    id,
+                    PendingHttpKind::AiChat {
+                        provider,
+                        request_gen,
+                    },
+                );
                 if !self.submit_http_request(req) {
                     self.pending_http.remove(&id);
                     self.ai_widget
@@ -89,8 +95,12 @@ impl WaylandState {
     pub(in crate::wayland) fn handle_ai_http_result(
         &mut self,
         provider: evoker_core::config::AiProvider,
+        request_gen: u64,
         result: Result<crate::sources::http::HttpResponse, crate::sources::http::HttpError>,
     ) {
+        if request_gen != self.ai_widget.state.request_gen {
+            return;
+        }
         match result {
             Ok(resp) => match parse_ai_response(provider, &resp.body) {
                 Ok(reply) => self.ai_widget.state.push_assistant_reply(reply),

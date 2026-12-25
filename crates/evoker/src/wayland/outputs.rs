@@ -390,11 +390,13 @@ impl WaylandState {
                 }
                 if let Some(ref mut lock_session) = self.session_lock {
                     let _ = lock_session.surfaces.remove(&id);
-                    if lock_session.primary_output_id == id
-                        && let Some(&next_primary) = lock_session.surfaces.keys().next()
-                    {
-                        lock_session.primary_output_id = next_primary;
-                        if let Some(entry) = lock_session.surfaces.get_mut(&next_primary) {
+                    if lock_session.primary_output_id == id {
+                        lock_session.primary_output_id =
+                            lock_session.surfaces.keys().next().copied().unwrap_or(0);
+                        if let Some(entry) = lock_session
+                            .surfaces
+                            .get_mut(&lock_session.primary_output_id)
+                        {
                             entry.redraw.mark_dirty();
                         }
                     }

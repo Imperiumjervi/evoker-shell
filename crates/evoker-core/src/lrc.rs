@@ -28,6 +28,11 @@ pub struct SyncedPosition {
     pub next_delay_ms: Option<u64>,
 }
 
+/// Hard bounds against quadratic memory amplification on untrusted LRC payloads.
+const MAX_TIMESTAMPS_PER_LINE: usize = 32;
+const MAX_LRC_LINES: usize = 4096;
+const MAX_LRC_LINE_BYTES: usize = 2048;
+
 /// Parses an `.lrc` or plain-text lyrics payload into a [`LyricsDocument`].
 ///
 /// - Recognizes `[offset:±ms]` tags (positive offset shifts timestamps earlier, saturated at `0`).
@@ -59,8 +64,11 @@ pub fn parse_lrc(input: &str) -> Option<LyricsDocument> {
 
         let (timestamps, rest) = extract_leading_timestamps(trimmed);
         if !timestamps.is_empty() {
-            let text = rest.trim().to_owned();
+            let text = truncate_utf8(rest.trim(), MAX_LRC_LINE_BYTES).to_owned();
             for ts in timestamps {
+                if raw_synced.len() >= MAX_LRC_LINES {
+                    break;
+                }
                 raw_synced.push((ts, text.clone()));
             }
             continue;
@@ -70,7 +78,9 @@ pub fn parse_lrc(input: &str) -> Option<LyricsDocument> {
             continue;
         }
 
-        plain_lines.push(trimmed.to_owned());
+        if plain_lines.len() < MAX_LRC_LINES {
+            plain_lines.push(truncate_utf8(trimmed, MAX_LRC_LINE_BYTES).to_owned());
+        }
     }
 
     if !raw_synced.is_empty() {
@@ -152,6 +162,17 @@ fn is_metadata_tag_line(line: &str) -> bool {
             .all(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'-')
 }
 
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 fn extract_leading_timestamps(mut s: &str) -> (Vec<u64>, &str) {
     let mut timestamps = Vec::new();
     loop {
@@ -166,7 +187,9 @@ fn extract_leading_timestamps(mut s: &str) -> (Vec<u64>, &str) {
         let Some(ms) = parse_timestamp_token(token) else {
             break;
         };
-        timestamps.push(ms);
+        if timestamps.len() < MAX_TIMESTAMPS_PER_LINE {
+            timestamps.push(ms);
+        }
         s = &after_open[close_idx + 1..];
     }
     (timestamps, s)
@@ -365,5 +388,19 @@ mod tests {
                 next_delay_ms: None,
             }
         );
+    }
+
+    #[test]
+    fn parse_lrc_caps_timestamps_and_lines_against_oom() {
+        let mut crafted = "[00:01.00]".repeat(500);
+        crafted.push_str(&"x".repeat(4096));
+        let doc = parse_lrc(&crafted).expect("bounded lrc");
+        match doc {
+            LyricsDocument::Synced(lines) => {
+                assert_eq!(lines.len(), super::MAX_TIMESTAMPS_PER_LINE);
+                assert!(lines[0].text.len() <= super::MAX_LRC_LINE_BYTES);
+            }
+            LyricsDocument::Plain(_) => panic!("expected synced"),
+        }
     }
 }

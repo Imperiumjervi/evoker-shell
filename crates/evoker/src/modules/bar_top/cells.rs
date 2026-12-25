@@ -292,7 +292,7 @@ pub(crate) fn draw_tray_icon_cell(
     let icon_px = p.px(TRAY_ICON_LOGICAL_PX).max(8);
     let w = p.px(TRAY_CELL_W).max(icon_px.saturating_add(4));
     let bar_h = p.pixmap.height();
-    let border = u32::try_from(p.px(1.0).max(1)).unwrap_or(1);
+    let border = p.border_inset_px();
     let margin = match bar_style {
         BarStyle::Modern => {
             if bar_h > border.saturating_mul(2) {
@@ -302,7 +302,7 @@ pub(crate) fn draw_tray_icon_cell(
             }
         }
         BarStyle::Classic => {
-            let my = u32::try_from(p.px(3.0)).unwrap_or(0);
+            let my = u32::try_from(p.px(3.0)).unwrap_or(0).max(border);
             if bar_h > my.saturating_mul(2).saturating_add(2) {
                 my
             } else {

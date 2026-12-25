@@ -10,6 +10,14 @@ impl WaylandState {
         request: IpcRequest,
         stderr: &mut dyn io::Write,
     ) -> IpcResponse {
+        if self.session_lock.is_some()
+            && !matches!(
+                request,
+                IpcRequest::Ping | IpcRequest::Status | IpcRequest::Lock
+            )
+        {
+            return IpcResponse::error("command blocked while session is locked");
+        }
         match request {
             IpcRequest::Ping => IpcResponse::pong(),
             IpcRequest::Status => {
@@ -340,9 +348,40 @@ impl WaylandState {
             _ => Config::default(),
         };
 
+        // Validate and decode any new `wallpaper.current` BEFORE mutating live state so
+        // an invalid wallpaper path never leaves `self.config` half-applied without redraw.
+        let configured_wp = new_cfg.wallpaper.current.trim().to_owned();
+        let pending_wp = if configured_wp.is_empty() {
+            None
+        } else {
+            let expanded = match expand_tilde(&configured_wp, self.home_dir.as_deref()) {
+                Ok(p) => p,
+                Err(err) => return IpcResponse::error(err.to_string()),
+            };
+            let resolved = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+            if self.wallpaper.current_path() != Some(resolved.as_path()) {
+                match decode_image(&resolved) {
+                    Ok(decoded) => Some((resolved, decoded)),
+                    Err(err) => {
+                        let _ = writeln!(
+                            stderr,
+                            "{}: warning: reload failed decoding `wallpaper.current`: {err}",
+                            evoker_core::APP_ID
+                        );
+                        return IpcResponse::error(err.to_string());
+                    }
+                }
+            } else {
+                None
+            }
+        };
+
         let prev_bars = self.config.bars.clone();
         let idle_changed = self.config.idle != new_cfg.idle;
         let effects_changed = self.config.effects != new_cfg.effects;
+        let system_changed = self.config.system != new_cfg.system
+            || self.config.general.terminal != new_cfg.general.terminal;
+        let widgets_enabled_changed = self.config.widgets.enabled != new_cfg.widgets.enabled;
         let _ = evoker_core::i18n::set_language(new_cfg.general.language);
         self.config = new_cfg;
         let cleared_scheme = self.palette_scheme_override.take().is_some();
@@ -370,88 +409,104 @@ impl WaylandState {
             gallery.state.set_animations(self.config.general.animations);
             gallery.surface.redraw.mark_dirty();
         }
-        if let Some(ref mut launcher) = self.launcher {
-            if let Some(ref layer) = launcher.surface.layer {
-                let bottom_margin = i32::from(self.config.bars.height).saturating_add(8);
-                layer.set_margin(0, 0, bottom_margin, 0);
+        fn update_margin(surface: &mut OutputSurface, t: i32, r: i32, b: i32, l: i32) {
+            if let Some(ref layer) = surface.layer {
+                layer.set_margin(t, r, b, l);
                 layer.commit();
             }
-            launcher.surface.redraw.mark_dirty();
+            surface.redraw.mark_dirty();
+        }
+        let launcher_margin = self.effective_bottom_bar_inset().saturating_add(8);
+        if let Some(ref mut launcher) = self.launcher {
+            update_margin(&mut launcher.surface, 0, 0, launcher_margin, 0);
         }
         let popup_margin = self.power_popup_top_margin();
         if let Some(ref mut popup) = self.power_popup {
-            if let Some(ref layer) = popup.surface.layer {
-                layer.set_margin(popup_margin, POWER_POPUP_RIGHT_MARGIN, 0, 0);
-                layer.commit();
-            }
-            popup.surface.redraw.mark_dirty();
+            update_margin(
+                &mut popup.surface,
+                popup_margin,
+                POWER_POPUP_RIGHT_MARGIN,
+                0,
+                0,
+            );
         }
         let quick_margin = self.quick_panel_top_margin();
         if let Some(ref mut popup) = self.quick_panel {
-            if let Some(ref layer) = popup.surface.layer {
-                layer.set_margin(quick_margin, QUICK_PANEL_RIGHT_MARGIN, 0, 0);
-                layer.commit();
-            }
-            popup.surface.redraw.mark_dirty();
+            update_margin(
+                &mut popup.surface,
+                quick_margin,
+                QUICK_PANEL_RIGHT_MARGIN,
+                0,
+                0,
+            );
         }
         let tray_margin = self.tray_popup_top_margin();
         if let Some(ref mut popup) = self.tray_popup {
-            if let Some(ref layer) = popup.surface.layer {
-                layer.set_margin(tray_margin, TRAY_POPUP_RIGHT_MARGIN, 0, 0);
-                layer.commit();
-            }
-            popup.surface.redraw.mark_dirty();
+            update_margin(
+                &mut popup.surface,
+                tray_margin,
+                TRAY_POPUP_RIGHT_MARGIN,
+                0,
+                0,
+            );
         }
         let osd_margin = self.osd_top_margin();
         if let Some(ref mut osd) = self.osd {
-            if let Some(ref layer) = osd.surface.layer {
-                layer.set_margin(osd_margin, 0, 0, 0);
-                layer.commit();
-            }
-            osd.surface.redraw.mark_dirty();
+            update_margin(&mut osd.surface, osd_margin, 0, 0, 0);
+        }
+        let notif_margin = self.notifications_top_margin();
+        if let Some(ref mut notif) = self.notifications {
+            update_margin(&mut notif.surface, notif_margin, NOTIF_RIGHT_MARGIN, 0, 0);
         }
         let media_margin = self.media_popup_bottom_margin();
         if let Some(ref mut popup) = self.media_popup {
-            if let Some(ref layer) = popup.surface.layer {
-                layer.set_margin(0, 0, media_margin, 0);
-                layer.commit();
-            }
-            popup.surface.redraw.mark_dirty();
+            update_margin(&mut popup.surface, 0, 0, media_margin, 0);
         }
         let lyrics_margin = self.lyrics_popup_bottom_margin();
         if let Some(ref mut popup) = self.lyrics_popup {
-            if let Some(ref layer) = popup.surface.layer {
-                layer.set_margin(0, 0, lyrics_margin, 0);
-                layer.commit();
-            }
-            popup.surface.redraw.mark_dirty();
+            update_margin(&mut popup.surface, 0, 0, lyrics_margin, 0);
         }
         let cal_margin = self.calendar_popup_top_margin();
         if let Some(ref mut popup) = self.calendar_popup {
-            if let Some(ref layer) = popup.surface.layer {
-                layer.set_margin(cal_margin, CALENDAR_POPUP_RIGHT_MARGIN, 0, 0);
-                layer.commit();
-            }
             popup.state.first_weekday = self.config.calendar.first_weekday;
-            popup.surface.redraw.mark_dirty();
+            update_margin(
+                &mut popup.surface,
+                cal_margin,
+                CALENDAR_POPUP_RIGHT_MARGIN,
+                0,
+                0,
+            );
         }
         let audio_margin = self.audio_popup_bottom_margin();
         if let Some(ref mut popup) = self.audio_popup {
-            if let Some(ref layer) = popup.surface.layer {
-                layer.set_margin(0, AUDIO_POPUP_RIGHT_MARGIN, audio_margin, 0);
-                layer.commit();
-            }
-            popup.surface.redraw.mark_dirty();
+            update_margin(
+                &mut popup.surface,
+                0,
+                AUDIO_POPUP_RIGHT_MARGIN,
+                audio_margin,
+                0,
+            );
         }
         let metrics_margin = self.metrics_popup_bottom_margin();
         if let Some(ref mut popup) = self.metrics_popup {
-            if let Some(ref layer) = popup.surface.layer {
-                layer.set_margin(0, 0, metrics_margin, METRICS_POPUP_LEFT_MARGIN);
-                layer.commit();
-            }
-            popup.surface.redraw.mark_dirty();
+            update_margin(
+                &mut popup.surface,
+                0,
+                0,
+                metrics_margin,
+                METRICS_POPUP_LEFT_MARGIN,
+            );
         }
         self.reconfigure_widgets();
+        if widgets_enabled_changed {
+            for kind in WidgetKind::ALL {
+                if self.config.widgets.enabled.contains(&kind) {
+                    let _ = self.show_widget(kind);
+                } else {
+                    self.hide_widget(kind);
+                }
+            }
+        }
         if let Some(ref cache) = self.http_cache {
             self.weather.sync_config(&self.config.weather, cache);
         }
@@ -477,6 +532,21 @@ impl WaylandState {
             );
         }
         if sync_idle_if_changed
+            && system_changed
+            && let Some(ref paths) = self.paths
+            && let Err(err) = crate::sources::system_manager::sync_niri_system(
+                &self.config.system,
+                &self.config.general.terminal,
+                paths,
+            )
+        {
+            let _ = writeln!(
+                stderr,
+                "{}: warning: failed syncing niri-system.kdl: {err}",
+                evoker_core::APP_ID
+            );
+        }
+        if sync_idle_if_changed
             && idle_changed
             && let Some(ref paths) = self.paths
             && let Err(err) = crate::sources::idle::sync_swayidle(&self.config.idle, paths)
@@ -488,47 +558,25 @@ impl WaylandState {
             );
         }
 
-        let configured_wp = self.config.wallpaper.current.trim().to_owned();
-        if !configured_wp.is_empty() {
-            match expand_tilde(&configured_wp, self.home_dir.as_deref()) {
-                Ok(expanded) => {
-                    let resolved = std::fs::canonicalize(&expanded).unwrap_or(expanded);
-                    if self.wallpaper.current_path() != Some(resolved.as_path()) {
-                        match decode_image(&resolved) {
-                            Ok(decoded) => {
-                                let animate =
-                                    self.config.general.animations == AnimationsMode::Short;
-                                match self.wallpaper.apply_wallpaper(
-                                    resolved,
-                                    &decoded,
-                                    animate,
-                                    self.palette.bg,
-                                    Instant::now(),
-                                ) {
-                                    Ok(true) => self.schedule_crossfade_timer(),
-                                    Ok(false) => self.cancel_crossfade_timer(),
-                                    Err(err) => return IpcResponse::error(err.to_string()),
-                                }
-                            }
-                            Err(err) => {
-                                let _ = writeln!(
-                                    stderr,
-                                    "{}: warning: reload failed decoding `wallpaper.current`: {err}",
-                                    evoker_core::APP_ID
-                                );
-                                return IpcResponse::error(err.to_string());
-                            }
-                        }
-                    }
-                }
+        if let Some((resolved, decoded)) = pending_wp {
+            let animate = self.config.general.animations == AnimationsMode::Short;
+            match self.wallpaper.apply_wallpaper(
+                resolved,
+                &decoded,
+                animate,
+                self.palette.bg,
+                Instant::now(),
+            ) {
+                Ok(true) => self.schedule_crossfade_timer(),
+                Ok(false) => self.cancel_crossfade_timer(),
                 Err(err) => return IpcResponse::error(err.to_string()),
             }
         }
 
         if let Ok(next_palette) = self.resolve_active_palette() {
             self.start_palette_transition(next_palette);
-            self.sync_quick_panel();
         }
+        self.sync_quick_panel();
         self.mark_all_bars_dirty();
 
         IpcResponse::ok()
@@ -695,33 +743,9 @@ pub(super) fn write_palette_json_atomic(
     cache_dir: &Path,
     palette: &Palette,
 ) -> io::Result<PathBuf> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    std::fs::create_dir_all(cache_dir)?;
     let target = cache_dir.join("palette.json");
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp = cache_dir.join(format!(".palette.json.tmp.{}.{seq}", std::process::id()));
     let payload = palette_to_json(palette);
-
-    let write_res = (|| -> io::Result<()> {
-        let mut file = File::create(&tmp)?;
-        file.write_all(payload.as_bytes())?;
-        file.sync_all()?;
-        Ok(())
-    })();
-
-    if let Err(err) = write_res {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(err);
-    }
-
-    if let Err(err) = std::fs::rename(&tmp, &target) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(err);
-    }
-
+    evoker_core::write_atomic_0600(&target, payload.as_bytes())?;
     Ok(target)
 }
 

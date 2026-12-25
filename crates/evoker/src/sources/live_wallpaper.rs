@@ -228,7 +228,11 @@ impl LiveStream {
             return Err(io::Error::other("ffmpeg sin stdout"));
         };
         let fd = OwnedFd::from(stdout);
-        set_nonblocking_and_pipe_size(&fd);
+        if let Err(err) = set_nonblocking_and_pipe_size(&fd) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
         Ok((Self { child }, File::from(fd)))
     }
 }
@@ -241,18 +245,22 @@ impl Drop for LiveStream {
 }
 
 #[allow(unsafe_code)]
-fn set_nonblocking_and_pipe_size(fd: &OwnedFd) {
+fn set_nonblocking_and_pipe_size(fd: &OwnedFd) -> io::Result<()> {
     use std::os::fd::AsRawFd as _;
     let raw = fd.as_raw_fd();
     // SAFETY: `raw` is a valid open pipe fd owned by `fd` for the duration of these calls.
     unsafe {
         let flags = libc::fcntl(raw, libc::F_GETFL);
-        if flags >= 0 {
-            libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK);
+        if flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+            return Err(io::Error::last_os_error());
         }
         // Bounded 256 KiB pipe keeps kernel backpressure tight so ffmpeg never buffers bursts ahead.
-        libc::fcntl(raw, libc::F_SETPIPE_SZ, 1 << 18);
+        let _ = libc::fcntl(raw, libc::F_SETPIPE_SZ, 1 << 18);
     }
+    Ok(())
 }
 
 #[cfg(test)]

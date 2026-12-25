@@ -364,6 +364,7 @@ fn grayscale_wallpapers_stay_monochrome_and_extra_profiles_meet_wcag_aa() -> Res
     );
     assert_achromatic("mono_fixed_dark", &mono_fixed);
     assert_wcag_aa("mono_fixed_dark", &mono_fixed);
+    assert_wcag_aa("default_fixed", &Palette::default_fixed());
 
     Ok(())
 }

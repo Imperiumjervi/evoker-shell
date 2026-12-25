@@ -50,7 +50,13 @@ const NIRI_BUILTIN_PREFIXES: &[&str] = &[
 #[must_use]
 pub fn format_niri_bind_kdl_action(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches(';').trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || trimmed.chars().any(char::is_control)
+        || trimmed.contains('{')
+        || trimmed.contains('}')
+        || trimmed.contains("//")
+        || trimmed.contains("/*")
+    {
         return String::new();
     }
     if NIRI_BUILTIN_PREFIXES.iter().any(|p| {
@@ -60,6 +66,9 @@ pub fn format_niri_bind_kdl_action(raw: &str) -> String {
             trimmed == *p || trimmed.starts_with(&format!("{p} "))
         }
     }) {
+        if trimmed.contains(';') {
+            return String::new();
+        }
         return format!("{trimmed};");
     }
     let needs_shell = trimmed.contains("&&")

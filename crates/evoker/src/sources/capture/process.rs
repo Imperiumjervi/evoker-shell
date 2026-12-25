@@ -123,14 +123,20 @@ pub(super) fn finalize_recording_stop(
     output_path: Option<&Path>,
     remux_mp4: bool,
 ) {
-    let _ = send_posix_signal(pid, libc::SIGINT);
+    let signal_if_valid = |child_opt: &Option<Child>, sig: libc::c_int| {
+        if child_opt.is_some() || is_wf_recorder_proc(Path::new("/proc"), pid) {
+            let _ = send_posix_signal(pid, sig);
+        }
+    };
+
+    signal_if_valid(&child, libc::SIGINT);
     let exited_on_int = wait_for_child_or_proc(pid, &mut child, SIGINT_GRACE_TIMEOUT);
 
     if !exited_on_int {
-        let _ = send_posix_signal(pid, libc::SIGTERM);
+        signal_if_valid(&child, libc::SIGTERM);
         let exited_on_term = wait_for_child_or_proc(pid, &mut child, SIGTERM_GRACE_TIMEOUT);
         if !exited_on_term {
-            let _ = send_posix_signal(pid, libc::SIGKILL);
+            signal_if_valid(&child, libc::SIGKILL);
         }
     }
 

@@ -307,8 +307,9 @@ impl ClipboardState {
         true
     }
 
-    /// Serves a `wl_data_source.send` request by writing the stored UTF-8 payload to `pipe`
-    /// and closing it cleanly (ignoring `BrokenPipe` without panicking).
+    /// Serves a `wl_data_source.send` request without blocking the main Wayland loop.
+    ///
+    /// Small payloads are still written off-thread so a stalled peer never freezes the shell.
     pub fn handle_send_request(&self, source: &WlDataSource, mut pipe: WritePipe) {
         let Some((ref active, ref payload)) = self.active_source else {
             return;
@@ -316,17 +317,22 @@ impl ClipboardState {
         if active.inner().id() != source.id() {
             return;
         }
-        if let Err(err) = pipe.write_all(payload)
-            && err.kind() != io::ErrorKind::BrokenPipe
-        {
-            let mut stderr = io::stderr();
-            let _ = writeln!(
-                stderr,
-                "{}: warning: clipboard write failed: {err}",
-                evoker_core::APP_ID
-            );
-        }
-        drop(pipe);
+        let data = payload.clone();
+        let _ = std::thread::Builder::new()
+            .name("evoker-clip-send".to_owned())
+            .spawn(move || {
+                if let Err(err) = pipe.write_all(&data)
+                    && err.kind() != io::ErrorKind::BrokenPipe
+                {
+                    let mut stderr = io::stderr();
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: clipboard write failed: {err}",
+                        evoker_core::APP_ID
+                    );
+                }
+                drop(pipe);
+            });
     }
 
     /// Releases the active `CopyPasteSource` when the compositor cancels it (ignoring stale

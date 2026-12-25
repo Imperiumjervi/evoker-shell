@@ -239,7 +239,7 @@ pub enum PomodoroAction {
 
 /// Sub-action for `evoker ctl widget notes <add|toggle|remove|clear-done>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum NotesAction {
     Add { text: String },
     Toggle { index: usize },
@@ -249,7 +249,7 @@ pub enum NotesAction {
 
 /// Action payload for `IpcRequest::Widget` (Etapa 4A).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WidgetAction {
     Show { target: WidgetTarget },
     Hide { target: WidgetTarget },
@@ -296,7 +296,7 @@ pub enum PaletteProfileAction {
 
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "cmd", rename_all = "snake_case")]
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 pub enum IpcRequest {
     Ping,
     Status,

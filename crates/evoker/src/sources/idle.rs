@@ -47,7 +47,7 @@ pub fn render_swayidle_config(idle: &IdleConfig) -> String {
     if idle.lock_timeout_secs > 0 {
         let _ = writeln!(
             out,
-            "timeout {} 'test -e \"${{XDG_RUNTIME_DIR:-/tmp}}/evoker/caffeine\" || PATH=\"$HOME/.local/bin:$PATH\" evoker ctl lock'",
+            "timeout {} 'test -e \"${{XDG_RUNTIME_DIR:-/tmp/evoker-$(id -u)}}/evoker/caffeine\" || test -e \"/tmp/evoker-$(id -u)/caffeine\" || PATH=\"$HOME/.local/bin:$PATH\" evoker ctl lock'",
             idle.lock_timeout_secs
         );
     }
@@ -55,7 +55,7 @@ pub fn render_swayidle_config(idle: &IdleConfig) -> String {
     if idle.dpms_timeout_secs > 0 {
         let _ = writeln!(
             out,
-            "timeout {} 'test -e \"${{XDG_RUNTIME_DIR:-/tmp}}/evoker/caffeine\" || niri msg action power-off-monitors' resume 'niri msg action power-on-monitors'",
+            "timeout {} 'test -e \"${{XDG_RUNTIME_DIR:-/tmp/evoker-$(id -u)}}/evoker/caffeine\" || test -e \"/tmp/evoker-$(id -u)/caffeine\" || niri msg action power-off-monitors' resume 'niri msg action power-on-monitors'",
             idle.dpms_timeout_secs
         );
     }
@@ -63,7 +63,7 @@ pub fn render_swayidle_config(idle: &IdleConfig) -> String {
     if idle.suspend_timeout_secs > 0 {
         let _ = writeln!(
             out,
-            "timeout {} 'test -e \"${{XDG_RUNTIME_DIR:-/tmp}}/evoker/caffeine\" || (command -v loginctl >/dev/null 2>&1 && loginctl suspend || systemctl suspend)'",
+            "timeout {} 'test -e \"${{XDG_RUNTIME_DIR:-/tmp/evoker-$(id -u)}}/evoker/caffeine\" || test -e \"/tmp/evoker-$(id -u)/caffeine\" || (command -v loginctl >/dev/null 2>&1 && loginctl suspend || systemctl suspend)'",
             idle.suspend_timeout_secs
         );
     }
@@ -190,7 +190,7 @@ fn stop_evoker_swayidle(conf_path: &Path, pid_file: Option<&Path>) {
         && let Ok(raw) = fs::read_to_string(pf)
     {
         if let Ok(pid) = raw.trim().parse::<u32>()
-            && is_owned_swayidle_pid(pid, euid, None)
+            && is_owned_swayidle_pid(pid, euid, conf_path.to_str())
         {
             pids.push(pid);
         }

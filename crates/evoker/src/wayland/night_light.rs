@@ -99,20 +99,32 @@ fn create_anonymous_file() -> io::Result<File> {
         return Ok(unsafe { File::from_raw_fd(raw_fd) });
     }
 
-    // Fallback: unlinked temp file in `/tmp` if the kernel rejects `memfd_create`.
-    let path = std::env::temp_dir().join(format!(
-        "evoker-gamma-{}-{:?}.tmp",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(&path)?;
-    let _ = std::fs::remove_file(&path);
-    Ok(file)
+    // Fallback: unlinked unique 0600 file (`O_EXCL | O_NOFOLLOW`) if the kernel rejects `memfd_create`.
+    static GAMMA_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    for _ in 0..8 {
+        let seq = GAMMA_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("evoker-gamma-{}-{seq}.tmp", std::process::id(),));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        match opts.open(&path) {
+            Ok(file) => {
+                let _ = std::fs::remove_file(&path);
+                return Ok(file);
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "unable to allocate unique temporary gamma file",
+    ))
 }
 
 impl WaylandState {

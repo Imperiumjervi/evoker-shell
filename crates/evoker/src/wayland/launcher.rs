@@ -151,7 +151,7 @@ impl WaylandState {
             Some(&output),
         );
         // Anchored to BOTTOM centered horizontally over the bottom bar `[ APPS ]` button.
-        let bottom_margin = i32::from(self.config.bars.height).saturating_add(8);
+        let bottom_margin = self.effective_bottom_bar_inset().saturating_add(8);
         layer.set_anchor(Anchor::BOTTOM);
         layer.set_margin(0, 0, bottom_margin, 0);
         layer.set_size(requested_size.0, requested_size.1);

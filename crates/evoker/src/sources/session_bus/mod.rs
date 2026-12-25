@@ -315,32 +315,58 @@ async fn run_session_bus(tx: Sender<SessionBusEvent>, queue: Arc<CommandQueue>) 
     // `MessageStream` buffers every D-Bus reply/signal up to `max_queued` and stalls
     // zbus's socket reader (self-deadlocking startup method calls once full).
     let mut stream = MessageStream::from(&conn);
+    let mut buffered: VecDeque<zbus::Message> = VecDeque::new();
 
     loop {
+        if let Some(msg) = buffered.pop_front() {
+            await_draining(
+                handle_session_signal(&conn, dbus_proxy.as_ref(), &mut tray, &mut mpris, &msg),
+                &mut stream,
+                &mut buffered,
+            )
+            .await;
+            continue;
+        }
         match next_event(&mut stream, &queue).await {
             SessionItem::Shutdown => break,
             SessionItem::Command(SessionBusCommand::Notification(notif_cmd)) => {
                 if notifications_active {
-                    dispatch_notification_command(&conn, notif_cmd).await;
+                    await_draining(
+                        dispatch_notification_command(&conn, notif_cmd),
+                        &mut stream,
+                        &mut buffered,
+                    )
+                    .await;
                 }
             }
             SessionItem::Command(SessionBusCommand::Tray(tray_cmd)) => {
                 if tray.is_active() {
-                    tray.dispatch_command(&conn, dbus_proxy.as_ref(), tray_cmd)
-                        .await;
+                    await_draining(
+                        tray.dispatch_command(&conn, dbus_proxy.as_ref(), tray_cmd),
+                        &mut stream,
+                        &mut buffered,
+                    )
+                    .await;
                 }
             }
             SessionItem::Command(SessionBusCommand::Mpris(mpris_cmd)) => {
-                mpris
-                    .dispatch_command(&conn, dbus_proxy.as_ref(), mpris_cmd)
-                    .await;
+                await_draining(
+                    mpris.dispatch_command(&conn, dbus_proxy.as_ref(), mpris_cmd),
+                    &mut stream,
+                    &mut buffered,
+                )
+                .await;
             }
             SessionItem::Message(item) => {
                 let Ok(msg) = item else {
                     continue;
                 };
-                handle_session_signal(&conn, dbus_proxy.as_ref(), &mut tray, &mut mpris, &msg)
-                    .await;
+                await_draining(
+                    handle_session_signal(&conn, dbus_proxy.as_ref(), &mut tray, &mut mpris, &msg),
+                    &mut stream,
+                    &mut buffered,
+                )
+                .await;
             }
         }
     }
@@ -400,6 +426,39 @@ async fn register_notifications(conn: &Connection, tx: Sender<SessionBusEvent>) 
             false
         }
     }
+}
+
+const SESSION_BUFFERED_SIGNAL_CAP: usize = 256;
+
+/// Polls `fut` to completion while continuously draining `stream` so D-Bus method replies
+/// and incoming signals cannot fill `max_queued` and deadlock `zbus`'s socket reader.
+async fn await_draining<F, T>(
+    fut: F,
+    stream: &mut MessageStream,
+    buffered: &mut VecDeque<zbus::Message>,
+) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    let mut fut = std::pin::pin!(fut);
+    poll_fn(|cx| {
+        loop {
+            match Pin::new(&mut *stream).poll_next(cx) {
+                Poll::Ready(Some(Ok(msg))) => {
+                    if msg.header().message_type() == MessageType::Signal {
+                        if buffered.len() >= SESSION_BUFFERED_SIGNAL_CAP {
+                            buffered.pop_front();
+                        }
+                        buffered.push_back(msg);
+                    }
+                }
+                Poll::Ready(Some(Err(_))) => {}
+                Poll::Ready(None) | Poll::Pending => break,
+            }
+        }
+        fut.as_mut().poll(cx)
+    })
+    .await
 }
 
 async fn dispatch_notification_command(conn: &Connection, cmd: NotificationCommand) {

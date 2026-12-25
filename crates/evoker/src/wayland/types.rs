@@ -270,6 +270,7 @@ pub(super) enum PendingHttpKind {
     Weather,
     AiChat {
         provider: evoker_core::config::AiProvider,
+        request_gen: u64,
     },
 }
 

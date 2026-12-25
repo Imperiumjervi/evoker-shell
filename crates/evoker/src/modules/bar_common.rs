@@ -205,6 +205,18 @@ impl<'a> Painter<'a> {
         self.border_width_logical = width_logical.clamp(1, 3);
     }
 
+    /// Physical thickness of the outer bar border (`0` when `show_border == false`).
+    #[must_use]
+    pub fn border_inset_px(&self) -> u32 {
+        if self.show_border {
+            self.scale
+                .border_width_px()
+                .saturating_mul(u32::from(self.border_width_logical))
+        } else {
+            0
+        }
+    }
+
     /// Configured physical spacing between cells/modules.
     #[must_use]
     pub fn gap_px(&self) -> i32 {
@@ -296,11 +308,7 @@ impl<'a> Painter<'a> {
         accent: Option<(AccentEdge, Rgb)>,
     ) -> (i32, u32) {
         let bar_h = self.pixmap.height();
-        let border = if self.show_border {
-            self.scale.border_width_px()
-        } else {
-            0
-        };
+        let border = self.border_inset_px();
         let inner_y = if bar_h > border.saturating_mul(2) {
             border
         } else {

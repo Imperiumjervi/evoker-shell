@@ -87,6 +87,14 @@ impl WaylandState {
         if let Some(ref mut w) = self.clipboard_widget {
             w.surface.redraw.mark_dirty();
         }
+        if let Some(ref mut w) = self.ai_widget.surface {
+            w.surface.redraw.mark_dirty();
+        }
+        if let Some(ref mut lock) = self.session_lock {
+            for entry in lock.surfaces.values_mut() {
+                entry.redraw.mark_dirty();
+            }
+        }
         if let Some(ref mut osd) = self.osd {
             osd.surface.redraw.mark_dirty();
         }

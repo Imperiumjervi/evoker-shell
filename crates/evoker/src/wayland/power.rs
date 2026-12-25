@@ -48,11 +48,8 @@ impl WaylandState {
     }
 
     pub(super) fn power_popup_top_margin(&self) -> i32 {
-        if self.bar_visibility.is_visible(BarKind::Top) {
-            i32::from(self.config.bars.height).saturating_add(POWER_POPUP_TOP_GAP)
-        } else {
-            POWER_POPUP_TOP_GAP
-        }
+        self.effective_top_bar_inset()
+            .saturating_add(POWER_POPUP_TOP_GAP)
     }
 
     pub(super) fn handle_power_profile_ipc(

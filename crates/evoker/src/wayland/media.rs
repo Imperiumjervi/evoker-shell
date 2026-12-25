@@ -79,19 +79,13 @@ impl WaylandState {
     }
 
     pub(super) fn media_popup_bottom_margin(&self) -> i32 {
-        if self.bar_visibility.is_visible(BarKind::Bottom) {
-            i32::from(self.config.bars.height).saturating_add(MEDIA_POPUP_BOTTOM_GAP)
-        } else {
-            MEDIA_POPUP_BOTTOM_GAP
-        }
+        self.effective_bottom_bar_inset()
+            .saturating_add(MEDIA_POPUP_BOTTOM_GAP)
     }
 
     pub(super) fn lyrics_popup_bottom_margin(&self) -> i32 {
-        if self.bar_visibility.is_visible(BarKind::Bottom) {
-            i32::from(self.config.bars.height).saturating_add(LYRICS_POPUP_BOTTOM_GAP)
-        } else {
-            LYRICS_POPUP_BOTTOM_GAP
-        }
+        self.effective_bottom_bar_inset()
+            .saturating_add(LYRICS_POPUP_BOTTOM_GAP)
     }
 
     pub(super) fn send_mpris_command(&self, cmd: MprisCommand) -> bool {
@@ -705,7 +699,7 @@ impl WaylandState {
                 }
             }
             PendingHttpKind::Weather => {
-                let fallback_cache = HttpCache::new(PathBuf::from("/tmp/evoker-http-cache"));
+                let fallback_cache = HttpCache::disabled();
                 let cache = self.http_cache.as_ref().unwrap_or(&fallback_cache);
                 if self.weather.apply_http_result(
                     event.id,
@@ -719,8 +713,11 @@ impl WaylandState {
                     self.mark_all_bars_dirty();
                 }
             }
-            PendingHttpKind::AiChat { provider } => {
-                self.handle_ai_http_result(provider, event.result);
+            PendingHttpKind::AiChat {
+                provider,
+                request_gen,
+            } => {
+                self.handle_ai_http_result(provider, request_gen, event.result);
             }
         }
     }

@@ -239,7 +239,7 @@ impl Palette {
             bg: Rgb::new(0x11, 0x16, 0x1D),
             surface: Rgb::new(0x17, 0x1F, 0x29),
             chip_bg: Rgb::new(0x0A, 0x0E, 0x14),
-            border: Rgb::new(0x2C, 0x3B, 0x4B),
+            border: Rgb::new(0x58, 0x6E, 0x84),
             fg: Rgb::new(0xE6, 0xED, 0xF3),
             muted: Rgb::new(0x7D, 0x93, 0xA8),
             accent1: Rgb::new(0x5F, 0xC3, 0xD9),
@@ -398,6 +398,7 @@ impl Palette {
             && self.fg.contrast_ratio(self.chip_bg) >= WCAG_AA_TEXT_RATIO
             && self.border.contrast_ratio(self.bg) >= WCAG_AA_UI_RATIO
             && self.accent1.contrast_ratio(self.bg) >= WCAG_AA_UI_RATIO
+            && self.accent2.contrast_ratio(self.bg) >= WCAG_AA_UI_RATIO
             && self.muted.contrast_ratio(self.bg) >= WCAG_AA_UI_RATIO
             && self.muted.contrast_ratio(self.surface) >= WCAG_AA_UI_RATIO
     }

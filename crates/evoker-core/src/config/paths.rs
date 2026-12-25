@@ -168,6 +168,12 @@ pub fn expand_tilde(raw: &str, home: Option<&Path>) -> Result<PathBuf, ConfigErr
     }
 
     if let Some(rest) = raw.strip_prefix("~/") {
+        if rest.starts_with('/') {
+            return Err(ConfigError::InvalidField {
+                field: "path",
+                reason: "tilde path must not start with `~//`",
+            });
+        }
         let home_dir = non_empty_path(home).ok_or_else(|| ConfigError::MissingHomeDir {
             input: raw.to_owned(),
         })?;

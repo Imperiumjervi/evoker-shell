@@ -134,8 +134,10 @@ pub fn draw_monitors_modal(
         gy = gy.saturating_add(grid_step);
     }
 
-    // Compute world -> canvas projection
-    let projection = compute_projection(state.monitors(), content_x, canvas_y, content_w, canvas_h);
+    // Compute world -> canvas projection (frozen during mouse drag to prevent cursor drift)
+    let projection = state.drag_projection().unwrap_or_else(|| {
+        compute_projection(state.monitors(), content_x, canvas_y, content_w, canvas_h)
+    });
     layout.projection = projection;
 
     if state.monitors().is_empty() {

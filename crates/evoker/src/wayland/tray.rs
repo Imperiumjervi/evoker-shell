@@ -26,11 +26,8 @@ impl WaylandState {
     }
 
     pub(super) fn tray_popup_top_margin(&self) -> i32 {
-        if self.bar_visibility.is_visible(BarKind::Top) {
-            i32::from(self.config.bars.height).saturating_add(TRAY_POPUP_TOP_GAP)
-        } else {
-            TRAY_POPUP_TOP_GAP
-        }
+        self.effective_top_bar_inset()
+            .saturating_add(TRAY_POPUP_TOP_GAP)
     }
 
     pub(super) fn send_tray_command(&self, cmd: TrayCommand) {

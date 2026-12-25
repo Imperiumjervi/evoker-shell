@@ -186,6 +186,7 @@ pub struct KeybindsState {
     selected: usize,
     scroll: usize,
     edit: EditTarget,
+    editing_source: Option<BindSource>,
     hovered: Option<KeybindsHit>,
     banner: Option<KeybindsBanner>,
 }
@@ -202,6 +203,7 @@ impl KeybindsState {
             selected: 0,
             scroll: 0,
             edit: EditTarget::None,
+            editing_source: None,
             hovered: None,
             banner: None,
         }
@@ -507,6 +509,7 @@ impl KeybindsState {
 
     pub fn start_search(&mut self) -> KeybindsOutcome {
         self.edit = EditTarget::Search;
+        self.editing_source = None;
         self.banner = None;
         KeybindsOutcome::Redraw
     }
@@ -532,6 +535,7 @@ impl KeybindsState {
         }
         self.clamp_selection(rows.len());
         self.edit = EditTarget::Key;
+        self.editing_source = Some(BindSource::Custom(new_idx));
         self.set_status("Edita Tecla, Nombre y Comando (Tab cambia de campo, Ctrl+S guarda)");
         KeybindsOutcome::Redraw
     }
@@ -543,6 +547,7 @@ impl KeybindsState {
         }
         self.draft.custom_binds.remove(custom_idx);
         self.edit = EditTarget::None;
+        self.editing_source = None;
         let len = self.visible_rows().len();
         self.clamp_selection(len);
         self.set_status("Atajo personalizado eliminado (pulsa GUARDAR Y APLICAR)");
@@ -556,13 +561,15 @@ impl KeybindsState {
             return KeybindsOutcome::None;
         };
         match row.source {
-            BindSource::Builtin(_) => {
+            BindSource::Builtin(bi) => {
                 self.edit = EditTarget::Key;
+                self.editing_source = Some(BindSource::Builtin(bi));
                 self.banner = None;
                 KeybindsOutcome::Redraw
             }
-            BindSource::Custom(_) => {
+            BindSource::Custom(ci) => {
                 self.edit = target;
+                self.editing_source = Some(BindSource::Custom(ci));
                 self.banner = None;
                 KeybindsOutcome::Redraw
             }
@@ -574,6 +581,9 @@ impl KeybindsState {
                         action: d.action,
                     });
                     let new_ci = self.draft.custom_binds.len() - 1;
+                    if !matches!(self.category, BindCategory::All | BindCategory::Custom) {
+                        self.category = BindCategory::All;
+                    }
                     let new_rows = self.visible_rows();
                     if let Some(pos) = new_rows
                         .iter()
@@ -583,6 +593,7 @@ impl KeybindsState {
                         self.clamp_selection(new_rows.len());
                     }
                     self.edit = target;
+                    self.editing_source = Some(BindSource::Custom(new_ci));
                     self.set_status(
                         "Atajo copiado a PROPIOS para editarlo y sobrescribirlo en Niri",
                     );
@@ -599,6 +610,7 @@ impl KeybindsState {
             EditTarget::None => self.begin_edit_field(EditTarget::Key),
             EditTarget::Search | EditTarget::Key | EditTarget::Label | EditTarget::Action => {
                 self.edit = EditTarget::None;
+                self.editing_source = None;
                 KeybindsOutcome::Redraw
             }
         }
@@ -615,18 +627,16 @@ impl KeybindsState {
             }
             EditTarget::Search => {
                 self.edit = EditTarget::None;
+                self.editing_source = None;
                 KeybindsOutcome::Redraw
             }
             EditTarget::Key => {
-                let rows = self.visible_rows();
-                if matches!(
-                    self.selected_row(&rows).map(|r| r.source),
-                    Some(BindSource::Custom(_))
-                ) {
+                if matches!(self.editing_source, Some(BindSource::Custom(_))) {
                     self.edit = EditTarget::Label;
                     KeybindsOutcome::Redraw
                 } else {
                     self.edit = EditTarget::None;
+                    self.editing_source = None;
                     KeybindsOutcome::Redraw
                 }
             }
@@ -644,6 +654,7 @@ impl KeybindsState {
     pub fn press_escape(&mut self) -> KeybindsOutcome {
         if self.is_editing() {
             self.edit = EditTarget::None;
+            self.editing_source = None;
             KeybindsOutcome::Redraw
         } else if !self.search.is_empty() {
             self.search.clear();
@@ -657,6 +668,7 @@ impl KeybindsState {
 
     pub fn press_save(&mut self) -> KeybindsOutcome {
         self.edit = EditTarget::None;
+        self.editing_source = None;
         KeybindsOutcome::SaveApply
     }
 
@@ -665,9 +677,11 @@ impl KeybindsState {
             EditTarget::None => None,
             EditTarget::Search => Some(&mut self.search),
             EditTarget::Key | EditTarget::Label | EditTarget::Action => {
-                let rows = self.visible_rows();
-                let row = self.selected_row(&rows)?;
-                match (row.source, self.edit) {
+                let source = self.editing_source.or_else(|| {
+                    let rows = self.visible_rows();
+                    self.selected_row(&rows).map(|r| r.source)
+                })?;
+                match (source, self.edit) {
                     (BindSource::Builtin(bi), EditTarget::Key) => self.builtin_key_mut(bi),
                     (BindSource::Custom(ci), EditTarget::Key) => {
                         self.draft.custom_binds.get_mut(ci).map(|c| &mut c.key)

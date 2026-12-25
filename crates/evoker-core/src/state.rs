@@ -107,37 +107,43 @@ impl ShellState {
                 path: path.to_path_buf(),
             })?;
 
-        fs::create_dir_all(parent).map_err(|source| StateError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-
         let serialized = self.to_toml_string()?;
-        let (tmp_path, mut tmp_file) = create_unique_temp_file(parent, path)?;
-
-        let write_result = (|| -> io::Result<()> {
-            tmp_file.write_all(serialized.as_bytes())?;
-            tmp_file.sync_all()?;
-            drop(tmp_file);
-            fs::rename(&tmp_path, path)
-        })();
-
-        if let Err(source) = write_result {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(StateError::Io {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
-
-        Ok(())
+        write_atomic_0600_in(parent, path, serialized.as_bytes()).map_err(|source| StateError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
     }
 }
 
-fn create_unique_temp_file(
-    parent: &Path,
-    target: &Path,
-) -> Result<(PathBuf, fs::File), StateError> {
+/// Atomically writes `data` to `path` via a unique `0o600` temp file (`O_EXCL`), `sync_all`, and `rename`.
+pub fn write_atomic_0600(path: &Path, data: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    write_atomic_0600_in(parent, path, data)
+}
+
+fn write_atomic_0600_in(parent: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(parent)?;
+    let (tmp_path, mut tmp_file) = create_unique_temp_file(parent, path)?;
+
+    let write_result = (|| -> io::Result<()> {
+        tmp_file.write_all(data)?;
+        tmp_file.sync_all()?;
+        drop(tmp_file);
+        fs::rename(&tmp_path, path)
+    })();
+
+    if let Err(source) = write_result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(source);
+    }
+
+    Ok(())
+}
+
+fn create_unique_temp_file(parent: &Path, target: &Path) -> io::Result<(PathBuf, fs::File)> {
     let base_name = target
         .file_name()
         .and_then(|n| n.to_str())
@@ -161,22 +167,14 @@ fn create_unique_temp_file(
         match opts.open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(source) => {
-                return Err(StateError::Io {
-                    path: candidate,
-                    source,
-                });
-            }
+            Err(source) => return Err(source),
         }
     }
 
-    Err(StateError::Io {
-        path: parent.to_path_buf(),
-        source: io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "unable to allocate unique temporary state file",
-        ),
-    })
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "unable to allocate unique temporary file",
+    ))
 }
 
 #[cfg(test)]

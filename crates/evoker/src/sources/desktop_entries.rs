@@ -93,7 +93,7 @@ pub fn scan_desktop_entries_in(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
             continue;
         }
         let mut files = Vec::new();
-        collect_desktop_files(root, root, &mut files);
+        collect_desktop_files(root, root, 0, &mut files);
         files.sort_by(|a, b| a.0.cmp(&b.0));
 
         for (desktop_id, file_path) in files {
@@ -120,7 +120,17 @@ pub fn scan_desktop_entries_in(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
     entries
 }
 
-fn collect_desktop_files(root: &Path, current: &Path, out: &mut Vec<(String, PathBuf)>) {
+const MAX_DESKTOP_SCAN_DEPTH: usize = 8;
+
+fn collect_desktop_files(
+    root: &Path,
+    current: &Path,
+    depth: usize,
+    out: &mut Vec<(String, PathBuf)>,
+) {
+    if depth > MAX_DESKTOP_SCAN_DEPTH {
+        return;
+    }
     let Ok(read_dir) = fs::read_dir(current) else {
         return;
     };
@@ -130,7 +140,7 @@ fn collect_desktop_files(root: &Path, current: &Path, out: &mut Vec<(String, Pat
             continue;
         };
         if meta.is_dir() {
-            collect_desktop_files(root, &path, out);
+            collect_desktop_files(root, &path, depth + 1, out);
             continue;
         }
         if !meta.is_file() {

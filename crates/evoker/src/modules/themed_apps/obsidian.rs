@@ -350,11 +350,20 @@ fn scan_for_obsidian(
 
 fn patch_appearance_json(appearance_path: &Path, enable: bool) -> Result<(), String> {
     let mut map: Map<String, Value> = if appearance_path.is_file() {
-        fs::read_to_string(appearance_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default()
+        let raw = fs::read_to_string(appearance_path)
+            .map_err(|e| format!("no se pudo leer `{}`: {e}", appearance_path.display()))?;
+        let parsed: Value = serde_json::from_str(&raw).map_err(|e| {
+            format!(
+                "`{}` contiene JSON inválido o comentarios JSONC ({e}); se omite para no sobrescribirlo",
+                appearance_path.display()
+            )
+        })?;
+        parsed.as_object().cloned().ok_or_else(|| {
+            format!(
+                "`{}` no es un objeto JSON; se omite para no sobrescribirlo",
+                appearance_path.display()
+            )
+        })?
     } else if enable {
         Map::new()
     } else {

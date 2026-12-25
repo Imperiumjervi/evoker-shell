@@ -78,8 +78,8 @@ impl WallpaperController {
         })
     }
 
-    /// Paints one decoded live frame onto every output matching `phys_size`, using `wp_viewporter`
-    /// GPU scaling and a bounded 2-slot SHM double-buffer (zero `memfd` growth).
+    /// Paints one decoded live frame onto every configured output, using `wp_viewporter`
+    /// GPU scaling so mismatched secondary monitors stay synchronized with the primary stream.
     pub fn paint_live_frame(
         &mut self,
         phys_w: u32,
@@ -89,11 +89,25 @@ impl WallpaperController {
         bgra: &[u8],
     ) {
         for entry in self.outputs.values_mut() {
-            if entry.effective_physical_size() != Some((phys_w, phys_h)) {
+            let Some(out_phys) = entry.effective_physical_size() else {
                 continue;
-            }
-            if stream_w != phys_w || stream_h != phys_h {
+            };
+            let needs_viewport =
+                stream_w != out_phys.0 || stream_h != out_phys.1 || out_phys != (phys_w, phys_h);
+            if needs_viewport {
                 let Some(ref vp) = entry.viewport else {
+                    if out_phys != (stream_w, stream_h) {
+                        continue;
+                    }
+                    // No viewporter but stream matches physical size directly.
+                    if let Some(ref layer) = entry.layer {
+                        let _ = entry.canvas.paint_live_bgra(
+                            layer.wl_surface(),
+                            stream_w,
+                            stream_h,
+                            bgra,
+                        );
+                    }
                     continue;
                 };
                 if let Some((lw, lh)) = entry.logical_size

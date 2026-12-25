@@ -134,7 +134,7 @@ impl WaylandState {
     }
 
     pub(super) fn trigger_weather_fetch(&mut self, force: bool) {
-        let fallback_cache = HttpCache::new(PathBuf::from("/tmp/evoker-http-cache"));
+        let fallback_cache = HttpCache::disabled();
         let cache = self.http_cache.as_ref().unwrap_or(&fallback_cache);
         let plan = self.weather.plan_fetch(&self.config.weather, cache, force);
         if let WeatherFetchPlan::Fetch { url, cache_key } = plan {

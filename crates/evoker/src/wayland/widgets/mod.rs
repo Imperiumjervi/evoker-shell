@@ -618,7 +618,7 @@ impl WaylandState {
         cur_x: f64,
         cur_y: f64,
     ) -> bool {
-        let Some((drag_kind, start_pos, grab_x, grab_y)) = self.widget_drag else {
+        let Some((drag_kind, _start_pos, grab_x, grab_y)) = self.widget_drag else {
             return false;
         };
         if drag_kind != kind {
@@ -638,8 +638,8 @@ impl WaylandState {
         let (out_w, out_h, top_inset, bottom_inset) = self.widget_output_bounds(output_id);
         let (w, h) = Self::widget_size(kind);
         let next_pos = clamp_widget_pos(
-            start_pos.x.saturating_add(dx),
-            start_pos.y.saturating_add(dy),
+            cur_pos.x.saturating_add(dx),
+            cur_pos.y.saturating_add(dy),
             w,
             h,
             out_w,
@@ -650,6 +650,7 @@ impl WaylandState {
         if next_pos == cur_pos {
             return true;
         }
+        self.widget_drag = Some((kind, next_pos, grab_x, grab_y));
         self.widgets_layout.set(kind, next_pos);
         let layer_opt = match kind {
             WidgetKind::Pomodoro => self

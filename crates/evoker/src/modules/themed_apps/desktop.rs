@@ -16,7 +16,7 @@ use super::generators::{
 
 pub(super) fn signal_proc(signal: &str, name: &str) {
     let _ = Command::new("pkill")
-        .args([signal, name])
+        .args([signal, "-x", name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -61,7 +61,8 @@ pub fn set_btop_enabled(
         write_atomic(&paths.btop_theme(), theme.as_bytes(), false).map_err(|e| e.to_string())?;
         if conf.is_file() {
             backup_once(&conf, &bak, "btop.conf").map_err(|e| e.to_string())?;
-            let orig = fs::read_to_string(&conf).unwrap_or_default();
+            let orig =
+                fs::read_to_string(&conf).map_err(|e| format!("no se pudo leer btop.conf: {e}"))?;
             let patched = patch_btop_conf(&orig, "evoker", "false");
             write_atomic(&conf, patched.as_bytes(), false).map_err(|e| e.to_string())?;
         }

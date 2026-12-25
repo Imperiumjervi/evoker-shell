@@ -26,15 +26,13 @@ impl WaylandState {
     }
 
     pub(super) fn quick_panel_top_margin(&self) -> i32 {
-        if self.bar_visibility.is_visible(BarKind::Top) {
-            i32::from(self.config.bars.height).saturating_add(QUICK_PANEL_TOP_GAP)
-        } else {
-            QUICK_PANEL_TOP_GAP
-        }
+        self.effective_top_bar_inset()
+            .saturating_add(QUICK_PANEL_TOP_GAP)
     }
 
     pub(super) fn caffeine_marker_path(&self) -> PathBuf {
         let runtime_dir = self.paths.as_ref().and_then(|p| p.runtime_dir.as_deref());
+        // SAFETY: `geteuid(2)` has no preconditions and always succeeds.
         #[allow(unsafe_code)]
         let uid = unsafe { libc::geteuid() };
         caffeine_marker_path(runtime_dir, uid)

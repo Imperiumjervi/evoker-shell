@@ -457,6 +457,7 @@ impl WaylandState {
             weather.sync_config(&ctx.config.weather, cache);
         }
 
+        // SAFETY: `geteuid(2)` has no preconditions and always succeeds.
         #[allow(unsafe_code)]
         let uid = unsafe { libc::geteuid() };
         let capture = CaptureController::new(rec_pid_path(

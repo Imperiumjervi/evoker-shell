@@ -56,6 +56,15 @@ impl HttpCache {
         Self { dir, max_bytes }
     }
 
+    /// Creates a no-op in-memory disabled cache (never touches disk or `/tmp`).
+    #[must_use]
+    pub const fn disabled() -> Self {
+        Self {
+            dir: PathBuf::new(),
+            max_bytes: 0,
+        }
+    }
+
     /// Root directory of this cache.
     #[must_use]
     pub fn dir(&self) -> &Path {
@@ -71,6 +80,9 @@ impl HttpCache {
     ///
     /// Expired or corrupt files are removed cleanly and reported as `Ok(None)`.
     pub fn get_at(&self, key: &str, now: SystemTime) -> Result<Option<Vec<u8>>, CacheError> {
+        if self.max_bytes == 0 || self.dir.as_os_str().is_empty() {
+            return Ok(None);
+        }
         let path = self.entry_path(key);
         let bytes = match fs::read(&path) {
             Ok(data) => data,
@@ -112,6 +124,9 @@ impl HttpCache {
         ttl: Duration,
         now: SystemTime,
     ) -> Result<(), CacheError> {
+        if self.max_bytes == 0 || self.dir.as_os_str().is_empty() {
+            return Ok(());
+        }
         let entry_bytes = u64::try_from(HEADER_LEN.saturating_add(body.len())).unwrap_or(u64::MAX);
         if entry_bytes > self.max_bytes {
             return Err(CacheError::EntryTooLarge {

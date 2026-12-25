@@ -19,54 +19,15 @@ impl Config {
         Self::from_toml_str(&content)
     }
 
-    /// Validates, serializes to pretty TOML, and atomically writes `self` to `path`.
-    ///
-    /// Creates missing parent directories, writes into a unique temporary file in the
-    /// same directory, and replaces `path` via `fs::rename`. Invalid configurations are
-    /// rejected before touching the filesystem.
+    /// Validates, serializes to pretty TOML, and atomically writes `self` to `path`
+    /// using a unique `0o600` temporary file (`O_EXCL`), `sync_all`, and `fs::rename`.
     pub fn save_atomic(&self, path: &Path) -> Result<(), ConfigError> {
-        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
         self.validate()?;
         let serialized = toml::to_string_pretty(self)?;
-
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent).map_err(|source| ConfigError::Io {
-                path: parent.to_path_buf(),
-                source,
-            })?;
-        }
-
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let base_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("config.toml");
-        let tmp_name = format!(".{base_name}.{}.{seq}.tmp", std::process::id());
-        let tmp_path = match path.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
-            _ => PathBuf::from(tmp_name),
-        };
-
-        if let Err(source) = fs::write(&tmp_path, serialized.as_bytes()) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(ConfigError::Io {
-                path: tmp_path,
-                source,
-            });
-        }
-
-        if let Err(source) = fs::rename(&tmp_path, path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(ConfigError::Io {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
-
-        Ok(())
+        crate::write_atomic_0600(path, serialized.as_bytes()).map_err(|source| ConfigError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
     }
 
     /// Validates all Etapa 1 ranges and path/string invariants.
@@ -182,6 +143,20 @@ impl Config {
 
         validate_non_empty_field("general.font_primary", &self.general.font_primary)?;
         validate_non_empty_field("general.terminal", &self.general.terminal)?;
+        if self.general.terminal.chars().any(char::is_control)
+            || self.general.terminal.contains('"')
+            || self.general.terminal.contains('\\')
+            || self.general.terminal.contains('{')
+            || self.general.terminal.contains('}')
+            || self.general.terminal.contains(';')
+            || self.general.terminal.contains("//")
+            || self.general.terminal.contains("/*")
+        {
+            return Err(ConfigError::InvalidField {
+                field: "general.terminal",
+                reason: "contains forbidden KDL or control characters",
+            });
+        }
         validate_non_empty_field("wallpaper.dir", &self.wallpaper.dir)?;
         validate_tilde_syntax("general.font_primary", &self.general.font_primary)?;
         validate_tilde_syntax("wallpaper.dir", &self.wallpaper.dir)?;
@@ -440,6 +415,12 @@ fn validate_tilde_syntax(field: &'static str, value: &str) -> Result<(), ConfigE
         return Err(ConfigError::InvalidField {
             field,
             reason: "only `~` and `~/...` tilde syntax is supported",
+        });
+    }
+    if value.starts_with("~//") {
+        return Err(ConfigError::InvalidField {
+            field,
+            reason: "tilde path must not start with `~//`",
         });
     }
     Ok(())
