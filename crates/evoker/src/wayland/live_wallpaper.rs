@@ -300,10 +300,9 @@ impl WaylandState {
                         }
                     }
                     FrameStep::Eof => {
+                        let failed_key = state.live_wp.running.as_ref().map(|r| r.key.clone());
                         state.stop_live_wallpaper(true);
-                        if let Some(ref k) = state.live_wp.running.as_ref().map(|r| r.key.clone()) {
-                            state.live_wp.failed = Some(k.clone());
-                        }
+                        state.live_wp.failed = failed_key;
                         Ok(PostAction::Remove)
                     }
                 }
