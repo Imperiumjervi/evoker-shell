@@ -21,7 +21,7 @@ pub(super) fn draw_centered_text(
     let width = i32::try_from(pixmap.width()).unwrap_or(0);
     let shaped_w = match font_size_px {
         Some(sz) => i32::try_from(text_engine.shape_line_sized(text, sz).width_px).unwrap_or(0),
-        None => i32::try_from(text_engine.shape_line(text).width_px).unwrap_or(0),
+        None => i32::try_from(text_engine.measure_line_width(text)).unwrap_or(0),
     };
     let origin_x = ((width - shaped_w) / 2).max(0);
     match font_size_px {
@@ -207,7 +207,7 @@ pub fn draw_lock_screen(
     );
 
     let badge = visual.badge_label();
-    let badge_w = i32::try_from(text_engine.shape_line(badge).width_px).unwrap_or(0);
+    let badge_w = i32::try_from(text_engine.measure_line_width(badge)).unwrap_or(0);
     let badge_x = content_x
         .saturating_add(i32::try_from(content_w).unwrap_or(0))
         .saturating_sub(badge_w)

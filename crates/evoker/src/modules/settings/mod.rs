@@ -5,6 +5,7 @@
 //! `CAPTURA`, `ENERGÍA`), full mouse + keyboard navigation, inline text editing, atomic
 //! save/reload delegation, and zero timers in rest.
 
+use crate::render::Pixmap;
 use evoker_core::config::{
     AnimationsMode, BarLayout, BarModule, BarStyle, Config, FONT_SIZE_MAX, FONT_SIZE_MIN,
     IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K,
@@ -15,7 +16,6 @@ use evoker_core::config::{
 use evoker_core::i18n::{SettingsKey, TextKey, tr, tr_settings};
 use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;

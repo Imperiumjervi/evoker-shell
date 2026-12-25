@@ -1,8 +1,8 @@
+use crate::render::Pixmap;
 use evoker_core::{
     config::{BarModule, BarStyle},
     palette::Palette,
 };
-use tiny_skia::Pixmap;
 
 use super::{TopHitTarget, TopLayout, TopView, draw};
 use crate::modules::bar_common::{

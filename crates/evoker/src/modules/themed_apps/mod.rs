@@ -5,9 +5,9 @@
 //! 100 % crisp TUI (`r = 0`, `1 px` borders, `JetBrains Mono`, zero idle timers),
 //! `680x448` logical pixels, keyboard (`↑/↓/←/→`, `Enter`/`Space`, `Esc`) and pointer navigable.
 
+use crate::render::Pixmap;
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;

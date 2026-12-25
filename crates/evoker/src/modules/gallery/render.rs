@@ -112,7 +112,7 @@ pub fn draw_gallery(
     let mut right_edge = width.saturating_sub(pad);
     for (target, label, enabled) in buttons {
         let formatted = format!("[ {label} ]");
-        let text_w = text_engine.shape_line(&formatted).width_px;
+        let text_w = text_engine.measure_line_width(&formatted);
         let btn_w = text_w.saturating_add(btn_pad_x.saturating_mul(2));
         if right_edge <= btn_w {
             break;
@@ -245,7 +245,7 @@ pub fn draw_gallery(
             } else {
                 fill_rect(pixmap, img_x, img_y, img_w, img_h, base_palette.chip_bg);
                 let loading = "LOADING...";
-                let lw = text_engine.shape_line(loading).width_px;
+                let lw = text_engine.measure_line_width(loading);
                 let lx =
                     img_x.saturating_add(i32::try_from(img_w.saturating_sub(lw) / 2).unwrap_or(0));
                 let _ = draw_text_in_band(
@@ -368,7 +368,7 @@ pub(super) fn draw_empty_state(
     );
 
     let msg = "NO WALLPAPERS";
-    let msg_w = text_engine.shape_line(msg).width_px;
+    let msg_w = text_engine.measure_line_width(msg);
     let msg_x = box_x.saturating_add(i32::try_from(box_w.saturating_sub(msg_w) / 2).unwrap_or(0));
     let _ = draw_text_in_band(pixmap, text_engine, msg_x, box_y, box_h, msg, palette.muted);
 }

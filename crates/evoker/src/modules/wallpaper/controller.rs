@@ -405,7 +405,7 @@ impl WallpaperController {
                     && let Some((pw, ph)) = entry.effective_physical_size()
                     && let Ok(old_bgra) = cover_resize_bgra(&old_decoded, pw, ph)
                 {
-                    entry.buffers.current_bgra = Some(old_bgra);
+                    entry.buffers.current_bgra = Some(std::sync::Arc::new(old_bgra));
                     entry.buffers.loaded_physical_size = Some((pw, ph));
                 }
             }
@@ -562,7 +562,7 @@ impl WallpaperController {
                             };
                             match resize_res {
                                 Ok(buf) => {
-                                    entry.buffers.current_bgra = Some(buf);
+                                    entry.buffers.current_bgra = Some(std::sync::Arc::new(buf));
                                     entry.buffers.loaded_physical_size =
                                         Some((physical_w, physical_h));
                                     entry.backdrop_dirty = true;

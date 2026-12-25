@@ -38,6 +38,12 @@ impl Redraw {
         self.dirty = true;
     }
 
+    /// Returns `true` when this surface is configured and needs a repaint.
+    #[must_use]
+    pub const fn is_dirty(&self) -> bool {
+        self.dirty && self.size.is_some()
+    }
+
     /// Returns the size to paint (and clears `dirty`) if a redraw is needed.
     pub fn take(&mut self) -> Option<(u32, u32)> {
         if self.dirty {

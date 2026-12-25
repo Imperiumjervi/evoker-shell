@@ -1,15 +1,15 @@
 //! Pixel-format conversion (`RGBA` -> `wl_shm` premultiplied `BGRA`) and alpha compositing.
 
 use evoker_core::palette::Rgb;
-use tiny_skia::{Pixmap, PremultipliedColorU8};
 
-use super::RenderError;
+use super::{Pixmap, PremultipliedColorU8, RenderError};
 
-/// Explicitly converts packed `RGBA` bytes (`[R, G, B, A]`, as stored by `tiny_skia::Pixmap`)
+/// Explicitly converts packed `RGBA` bytes (`[R, G, B, A]`, as stored by `crate::render::Pixmap`)
 /// into Wayland `wl_shm` `Xrgb8888`/`Argb8888` little-endian `BGRA` bytes (`[B, G, R, 0xFF]`)
 /// with zero panics and zero integer overflow.
 ///
 /// Returns the number of converted pixels.
+#[cfg(test)]
 pub fn rgba_to_wl_shm_bgra(src_rgba: &[u8], dst_bgra: &mut [u8]) -> Result<usize, RenderError> {
     let (src_pixels, remainder) = src_rgba.as_chunks::<4>();
     if !remainder.is_empty() {
@@ -63,6 +63,7 @@ pub(super) const fn premultiply_channel(channel: u8, alpha: u8) -> u8 {
 /// - When `preserve_bg` is `Some([bg, surface, chip_bg])` and `alpha < 0xFF`, background pixels
 ///   close to any of the 3 palette surface tones use `alpha`, while high-contrast text, icons,
 ///   and accents smoothly ramp up to `0xFF` so typography stays crisp over translucent glass.
+#[cfg(test)]
 pub fn rgba_to_wl_shm_bgra_alpha(
     src_rgba: &[u8],
     dst_bgra: &mut [u8],
@@ -132,19 +133,82 @@ pub fn rgba_to_wl_shm_bgra_alpha(
     Ok(src_pixels.len())
 }
 
-/// Converts a `tiny_skia::Pixmap` (`RGBA`) into a `wl_shm` `Xrgb8888`/`Argb8888` buffer (`BGRA`, alpha `0xFF`).
+/// Copies a native-`BGRA` [`Pixmap`] directly into a `wl_shm` `Xrgb8888`/`Argb8888` buffer (zero swizzle).
 pub fn pixmap_to_wl_shm_bgra(pixmap: &Pixmap, dst_bgra: &mut [u8]) -> Result<usize, RenderError> {
-    rgba_to_wl_shm_bgra(pixmap.data(), dst_bgra)
+    let src = pixmap.data();
+    if dst_bgra.len() < src.len() {
+        return Err(RenderError::DestinationTooSmall {
+            expected_bytes: src.len(),
+            actual_bytes: dst_bgra.len(),
+        });
+    }
+    dst_bgra[..src.len()].copy_from_slice(src);
+    Ok(pixmap.pixels().len())
 }
 
-/// Converts a `tiny_skia::Pixmap` (`RGBA`) into premultiplied `wl_shm` `ARGB8888` (`BGRA`).
+/// Converts a native-`BGRA` [`Pixmap`] into premultiplied `wl_shm` `ARGB8888` (`BGRA`).
 pub fn pixmap_to_wl_shm_bgra_alpha(
     pixmap: &Pixmap,
     dst_bgra: &mut [u8],
     alpha: u8,
     preserve_bg: Option<[Rgb; 3]>,
 ) -> Result<usize, RenderError> {
-    rgba_to_wl_shm_bgra_alpha(pixmap.data(), dst_bgra, alpha, preserve_bg)
+    if alpha == 0xFF {
+        return pixmap_to_wl_shm_bgra(pixmap, dst_bgra);
+    }
+    let pixels = pixmap.pixels();
+    let expected_bytes = pixels.len().saturating_mul(4);
+    if dst_bgra.len() < expected_bytes {
+        return Err(RenderError::DestinationTooSmall {
+            expected_bytes,
+            actual_bytes: dst_bgra.len(),
+        });
+    }
+    let (dst_pixels, _) = dst_bgra.as_chunks_mut::<4>();
+    match preserve_bg {
+        None => {
+            for (src, dst) in pixels.iter().zip(dst_pixels.iter_mut()) {
+                let b = premultiply_channel(src.blue(), alpha);
+                let g = premultiply_channel(src.green(), alpha);
+                let r = premultiply_channel(src.red(), alpha);
+                *dst = [b, g, r, alpha];
+            }
+        }
+        Some(bg_tones) => {
+            let base = u16::from(alpha);
+            let span = 255u16.saturating_sub(base);
+            for (src, dst) in pixels.iter().zip(dst_pixels.iter_mut()) {
+                let (sr, sg, sb) = (src.red(), src.green(), src.blue());
+                let mut delta = u8::MAX;
+                for tone in bg_tones {
+                    let d = sr
+                        .abs_diff(tone.r)
+                        .max(sg.abs_diff(tone.g))
+                        .max(sb.abs_diff(tone.b));
+                    if d < delta {
+                        delta = d;
+                    }
+                }
+                let px_alpha = if delta <= 18 {
+                    alpha
+                } else if delta >= 84 {
+                    0xFF
+                } else {
+                    let boost = (span.saturating_mul(u16::from(delta - 18))) / 66;
+                    u8::try_from(base.saturating_add(boost)).unwrap_or(0xFF)
+                };
+                if px_alpha == 0xFF {
+                    *dst = [sb, sg, sr, 0xFF];
+                } else {
+                    let b = premultiply_channel(sb, px_alpha);
+                    let g = premultiply_channel(sg, px_alpha);
+                    let r = premultiply_channel(sr, px_alpha);
+                    *dst = [b, g, r, px_alpha];
+                }
+            }
+        }
+    }
+    Ok(pixels.len())
 }
 
 pub fn center_y_in_band(band_y: i32, band_height: u32, content_height: u32) -> i32 {

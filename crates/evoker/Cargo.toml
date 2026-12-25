@@ -20,8 +20,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
 thiserror = { workspace = true }
-tiny-skia = "0.12.0"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
-zbus = { version = "6.7.0", default-features = false, features = ["default-rt", "proxy", "service", "object-manager"] }
+zbus = { version = "6.7.0", default-features = false, features = ["default-rt", "proxy", "service"] }

@@ -8,6 +8,9 @@ impl WaylandState {
         let Some(ref mut popup) = self.media_popup else {
             return Ok(());
         };
+        if !popup.surface.redraw.is_dirty() {
+            return Ok(());
+        }
         let player = self.mpris.active_player();
         let now = Instant::now();
         let position_us = player.map_or(0, |p| p.extrapolated_position_us(now));
@@ -42,6 +45,9 @@ impl WaylandState {
         let Some(ref mut popup) = self.lyrics_popup else {
             return Ok(());
         };
+        if !popup.surface.redraw.is_dirty() {
+            return Ok(());
+        }
         let player = self.mpris.active_player();
         let now = Instant::now();
         let active_line = match (&popup.status, player) {

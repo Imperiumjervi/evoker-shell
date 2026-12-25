@@ -145,6 +145,8 @@ pub(super) async fn run_system_bus_inner(
     // replies cannot fill `max_queued` and stall zbus's socket reader.
     let mut stream = MessageStream::from(&conn);
     let mut buffered_signals: VecDeque<zbus::Message> = VecDeque::new();
+    let mut last_wifi_refresh: Option<std::time::Instant> = None;
+    const WIFI_REFRESH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(500);
 
     loop {
         let item = match next_event(&mut stream, &mut buffered_signals, shutdown).await {
@@ -238,14 +240,18 @@ pub(super) async fn run_system_bus_inner(
                 m.as_str() == "AccessPointAdded" || m.as_str() == "AccessPointRemoved"
             })
         {
-            let status = await_draining(
-                network_manager::read_wifi_status(&conn),
-                &mut stream,
-                &mut buffered_signals,
-            )
-            .await;
-            if !emitter.wifi(status) {
-                break;
+            let now = std::time::Instant::now();
+            if last_wifi_refresh.is_none_or(|t| now.duration_since(t) >= WIFI_REFRESH_DEBOUNCE) {
+                last_wifi_refresh = Some(now);
+                let status = await_draining(
+                    network_manager::read_wifi_status(&conn),
+                    &mut stream,
+                    &mut buffered_signals,
+                )
+                .await;
+                if !emitter.wifi(status) {
+                    break;
+                }
             }
             continue;
         }
@@ -310,14 +316,30 @@ pub(super) async fn run_system_bus_inner(
                 || iface == NM_WIRELESS_IFACE
                 || iface == NM_DEVICE_IFACE)
         {
-            let status = await_draining(
-                network_manager::read_wifi_status(&conn),
-                &mut stream,
-                &mut buffered_signals,
-            )
-            .await;
-            if !emitter.wifi(status) {
-                break;
+            let relevant = changed.keys().any(|k| {
+                matches!(
+                    k.as_str(),
+                    "WirelessEnabled"
+                        | "ActiveAccessPoint"
+                        | "State"
+                        | "ActiveConnections"
+                        | "Connectivity"
+                )
+            });
+            let now = std::time::Instant::now();
+            if relevant
+                && last_wifi_refresh.is_none_or(|t| now.duration_since(t) >= WIFI_REFRESH_DEBOUNCE)
+            {
+                last_wifi_refresh = Some(now);
+                let status = await_draining(
+                    network_manager::read_wifi_status(&conn),
+                    &mut stream,
+                    &mut buffered_signals,
+                )
+                .await;
+                if !emitter.wifi(status) {
+                    break;
+                }
             }
         } else if bt_active && (iface == BLUEZ_ADAPTER_IFACE || iface == BLUEZ_DEVICE_IFACE) {
             if bt_model.apply_properties_changed(&path, &iface, &changed)

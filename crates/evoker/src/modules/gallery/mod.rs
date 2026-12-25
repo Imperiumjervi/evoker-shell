@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::render::{Pixmap, PremultipliedColorU8};
 use evoker_core::config::AnimationsMode;
 use evoker_core::palette::{Palette, Rgb};
 use evoker_core::theme::{ComponentState, Theme};
-use tiny_skia::{Pixmap, PremultipliedColorU8};
 
 use crate::render::{
     ChipColors, TextEngine, draw_chip_label_scaled, draw_text_in_band, fill_rect,

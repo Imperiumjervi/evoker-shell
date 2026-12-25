@@ -3,10 +3,10 @@
 
 use std::time::{Duration, Instant};
 
+use crate::render::Pixmap;
 use evoker_core::ipc::PowerProfileKind;
 use evoker_core::palette::{Palette, Rgb};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;

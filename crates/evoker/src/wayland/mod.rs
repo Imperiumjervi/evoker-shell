@@ -48,6 +48,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::render::Pixmap;
 use calloop::{
     Interest, LoopHandle, Mode, PostAction, RegistrationToken,
     channel::Event as ChannelEvent,
@@ -113,7 +114,6 @@ use smithay_client_toolkit::{
     },
     shm::{Shm, ShmHandler},
 };
-use tiny_skia::Pixmap;
 use wayland_protocols::{
     ext::{
         data_control::v1::client::{

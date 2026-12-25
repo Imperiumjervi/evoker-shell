@@ -14,6 +14,12 @@ pub(in crate::wayland) struct AiWidgetSlot {
 
 impl WaylandState {
     pub(in crate::wayland) fn draw_ai_widget_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let Some(ref w) = self.ai_widget.surface else {
+            return Ok(());
+        };
+        if !w.surface.redraw.is_dirty() {
+            return Ok(());
+        }
         let opacity = self.widgets_opacity();
         let has_api_key = resolve_api_key(&self.config.ai).is_some();
         let model_label = self.config.ai.effective_model().to_owned();

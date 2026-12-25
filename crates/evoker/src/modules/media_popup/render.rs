@@ -69,7 +69,7 @@ pub fn draw_media_popup(
         }
         None => "VACÍO".to_owned(),
     };
-    let tag_w = i32::try_from(text_engine.shape_line(&right_tag).width_px).unwrap_or(0);
+    let tag_w = i32::try_from(text_engine.measure_line_width(&right_tag)).unwrap_or(0);
     let tag_x = i32::try_from(width)
         .unwrap_or(0)
         .saturating_sub(border_i)
@@ -140,7 +140,7 @@ pub fn draw_media_popup(
         blit_cover_centered(pixmap, content_x, content_top, cover_box, cover);
     } else {
         let note_label = "[ NO ART ]";
-        let note_w = i32::try_from(text_engine.shape_line(note_label).width_px).unwrap_or(0);
+        let note_w = i32::try_from(text_engine.measure_line_width(note_label)).unwrap_or(0);
         let note_x = content_x
             .saturating_add((i32::try_from(cover_box).unwrap_or(0).saturating_sub(note_w)) / 2);
         let _ = draw_text_in_band(
@@ -236,8 +236,8 @@ pub fn draw_media_popup(
         .length_us
         .filter(|&l| l > 0)
         .map_or_else(|| "--:--".to_owned(), format_duration_mmss);
-    let pos_w = i32::try_from(text_engine.shape_line(&pos_text).width_px).unwrap_or(34);
-    let len_w = i32::try_from(text_engine.shape_line(&len_text).width_px).unwrap_or(34);
+    let pos_w = i32::try_from(text_engine.measure_line_width(&pos_text)).unwrap_or(34);
+    let len_w = i32::try_from(text_engine.measure_line_width(&len_text)).unwrap_or(34);
 
     let _ = draw_text_in_band(
         pixmap,
@@ -373,7 +373,7 @@ pub fn draw_media_popup(
             fill_rect(pixmap, cur_x, under_y, btn_w, underline_h, palette.accent1);
         }
 
-        let lbl_w = i32::try_from(text_engine.shape_line(label).width_px).unwrap_or(0);
+        let lbl_w = i32::try_from(text_engine.measure_line_width(label)).unwrap_or(0);
         let lbl_x = cur_x
             .saturating_add((i32::try_from(btn_w).unwrap_or(0).saturating_sub(lbl_w)) / 2)
             .max(cur_x.saturating_add(border_i));
@@ -441,7 +441,7 @@ pub(super) fn blit_cover_centered(
 ) {
     let dst_w = pixmap.width();
     let dst_h = pixmap.height();
-    let dst = pixmap.data_mut();
+    let dst_pixels = pixmap.pixels_mut();
 
     let draw_w = cover.width.min(box_px);
     let draw_h = cover.height.min(box_px);
@@ -471,10 +471,13 @@ pub(super) fn blit_cover_centered(
                 break;
             }
             let src_idx = ((sy as usize) * (cover.width as usize) + (sx as usize)) * 4;
-            let dst_idx = ((dy_u as usize) * (dst_w as usize) + (dx_u as usize)) * 4;
-            if src_idx + 3 >= cover.premul_rgba.len() || dst_idx + 3 >= dst.len() {
+            let dst_idx = (dy_u as usize) * (dst_w as usize) + (dx_u as usize);
+            if src_idx + 3 >= cover.premul_rgba.len() {
                 continue;
             }
+            let Some(slot) = dst_pixels.get_mut(dst_idx) else {
+                continue;
+            };
             let sr = u16::from(cover.premul_rgba[src_idx]);
             let sg = u16::from(cover.premul_rgba[src_idx + 1]);
             let sb = u16::from(cover.premul_rgba[src_idx + 2]);
@@ -482,16 +485,15 @@ pub(super) fn blit_cover_centered(
             let inv_a = 255u16.saturating_sub(sa);
 
             // Porter-Duff source-over onto opaque destination; result alpha stays 255.
-            dst[dst_idx] =
-                u8::try_from((sr + (u16::from(dst[dst_idx]) * inv_a + 127) / 255).min(255))
-                    .unwrap_or(255);
-            dst[dst_idx + 1] =
-                u8::try_from((sg + (u16::from(dst[dst_idx + 1]) * inv_a + 127) / 255).min(255))
-                    .unwrap_or(255);
-            dst[dst_idx + 2] =
-                u8::try_from((sb + (u16::from(dst[dst_idx + 2]) * inv_a + 127) / 255).min(255))
-                    .unwrap_or(255);
-            dst[dst_idx + 3] = 255;
+            let r = u8::try_from((sr + (u16::from(slot.red()) * inv_a + 127) / 255).min(255))
+                .unwrap_or(255);
+            let g = u8::try_from((sg + (u16::from(slot.green()) * inv_a + 127) / 255).min(255))
+                .unwrap_or(255);
+            let b = u8::try_from((sb + (u16::from(slot.blue()) * inv_a + 127) / 255).min(255))
+                .unwrap_or(255);
+            if let Some(px) = crate::render::PremultipliedColorU8::from_rgba(r, g, b, 255) {
+                *slot = px;
+            }
         }
     }
 }

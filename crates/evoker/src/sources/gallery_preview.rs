@@ -19,13 +19,13 @@ use crate::sources::thumbs::trim_allocator_heap;
 /// Half-width of the pre-scaled full-resolution gallery cache (`selected ± 1` -> at most 3 items).
 pub const PREFETCH_RADIUS: usize = 1;
 
-/// Physical BGRA buffer pre-scaled for one connected Wayland output.
+/// Physical BGRA buffer pre-scaled for one connected Wayland output (`Arc`-shared, zero deep clones).
 #[derive(Debug, Clone)]
 pub struct PreparedOutputBgra {
     pub output_id: u64,
     pub width: u32,
     pub height: u32,
-    pub bgra: Vec<u8>,
+    pub bgra: Arc<Vec<u8>>,
 }
 
 /// Full-resolution pre-scaled wallpaper delivered off-thread to `evoker:gallery`.
@@ -100,7 +100,7 @@ pub fn prepare_wallpaper_for_outputs(
                 output_id,
                 width,
                 height,
-                bgra,
+                bgra: Arc::new(bgra),
             });
         }
     }

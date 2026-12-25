@@ -79,7 +79,7 @@ pub fn draw_settings(
     } else {
         tr(TextKey::HintDefault)
     };
-    let hint_w = i32::try_from(text_engine.shape_line(hint).width_px).unwrap_or(0);
+    let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
     let hint_x = content_x
         .saturating_add(i32::try_from(content_w).unwrap_or(0))
         .saturating_sub(hint_w);

@@ -5,10 +5,10 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use crate::render::Pixmap;
 use evoker_core::i18n::{TextKey, active_lang, month_short, tr, weekday_full};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{
     TextEngine, draw_text_in_band, draw_text_in_band_sized, fill_rect, stroke_rect_border,

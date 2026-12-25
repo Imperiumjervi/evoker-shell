@@ -2,13 +2,13 @@
 //! inspired by Dux Shell / DankMaterialShell: proportional draggable mini-monitors on a TUI grid
 //! canvas with magnetic edge snapping, scale, rotation, power toggle, and live Niri application.
 
+use crate::render::Pixmap;
 use evoker_core::config::{
     MonitorConfig, OUTPUT_SCALE_PCT_MAX, OUTPUT_SCALE_PCT_MIN, OUTPUT_SCALE_PCT_STEP,
     OutputTransform,
 };
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, StateColors, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::system_manager::DetectedOutput;

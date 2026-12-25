@@ -4,11 +4,11 @@
 //! navigation (`h/l`, arrows, `PgUp/PgDn`, `t` today, `r` refresh weather, `Esc`) and `wl_pointer`
 //! support.
 
+use crate::render::Pixmap;
 use evoker_core::calendar::{CalendarDate, CalendarMonth, MonthGrid};
 use evoker_core::config::FirstWeekday;
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;

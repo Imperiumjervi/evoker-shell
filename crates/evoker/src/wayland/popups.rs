@@ -8,6 +8,9 @@ impl WaylandState {
         let Some(ref mut popup) = self.calendar_popup else {
             return Ok(());
         };
+        if !popup.surface.redraw.is_dirty() {
+            return Ok(());
+        }
         let (line1, line2) = self.weather.popup_lines(&self.config.weather);
         let can_refresh = self.config.weather.enabled
             && !is_unset_location(self.config.weather.latitude, self.config.weather.longitude);

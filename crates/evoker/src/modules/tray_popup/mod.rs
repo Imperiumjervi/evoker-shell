@@ -3,9 +3,9 @@
 //! 1. `[ TRAY · <APP> ]` — `com.canonical.dbusmenu` contextual menu.
 //! 2. `[ TRAY · +N OCULTOS ]` — overflow tray items list.
 
+use crate::render::Pixmap;
 use evoker_core::palette::{Palette, Rgb};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{
     TextEngine, composite_opaque_pixel, draw_text_in_band, fill_rect, stroke_rect_border,

@@ -1,6 +1,6 @@
+use crate::render::Pixmap;
 use evoker_core::config::SystemConfig;
 use evoker_core::palette::Palette;
-use tiny_skia::Pixmap;
 
 use super::*;
 use crate::sources::niri_binds_parser::DiscoveredBind;

@@ -1,11 +1,11 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::render::Pixmap;
 use evoker_core::{
     config::{WidgetKind, WidgetsConfig},
     palette::Palette,
 };
-use tiny_skia::Pixmap;
 
 use crate::modules::bar_common::test_support::{assert_opaque, engine};
 use crate::sources::mpris::PlaybackStatus;

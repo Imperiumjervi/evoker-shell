@@ -155,7 +155,8 @@ pub struct NiriState {
 }
 
 impl NiriState {
-    /// Applies one JSON line. Unknown events are ignored; returns whether state changed.
+    /// Applies one JSON line. Unknown events are ignored; returns whether state changed
+    /// without cloning `workspaces` or `windows`.
     ///
     /// # Errors
     /// Returns the JSON error for malformed lines (state is left untouched).
@@ -164,94 +165,141 @@ impl NiriState {
         let Some((key, payload)) = value.as_object().and_then(|o| o.iter().next()) else {
             return Ok(false);
         };
-        let before = self.clone();
-        self.apply_event(key, payload);
-        Ok(*self != before)
+        Ok(self.apply_event(key, payload))
     }
 
-    fn apply_event(&mut self, key: &str, payload: &Value) {
+    fn apply_event(&mut self, key: &str, payload: &Value) -> bool {
         match key {
             "WorkspacesChanged" => {
-                if let Ok(p) = WorkspacesChanged::deserialize(payload) {
+                if let Ok(p) = WorkspacesChanged::deserialize(payload)
+                    && self.workspaces != p.workspaces
+                {
                     self.workspaces = p.workspaces;
+                    return true;
                 }
+                false
             }
             "WindowsChanged" => {
-                if let Ok(p) = WindowsChanged::deserialize(payload) {
+                if let Ok(p) = WindowsChanged::deserialize(payload)
+                    && self.windows != p.windows
+                {
                     self.windows = p.windows;
+                    return true;
                 }
+                false
             }
             "WorkspaceActivated" => {
                 if let Ok(p) = WorkspaceActivated::deserialize(payload) {
-                    self.activate_workspace(p.id, p.focused);
+                    return self.activate_workspace(p.id, p.focused);
                 }
+                false
             }
             // Windows are resolved by `workspace_id`; nothing to store.
-            "WorkspaceActiveWindowChanged" => {}
+            "WorkspaceActiveWindowChanged" => false,
             "WorkspaceUrgencyChanged" => {
                 if let Ok(p) = WorkspaceUrgencyChanged::deserialize(payload)
                     && let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == p.id)
+                    && ws.is_urgent != p.urgent
                 {
                     ws.is_urgent = p.urgent;
+                    return true;
                 }
+                false
             }
             "WindowOpenedOrChanged" => {
                 if let Ok(p) = WindowOpenedOrChanged::deserialize(payload) {
-                    self.upsert_window(p.window);
+                    return self.upsert_window(p.window);
                 }
+                false
             }
             "WindowClosed" => {
                 if let Ok(p) = WindowClosed::deserialize(payload) {
+                    let prev_len = self.windows.len();
                     self.windows.retain(|w| w.id != p.id);
+                    return self.windows.len() != prev_len;
                 }
+                false
             }
             "WindowFocusChanged" => {
                 if let Ok(p) = WindowFocusChanged::deserialize(payload) {
+                    let mut changed = false;
                     for w in &mut self.windows {
-                        w.is_focused = Some(w.id) == p.id;
+                        let next = Some(w.id) == p.id;
+                        if w.is_focused != next {
+                            w.is_focused = next;
+                            changed = true;
+                        }
                     }
+                    return changed;
                 }
+                false
             }
             "WindowUrgencyChanged" => {
                 if let Ok(p) = WindowUrgencyChanged::deserialize(payload)
                     && let Some(w) = self.windows.iter_mut().find(|w| w.id == p.id)
+                    && w.is_urgent != p.urgent
                 {
                     w.is_urgent = p.urgent;
+                    return true;
                 }
+                false
             }
-            _ => {}
+            _ => false,
         }
     }
 
-    fn activate_workspace(&mut self, id: u64, focused: bool) {
+    fn activate_workspace(&mut self, id: u64, focused: bool) -> bool {
         let Some(output) = self
             .workspaces
             .iter()
             .find(|w| w.id == id)
             .map(|w| w.output.clone())
         else {
-            return;
+            return false;
         };
+        let mut changed = false;
         for ws in &mut self.workspaces {
             if ws.output == output {
-                ws.is_active = ws.id == id;
+                let next_active = ws.id == id;
+                if ws.is_active != next_active {
+                    ws.is_active = next_active;
+                    changed = true;
+                }
             }
             if focused {
-                ws.is_focused = ws.id == id;
+                let next_focused = ws.id == id;
+                if ws.is_focused != next_focused {
+                    ws.is_focused = next_focused;
+                    changed = true;
+                }
             }
         }
+        changed
     }
 
-    fn upsert_window(&mut self, window: Window) {
+    fn upsert_window(&mut self, window: Window) -> bool {
+        let mut changed = false;
         if window.is_focused {
             for w in &mut self.windows {
-                w.is_focused = false;
+                if w.id != window.id && w.is_focused {
+                    w.is_focused = false;
+                    changed = true;
+                }
             }
         }
         match self.windows.iter_mut().find(|w| w.id == window.id) {
-            Some(slot) => *slot = window,
-            None => self.windows.push(window),
+            Some(slot) => {
+                if *slot != window {
+                    *slot = window;
+                    changed = true;
+                }
+            }
+            None => {
+                self.windows.push(window);
+                changed = true;
+            }
         }
+        changed
     }
 
     /// Name of the output holding the focused workspace.

@@ -12,7 +12,9 @@ use crate::sources::mpris::format_duration_mmss;
 impl WaylandState {
     pub(super) fn draw_widgets_if_dirty(&mut self) -> Result<(), WaylandError> {
         let opacity = self.widgets_opacity();
-        if let Some(ref mut w) = self.pomodoro_widget {
+        if let Some(ref mut w) = self.pomodoro_widget
+            && w.surface.redraw.is_dirty()
+        {
             let state = &self.pomodoro_state;
             Self::paint_overlay_surface(
                 &self.compositor,
@@ -30,7 +32,9 @@ impl WaylandState {
                 },
             )?;
         }
-        if let Some(ref mut w) = self.notes_widget {
+        if let Some(ref mut w) = self.notes_widget
+            && w.surface.redraw.is_dirty()
+        {
             let state = &self.notes_state;
             Self::paint_overlay_surface(
                 &self.compositor,
@@ -48,7 +52,9 @@ impl WaylandState {
                 },
             )?;
         }
-        if let Some(ref mut w) = self.ping_widget {
+        if let Some(ref mut w) = self.ping_widget
+            && w.surface.redraw.is_dirty()
+        {
             let state = &self.ping_state;
             Self::paint_overlay_surface(
                 &self.compositor,
@@ -66,7 +72,9 @@ impl WaylandState {
                 },
             )?;
         }
-        if let Some(ref mut w) = self.now_playing_widget {
+        if let Some(ref mut w) = self.now_playing_widget
+            && w.surface.redraw.is_dirty()
+        {
             let now = Instant::now();
             let view = if let Some(player) = self.mpris.active_player() {
                 let title = if player.metadata.title.is_empty() {
@@ -123,7 +131,9 @@ impl WaylandState {
                 },
             )?;
         }
-        if let Some(ref mut w) = self.clock_widget {
+        if let Some(ref mut w) = self.clock_widget
+            && w.surface.redraw.is_dirty()
+        {
             let weather = self.weather.bar_label(&self.config.weather);
             let view = ClockWidgetView::from_local_now(weather.as_deref(), self.clock_hovered);
             Self::paint_overlay_surface(
@@ -142,7 +152,9 @@ impl WaylandState {
                 },
             )?;
         }
-        if let Some(ref mut w) = self.system_widget {
+        if let Some(ref mut w) = self.system_widget
+            && w.surface.redraw.is_dirty()
+        {
             let view = SystemWidgetView::from_live_labels(
                 self.metrics.label(),
                 self.metrics.last_ram_percent(),
@@ -167,7 +179,9 @@ impl WaylandState {
                 },
             )?;
         }
-        if let Some(ref mut w) = self.weather_widget {
+        if let Some(ref mut w) = self.weather_widget
+            && w.surface.redraw.is_dirty()
+        {
             let (line1, line2) = self.weather.popup_lines(&self.config.weather);
             let can_refresh = self.config.weather.enabled
                 && !is_unset_location(self.config.weather.latitude, self.config.weather.longitude);
@@ -208,7 +222,9 @@ impl WaylandState {
                 },
             )?;
         }
-        if let Some(ref mut w) = self.calendar_widget {
+        if let Some(ref mut w) = self.calendar_widget
+            && w.surface.redraw.is_dirty()
+        {
             self.calendar_widget_state
                 .sync_today(Self::today_local_date(), self.config.calendar.first_weekday);
             let state = self.calendar_widget_state;
@@ -228,7 +244,9 @@ impl WaylandState {
                 },
             )?;
         }
-        if let Some(ref mut w) = self.clipboard_widget {
+        if let Some(ref mut w) = self.clipboard_widget
+            && w.surface.redraw.is_dirty()
+        {
             let snap = self.clipboard_history.snapshot();
             let total_count = snap.len();
             let entries: Vec<String> = snap.into_iter().take(CLIPBOARD_WIDGET_MAX_ITEMS).collect();

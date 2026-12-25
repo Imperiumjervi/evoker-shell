@@ -188,7 +188,38 @@ fn chip_formatting_and_verification_bar_remain_fully_opaque() {
         Err(err) => panic!("pixmap allocation failed: {err}"),
     };
 
-    draw_verification_bar(&mut pixmap, &mut engine, &palette);
+    let draw_sample = |pm: &mut Pixmap, eng: &mut TextEngine, pal: &Palette, sc: ScaleFactor| {
+        fill_rect(pm, 0, 0, pm.width(), pm.height(), pal.surface);
+        stroke_rect_border(
+            pm,
+            0,
+            0,
+            pm.width(),
+            pm.height(),
+            sc.border_width_px(),
+            pal.border,
+        );
+        let cw = draw_chip_label_scaled(
+            pm,
+            eng,
+            (sc.snap_px(6.0).max(0), sc.snap_px(3.0).max(0)),
+            pm.height().saturating_sub(6).max(1),
+            "EVOKER",
+            ChipColors::from_palette(pal),
+            sc,
+        );
+        let _ = draw_text_in_band(
+            pm,
+            eng,
+            i32::try_from(cw).unwrap_or(0) + 16,
+            0,
+            pm.height(),
+            "TUI READY </3",
+            pal.fg,
+        );
+    };
+
+    draw_sample(&mut pixmap, &mut engine, &palette, ScaleFactor::default());
 
     // Every pixel must stay 100 % opaque (`alpha == 0xFF`) and top-left corner must be border color.
     assert_eq!(
@@ -216,7 +247,7 @@ fn chip_formatting_and_verification_bar_remain_fully_opaque() {
             Ok(p) => p,
             Err(err) => panic!("scaled pixmap allocation failed: {err}"),
         };
-        draw_verification_bar_scaled(&mut scaled_pm, &mut engine, &palette, scale);
+        draw_sample(&mut scaled_pm, &mut engine, &palette, scale);
         assert_eq!(
             pixel_rgba(&scaled_pm, 0, 0),
             [palette.border.r, palette.border.g, palette.border.b, 0xFF]

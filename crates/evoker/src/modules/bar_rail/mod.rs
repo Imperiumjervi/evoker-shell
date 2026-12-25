@@ -7,12 +7,12 @@
 mod tests;
 mod top_stack;
 
+use crate::render::Pixmap;
 use evoker_core::{
     config::BarModule,
     palette::{Palette, Rgb},
     theme::{ComponentState, SemanticColors, Theme, contrast_fg_on},
 };
-use tiny_skia::Pixmap;
 
 use crate::modules::bar_top::{TopHitRegion, TopHitTarget, TopLayout, TopView};
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
@@ -108,7 +108,7 @@ pub(super) fn draw_rail_cell(
         };
         fill_rect(pixmap, ax, y, bar_w, h, acol);
     }
-    let shaped_w = text.shape_line(label).width_px;
+    let shaped_w = text.measure_line_width(label);
     let tx = x.saturating_add(i32::try_from(w.saturating_sub(shaped_w) / 2).unwrap_or(0));
     let _ = draw_text_in_band(pixmap, text, tx, y, h, label, style.fg);
 }
@@ -631,7 +631,7 @@ pub fn draw(
             let cl_i = i32::try_from(clock_line_h).unwrap_or(15);
             for (line, fg) in [(&hh, palette.fg), (&mm, palette.accent1)] {
                 if !line.is_empty() {
-                    let lw = text.shape_line(line).width_px;
+                    let lw = text.measure_line_width(line);
                     let tx = cell_x
                         .saturating_add(i32::try_from(cell_w.saturating_sub(lw) / 2).unwrap_or(0));
                     let _ = draw_text_in_band(pixmap, text, tx, cy, clock_line_h, line, fg);
@@ -640,7 +640,7 @@ pub fn draw(
             }
             if let Some(ref d) = date {
                 let dshort = compact_rail_text(d, 5);
-                let lw = text.shape_line(&dshort).width_px;
+                let lw = text.measure_line_width(&dshort);
                 let tx = cell_x
                     .saturating_add(i32::try_from(cell_w.saturating_sub(lw) / 2).unwrap_or(0));
                 let _ =
@@ -649,7 +649,7 @@ pub fn draw(
             }
             if let Some(w_str) = view.weather {
                 let temp = w_str.split_whitespace().next().unwrap_or(w_str);
-                let lw = text.shape_line(temp).width_px;
+                let lw = text.measure_line_width(temp);
                 let tx = cell_x
                     .saturating_add(i32::try_from(cell_w.saturating_sub(lw) / 2).unwrap_or(0));
                 let _ = draw_text_in_band(pixmap, text, tx, cy, clock_line_h, temp, semantic.warn);

@@ -183,7 +183,7 @@ pub fn draw_now_playing_widget(
         let _ = draw_text_in_band(pixmap, text, inner_x, y, ts_hu, elapsed, palette.accent1);
     }
     if let Some(ref dur) = view.duration_label {
-        let dw = i32::try_from(text.shape_line(dur).width_px).unwrap_or(0);
+        let dw = i32::try_from(text.measure_line_width(dur)).unwrap_or(0);
         let dx = inner_x.saturating_add(inner_w).saturating_sub(dw);
         let _ = draw_text_in_band(pixmap, text, dx, y, ts_hu, dur, palette.muted);
     }

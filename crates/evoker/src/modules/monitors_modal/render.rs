@@ -84,7 +84,7 @@ pub fn draw_monitors_modal(
     } else {
         "ARRASTRA PARA ACOMODAR  ESC CERRAR"
     };
-    let hint_w = i32::try_from(text_engine.shape_line(hint).width_px).unwrap_or(0);
+    let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
     let hint_x = content_x
         .saturating_add(i32::try_from(content_w).unwrap_or(0))
         .saturating_sub(hint_w)
@@ -142,7 +142,7 @@ pub fn draw_monitors_modal(
 
     if state.monitors().is_empty() {
         let msg = "Sin monitores detectados por Niri";
-        let mw = i32::try_from(text_engine.shape_line(msg).width_px).unwrap_or(0);
+        let mw = i32::try_from(text_engine.measure_line_width(msg)).unwrap_or(0);
         let mx = content_x.saturating_add((i32::try_from(content_w).unwrap_or(0) - mw) / 2);
         let _ = draw_text_in_band(
             pixmap,
@@ -511,7 +511,7 @@ fn draw_btn(
     let (x, y, w, h) = rect;
     fill_rect(pixmap, x, y, w, h, colors.bg);
     stroke_rect_border(pixmap, x, y, w, h, border_px, colors.border);
-    let tw = i32::try_from(text_engine.shape_line(label).width_px).unwrap_or(0);
+    let tw = i32::try_from(text_engine.measure_line_width(label)).unwrap_or(0);
     let tx = x.saturating_add((i32::try_from(w).unwrap_or(0).saturating_sub(tw)) / 2);
     let _ = draw_text_in_band(pixmap, text_engine, tx.max(x), y, h, label, colors.fg);
     layout

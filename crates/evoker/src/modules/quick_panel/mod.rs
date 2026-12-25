@@ -9,11 +9,11 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::render::Pixmap;
 use evoker_core::i18n::{TextKey, tr};
 use evoker_core::ipc::PowerProfileKind;
 use evoker_core::palette::{Palette, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::bluez::{BluetoothSnapshot, BluetoothState};

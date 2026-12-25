@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
+use crate::render::Pixmap;
 use calloop::channel::Sender;
 use evoker_core::{
     config::{WidgetKind, WidgetsConfig},
@@ -18,7 +19,6 @@ use evoker_core::{
     theme::{ComponentState, Theme},
 };
 use serde::{Deserialize, Serialize};
-use tiny_skia::Pixmap;
 
 use crate::modules::bar_common::Painter;
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};

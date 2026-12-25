@@ -1,11 +1,11 @@
 //! Top stack (launcher, workspaces, active apps) and vertical system tray grid for rails.
 
+use crate::render::Pixmap;
 use evoker_core::{
     config::BarModule,
     palette::{Palette, Rgb},
     theme::SemanticColors,
 };
-use tiny_skia::Pixmap;
 
 use super::{
     RailCellStyle, RailExtras, RailOptions, compact_rail_text, draw_horizontal_divider,
@@ -142,7 +142,7 @@ pub(super) fn draw_rail_tray(
                 draw_icon_mask(pixmap, ix, iy, icon_u, mask, fg);
             } else {
                 let badge = compact_rail_text(&item.badge, 2);
-                let bw = text.shape_line(&badge).width_px;
+                let bw = text.measure_line_width(&badge);
                 let bx =
                     tx.saturating_add(i32::try_from(col_w.saturating_sub(bw) / 2).unwrap_or(0));
                 let _ = draw_text_in_band(pixmap, text, bx, y, tile_h, &badge, fg);

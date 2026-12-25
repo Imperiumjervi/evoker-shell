@@ -144,7 +144,7 @@ pub fn draw_calendar_widget(
     let wd_h = u32::try_from(scale.snap_px(15.0).max(12)).unwrap_or(15);
     for (col, hdr) in grid.headers.iter().enumerate() {
         let cx = inner_x.saturating_add(i32::try_from(col).unwrap_or(0).saturating_mul(col_w));
-        let hw = i32::try_from(text.shape_line(hdr).width_px).unwrap_or(0);
+        let hw = i32::try_from(text.measure_line_width(hdr)).unwrap_or(0);
         let tx = cx.saturating_add((col_w - hw) / 2);
         let _ = draw_text_in_band(pixmap, text, tx, y, wd_h, hdr, palette.accent1);
     }
@@ -169,7 +169,7 @@ pub fn draw_calendar_widget(
             } else {
                 palette.muted
             };
-            let dw = i32::try_from(text.shape_line(&day_str).width_px).unwrap_or(0);
+            let dw = i32::try_from(text.measure_line_width(&day_str)).unwrap_or(0);
             let tx = cx.saturating_add((col_w - dw) / 2);
             let _ = draw_text_in_band(pixmap, text, tx, ry, cell_h, &day_str, fg);
         }

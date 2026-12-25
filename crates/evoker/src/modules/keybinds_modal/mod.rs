@@ -4,10 +4,10 @@
 //! bind discovered from `~/.config/niri/config.kdl` & included `.kdl` files, with `[+ NUEVO ATAJO]`
 //! custom shortcut creation, inline 3-field editing, search, category filters, and atomic Niri sync.
 
+use crate::render::Pixmap;
 use evoker_core::config::{CustomBindConfig, SystemConfig};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::niri_binds_parser::DiscoveredBind;

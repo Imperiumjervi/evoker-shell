@@ -225,11 +225,7 @@ impl OutputTracker {
         } else {
             ScaleFactor::from_integer(integer_scale)
         };
-        let _ = self.on_output_updated(id, name, next_scale, logical_size);
-        OutputAction::RedrawSurface {
-            id,
-            scale: next_scale,
-        }
+        self.on_output_updated(id, name, next_scale, logical_size)
     }
 
     /// Applies an integer `wl_surface` buffer scale update if fractional scaling is not active.

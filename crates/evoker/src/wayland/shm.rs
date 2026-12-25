@@ -1,12 +1,12 @@
 //! `wl_shm` helpers: pure buffer filling plus a thin `SlotPool` wrapper.
 
+use crate::render::Pixmap;
 use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 use smithay_client_toolkit::reexports::client::protocol::{wl_shm, wl_surface::WlSurface};
 use smithay_client_toolkit::shm::{
     Shm,
     slot::{Buffer, CreateBufferError, SlotPool},
 };
-use tiny_skia::Pixmap;
 
 use crate::render::{
     RenderError, image::blend_bgra, pixmap_to_wl_shm_bgra, pixmap_to_wl_shm_bgra_alpha,
@@ -389,6 +389,10 @@ impl ShmCanvas {
             .as_ref()
             .is_none_or(|r| r.width != width || r.height != height);
         if needs_ring {
+            // Release any large static wallpaper SlotPool (8–33 MiB) while streaming via `live_ring`.
+            if let Ok(tiny_pool) = SlotPool::new(INITIAL_POOL_BYTES, &self.shm) {
+                self.pool = tiny_pool;
+            }
             let total_bytes = layout
                 .len
                 .checked_mul(2)

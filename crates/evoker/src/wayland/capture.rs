@@ -16,10 +16,16 @@ impl WaylandState {
         }
     }
 
-    pub(super) fn mark_all_bars_dirty(&mut self) {
+    /// Marks only horizontal/vertical bar surfaces dirty (avoids repainting widgets/modals on focus/tick).
+    pub(super) fn mark_bars_dirty(&mut self) {
         for entry in self.surfaces.values_mut() {
             entry.redraw.mark_dirty();
         }
+    }
+
+    /// Marks bars, overlays, widgets, and active lockscreen surfaces dirty (palette/language/reload).
+    pub(super) fn mark_all_bars_dirty(&mut self) {
+        self.mark_bars_dirty();
         self.mark_all_overlays_dirty();
         if let Some(ref mut lock) = self.session_lock {
             for entry in lock.surfaces.values_mut() {

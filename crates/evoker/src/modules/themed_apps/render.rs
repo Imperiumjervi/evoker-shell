@@ -96,7 +96,7 @@ pub fn draw_themed_apps(
         THEMED_APPS_TOTAL,
         tr(TextKey::AppsClose),
     );
-    let counter_w = i32::try_from(text_engine.shape_line(&counter).width_px).unwrap_or(0);
+    let counter_w = i32::try_from(text_engine.measure_line_width(&counter)).unwrap_or(0);
     let counter_x = content_x
         .saturating_add(i32::try_from(content_w).unwrap_or(0))
         .saturating_sub(counter_w)
@@ -375,7 +375,7 @@ fn draw_tile(
     stroke_rect_border(
         pixmap, badge_x, badge_y, badge_w, badge_h, border_px, badge_brd,
     );
-    let btw = i32::try_from(text_engine.shape_line(&badge_text).width_px).unwrap_or(0);
+    let btw = i32::try_from(text_engine.measure_line_width(&badge_text)).unwrap_or(0);
     let btx = badge_x.saturating_add((badge_w_i.saturating_sub(btw)) / 2);
     let _ = draw_text_in_band(
         pixmap,
@@ -420,7 +420,7 @@ fn draw_button(
     let (x, y, w, h) = rect;
     fill_rect(pixmap, x, y, w, h, colors.bg);
     stroke_rect_border(pixmap, x, y, w, h, border_px, colors.border);
-    let tw = i32::try_from(text_engine.shape_line(label).width_px).unwrap_or(0);
+    let tw = i32::try_from(text_engine.measure_line_width(label)).unwrap_or(0);
     let tx = x.saturating_add((i32::try_from(w).unwrap_or(0).saturating_sub(tw)) / 2);
     let _ = draw_text_in_band(pixmap, text_engine, tx.max(x), y, h, label, colors.fg);
 }

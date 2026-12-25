@@ -145,7 +145,7 @@ pub fn draw_launcher(
     });
 
     let count_text = format!("{}", state.match_count());
-    let count_w = text_engine.shape_line(&count_text).width_px;
+    let count_w = text_engine.measure_line_width(&count_text);
     let count_x = i32::try_from(width.saturating_sub(count_w).saturating_sub(pad)).unwrap_or(0);
     let _ = draw_text_in_band(
         pixmap,
@@ -245,7 +245,7 @@ pub fn draw_launcher(
         } else {
             EMPTY_MATCHES_LABEL
         };
-        let msg_w = text_engine.shape_line(empty_label).width_px;
+        let msg_w = text_engine.measure_line_width(empty_label);
         let msg_x = i32::try_from(width.saturating_sub(msg_w) / 2).unwrap_or(pad_i);
         let _ = draw_text_in_band(
             pixmap,
@@ -555,7 +555,7 @@ pub fn draw_launcher(
                     target: LauncherHitTarget::Item(pos),
                 });
 
-                let glyph_w = text_engine.shape_line(item.glyph).width_px;
+                let glyph_w = text_engine.measure_line_width(item.glyph);
                 let gx = cx
                     .saturating_add(i32::try_from(cell_w.saturating_sub(glyph_w) / 2).unwrap_or(0));
                 let _ =

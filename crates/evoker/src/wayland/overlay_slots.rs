@@ -417,4 +417,22 @@ impl WaylandState {
             slot.surface.redraw.mark_dirty();
         });
     }
+
+    /// Closes every transient overlay/popup/modal (used before locking the session).
+    pub(super) fn close_all_overlays(&mut self) {
+        self.close_launcher();
+        self.close_gallery();
+        self.close_power_menu();
+        self.close_power_popup();
+        self.close_quick_panel();
+        self.close_tray_popup();
+        self.close_media_popup();
+        self.close_lyrics_popup();
+        self.close_t20_t25_popups();
+        self.close_settings();
+        self.close_themed_apps();
+        self.close_system_modals();
+        self.close_osd();
+        self.close_notifications_surface();
+    }
 }

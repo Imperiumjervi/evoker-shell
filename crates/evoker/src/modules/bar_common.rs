@@ -1,12 +1,12 @@
 //! Shared bar primitives: bar kinds, visibility state, and opaque TUI cell painting.
 
+use crate::render::Pixmap;
 use evoker_core::{
     config::BarStyle,
     ipc::BarTarget,
     palette::{Palette, Rgb},
     theme::{ComponentState, Theme},
 };
-use tiny_skia::Pixmap;
 
 use crate::render::{
     TextEngine, center_y_in_band, composite_opaque_pixel, fill_rect, stroke_rect_border,
@@ -605,7 +605,7 @@ pub mod test_support {
     }
 
     /// Asserts every pixel is fully opaque.
-    pub fn assert_opaque(pixmap: &tiny_skia::Pixmap) {
+    pub fn assert_opaque(pixmap: &crate::render::Pixmap) {
         assert!(pixmap.pixels().iter().all(|p| p.alpha() == 0xFF));
     }
 }

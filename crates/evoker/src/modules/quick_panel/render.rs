@@ -95,8 +95,7 @@ pub fn draw_quick_panel(
                     palette.muted,
                 );
                 if let Some(badge) = badge {
-                    let badge_w =
-                        i32::try_from(text_engine.shape_line(badge).width_px).unwrap_or(0);
+                    let badge_w = i32::try_from(text_engine.measure_line_width(badge)).unwrap_or(0);
                     let badge_x = list_x
                         .saturating_add(i32::try_from(list_w).unwrap_or(0))
                         .saturating_sub(badge_w);
@@ -187,7 +186,7 @@ pub fn draw_quick_panel(
                 let _ = draw_text_in_band(pixmap, text_engine, text_x, cur_y, row_h, label, fg);
 
                 if let Some(tag) = tag {
-                    let tag_w = i32::try_from(text_engine.shape_line(tag).width_px).unwrap_or(0);
+                    let tag_w = i32::try_from(text_engine.measure_line_width(tag)).unwrap_or(0);
                     let tag_x = list_x
                         .saturating_add(i32::try_from(list_w).unwrap_or(0))
                         .saturating_sub(tag_w)

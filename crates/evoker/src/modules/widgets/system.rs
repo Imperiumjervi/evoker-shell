@@ -135,7 +135,7 @@ fn draw_meter_row(
     }
 
     let shown_val = truncate_chars(value, 7);
-    let vw = i32::try_from(text.shape_line(&shown_val).width_px).unwrap_or(0);
+    let vw = i32::try_from(text.measure_line_width(&shown_val)).unwrap_or(0);
     let vx = x.saturating_add(w).saturating_sub(vw);
     let _ = draw_text_in_band(pixmap, text, vx, y, row_h, &shown_val, palette.fg);
 }
