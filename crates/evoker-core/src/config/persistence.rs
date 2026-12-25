@@ -51,7 +51,7 @@ impl Config {
             _ => PathBuf::from(tmp_name),
         };
 
-                let write_result = (|| -> std::io::Result<()> {
+        let write_result = (|| -> std::io::Result<()> {
             let mut file = create_private_file(&tmp_path)?;
             file.write_all(serialized.as_bytes())?;
             file.sync_all()
@@ -186,7 +186,7 @@ impl Config {
                 max: u64::try_from(CLIPBOARD_MAX_ENTRY_BYTES_MAX).unwrap_or(u64::MAX),
             });
         }
-        
+
         validate_non_empty_field("general.font_primary", &self.general.font_primary)?;
         validate_non_empty_field("general.terminal", &self.general.terminal)?;
         validate_non_empty_field("wallpaper.dir", &self.wallpaper.dir)?;
@@ -498,4 +498,3 @@ fn validate_tilde_syntax(field: &'static str, value: &str) -> Result<(), ConfigE
     }
     Ok(())
 }
-
