@@ -1,6 +1,7 @@
 //! TOML parsing, validation, and atomic persistence for [`Config`].
 
 use super::*;
+use std::io::Write as _;
 
 impl Config {
     /// Parses and validates a configuration from a TOML string.
@@ -21,9 +22,9 @@ impl Config {
 
     /// Validates, serializes to pretty TOML, and atomically writes `self` to `path`.
     ///
-    /// Creates missing parent directories, writes into a unique temporary file in the
-    /// same directory, and replaces `path` via `fs::rename`. Invalid configurations are
-    /// rejected before touching the filesystem.
+    /// The written file has owner-only permissions (0600) because the
+    /// configuration can contain secrets such as the AI `api_key`.
+    /// Invalid configuration are rejected before touching the filesystem.
     pub fn save_atomic(&self, path: &Path) -> Result<(), ConfigError> {
         static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -50,7 +51,13 @@ impl Config {
             _ => PathBuf::from(tmp_name),
         };
 
-        if let Err(source) = fs::write(&tmp_path, serialized.as_bytes()) {
+        let write_result = (|| -> std::io::Result<()> {
+            let mut file = create_private_file(&tmp_path)?;
+            file.write_all(serialized.as_bytes())?;
+            file.sync_all()
+        })();
+
+        if let Err(source) = write_result {
             let _ = fs::remove_file(&tmp_path);
             return Err(ConfigError::Io {
                 path: tmp_path,
@@ -433,6 +440,53 @@ fn validate_non_empty_field(field: &'static str, value: &str) -> Result<(), Conf
         });
     }
     Ok(())
+}
+
+/// Creates `path` for writing with owner-only permissions on Unix (0600).
+///
+/// `Config::save_atomic` stores secrets such as the AI `api_key`, so the file
+/// must not be readable by other local users. `fs::write()` would create it
+/// with mode 0666 masked only by the process umask (typically 0644).
+fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::fs::OpenOptions;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600) // owner read/write only (still masked by umask)
+            .open(path)
+    }
+
+    #[cfg(not(unix))]
+    {
+        OpenOptions::new().write(true).create_new(true).open(path)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn private_file_is_created_with_0600() {
+        use std::os::unix::fs::MetadataExt;
+
+        let dir = std::env::temp_dir().join(format!("evoker-perms-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+
+        let mut file = create_private_file(&path).unwrap();
+        file.write_all(b"api_key = \"sk-test\"").unwrap();
+        drop(file);
+
+        let mode = fs::metadata(&path).unwrap().mode() & 0o777;
+        let _ = fs::remove_dir_all(&dir);
+
+        assert_eq!(mode, 0o600);
+    }
 }
 
 fn validate_tilde_syntax(field: &'static str, value: &str) -> Result<(), ConfigError> {
