@@ -154,7 +154,7 @@ pub fn draw_system_widget(
         text,
         palette,
         scale,
-        "[ SYSTEM ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetSystemTitle),
         view.power_profile.as_deref(),
         view.hovered == Some(SystemHitTarget::Body),
     );

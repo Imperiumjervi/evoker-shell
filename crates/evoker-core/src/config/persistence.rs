@@ -107,6 +107,22 @@ impl Config {
                 max: u64::from(BAR_BORDER_WIDTH_MAX),
             });
         }
+        if self.bars.top.len() > BAR_MODULES_MAX {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.top",
+                value: u64::try_from(self.bars.top.len()).unwrap_or(u64::MAX),
+                min: 0,
+                max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+            });
+        }
+        if self.bars.bottom.len() > BAR_MODULES_MAX {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.bottom",
+                value: u64::try_from(self.bars.bottom.len()).unwrap_or(u64::MAX),
+                min: 0,
+                max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+            });
+        }
 
         if !(METRICS_INTERVAL_MIN_MS..=METRICS_INTERVAL_MAX_MS)
             .contains(&self.modules.metrics_interval_ms)
@@ -310,7 +326,13 @@ impl Config {
                 max: WIDGET_PING_INTERVAL_MAX_MS,
             });
         }
-        if !(WIDGET_MARGIN_MIN_PX..=WIDGET_MARGIN_MAX_PX).contains(&self.widgets.margin_x) {
+        if self.widgets.margin_x < WIDGET_MARGIN_MIN_PX {
+            return Err(ConfigError::InvalidField {
+                field: "widgets.margin_x",
+                reason: "must be >= 0",
+            });
+        }
+        if self.widgets.margin_x > WIDGET_MARGIN_MAX_PX {
             return Err(ConfigError::OutOfRange {
                 field: "widgets.margin_x",
                 value: u64::try_from(self.widgets.margin_x).unwrap_or(u64::MAX),
@@ -318,7 +340,13 @@ impl Config {
                 max: u64::try_from(WIDGET_MARGIN_MAX_PX).unwrap_or(u64::MAX),
             });
         }
-        if !(WIDGET_MARGIN_MIN_PX..=WIDGET_MARGIN_MAX_PX).contains(&self.widgets.margin_y) {
+        if self.widgets.margin_y < WIDGET_MARGIN_MIN_PX {
+            return Err(ConfigError::InvalidField {
+                field: "widgets.margin_y",
+                reason: "must be >= 0",
+            });
+        }
+        if self.widgets.margin_y > WIDGET_MARGIN_MAX_PX {
             return Err(ConfigError::OutOfRange {
                 field: "widgets.margin_y",
                 value: u64::try_from(self.widgets.margin_y).unwrap_or(u64::MAX),

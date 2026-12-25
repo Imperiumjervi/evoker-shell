@@ -80,7 +80,10 @@ pub fn draw_keybinds_modal(
     } else {
         ""
     };
-    let title = format!("[ ATAJOS DE TECLADO Y VENTANAS ({total}){star} ]");
+    let title = format!(
+        "[ {} ({total}){star} ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::KeybindsTitle)
+    );
     let _ = draw_text_in_band(
         pixmap,
         text_engine,

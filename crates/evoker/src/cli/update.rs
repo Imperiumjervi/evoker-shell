@@ -649,4 +649,27 @@ mod tests {
         assert!(!is_affirmative("n"));
         Ok(())
     }
+
+    #[test]
+    fn find_extracted_binary_rejects_symlinks_and_accepts_regular_files() -> Result<(), String> {
+        use std::{fs, process};
+
+        let base = std::env::temp_dir().join(format!("evoker-upd-sym-{}", process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let extract = base.join("extract");
+        fs::create_dir_all(&extract).map_err(|e| e.to_string())?;
+        let outside = base.join("outside-bin");
+        fs::write(&outside, b"#!/bin/sh\n").map_err(|e| e.to_string())?;
+        std::os::unix::fs::symlink(&outside, extract.join("evoker")).map_err(|e| e.to_string())?;
+        assert!(
+            super::find_extracted_evoker_binary(&extract).is_err(),
+            "symlinked evoker binary must be rejected"
+        );
+        fs::remove_file(extract.join("evoker")).map_err(|e| e.to_string())?;
+        fs::write(extract.join("evoker"), b"regular-bin").map_err(|e| e.to_string())?;
+        let found = super::find_extracted_evoker_binary(&extract)?;
+        assert_eq!(found, extract.join("evoker"));
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
 }

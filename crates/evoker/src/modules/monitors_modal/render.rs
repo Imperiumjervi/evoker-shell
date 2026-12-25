@@ -72,7 +72,7 @@ pub fn draw_monitors_modal(
         content_x,
         border_i,
         header_h,
-        "[ GESTOR DE MONITORES ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MonitorsTitle),
         palette.accent1,
     );
     let hint = if state.dragging_index().is_some() {
@@ -381,7 +381,7 @@ pub fn draw_monitors_modal(
         text_engine,
         &mut layout,
         (right_x, ctrl_y2, right_w, row_h),
-        "[ ALINEAR HORIZONTAL ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MonitorsAlignHorizontal),
         if state.hovered() == Some(MonitorsHit::AutoAlign) {
             hover
         } else {

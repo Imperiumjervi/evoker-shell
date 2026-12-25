@@ -199,14 +199,14 @@ pub fn draw_themed_apps(
         },
         TileSpec {
             idx: 10,
-            title: "Obsidian",
+            title: evoker_core::i18n::tr(evoker_core::i18n::TextKey::AppsTileObsidian),
             subtitle: "evoker-theme.css · bóvedas",
             badge: on_off(snap.obsidian_enabled),
             active: snap.obsidian_enabled,
         },
         TileSpec {
             idx: 11,
-            title: "Navegadores",
+            title: evoker_core::i18n::tr(evoker_core::i18n::TextKey::AppsTileBrowsers),
             subtitle: "Firefox/Zen CSS · Brave/Chromium",
             badge: on_off(snap.browsers_enabled),
             active: snap.browsers_enabled,

@@ -102,7 +102,7 @@ pub fn draw_now_playing_widget(
         text,
         palette,
         scale,
-        "[ MUSIC ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetMusicTitle),
         Some(badge),
         is_playing,
     );

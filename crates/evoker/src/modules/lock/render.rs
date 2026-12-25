@@ -152,7 +152,7 @@ pub fn draw_lock_screen(
             y,
             id_h,
             None,
-            "[ SESIÓN BLOQUEADA ]",
+            evoker_core::i18n::tr(evoker_core::i18n::TextKey::LockSessionTitle),
             palette.muted,
         );
         return;

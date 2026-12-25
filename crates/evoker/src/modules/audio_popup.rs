@@ -283,7 +283,7 @@ pub fn draw_audio_popup(
         inner_x,
         y,
         header_hu,
-        "[ AUDIO · BRILLO ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::AudioTitle),
         palette.accent1,
     );
     y = y.saturating_add(header_h);

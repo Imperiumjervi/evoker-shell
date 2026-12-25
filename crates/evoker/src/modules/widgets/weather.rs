@@ -43,7 +43,7 @@ pub fn draw_weather_widget(
         text,
         palette,
         scale,
-        "[ WEATHER ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetWeatherTitle),
         badge,
         !view.is_error && view.can_refresh,
     );

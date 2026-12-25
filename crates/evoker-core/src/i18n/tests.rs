@@ -33,13 +33,30 @@ fn language_cycle_wraps_cleanly() {
 }
 
 #[test]
-fn dates_and_catalog_are_populated_across_all_languages() {
+fn locale_conf_honors_posix_precedence() {
+    let conf = "LANG=en_US.UTF-8\nLANGUAGE=fr_FR:de_DE\nLC_MESSAGES=pt_BR.UTF-8\n";
+    assert_eq!(parse_locale_conf_content(conf), Some(ResolvedLang::Pt));
+    let conf2 = "LANG=en_US.UTF-8\nLC_ALL=ja_JP.UTF-8\nLC_MESSAGES=pt_BR.UTF-8\n";
+    assert_eq!(parse_locale_conf_content(conf2), Some(ResolvedLang::Ja));
+    let conf3 = "# comment\nLANG=\"zh_CN.UTF-8\"\n";
+    assert_eq!(parse_locale_conf_content(conf3), Some(ResolvedLang::Zh));
+}
+
+#[test]
+fn all_text_and_settings_keys_are_populated_across_all_12_languages() {
     for lang in ResolvedLang::ALL {
-        assert!(!tr_for(lang, TextKey::SettingsTitle).is_empty());
-        assert!(!tr_for(lang, TextKey::QuickThemedApps).is_empty());
-        assert!(!tr_for(lang, TextKey::AppsTitle).is_empty());
-        assert!(!tr_for(lang, TextKey::PowerTitle).is_empty());
-        assert!(!tr_for(lang, TextKey::LockIdle).is_empty());
+        for key in TextKey::ALL {
+            assert!(
+                !tr_for(lang, key).is_empty(),
+                "empty TextKey::{key:?} for {lang:?}"
+            );
+        }
+        for key in SettingsKey::ALL {
+            assert!(
+                !tr_settings_for(lang, key).is_empty(),
+                "empty SettingsKey::{key:?} for {lang:?}"
+            );
+        }
         for wd in 0..7 {
             assert!(!weekday_full(lang, wd).is_empty());
             assert!(!weekday_short(lang, wd).is_empty());

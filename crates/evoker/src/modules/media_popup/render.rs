@@ -54,7 +54,7 @@ pub fn draw_media_popup(
         border_i.saturating_add(pad_i),
         border_i,
         header_h,
-        "[ NOW PLAYING ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MediaTitle),
         palette.accent1,
     );
 
@@ -343,7 +343,10 @@ pub fn draw_media_popup(
         (MediaControl::Prev, "<< PREV"),
         (MediaControl::PlayPause, play_label),
         (MediaControl::Next, "NEXT >>"),
-        (MediaControl::Lyrics, "LETRAS"),
+        (
+            MediaControl::Lyrics,
+            evoker_core::i18n::tr(evoker_core::i18n::TextKey::LyricsLabel),
+        ),
     ];
 
     let mut cur_x = content_x;

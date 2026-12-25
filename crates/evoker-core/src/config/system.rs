@@ -436,5 +436,23 @@ mod tests {
         );
         assert!(Config::from_toml_str("[general]\nterminal = \"foot\\\" ; quit\"\n").is_err());
         assert!(Config::from_toml_str("[wallpaper]\ndir = \"~//etc/passwd\"\n").is_err());
+        assert!(Config::from_toml_str("[system]\ntouchpad_speed_pct = -101\n").is_err());
+        assert!(Config::from_toml_str("[system]\ntouchpad_speed_pct = 101\n").is_err());
+        assert!(Config::from_toml_str("[system]\nrepeat_delay_ms = 50\n").is_err());
+        assert!(Config::from_toml_str("[system]\nrepeat_delay_ms = 2000\n").is_err());
+        assert!(Config::from_toml_str("[system]\nrepeat_rate = 1\n").is_err());
+        assert!(Config::from_toml_str("[system]\nrepeat_rate = 150\n").is_err());
+        assert!(
+            Config::from_toml_str(
+                "[system]\n[[system.monitors]]\nname = \"DP-1\"\nscale_pct = 30\n"
+            )
+            .is_err()
+        );
+        assert!(
+            Config::from_toml_str(
+                "[system]\n[[system.monitors]]\nname = \"DP-1\"\nscale_pct = 400\n"
+            )
+            .is_err()
+        );
     }
 }

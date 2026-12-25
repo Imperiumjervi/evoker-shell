@@ -20,86 +20,11 @@ impl WaylandState {
         for entry in self.surfaces.values_mut() {
             entry.redraw.mark_dirty();
         }
-        if let Some(ref mut gallery) = self.gallery {
-            gallery.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut launcher) = self.launcher {
-            launcher.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut popup) = self.power_popup {
-            popup.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut popup) = self.quick_panel {
-            popup.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut popup) = self.tray_popup {
-            popup.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut menu) = self.power_menu {
-            menu.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut settings) = self.settings {
-            settings.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut modal) = self.themed_apps {
-            modal.surface.redraw.mark_dirty();
-        }
-        self.mark_system_modals_dirty();
-        if let Some(ref mut popup) = self.media_popup {
-            popup.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut popup) = self.lyrics_popup {
-            popup.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut popup) = self.calendar_popup {
-            popup.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut popup) = self.audio_popup {
-            popup.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut popup) = self.metrics_popup {
-            popup.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.pomodoro_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.notes_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.ping_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.now_playing_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.clock_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.system_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.weather_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.calendar_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.clipboard_widget {
-            w.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut w) = self.ai_widget.surface {
-            w.surface.redraw.mark_dirty();
-        }
+        self.mark_all_overlays_dirty();
         if let Some(ref mut lock) = self.session_lock {
             for entry in lock.surfaces.values_mut() {
                 entry.redraw.mark_dirty();
             }
-        }
-        if let Some(ref mut osd) = self.osd {
-            osd.surface.redraw.mark_dirty();
-        }
-        if let Some(ref mut notif) = self.notifications {
-            notif.surface.redraw.mark_dirty();
         }
     }
 

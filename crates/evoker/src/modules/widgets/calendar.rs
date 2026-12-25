@@ -69,13 +69,18 @@ pub fn draw_calendar_widget(
     state: &CalendarWidgetState,
 ) -> WidgetLayout<CalendarWidgetHitTarget> {
     let mut layout = WidgetLayout::default();
-    let badge = format!("{} {}", state.displayed.name_es(), state.displayed.year);
+    let lang = evoker_core::i18n::active_lang();
+    let badge = format!(
+        "{} {}",
+        evoker_core::i18n::month_full(lang, u32::from(state.displayed.month)),
+        state.displayed.year
+    );
     let (inner_x, inner_w, mut y, border_px) = paint_widget_chrome(
         pixmap,
         text,
         palette,
         scale,
-        "[ CALENDARIO ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::CalendarTitle),
         Some(&badge),
         state.displayed == state.today.ym(),
     );
@@ -103,7 +108,7 @@ pub fn draw_calendar_widget(
         (
             inner_x.saturating_add(side_w).saturating_add(gap),
             mid_w,
-            "HOY",
+            evoker_core::i18n::tr(evoker_core::i18n::TextKey::Today),
             CalendarWidgetHitTarget::Today,
         ),
         (

@@ -192,7 +192,7 @@ pub fn draw_calendar_popup(
         inner_x,
         y,
         header_hu,
-        "[ CALENDAR · WEATHER ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::CalendarWeatherTitle),
         palette.accent1,
     );
     y = y.saturating_add(header_h);
@@ -262,7 +262,7 @@ pub fn draw_calendar_popup(
         y + 2,
         today_w,
         nav_h.saturating_sub(4).max(1),
-        "HOY",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::Today),
         state.hovered == Some(CalendarHitTarget::Today),
     );
     layout.regions.push(CalendarHitRegion {

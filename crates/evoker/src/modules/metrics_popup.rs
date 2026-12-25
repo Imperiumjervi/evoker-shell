@@ -170,7 +170,7 @@ pub fn draw_metrics_popup(
         inner_x,
         y,
         header_hu,
-        "[ METRICAS · SISTEMA ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MetricsTitle),
         palette.accent1,
     );
     y = y.saturating_add(header_h);

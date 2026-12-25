@@ -1,0 +1,288 @@
+//! Pointer click, hover, and scroll handling for top/bottom/rail bars.
+
+use super::super::*;
+use super::{axis_step, logical_to_physical_point};
+
+impl WaylandState {
+    pub(super) fn handle_bar_pointer_event(&mut self, event: &PointerEvent) {
+        let surface = &event.surface;
+        let Some((output_id, kind)) = self.find_bar_output_by_surface(surface) else {
+            return;
+        };
+        let Some(scale) = self
+            .surfaces
+            .get(&(output_id, kind))
+            .map(OutputSurface::render_scale)
+        else {
+            return;
+        };
+        let (px, py) = logical_to_physical_point(scale, event.position);
+
+        match kind {
+            BarKind::Top => match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    let target = self
+                        .bar_top_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    let prev = self.bar_top_hover.get(&output_id).copied();
+                    if prev != target {
+                        match target {
+                            Some(t) => {
+                                self.bar_top_hover.insert(output_id, t);
+                            }
+                            None => {
+                                self.bar_top_hover.remove(&output_id);
+                            }
+                        }
+                        if let Some(entry) = self.surfaces.get_mut(&(output_id, BarKind::Top)) {
+                            entry.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.bar_top_hover.remove(&output_id).is_some()
+                        && let Some(entry) = self.surfaces.get_mut(&(output_id, BarKind::Top))
+                    {
+                        entry.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let target = self
+                        .bar_top_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    let action = match target {
+                        Some(TopHitTarget::Launcher) => {
+                            let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None);
+                            None
+                        }
+                        Some(TopHitTarget::Workspace(id)) => {
+                            Some(NiriAction::FocusWorkspace { id })
+                        }
+                        Some(TopHitTarget::App(id)) => Some(NiriAction::FocusWindow { id }),
+                        Some(TopHitTarget::Clock) => {
+                            let _ = self.handle_calendar_ipc(CalendarAction::Toggle);
+                            None
+                        }
+                        Some(TopHitTarget::TrayItem(idx)) => {
+                            self.handle_tray_bar_click(idx, false, px, py);
+                            None
+                        }
+                        Some(TopHitTarget::TrayOverflow) => {
+                            self.toggle_tray_hidden_popup();
+                            None
+                        }
+                        Some(TopHitTarget::Media) => {
+                            let _ = self.handle_media_ipc(MediaAction::Toggle);
+                            None
+                        }
+                        Some(TopHitTarget::Metrics) => {
+                            let _ = self.handle_metrics_ipc(MetricsAction::Toggle);
+                            None
+                        }
+                        Some(TopHitTarget::Volume) => {
+                            let _ = self.handle_audio_ipc(AudioAction::Toggle);
+                            None
+                        }
+                        Some(TopHitTarget::PowerProfile) => {
+                            let _ = self.handle_power_profile_ipc(PowerProfileAction::Toggle, None);
+                            None
+                        }
+                        Some(TopHitTarget::QuickPanel) => {
+                            let _ = self.handle_quick_ipc(QuickAction::Toggle);
+                            None
+                        }
+                        Some(TopHitTarget::Power) => {
+                            let _ = self.handle_power_ipc(PowerAction::Toggle);
+                            None
+                        }
+                        None => None,
+                    };
+                    if let Some(action) = action
+                        && let Err(err) = niri::send_action(action)
+                    {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "{}: warning: failed sending niri IPC action ({action:?}): {err}",
+                            evoker_core::APP_ID
+                        );
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_MIDDLE => {
+                    let target = self
+                        .bar_top_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    if target == Some(TopHitTarget::Volume)
+                        && let Some(ref audio) = self.audio_handle
+                    {
+                        audio.toggle_mute();
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let target = self
+                        .bar_top_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    if target == Some(TopHitTarget::Volume) {
+                        let step = axis_step(vertical.discrete, vertical.absolute);
+                        if let Some(ref audio) = self.audio_handle {
+                            if step < 0 {
+                                audio.adjust_volume(VOLUME_SCROLL_STEP_PERCENT);
+                            } else if step > 0 {
+                                audio.adjust_volume(-VOLUME_SCROLL_STEP_PERCENT);
+                            }
+                        }
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_RIGHT => {
+                    let target = self
+                        .bar_top_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    match target {
+                        Some(TopHitTarget::TrayItem(idx)) => {
+                            self.handle_tray_bar_click(idx, true, px, py);
+                        }
+                        Some(TopHitTarget::TrayOverflow) => {
+                            self.toggle_tray_hidden_popup();
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            },
+            BarKind::Bottom => match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    let target = self
+                        .bar_bottom_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    let prev = self.bar_bottom_hover.get(&output_id).copied();
+                    if prev != target {
+                        match target {
+                            Some(t) => {
+                                self.bar_bottom_hover.insert(output_id, t);
+                            }
+                            None => {
+                                self.bar_bottom_hover.remove(&output_id);
+                            }
+                        }
+                        if let Some(entry) = self.surfaces.get_mut(&(output_id, BarKind::Bottom)) {
+                            entry.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.bar_bottom_hover.remove(&output_id).is_some()
+                        && let Some(entry) = self.surfaces.get_mut(&(output_id, BarKind::Bottom))
+                    {
+                        entry.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } => {
+                    let target = self
+                        .bar_bottom_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    let niri_action = match (button, target) {
+                        (BTN_LEFT, Some(BottomHitTarget::Launcher)) => {
+                            let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Media)) => {
+                            let _ = self.handle_media_ipc(MediaAction::Toggle);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Metrics)) => {
+                            let _ = self.handle_metrics_ipc(MetricsAction::Toggle);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Cap)) => {
+                            let mut stderr = io::stderr();
+                            let _ = self.handle_cap_ipc(CapAction::Ui, &mut stderr);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Rec)) => {
+                            let mut stderr = io::stderr();
+                            let _ = self.handle_rec_ipc(RecAction::Toggle, &mut stderr);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Volume)) => {
+                            let _ = self.handle_audio_ipc(AudioAction::Toggle);
+                            None
+                        }
+                        (BTN_MIDDLE, Some(BottomHitTarget::Volume)) => {
+                            if let Some(ref audio) = self.audio_handle {
+                                audio.toggle_mute();
+                            }
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Workspace(id))) => {
+                            Some(NiriAction::FocusWorkspace { id })
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::App(id))) => {
+                            Some(NiriAction::FocusWindow { id })
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Clock)) => {
+                            let _ = self.handle_calendar_ipc(CalendarAction::Toggle);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::TrayItem(idx))) => {
+                            self.handle_tray_bar_click(idx, false, px, py);
+                            None
+                        }
+                        (BTN_RIGHT, Some(BottomHitTarget::TrayItem(idx))) => {
+                            self.handle_tray_bar_click(idx, true, px, py);
+                            None
+                        }
+                        (BTN_LEFT | BTN_RIGHT, Some(BottomHitTarget::TrayOverflow)) => {
+                            self.toggle_tray_hidden_popup();
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::PowerProfile)) => {
+                            let _ = self.handle_power_profile_ipc(PowerProfileAction::Toggle, None);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::QuickPanel)) => {
+                            let _ = self.handle_quick_ipc(QuickAction::Toggle);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Power)) => {
+                            let _ = self.handle_power_ipc(PowerAction::Toggle);
+                            None
+                        }
+                        _ => None,
+                    };
+                    if let Some(action) = niri_action
+                        && let Err(err) = niri::send_action(action)
+                    {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "{}: warning: failed sending niri IPC action ({action:?}): {err}",
+                            evoker_core::APP_ID
+                        );
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let target = self
+                        .bar_bottom_layouts
+                        .get(&output_id)
+                        .and_then(|l| l.hit_test(px, py));
+                    if target == Some(BottomHitTarget::Volume) {
+                        let step = axis_step(vertical.discrete, vertical.absolute);
+                        if let Some(ref audio) = self.audio_handle {
+                            if step < 0 {
+                                audio.adjust_volume(VOLUME_SCROLL_STEP_PERCENT);
+                            } else if step > 0 {
+                                audio.adjust_volume(-VOLUME_SCROLL_STEP_PERCENT);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+}

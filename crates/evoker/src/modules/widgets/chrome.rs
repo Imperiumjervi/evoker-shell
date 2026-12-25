@@ -245,3 +245,43 @@ pub(super) fn truncate_chars(input: &str, max_chars: usize) -> String {
     out.push('…');
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widgets_layout_store_persists_ai_widget_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("evoker-wlayout-ai-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("widgets-layout.json");
+        let mut store = WidgetsLayoutStore::default();
+        store.set(WidgetKind::Ai, WidgetPosition { x: 420, y: 180 });
+        store.save_atomic(&path).expect("save layout");
+        let loaded = WidgetsLayoutStore::load_from_file(&path);
+        assert_eq!(
+            loaded.get(WidgetKind::Ai),
+            Some(WidgetPosition { x: 420, y: 180 })
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn incremental_widget_drag_does_not_oscillate() {
+        // Simulate consecutive Wayland motion frames where surface-local pointer resets to grab after margin commit.
+        let mut cur = WidgetPosition { x: 100, y: 100 };
+        for step_dx in [10, 5, 8, -3] {
+            cur = clamp_widget_pos(
+                cur.x.saturating_add(step_dx),
+                cur.y,
+                300,
+                200,
+                1920,
+                1080,
+                28,
+                28,
+            );
+        }
+        assert_eq!(cur.x, 120);
+    }
+}

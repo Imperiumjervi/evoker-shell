@@ -88,7 +88,7 @@ pub fn draw_tray_popup(
         TrayPopupMode::Menu { app_title, .. } => {
             let short: String = app_title.to_uppercase().chars().take(18).collect();
             if short.is_empty() {
-                "[ TRAY ]".to_owned()
+                evoker_core::i18n::tr(evoker_core::i18n::TextKey::TrayTitle).to_owned()
             } else {
                 format!("[ TRAY · {short} ]")
             }

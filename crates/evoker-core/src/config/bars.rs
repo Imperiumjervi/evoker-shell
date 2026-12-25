@@ -165,3 +165,142 @@ impl BarLayout {
         }
     }
 }
+
+/// Maximum number of modules allowed in `bars.top` or `bars.bottom`.
+pub const BAR_MODULES_MAX: usize = 32;
+
+/// Visual chrome style for top and bottom bars (`classic` = boxed TUI chips, `modern` = boceto flush + thin separators).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarStyle {
+    #[default]
+    Classic,
+    Modern,
+}
+
+/// Supported bar modules in Etapa 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarModule {
+    Workspaces,
+    Apps,
+    Clock,
+    Battery,
+    Launcher,
+    Metrics,
+    Volume,
+    /// Compact system tray (SNI) icons + `+N` overflow chip; hidden when empty.
+    Tray,
+    /// Compact power-profile indicator (`PWR` / `BAL` / `PRF`); hidden when the daemon is absent.
+    PowerProfile,
+    /// Compact power/session button opening the `evoker:power` modal.
+    Power,
+}
+
+/// `[bars]` configuration section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BarsConfig {
+    pub height: u16,
+    pub always_visible: bool,
+    pub style: BarStyle,
+    pub show_border: bool,
+    pub accent_border: bool,
+    pub border_width: u16,
+    pub layout: BarLayout,
+    pub margin_x: u16,
+    pub margin_y: u16,
+    pub module_gap: u16,
+    pub padding_x: u16,
+    pub rail_width: u16,
+    pub compact_width_pct: u16,
+    pub show_date: bool,
+    pub rail_compact: bool,
+    pub top: Vec<BarModule>,
+    pub bottom: Vec<BarModule>,
+}
+
+impl Default for BarsConfig {
+    fn default() -> Self {
+        Self {
+            height: super::BAR_HEIGHT_DEFAULT_PX,
+            always_visible: true,
+            style: BarStyle::Classic,
+            show_border: true,
+            accent_border: false,
+            border_width: BAR_BORDER_WIDTH_DEFAULT,
+            layout: BarLayout::Edge,
+            margin_x: u16::try_from(BAR_FLOATING_MARGIN_X).unwrap_or(12),
+            margin_y: u16::try_from(BAR_FLOATING_MARGIN_Y).unwrap_or(8),
+            module_gap: BAR_MODULE_GAP_DEFAULT,
+            padding_x: BAR_PADDING_X_DEFAULT,
+            rail_width: u16::try_from(BAR_RAIL_WIDTH_PX).unwrap_or(52),
+            compact_width_pct: BAR_COMPACT_WIDTH_PCT_DEFAULT,
+            show_date: true,
+            rail_compact: false,
+            top: vec![
+                BarModule::Workspaces,
+                BarModule::Apps,
+                BarModule::Clock,
+                BarModule::Battery,
+                BarModule::Tray,
+                BarModule::PowerProfile,
+                BarModule::Power,
+            ],
+            bottom: vec![BarModule::Launcher, BarModule::Metrics, BarModule::Volume],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Config, ConfigError};
+    use super::{BAR_MODULES_MAX, BarModule};
+
+    #[test]
+    fn bars_range_boundaries_and_module_length_cap() {
+        for bad in [
+            "[bars]\nmargin_x = 241\n",
+            "[bars]\nmargin_y = 49\n",
+            "[bars]\nmodule_gap = 25\n",
+            "[bars]\npadding_x = 1\n",
+            "[bars]\npadding_x = 21\n",
+            "[bars]\nrail_width = 39\n",
+            "[bars]\nrail_width = 85\n",
+            "[bars]\ncompact_width_pct = 39\n",
+            "[bars]\ncompact_width_pct = 101\n",
+            "[bars]\nborder_width = 0\n",
+            "[bars]\nborder_width = 4\n",
+        ] {
+            assert!(
+                matches!(
+                    Config::from_toml_str(bad),
+                    Err(ConfigError::OutOfRange { .. })
+                ),
+                "expected OutOfRange for:\n{bad}"
+            );
+        }
+
+        let mut cfg = Config::default();
+        cfg.bars.top = vec![BarModule::Clock; BAR_MODULES_MAX + 1];
+        assert!(matches!(
+            cfg.validate(),
+            Err(ConfigError::OutOfRange {
+                field: "bars.top",
+                ..
+            })
+        ));
+
+        cfg.bars.top.pop();
+        assert!(cfg.validate().is_ok());
+
+        cfg.bars.bottom = vec![BarModule::Volume; BAR_MODULES_MAX + 1];
+        assert!(matches!(
+            cfg.validate(),
+            Err(ConfigError::OutOfRange {
+                field: "bars.bottom",
+                ..
+            })
+        ));
+    }
+}

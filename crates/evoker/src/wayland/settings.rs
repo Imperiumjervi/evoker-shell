@@ -281,69 +281,71 @@ impl WaylandState {
                         Some(Ok(crate::sources::idle::IdleSyncStatus::Reloaded)) => {
                             settings
                                 .state
-                                .set_status("Guardado y aplicado (swayidle actualizado)");
+                                .set_status(evoker_core::i18n::tr(evoker_core::i18n::TextKey::BannerIdleReloaded));
                         }
                         Some(Ok(crate::sources::idle::IdleSyncStatus::Stopped)) => {
                             settings
                                 .state
-                                .set_status("Guardado (inactividad automática desactivada)");
+                                .set_status(evoker_core::i18n::tr(evoker_core::i18n::TextKey::BannerIdleStopped));
                         }
                         Some(Ok(crate::sources::idle::IdleSyncStatus::BinaryMissing)) => {
-                            settings.state.set_status(
-                                "Guardado (swayidle.conf listo; swayidle no instalado)",
-                            );
+                            settings
+                                .state
+                                .set_status(evoker_core::i18n::tr(evoker_core::i18n::TextKey::BannerIdleNoBinary));
                         }
                         Some(Err(err)) => {
                             settings
                                 .state
-                                .set_error(format!("config.toml guardado, fallo swayidle: {err}"));
+                                .set_error(format!("config.toml saved, swayidle error: {err}"));
                         }
                         None => match effects_sync {
                             Some(Ok(crate::sources::effects::EffectsSyncStatus::ActiveInNiri)) => {
-                                settings
-                                    .state
-                                    .set_status("Efectos aplicados (blur activo en Niri)");
+                                settings.state.set_status(evoker_core::i18n::tr(
+                                    evoker_core::i18n::TextKey::BannerEffectsApplied,
+                                ));
                             }
                             Some(Ok(
                                 crate::sources::effects::EffectsSyncStatus::NeedsNiriInclude,
                             )) => {
-                                settings.state.set_status(
-                                    "Guardado · añade include \"../evoker/niri-effects.kdl\" en Niri",
-                                );
+                                settings.state.set_status(evoker_core::i18n::tr(
+                                    evoker_core::i18n::TextKey::BannerEffectsInclude,
+                                ));
                             }
                             Some(Ok(crate::sources::effects::EffectsSyncStatus::Disabled)) => {
-                                settings.state.set_status("Efectos guardados y aplicados");
+                                settings.state.set_status(evoker_core::i18n::tr(
+                                    evoker_core::i18n::TextKey::BannerEffectsSaved,
+                                ));
                             }
                             Some(Err(err)) => {
                                 settings.state.set_error(format!(
-                                    "config.toml guardado, fallo niri-effects.kdl: {err}"
+                                    "config.toml saved, niri-effects.kdl error: {err}"
                                 ));
                             }
                             None => match system_sync {
                                 Some(Ok(
                                     crate::sources::system_manager::SystemSyncStatus::ActiveInNiri,
                                 )) => {
-                                    settings
-                                        .state
-                                        .set_status("Sistema aplicado (niri-system.kdl activo)");
+                                    settings.state.set_status(evoker_core::i18n::tr(
+                                        evoker_core::i18n::TextKey::BannerSystemApplied,
+                                    ));
                                 }
                                 Some(Ok(
                                     crate::sources::system_manager::SystemSyncStatus::NeedsNiriInclude,
                                 )) => {
-                                    settings.state.set_status(
-                                        "Guardado · añade include \"../evoker/niri-system.kdl\" en Niri",
-                                    );
+                                    settings.state.set_status(evoker_core::i18n::tr(
+                                        evoker_core::i18n::TextKey::BannerSystemInclude,
+                                    ));
                                 }
                                 Some(Ok(
                                     crate::sources::system_manager::SystemSyncStatus::Disabled,
                                 )) => {
-                                    settings
-                                        .state
-                                        .set_status("Gestor de sistema Niri desactivado");
+                                    settings.state.set_status(evoker_core::i18n::tr(
+                                        evoker_core::i18n::TextKey::BannerSystemDisabled,
+                                    ));
                                 }
                                 Some(Err(err)) => {
                                     settings.state.set_error(format!(
-                                        "config.toml guardado, fallo niri-system.kdl: {err}"
+                                        "config.toml saved, niri-system.kdl error: {err}"
                                     ));
                                 }
                                 None => {}

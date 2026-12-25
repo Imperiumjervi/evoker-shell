@@ -246,5 +246,9 @@ mod tests {
 
         custom.ai.max_tokens = 10;
         assert!(custom.validate().is_err());
+        custom.ai.max_tokens = 2049;
+        assert!(custom.validate().is_err());
+        custom.ai.max_tokens = 2048;
+        assert!(custom.validate().is_ok());
     }
 }

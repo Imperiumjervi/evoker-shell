@@ -180,7 +180,7 @@ pub fn draw_lyrics_popup(
         border_i.saturating_add(pad_i),
         border_i,
         header_h,
-        "[ LYRICS ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::LyricsTitle),
         palette.accent1,
     );
 

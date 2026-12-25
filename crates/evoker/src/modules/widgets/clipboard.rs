@@ -67,7 +67,7 @@ pub fn draw_clipboard_widget(
         text,
         palette,
         scale,
-        "[ CLIPBOARD ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetClipboardTitle),
         Some(&badge),
         view.total_count > 0,
     );

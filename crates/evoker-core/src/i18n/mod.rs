@@ -7,16 +7,19 @@
 
 use std::env;
 use std::fs;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 
 mod catalog;
-mod catalog_intl;
+mod catalog_data_a;
+mod catalog_data_b;
+mod catalog_data_c;
 mod settings_catalog;
-mod settings_catalog_ext;
-mod settings_catalog_intl;
-mod settings_catalog_intl_ext;
+mod settings_data_a;
+mod settings_data_b;
+mod settings_data_c;
 #[cfg(test)]
 mod tests;
 
@@ -266,31 +269,51 @@ pub fn parse_locale_str(raw: &str) -> Option<ResolvedLang> {
     None
 }
 
-/// Detects the system language from `LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`,
-/// or `/etc/locale.conf`, falling back to Spanish (`Es`).
+/// Parses `/etc/locale.conf` honoring POSIX precedence (`LC_ALL > LC_MESSAGES > LANGUAGE > LANG`).
 #[must_use]
-pub fn detect_system_language() -> ResolvedLang {
-    for key in ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"] {
-        if let Ok(val) = env::var(key)
-            && let Some(lang) = parse_locale_str(&val)
-        {
-            return lang;
+pub fn parse_locale_conf_content(content: &str) -> Option<ResolvedLang> {
+    let mut lc_all = None;
+    let mut lc_messages = None;
+    let mut language = None;
+    let mut lang = None;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("LC_ALL=") {
+            lc_all = parse_locale_str(rest);
+        } else if let Some(rest) = trimmed.strip_prefix("LC_MESSAGES=") {
+            lc_messages = parse_locale_str(rest);
+        } else if let Some(rest) = trimmed.strip_prefix("LANGUAGE=") {
+            language = parse_locale_str(rest);
+        } else if let Some(rest) = trimmed.strip_prefix("LANG=") {
+            lang = parse_locale_str(rest);
         }
     }
-    if let Ok(content) = fs::read_to_string("/etc/locale.conf") {
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if let Some(rest) = trimmed
-                .strip_prefix("LC_ALL=")
-                .or_else(|| trimmed.strip_prefix("LC_MESSAGES="))
-                .or_else(|| trimmed.strip_prefix("LANG="))
-                && let Some(lang) = parse_locale_str(rest)
+    lc_all.or(lc_messages).or(language).or(lang)
+}
+
+/// Detects the system language from `LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`,
+/// or `/etc/locale.conf`, falling back to Spanish (`Es`). Cached via `OnceLock`.
+#[must_use]
+pub fn detect_system_language() -> ResolvedLang {
+    static DETECTED: OnceLock<ResolvedLang> = OnceLock::new();
+    *DETECTED.get_or_init(|| {
+        for key in ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"] {
+            if let Ok(val) = env::var(key)
+                && let Some(lang) = parse_locale_str(&val)
             {
                 return lang;
             }
         }
-    }
-    ResolvedLang::Es
+        if let Ok(content) = fs::read_to_string("/etc/locale.conf")
+            && let Some(lang) = parse_locale_conf_content(&content)
+        {
+            return lang;
+        }
+        ResolvedLang::Es
+    })
 }
 
 /// Looks up a translated static string in the currently active language.

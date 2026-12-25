@@ -67,7 +67,7 @@ pub fn draw_clock_widget(
         text,
         palette,
         scale,
-        "[ CLOCK ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetClockTitle),
         badge,
         view.hovered == Some(ClockHitTarget::Body),
     );

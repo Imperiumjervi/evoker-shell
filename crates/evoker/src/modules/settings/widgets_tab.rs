@@ -188,7 +188,11 @@ pub(super) fn draw_widgets_tab(
     let model_shown = if sel == wbase + 5 && editing_text {
         draft.ai.model.clone()
     } else if draft.ai.model.trim().is_empty() {
-        format!("auto ({})", draft.ai.provider.default_model())
+        format!(
+            "{} ({})",
+            evoker_core::i18n::tr(evoker_core::i18n::TextKey::ValAuto).to_lowercase(),
+            draft.ai.provider.default_model()
+        )
     } else {
         draft.ai.model.clone()
     };
