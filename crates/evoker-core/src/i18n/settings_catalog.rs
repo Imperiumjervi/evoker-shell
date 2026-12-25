@@ -139,11 +139,18 @@ pub enum SettingsKey {
     LivePauseMaximized = 126,
     LivePauseAnyWindow = 127,
     WidgetLyrics = 128,
+    EffSavedProfile = 129,
+    EffSaveProfile = 130,
+    ProfileNone = 131,
+    BtnSaveProfile = 132,
+    BannerProfileApplied = 133,
+    BannerProfileSaved = 134,
+    HelpEffectsProfiles = 135,
 }
 
 impl SettingsKey {
     /// Total number of `SettingsKey` variants.
-    pub const COUNT: usize = 129;
+    pub const COUNT: usize = 136;
 
     /// All `SettingsKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -276,6 +283,13 @@ impl SettingsKey {
         Self::LivePauseMaximized,
         Self::LivePauseAnyWindow,
         Self::WidgetLyrics,
+        Self::EffSavedProfile,
+        Self::EffSaveProfile,
+        Self::ProfileNone,
+        Self::BtnSaveProfile,
+        Self::BannerProfileApplied,
+        Self::BannerProfileSaved,
+        Self::HelpEffectsProfiles,
     ];
 }
 

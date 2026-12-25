@@ -129,7 +129,7 @@ impl SettingsTab {
             Self::Widgets => 500,
             Self::Capture => 264,
             Self::Idle => 364,
-            Self::Effects => 532,
+            Self::Effects => 586,
             Self::System => 456,
         }
     }
@@ -197,6 +197,10 @@ pub enum SettingsOutcome {
     OpenMonitors,
     /// Open the dedicated `evoker:keybinds` Keybinds & Windows Manager.
     OpenKeybinds,
+    /// Apply the currently selected saved profile live (preserving user secrets).
+    ApplySelectedProfile,
+    /// Save the current visual config + palette snapshot as a new shareable profile.
+    SaveCurrentProfile,
     /// Close the modal.
     Close,
 }
@@ -211,6 +215,8 @@ pub struct SettingsState {
     editing_text: bool,
     hovered: Option<SettingsHit>,
     banner: Option<SettingsBanner>,
+    profiles: Vec<String>,
+    selected_profile: usize,
 }
 
 impl SettingsState {
@@ -224,7 +230,41 @@ impl SettingsState {
             editing_text: false,
             hovered: None,
             banner: None,
+            profiles: Vec::new(),
+            selected_profile: 0,
         }
+    }
+
+    /// Populates the available saved profile slugs shown in `6:EFECTOS`.
+    pub fn set_profiles(&mut self, slugs: Vec<String>, select: Option<&str>) {
+        self.profiles = slugs;
+        if let Some(target) = select
+            && let Some(pos) = self.profiles.iter().position(|s| s == target)
+        {
+            self.selected_profile = pos;
+        } else if self.selected_profile >= self.profiles.len() {
+            self.selected_profile = 0;
+        }
+    }
+
+    /// Currently highlighted saved profile slug, if any exists.
+    #[must_use]
+    pub fn selected_profile(&self) -> Option<&str> {
+        self.profiles.get(self.selected_profile).map(String::as_str)
+    }
+
+    /// Cycles the highlighted saved profile forward/backward.
+    pub fn cycle_profile(&mut self, dir: i32) -> bool {
+        if self.profiles.len() <= 1 {
+            return false;
+        }
+        let len = self.profiles.len();
+        if dir >= 0 {
+            self.selected_profile = (self.selected_profile + 1) % len;
+        } else {
+            self.selected_profile = (self.selected_profile + len - 1) % len;
+        }
+        true
     }
 
     #[must_use]

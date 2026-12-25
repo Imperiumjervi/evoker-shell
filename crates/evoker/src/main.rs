@@ -31,6 +31,7 @@ COMMANDS:
     restart     Restart Evoker cleanly (respecting niri-shell-switcher)
     update      Check or install verified GitHub Releases updates
     fixer       Run diagnostics for logs, socket, config, fonts, D-Bus, and PAM
+    profile     Manage shareable visual profiles / saved themes (rices)
 
 OPTIONS:
     -h, --help     Show this help message
@@ -97,12 +98,14 @@ enum Command {
     Restart(cli::RestartArgs),
     Update(cli::UpdateArgs),
     Fixer(cli::FixerArgs),
+    Profile(cli::ProfileArgs),
     MainHelp,
     DaemonHelp,
     CtlHelp,
     RestartHelp,
     UpdateHelp,
     FixerHelp,
+    ProfileHelp,
     Version,
 }
 
@@ -123,10 +126,12 @@ where
         ["restart", "--help"] | ["restart", "-h"] => Ok(Command::RestartHelp),
         ["update", "--help"] | ["update", "-h"] => Ok(Command::UpdateHelp),
         ["fixer", "--help"] | ["fixer", "-h"] => Ok(Command::FixerHelp),
+        ["profile", "--help"] | ["profile", "-h"] | ["profile"] => Ok(Command::ProfileHelp),
         ["ctl", rest @ ..] => ipc_client::parse_ctl_subcommand(rest).map(Command::Ctl),
         ["restart", rest @ ..] => cli::parse_restart_args(rest).map(Command::Restart),
         ["update", rest @ ..] => cli::parse_update_args(rest).map(Command::Update),
         ["fixer", rest @ ..] => cli::parse_fixer_args(rest).map(Command::Fixer),
+        ["profile", rest @ ..] => cli::parse_profile_args(rest).map(Command::Profile),
         other => Err(format!(
             "invalid arguments: {} (try `evoker --help`)",
             other.join(" ")
@@ -322,6 +327,10 @@ fn main() -> ExitCode {
             let _ = write!(stdout, "{}", cli::FIXER_HELP);
             ExitCode::from(0)
         }
+        Ok(Command::ProfileHelp) => {
+            let _ = write!(stdout, "{}", cli::PROFILE_HELP);
+            ExitCode::from(0)
+        }
         Ok(Command::Version) => {
             let _ = writeln!(
                 stdout,
@@ -339,6 +348,9 @@ fn main() -> ExitCode {
         }
         Ok(Command::Fixer(args)) => {
             ExitCode::from(cli::fixer::run_fixer(args, &mut stdout, &mut stderr))
+        }
+        Ok(Command::Profile(args)) => {
+            ExitCode::from(cli::profile::run_profile(args, &mut stdout, &mut stderr))
         }
         Ok(Command::Ctl(request)) => {
             let xdg_runtime = env::var_os("XDG_RUNTIME_DIR")

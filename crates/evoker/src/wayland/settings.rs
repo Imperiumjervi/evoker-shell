@@ -74,7 +74,11 @@ impl WaylandState {
             .tracker
             .active_overlay_output()
             .ok_or_else(|| "no active Wayland output available for settings".to_owned())?;
-        let state = SettingsState::new(self.config.clone());
+        let mut state = SettingsState::new(self.config.clone());
+        if let Some(ref paths) = self.paths {
+            let slugs = evoker_core::config::list_profile_slugs(&paths.profiles_dir());
+            state.set_profiles(slugs, None);
+        }
         let requested_size = (SETTINGS_WIDTH, state.tab().preferred_height());
         let surface = self.create_overlay_surface(
             output_id,
@@ -208,6 +212,12 @@ impl WaylandState {
             }
             SettingsOutcome::OpenKeybinds => {
                 let _ = self.open_keybinds_modal();
+            }
+            SettingsOutcome::ApplySelectedProfile => {
+                self.apply_selected_settings_profile();
+            }
+            SettingsOutcome::SaveCurrentProfile => {
+                self.save_current_settings_profile();
             }
             SettingsOutcome::RefreshPalette => {
                 let resp = self.handle_palette_refresh();
@@ -395,6 +405,112 @@ impl WaylandState {
                     settings.surface.redraw.mark_dirty();
                 }
             }
+        }
+    }
+
+    fn apply_selected_settings_profile(&mut self) {
+        let Some(slug) = self
+            .settings
+            .as_ref()
+            .and_then(|s| s.state.selected_profile().map(str::to_owned))
+        else {
+            return;
+        };
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        let profile = match evoker_core::config::load_profile(&paths.profiles_dir(), &slug) {
+            Ok(p) => p,
+            Err(err) => {
+                if let Some(ref mut settings) = self.settings {
+                    settings.state.set_error(err.to_string());
+                    settings.surface.redraw.mark_dirty();
+                }
+                return;
+            }
+        };
+        if let Err(err) = evoker_core::config::apply_profile_and_save(
+            &paths.config_file(),
+            &paths.backups_dir(),
+            &self.config,
+            &profile,
+        ) {
+            if let Some(ref mut settings) = self.settings {
+                settings.state.set_error(err.to_string());
+                settings.surface.redraw.mark_dirty();
+            }
+            return;
+        }
+        let mut stderr = io::stderr();
+        let resp = self.reload_config_inner(&mut stderr, false);
+        if !resp.ok {
+            if let Some(ref mut settings) = self.settings {
+                settings.state.set_error(
+                    resp.error
+                        .unwrap_or_else(|| "error al aplicar perfil".to_owned()),
+                );
+                settings.surface.redraw.mark_dirty();
+            }
+            return;
+        }
+        for kind in WidgetKind::ALL {
+            if self.config.widgets.enabled.contains(&kind) {
+                let _ = self.show_widget(kind);
+            } else {
+                self.hide_widget(kind);
+            }
+        }
+        let _ = crate::sources::effects::sync_niri_effects(&self.config.effects, &paths);
+        if let Some(ref mut settings) = self.settings {
+            settings.state.mark_saved(self.config.clone());
+            settings.state.set_status(format!(
+                "{} ({slug})",
+                evoker_core::i18n::tr_settings(
+                    evoker_core::i18n::SettingsKey::BannerProfileApplied
+                )
+            ));
+            settings.surface.redraw.mark_dirty();
+        }
+    }
+
+    fn save_current_settings_profile(&mut self) {
+        let Some(draft) = self.settings.as_ref().map(|s| s.state.draft().clone()) else {
+            return;
+        };
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let slug = format!("rice-{ts}");
+        let profile = evoker_core::config::RiceProfile::from_config(
+            &draft,
+            evoker_core::config::ProfileMeta {
+                name: slug.clone(),
+                author: String::new(),
+                description: "Saved from Evoker Settings".to_owned(),
+                evoker_version: env!("CARGO_PKG_VERSION").to_owned(),
+            },
+            Some(self.palette),
+        );
+        if let Err(err) =
+            evoker_core::config::save_profile_atomic(&paths.profiles_dir(), &slug, &profile)
+        {
+            if let Some(ref mut settings) = self.settings {
+                settings.state.set_error(err.to_string());
+                settings.surface.redraw.mark_dirty();
+            }
+            return;
+        }
+        let slugs = evoker_core::config::list_profile_slugs(&paths.profiles_dir());
+        if let Some(ref mut settings) = self.settings {
+            settings.state.set_profiles(slugs, Some(&slug));
+            settings.state.set_status(format!(
+                "{} ({slug})",
+                evoker_core::i18n::tr_settings(evoker_core::i18n::SettingsKey::BannerProfileSaved)
+            ));
+            settings.surface.redraw.mark_dirty();
         }
     }
 }

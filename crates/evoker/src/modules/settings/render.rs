@@ -619,6 +619,7 @@ pub fn draw_settings(
                 ctx,
                 palette,
                 draft,
+                state.selected_profile(),
                 sel,
                 hov,
                 y,

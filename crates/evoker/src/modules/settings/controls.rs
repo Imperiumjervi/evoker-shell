@@ -192,7 +192,13 @@ pub const fn contextual_help_key(tab: SettingsTab, selected: usize) -> SettingsK
         SettingsTab::Widgets => SettingsKey::HelpWidgets,
         SettingsTab::Capture => SettingsKey::HelpCapture,
         SettingsTab::Idle => SettingsKey::HelpIdle,
-        SettingsTab::Effects => SettingsKey::HelpEffects,
+        SettingsTab::Effects => {
+            if selected >= 12 {
+                SettingsKey::HelpEffectsProfiles
+            } else {
+                SettingsKey::HelpEffects
+            }
+        }
         SettingsTab::System => SettingsKey::HelpSystem,
     }
 }

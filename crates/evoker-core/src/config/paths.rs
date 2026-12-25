@@ -56,6 +56,18 @@ impl EvokerPaths {
         self.config_dir.join("niri-effects.kdl")
     }
 
+    /// `$XDG_CONFIG_HOME/evoker/profiles`
+    #[must_use]
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.config_dir.join("profiles")
+    }
+
+    /// `$XDG_CONFIG_HOME/evoker/backups`
+    #[must_use]
+    pub fn backups_dir(&self) -> PathBuf {
+        self.config_dir.join("backups")
+    }
+
     /// `$XDG_CACHE_HOME/evoker/thumbs`
     #[must_use]
     pub fn thumbs_dir(&self) -> PathBuf {

@@ -490,6 +490,7 @@ mod ai;
 mod effects;
 mod paths;
 mod persistence;
+mod profiles;
 mod system;
 #[cfg(test)]
 mod tests;
@@ -499,6 +500,7 @@ mod wallpaper;
 
 pub use self::ai::*;
 pub use self::effects::*;
+pub use self::profiles::*;
 pub use self::system::*;
 pub use self::wallpaper::*;
 

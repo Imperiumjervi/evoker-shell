@@ -588,7 +588,7 @@ fn validate_non_empty_field(field: &'static str, value: &str) -> Result<(), Conf
 /// `Config::save_atomic` stores secrets such as the AI `api_key`, so the file
 /// must not be readable by other local users. `fs::write()` would create it
 /// with mode 0666 masked only by the process umask (typically 0644).
-fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
     use std::fs::OpenOptions;
 
     #[cfg(unix)]

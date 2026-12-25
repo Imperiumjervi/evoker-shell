@@ -1,6 +1,6 @@
 //! Flat 12-language static table for `SettingsKey` (part D: Stage 4 UX, accents, pinned apps, contextual help).
 
-pub(super) const SETTINGS_TABLE_D: [[&str; 12]; 25] = [
+pub(super) const SETTINGS_TABLE_D: [[&str; 12]; 32] = [
     // ModPinnedApps
     [
         "Fijadas",
@@ -375,5 +375,110 @@ pub(super) const SETTINGS_TABLE_D: [[&str; 12]; 25] = [
         "Şarkı sözleri",
         "歌詞",
         "歌词",
+    ],
+    // EffSavedProfile
+    [
+        "Perfil guardado",
+        "Saved profile",
+        "Perfil salvo",
+        "Profil enregistré",
+        "Gespeichertes Profil",
+        "Profilo salvato",
+        "Сохранённый профиль",
+        "Zapisany profil",
+        "Opgeslagen profiel",
+        "Kayıtlı profil",
+        "保存済みプロフィール",
+        "已保存配置",
+    ],
+    // EffSaveProfile
+    [
+        "Guardar perfil actual",
+        "Save current profile",
+        "Salvar perfil atual",
+        "Enregistrer le profil",
+        "Aktuelles Profil speichern",
+        "Salva profilo corrente",
+        "Сохранить текущий профиль",
+        "Zapisz bieżący profil",
+        "Huidig profiel opslaan",
+        "Mevcut profili kaydet",
+        "現在のプロフィールを保存",
+        "保存当前配置",
+    ],
+    // ProfileNone
+    [
+        "(ninguno)",
+        "(none)",
+        "(nenhum)",
+        "(aucun)",
+        "(keines)",
+        "(nessuno)",
+        "(нет)",
+        "(brak)",
+        "(geen)",
+        "(yok)",
+        "(なし)",
+        "(无)",
+    ],
+    // BtnSaveProfile
+    [
+        "[GUARDAR]",
+        "[SAVE]",
+        "[SALVAR]",
+        "[ENREG.]",
+        "[SPEICH.]",
+        "[SALVA]",
+        "[СОХР.]",
+        "[ZAPISZ]",
+        "[OPSLAAN]",
+        "[KAYDET]",
+        "[保存]",
+        "[保存]",
+    ],
+    // BannerProfileApplied
+    [
+        "Perfil aplicado en vivo (secretos preservados)",
+        "Profile applied live (secrets preserved)",
+        "Perfil aplicado ao vivo (segredos preservados)",
+        "Profil appliqué en direct (secrets préservés)",
+        "Profil live angewendet (Geheimnisse geschützt)",
+        "Profilo applicato dal vivo (segreti preservati)",
+        "Профиль применён (секреты сохранены)",
+        "Profil zastosowany na żywo (sekrety zachowane)",
+        "Profiel live toegepast (geheimen behouden)",
+        "Profil canlı uygulandı (gizli veriler korundu)",
+        "プロフィールを適用しました（秘密情報は保持）",
+        "已实时应用配置（已保留私密项）",
+    ],
+    // BannerProfileSaved
+    [
+        "Perfil visual guardado en ~/.config/evoker/profiles/",
+        "Visual profile saved to ~/.config/evoker/profiles/",
+        "Perfil visual salvo em ~/.config/evoker/profiles/",
+        "Profil visuel enregistré dans ~/.config/evoker/profiles/",
+        "Visuelles Profil gespeichert in ~/.config/evoker/profiles/",
+        "Profilo visivo salvato in ~/.config/evoker/profiles/",
+        "Визуальный профиль сохранён в ~/.config/evoker/profiles/",
+        "Profil wizualny zapisany w ~/.config/evoker/profiles/",
+        "Visueel profiel opgeslagen in ~/.config/evoker/profiles/",
+        "Görsel profil ~/.config/evoker/profiles/ konumuna kaydedildi",
+        "プロフィールを ~/.config/evoker/profiles/ に保存しました",
+        "已将外观配置保存至 ~/.config/evoker/profiles/",
+    ],
+    // HelpEffectsProfiles
+    [
+        "Aplica o guarda rices visuales (barras, paleta y [effects]) sin tocar API keys ni rutas.",
+        "Apply or save visual rices (bars, palette, [effects]) without touching API keys or paths.",
+        "Aplique ou salve rices visuais (barras, paleta e [effects]) sem alterar chaves ou caminhos.",
+        "Appliquez ou enregistrez des rices visuels sans toucher aux clés API ni aux chemins.",
+        "Visuelle Rices anwenden oder speichern, ohne API-Keys oder Pfade zu verändern.",
+        "Applica o salva rice visivi (barre, palette, [effects]) senza toccare chiavi o percorsi.",
+        "Применяйте и сохраняйте визуальные профили без изменения API-ключей и путей.",
+        "Stosuj i zapisuj profile wizualne bez naruszania kluczy API ani ścieżek.",
+        "Pas visuele profielen toe of sla ze op zonder API-sleutels of paden aan te passen.",
+        "API anahtarlarına veya yollara dokunmadan görsel profilleri uygulayın veya kaydedin.",
+        "APIキーやパスに触れず外観プロフィール（バー・パレット・[effects]）を適用・保存します。",
+        "应用或保存外观配置（状态栏、配色与 [effects]），不改动 API 密钥或本地路径。",
     ],
 ];
