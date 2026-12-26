@@ -21,11 +21,11 @@ use crate::sources::thumbs::{ThumbnailData, trim_allocator_heap};
 /// Half-width of the pre-scaled full-resolution gallery prefetch window (`selected ± 1`).
 pub const PREFETCH_RADIUS: usize = 1;
 
-/// Maximum decoded preview entries retained simultaneously in the gallery LRU cache.
-pub const PREVIEW_LRU_MAX_ENTRIES: usize = 5;
+/// Maximum decoded preview entries retained simultaneously in the gallery LRU cache (current + adjacent).
+pub const PREVIEW_LRU_MAX_ENTRIES: usize = 2;
 
-/// Maximum BGRA byte budget retained simultaneously in the gallery preview LRU cache (`32 MiB`).
-pub const PREVIEW_LRU_MAX_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum BGRA byte budget retained simultaneously in the gallery preview LRU cache (`12 MiB`).
+pub const PREVIEW_LRU_MAX_BYTES: usize = 12 * 1024 * 1024;
 
 /// Maximum source dimension allowed when decoding a live gallery preview (aligned with `decode_image`).
 pub const PREVIEW_DECODE_MAX_DIM: u32 = MAX_DECODE_DIM;
@@ -414,6 +414,7 @@ pub fn prepare_wallpaper_for_outputs(
         }
     }
     drop(decoded);
+    trim_allocator_heap();
     if outputs.is_empty() {
         return None;
     }
@@ -485,6 +486,8 @@ impl GalleryPreviewWorker {
                             };
                         }
                         if guard.cancelled {
+                            sent.clear();
+                            sent.shrink_to_fit();
                             break;
                         }
                         (
@@ -502,7 +505,7 @@ impl GalleryPreviewWorker {
                     let order = prefetch_order(paths.len(), center, PREFETCH_RADIUS, direction);
                     let mut interrupted = false;
 
-                    for idx in order {
+                    for idx in order.into_iter().take(PREVIEW_LRU_MAX_ENTRIES) {
                         if sent.contains(&idx) {
                             continue;
                         }

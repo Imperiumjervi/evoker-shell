@@ -263,6 +263,14 @@ fn thumbnail_cache_evicts_outside_active_window() {
     assert!(state.thumbnail(6).is_none());
     state.insert_thumbnail(15, solid_thumb(Rgb::new(40, 50, 60), 16, 16));
     assert!(state.thumbnail(15).is_some());
+
+    // Enforce strict 6 MiB thumbnail memory budget even with oversized thumbnails.
+    for i in 15..=15 + super::THUMB_WINDOW_RADIUS {
+        state.insert_thumbnail(i, solid_thumb(Rgb::new(40, 50, 60), 640, 640));
+    }
+    assert!(state.thumbnail_bytes() <= super::THUMB_MEMORY_BUDGET_BYTES);
+    state.clear_thumbnails();
+    assert_eq!(state.thumbnail_bytes(), 0);
 }
 
 #[test]

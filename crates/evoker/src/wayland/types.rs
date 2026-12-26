@@ -92,8 +92,10 @@ impl Drop for OutputSurface {
             vp.destroy();
         }
         // Dropping `LayerSurface` destroys `zwlr_layer_surface_v1` then `wl_surface`,
-        // after which `self.canvas` (`SlotPool`) drops cleanly.
+        // after which `self.pixmap` and `self.canvas` (`SlotPool`) drop cleanly.
         let _ = self.layer.take();
+        self.pixmap = None;
+        crate::sources::thumbs::trim_allocator_heap();
     }
 }
 

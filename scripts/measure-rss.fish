@@ -2,8 +2,8 @@
 # Medicion reproducible de RSS/PSS y voluntary_ctxt_switches para Evoker Shell.
 
 set -l idle_secs 60
-set -l ceil_rss_kb 153600
-set -l ceil_pss_kb 131072
+set -l ceil_rss_kb 71680
+set -l ceil_pss_kb 61440
 set -l bin_path ""
 
 set -l i 1
@@ -22,7 +22,7 @@ while test $i -le (count $argv)
             set i (math $i + 1)
             set bin_path "$argv[$i]"
         case "-h" "--help"
-            echo "Uso: measure-rss.fish [--idle-secs 60] [--ceil-rss-kb 153600] [--ceil-pss-kb 131072] [--bin PATH]"
+            echo "Uso: measure-rss.fish [--idle-secs 60] [--ceil-rss-kb 71680] [--ceil-pss-kb 61440] [--bin PATH]"
             exit 0
         case "*"
             echo "Argumento desconocido: $argv[$i]" >&2
@@ -127,6 +127,8 @@ echo "=== STDERR ==="
 cat "$work/daemon.err" 2>/dev/null
 
 set -l idle_rss (awk -F= '/^IDLE_END_RSS_KB=/{print $2}' "$work/report.txt")
+set -l gal_rss (awk -F= '/^GALLERY_OPEN_RSS_KB=/{print $2}' "$work/report.txt")
+set -l gal_pss (awk -F= '/^GALLERY_OPEN_PSS_KB=/{print $2}' "$work/report.txt")
 set -l post_rss (awk -F= '/^POST_GALLERY_10S_RSS_KB=/{print $2}' "$work/report.txt")
 set -l post_pss (awk -F= '/^POST_GALLERY_10S_PSS_KB=/{print $2}' "$work/report.txt")
 set -l ev_exit (awk -F= '/^EVOKER_EXIT=/{print $2}' "$work/report.txt")
@@ -146,6 +148,14 @@ if test -z "$idle_rss"; or test "$idle_rss" -gt "$ceil_rss_kb"
     echo "FAIL: IDLE_END_RSS_KB ($idle_rss) > techo ($ceil_rss_kb)"
     set ok 0
 end
+if test -z "$gal_rss"; or test "$gal_rss" -gt "$ceil_rss_kb"
+    echo "FAIL: GALLERY_OPEN_RSS_KB ($gal_rss) > techo ($ceil_rss_kb)"
+    set ok 0
+end
+if test -z "$gal_pss"; or test "$gal_pss" -gt "$ceil_pss_kb"
+    echo "FAIL: GALLERY_OPEN_PSS_KB ($gal_pss) > techo ($ceil_pss_kb)"
+    set ok 0
+end
 if test -z "$post_rss"; or test "$post_rss" -gt "$ceil_rss_kb"
     echo "FAIL: POST_GALLERY_10S_RSS_KB ($post_rss) > techo ($ceil_rss_kb)"
     set ok 0
@@ -154,12 +164,22 @@ if test -z "$post_pss"; or test "$post_pss" -gt "$ceil_pss_kb"
     echo "FAIL: POST_GALLERY_10S_PSS_KB ($post_pss) > techo ($ceil_pss_kb)"
     set ok 0
 end
+if test -n "$idle_rss"; and test -n "$post_rss"
+    set -l post_limit (math "$idle_rss + 12288")
+    if test "$post_limit" -lt 43008
+        set post_limit 43008
+    end
+    if test "$post_rss" -gt "$post_limit"
+        echo "FAIL: retencion post-galeria excesiva: POST_GALLERY_10S_RSS_KB ($post_rss kB) > limite ($post_limit kB)"
+        set ok 0
+    end
+end
 if test -n "$idle_delta"; and test "$idle_delta" -gt 4096
     echo "FAIL: posible fuga lineal en reposo: IDLE_STEADY_DELTA_KB ($idle_delta kB) > 4096 kB"
     set ok 0
 end
 if test $ok -eq 1
-    echo "PASS: estable en reposo (delta=$idle_delta kB) y bajo techo Etapa 2 (RSS <= $ceil_rss_kb kB, PSS <= $ceil_pss_kb kB)."
+    echo "PASS: estable en reposo (delta=$idle_delta kB), pico galeria=$gal_rss kB RSS / $gal_pss kB PSS, post-galeria=$post_rss kB RSS (techo <= $ceil_rss_kb kB RSS / $ceil_pss_kb kB PSS)."
     exit 0
 else
     exit 1

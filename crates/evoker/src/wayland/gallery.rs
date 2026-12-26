@@ -359,6 +359,7 @@ impl WaylandState {
             }
         }
         drop(cached_committed);
+        self.wallpaper.release_rest_buffers_if_idle();
         trim_allocator_heap();
     }
 

@@ -7,7 +7,7 @@
 
 use crate::render::Pixmap;
 use evoker_core::config::{
-    AnimationsMode, BarLayout, BarModule, BarStyle, BarTarget, BarZone, Config, FONT_SIZE_MAX,
+    AnimationsMode, BarLayout, BarModule, BarStyle, BarTarget, Config, FONT_SIZE_MAX,
     FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K,
     NIGHT_LIGHT_TEMP_MIN_K, NIGHT_LIGHT_TEMP_STEP_K, PaletteMode, RecAudioMode,
     WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,

@@ -1,6 +1,7 @@
 use evoker_core::config::{
     BAR_COMPACT_WIDTH_PCT_STEP, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BAR_MARGIN_X_STEP,
     BAR_MARGIN_Y_STEP, BAR_MODULE_GAP_STEP, BAR_PADDING_X_STEP, BAR_RAIL_WIDTH_STEP, BarStyle,
+    BarZone,
 };
 
 use super::*;

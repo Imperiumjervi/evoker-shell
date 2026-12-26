@@ -162,6 +162,16 @@ impl ShmCanvas {
         self.live_ring = None;
     }
 
+    /// Replaces any oversized static `SlotPool` with a tiny idle pool (`INITIAL_POOL_BYTES`)
+    /// so external live backends (`mpvpaper`) do not leave multi-MiB static SHM mappings resident.
+    pub fn shrink_static_pool(&mut self) {
+        self.live_ring = None;
+        if let Ok(tiny) = SlotPool::new(INITIAL_POOL_BYTES, &self.shm) {
+            self.pool = tiny;
+            self.resize = PoolResizeTracker::default();
+        }
+    }
+
     fn prepare_pool(&mut self, width: u32, height: u32) -> Result<BufferLayout, ShmError> {
         self.live_ring = None;
         let prev = self.resize;

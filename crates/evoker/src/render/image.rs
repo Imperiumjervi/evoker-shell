@@ -108,19 +108,24 @@ impl DecodedImage {
         }
 
         let rgb = if dyn_img.color().has_alpha() {
-            // Composite alpha over opaque black so transparent regions never leak raw RGB noise.
-            let rgba = dyn_img.into_rgba8();
-            let raw = rgba.into_raw();
-            let mut flat_rgb = Vec::with_capacity((raw.len() / 4) * 3);
-            let (pixels, _) = raw.as_chunks::<4>();
-            for &[r, g, b, a] in pixels {
-                let alpha = u32::from(a);
-                let out_r = ((u32::from(r) * alpha + 127) / 255) as u8;
-                let out_g = ((u32::from(g) * alpha + 127) / 255) as u8;
-                let out_b = ((u32::from(b) * alpha + 127) / 255) as u8;
-                flat_rgb.extend_from_slice(&[out_r, out_g, out_b]);
+            // Composite alpha over opaque black in-place to avoid holding RGBA + RGB simultaneously.
+            let mut raw = dyn_img.into_rgba8().into_raw();
+            let pixel_count = raw.len() / 4;
+            let mut dst = 0usize;
+            for i in 0..pixel_count {
+                let src = i * 4;
+                let r = u32::from(raw[src]);
+                let g = u32::from(raw[src + 1]);
+                let b = u32::from(raw[src + 2]);
+                let a = u32::from(raw[src + 3]);
+                raw[dst] = ((r * a + 127) / 255) as u8;
+                raw[dst + 1] = ((g * a + 127) / 255) as u8;
+                raw[dst + 2] = ((b * a + 127) / 255) as u8;
+                dst += 3;
             }
-            RgbImage::from_raw(width, height, flat_rgb)
+            raw.truncate(dst);
+            raw.shrink_to_fit();
+            RgbImage::from_raw(width, height, raw)
                 .ok_or(ImageError::DimensionsOverflow { width, height })?
         } else {
             dyn_img.into_rgb8()
@@ -167,7 +172,7 @@ fn decode_still(
         })?;
 
     match reader.format() {
-        Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) => {}
+        Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Bmp) => {}
         _ => {
             return Err(ImageError::UnsupportedFormat {
                 path: path.to_path_buf(),
@@ -279,6 +284,7 @@ pub fn cover_resize_bgra(
         for &[r, g, b] in rgb_pixels {
             out.extend_from_slice(&[b, g, r, 0xFF]);
         }
+        drop(resized);
     }
 
     Ok(out)

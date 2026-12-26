@@ -144,6 +144,30 @@ impl WallpaperController {
         }
     }
 
+    /// Frees any idle full-screen static BGRA heap buffers when no preview or crossfade is active.
+    pub fn release_rest_buffers_if_idle(&mut self) {
+        if self.preview_active || self.crossfade.is_some() {
+            return;
+        }
+        self.startup_decoded = None;
+        for entry in self.outputs.values_mut() {
+            entry.buffers.release_rest_buffers();
+        }
+    }
+
+    /// Releases static wallpaper BGRA heap copies (and optionally static SHM pools when an
+    /// external backend like `mpvpaper` renders its own background surface).
+    pub fn release_static_buffers_for_live(&mut self, shrink_static_pool: bool) {
+        self.startup_decoded = None;
+        self.crossfade = None;
+        for entry in self.outputs.values_mut() {
+            entry.buffers.release_rest_buffers();
+            if shrink_static_pool {
+                entry.canvas.shrink_static_pool();
+            }
+        }
+    }
+
     /// Total heap bytes currently held by wallpaper pixel buffers (`0` at rest).
     #[must_use]
     pub fn heap_buffer_bytes(&self) -> u64 {

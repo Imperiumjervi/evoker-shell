@@ -164,7 +164,7 @@ impl WaylandState {
                 self.cancel_live_frame_timer();
                 self.cancel_live_resume_timer();
                 let mut pipe_to_disable = None;
-                let mut trimmed = false;
+                let mut release_builtin_ring = false;
                 if let Some(ref mut live) = self.live_wp.running {
                     match live.runner {
                         LiveRunner::Builtin {
@@ -176,7 +176,7 @@ impl WaylandState {
                             pipe_to_disable = pipe_token;
                             stream.pause();
                             asm.release_buffer();
-                            trimmed = true;
+                            release_builtin_ring = true;
                         }
                         LiveRunner::Mpvpaper { ref mut session } => {
                             session.pause();
@@ -186,7 +186,8 @@ impl WaylandState {
                 if let (Some(handle), Some(tok)) = (&self.loop_handle, pipe_to_disable) {
                     let _ = handle.disable(&tok);
                 }
-                if trimmed {
+                if release_builtin_ring {
+                    self.wallpaper.reset_live_pools(false);
                     trim_allocator_heap();
                 }
             }
@@ -314,6 +315,8 @@ impl WaylandState {
                 .collect();
             match MpvpaperSession::spawn(&output_names, &path) {
                 Ok(session) => {
+                    self.wallpaper.release_static_buffers_for_live(true);
+                    trim_allocator_heap();
                     self.live_wp.running = Some(RunningLive {
                         key,
                         resume_timer: None,
@@ -398,6 +401,8 @@ impl WaylandState {
             self.live_wp.failed = Some(key);
             return;
         }
+        self.wallpaper.release_static_buffers_for_live(false);
+        trim_allocator_heap();
         self.live_wp.running = Some(RunningLive {
             key,
             resume_timer: None,
