@@ -15,8 +15,8 @@ Shell de escritorio Wayland ligera, autocontenida y de estética TUI para [Niri]
 ![Rust](https://img.shields.io/badge/Rust-2024_edition-orange?style=flat-square)
 ![Wayland / Niri](https://img.shields.io/badge/Wayland-Niri-blue?style=flat-square)
 ![Licencia: GPL-3.0](https://img.shields.io/badge/Licencia-GPL--3.0-green?style=flat-square)
-![Release](https://img.shields.io/badge/release-v0.3.0--rc-informational?style=flat-square)
-![Binario](https://img.shields.io/badge/binario-8.2_MiB_(8.59_MB)-brightgreen?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.3.0-informational?style=flat-square)
+![Binario](https://img.shields.io/badge/binario-8.31_MiB_(8.71_MB)-brightgreen?style=flat-square)
 
 </div>
 
@@ -26,13 +26,12 @@ https://github.com/user-attachments/assets/5eeb9902-6eff-4f16-b3a7-c0166e4a7118
 
 ## Lo principal
 
-- **Todo en un solo binario de `8.2 MiB` (`8.59 MB`).** Canvas BGRA nativo (sin `tiny-skia`, sin `chrono`, sin webview, sin Electron ni QML): barras, lanzador (`APPS` con Flatpak y `$XDG_DATA_DIRS`, `ASCII`, `CLIP`), galería con vista previa en vivo, notificaciones, OSD, bandeja, panel rápido, MPRIS y letras sincronizadas, calendario y clima, 11 widgets arrastrables (incluyendo `AI` multiproveedor y `Lyrics`), gestores de monitores y atajos de Niri, grabación de pantalla y panel de ajustes GUI de 7 pestañas.
-- **Estilos de barra persistentes y efectos Niri.** 8 layouts (`edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail`, `custom`), estilos `modern`/`classic` con presets guardados automáticamente por layout (`bars.layout_presets`), 11 módulos configurables (incluyendo `pinned_apps`), opacidad real SHM opt-in y blur gestionado en Niri (`[effects]` -> `niri-effects.kdl`).
-- **Acento neón, paletas WCAG AA e interfaz en 12 idiomas.** Paleta adaptativa `auto`/`dark`/`light` desde tu wallpaper, perfil `PaletteProfile::Neon`, acento personalizado `#RRGGBB` o presets neón (`palette.accent`, contraste WCAG AA), `accent_border` unificado en barras, widgets y popups, e `i18n` completo en 12 idiomas (`auto` + 12 locales) con ayuda contextual fija en Ajustes.
-- **Live wallpapers inteligentes.** Pausa por oclusión por monitor usando eventos de Niri (`wallpaper.live_pause_mode`: `never` / `maximized_or_fullscreen` / `any_window`), congelado del último fotograma vía `SIGSTOP`/`SIGCONT` con pacing del lado lector (cero ráfagas acumuladas por `-re`), pausa automática en `power-saver`, batería baja (`<= 20%`), DPMS/bloqueo o inactividad Wayland (`ext-idle-notify-v1`) con histéresis de `1.5 s`, más caché transcodificado una sola vez (`$XDG_CACHE_HOME/evoker/live-cache`).
-- **Experiencia musical mejorada.** Caché acotado `CoverArtLru` (`8` entradas / `2 MiB`) para mostrar carátulas del álbum en el widget `Now Playing` y el popup `evoker:media` sin disparar RAM, junto al nuevo mini widget opcional `Lyrics` (`evoker:widget-lyrics`) con temporizador único por línea `.lrc`.
-- **Perfiles / Temas guardados (Rices compartibles).** Guarda, alterna, exporta (`.toml` o `.evoker-rice.tar.gz` con `--with-wallpaper` opcional) e importa rices con `evoker profile` o desde `6:EFECTOS` en Ajustes. Sanitización garantizada por tipo (`[ai]` `api_key`, coordenadas de `[weather]`, `[capture]`, `[lyrics]`, `[idle]`, `[system]` y rutas locales nunca se exportan y siempre se preservan al aplicar); escritura atómica con permisos `0600` (fix CWE-732).
-- **Bloqueo nativo y temas aislados para apps.** `ext-session-lock-v1` + PAM (`pam_acct_mgmt` y `pam_faillock`), 11 apps tematizables opt-in en Rust puro (sin tocar `foot/inir-colors.ini` ni archivos de iNiR/Noctalia), y cambio limpio con [niri-shell-switcher](https://github.com/Imperiumjervi/niri-shell-switcher).
+- **Un solo binario de `~8.7 MB` (`8.3 MiB`) y techo `< 70 MiB` RSS.** Canvas BGRA nativo (sin `tiny-skia`, sin `chrono`, sin webview, sin Electron ni QML): barras, lanzador (`APPS` con Flatpak y `$XDG_DATA_DIRS`, `ASCII`, `CLIP`), galería con filtros y vista previa en vivo, notificaciones, OSD, bandeja, panel rápido, MPRIS y letras sincronizadas, calendario y clima, 11 widgets arrastrables (incluyendo `AI` multiproveedor y `Lyrics`), gestores de monitores y atajos de Niri, grabación de pantalla y panel de ajustes GUI rediseñado de 8 pestañas.
+- **Barras modulares, estilos persistentes y zonas libres.** 8 layouts (`edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail`, `custom`), estilos `modern`/`classic` con presets guardados automáticamente por layout (`bars.layout_presets`), colocación libre de módulos en zonas (`LEFT / CENTER / RIGHT` en barras horizontales o `TOP / CENTER / BOTTOM` en rails laterales) con reordenamiento en vivo, 11 módulos configurables (incluyendo `pinned_apps`), opacidad real SHM opt-in y blur gestionado en Niri (`[effects]` -> `niri-effects.kdl`).
+- **Panel de Ajustes rediseñado (`evoker:settings`).** Sidebar vertical `1–8` + panel derecho scrolleable, selectores bidireccionales `< valor >` (clic izquierdo/derecho y teclado `Izquierda`/`Derecha`), atenuación según layout activo y línea fija de ayuda contextual en 12 idiomas.
+- **Perfiles / Temas guardados (`8: PROFILES` y `evoker profile`).** Guarda, aplica, actualiza, elimina, exporta (`.toml` o `.evoker-rice.tar.gz` con `--with-wallpaper` opcional) e importa rices visuales directamente desde `8: PROFILES` o la CLI. Sanitización garantizada por tipo en Rust (`[ai]` `api_key`, coordenadas de `[weather]`, `[capture]`, `[lyrics]`, `[idle]`, `[system]` y rutas personales nunca se exportan y siempre se preservan al aplicar) con escritura atómica `0600`.
+- **Galería y live wallpapers inteligentes.** Filtros por tipo (`ALL / IMAGES / GIFS / LIVE / ★ FAV`, atajos `Tab` / `1–5`), favoritos persistidos (`F` / `[ ★ ]`), vista previa en vivo *latest-wins* con preview provisional instantáneo desde miniatura, pausa por oclusión por monitor en Niri (`never` / `maximized_or_fullscreen` / `any_window`), congelado del último fotograma (`SIGSTOP`/`SIGCONT`) en `power-saver`, batería baja (`<= 20%`), DPMS/bloqueo o inactividad (`ext-idle-notify-v1`) con histéresis de `1.5 s`, más backend GPU zero-copy opcional `mpvpaper` (`wallpaper.live_backend`) junto al fallback `ffmpeg` de 1 hilo.
+- **Widgets, música y endurecimiento de seguridad.** Drag fluido vía `zwp_relative_pointer_v1` (subpíxel `f64`, acotado a los 4 bordes de barras/rails), portada cuadrada `48×48` (`aspect-fill`) en `[ MUSIC ]` (`CoverArtLru` `8` entradas / `2 MiB`) + mini widget `[ LYRICS ]`, perfil `PaletteProfile::Neon` + acento WCAG AA (`palette.accent`) + `accent_border` unificado, permisos `0600` en `config.toml`/`state.toml`/perfiles (CWE-732 / `GHSA-f93p-68gg-g6w5`), `evoker update` endurecido, `i18n` completo en 12 idiomas, bloqueo nativo `ext-session-lock-v1` + PAM y 11 temas aislados opt-in en Rust puro (sin tocar `foot/inir-colors.ini` ni iNiR/Noctalia).
 
 ## Inicio rápido (compilar desde `main`)
 
@@ -70,7 +69,7 @@ evoker profile delete neon-glass
 - **Cero fuga de secretos:** `RiceProfile` no puede serializar `api_key` ni secciones privadas; nunca se empaqueta `config.toml` crudo.
 - **Importación endurecida:** valida slugs (`[a-zA-Z0-9_-]`), cota de tamaño (`256 KiB` TOML / `32 MiB` archivo), `tar --no-same-owner --no-same-permissions`, y bloquea symlinks, archivos especiales y path traversal antes de instalar (`0600`).
 - **Aplicación segura:** crea respaldo privado `0600` en `~/.config/evoker/backups/`, valida con `Config::validate()`, guarda `config.toml` atómicamente (`0600`), sincroniza `niri-effects.kdl` y recarga el daemon en vivo.
-- **Interfaz GUI:** alterna, aplica en vivo o guarda tu configuración actual desde `evoker:settings` -> `6:EFECTOS`.
+- **Interfaz GUI:** guarda, aplica en vivo, actualiza, exporta (`~/.config/evoker/exports/<slug>.evoker-rice.tar.gz`) o elimina perfiles directamente desde `evoker:settings` -> `8: PROFILES`.
 
 ## Componentes
 
@@ -93,8 +92,8 @@ evoker profile delete neon-glass
 <td align="center"><img src="assets/preview/components/launcher-clipboard.png" width="280"><br><sub><b>Lanzador — Portapapeles</b></sub></td>
 </tr>
 <tr>
-<td align="center"><img src="assets/preview/components/wallpaper-gallery.png" width="280"><br><sub><b>Galería con vista previa en vivo y caché LRU</b></sub></td>
-<td align="center"><img src="assets/preview/components/settings-gui.png" width="280"><br><sub><b>Panel de ajustes GUI (7 pestañas, 12 idiomas)</b></sub></td>
+<td align="center"><img src="assets/preview/components/wallpaper-gallery.png" width="280"><br><sub><b>Galería (filtros, ★ favoritos y vista previa en vivo)</b></sub></td>
+<td align="center"><img src="assets/preview/components/settings-gui.png" width="280"><br><sub><b>Panel de ajustes GUI (8 pestañas, sidebar 1–8, 12 idiomas)</b></sub></td>
 <td align="center"><img src="assets/preview/components/power-menu.png" width="280"><br><sub><b>Menú de energía y sesión</b></sub></td>
 </tr>
 </table>
@@ -128,7 +127,7 @@ evoker profile delete neon-glass
 </tr>
 <tr>
 <td align="center"><img src="assets/preview/widgets/widget-ping.png" width="320"><br><sub><b>Ping / Latencia</b></sub></td>
-<td align="center"><img src="assets/preview/widgets/widget-now-playing.png" width="320"><br><sub><b>Widget Now Playing (con carátula)</b></sub></td>
+<td align="center"><img src="assets/preview/widgets/widget-now-playing.png" width="320"><br><sub><b>Widget <code>[ MUSIC ]</code> (carátula 48×48) + <code>[ LYRICS ]</code></b></sub></td>
 </tr>
 </table>
 
@@ -150,12 +149,12 @@ Perfil release: `opt-level = "s"`, `lto = "fat"`, `strip = "symbols"`, `panic = 
 
 | Escenario / Métrica | Valor medido | Notas |
 | --- | --- | --- |
-| Binario release (`target/release/evoker`) | **`8.2 MiB` (`8.59 MB` / `8,592,640 B`)** | Techo `< 10 MB` (bajó desde `10.09 MB` al reemplazar `tiny-skia` y retirar `zbus/object-manager`) |
-| Sesión activa en reposo (`smaps_rollup`: barras, wallpaper estático, tray, MPRIS) | `~20.6 MiB` PSS / `~29.9 MiB` RSS / `~10.1 MiB` Private Dirty | Medido en CachyOS `x86_64` (Intel N100); reproducible en vivo con `sh scripts/measure-rss.sh` |
-| Post-galería (`~250` wallpapers, preview LRU `<= 32 MiB` + `malloc_trim`) | `~24.0 MiB` PSS / `~32.7 MiB` RSS / `~12.3 MiB` Private Dirty | Caché acotado a `5` entradas / `32 MiB`; se libera al cerrar |
-| Live wallpaper activo vs congelado (`SIGSTOP`) | `0 %` CPU al ocultarse / `power-saver` / batería baja / inactividad | Caché transcodificado único + histéresis de `1.5 s`; VAAPI readback midió `+62%` CPU frente a decodificación SW (`0.709 s` vs `0.473 s` en 60 frames), por lo que queda desactivado por defecto |
-| Widgets musicales (carátula `Now Playing` + `Lyrics`) | `<= 2 MiB` `CoverArtLru` (`8` entradas) / `0` timers ociosos | Temporizador único one-shot programado exactamente a la siguiente línea `.lrc` |
-| Gates CI de calidad y presupuesto | `0` archivos `.rs` > 800 L · doble `clippy -D warnings` | Aserciones deterministas de caché/buffer/histéresis corren en CI; la medición completa `smaps_rollup` RSS/PSS requiere sesión Niri Wayland activa (`sh scripts/measure-rss.sh`) |
+| Binario release (`target/release/evoker`) | **`8.31 MiB` (`8.71 MB` / `8,710,584 B`)** | Techo estricto `< 10 MB` (renderer BGRA nativo sin `tiny-skia`, sin `zbus/object-manager`) |
+| Sesión en reposo (`smaps_rollup` en Intel N100) | **`~31.8 MiB` RSS / `~23.0 MiB` PSS** | `IDLE_STEADY_DELTA = -380 kB`; medido en CachyOS `x86_64` (Intel N100) con `sh scripts/measure-rss.sh` |
+| Pico galería abierta (`evoker:gallery` activa) | **`~51.1 MiB` RSS / `~40.1 MiB` PSS** | Techo estricto `< 70 MiB` RSS / `< 60 MiB` PSS (`GalleryPreviewLru` `2` entradas / `12 MiB`, `thumbs <= 6 MiB`, buffers de workers y `SlotPool` liberados al cerrar) |
+| Live wallpaper (`mpvpaper` vs `ffmpeg` 1 hilo) | **`0 %` CPU congelado (`SIGSTOP`)** | `mpvpaper` recomendado por reproducción GPU zero-copy; `ffmpeg` integrado limitado a 1 hilo (`-threads 1 -filter_threads 1`) con histéresis de `1.5 s`; VAAPI readback midió `+62%` CPU frente a SW (`0.709 s` vs `0.473 s` en 60 frames), por lo que permanece desactivado por defecto |
+| Widgets musicales (`[ MUSIC ]` + `[ LYRICS ]`) | **`<= 2 MiB` `CoverArtLru` (`8` entradas)** | Carátula cuadrada `48×48` (`aspect-fill`) + temporizador único one-shot `.lrc` (`0` timers ociosos) |
+| Gates CI de calidad, seguridad y presupuesto | **`0` archivos `.rs` > 800 L · doble `clippy -D warnings`** | Permisos `0600` en config/estado/perfiles (CWE-732 / `GHSA-f93p-68gg-g6w5`), aserciones deterministas `< 70 MiB` en CI y verificación real en Niri vía `sh scripts/measure-rss.sh` |
 
 <table>
 <tr>
@@ -238,7 +237,7 @@ Controla el daemon activo con `evoker ctl <comando>`, gestiona rices con `evoker
 | `evoker ctl wallpaper set <ruta>` | Aplica wallpaper estático o animado y recalcula la paleta adaptativa |
 | `evoker ctl palette [auto\|dark\|light\|toggle\|refresh]` | Cambia el esquema claro/oscuro/auto o recalcula la paleta |
 | `evoker ctl bar toggle [top\|bottom]` | Alterna barra superior, inferior o ambas |
-| `evoker ctl settings toggle` | Alterna el panel de ajustes GUI de 7 pestañas |
+| `evoker ctl settings toggle` | Alterna el panel de ajustes GUI de 8 pestañas (`1–8`) |
 | `evoker ctl widget toggle <tipo>` | Alterna cualquiera de los 11 widgets (`pomodoro`, `notes`, `ping`, `now_playing`, `lyrics`, `clock`, `system`, `weather`, `calendar`, `clipboard`, `ai`) |
 | `evoker ctl quick toggle` | Alterna el Panel Rápido (`dnd`, `caffeine`, `wifi`, `bluetooth` aceptan `on\|off\|toggle\|status`) |
 | `evoker ctl calendar toggle` / `weather refresh` | Alterna calendario/clima o fuerza actualización del clima |
@@ -263,4 +262,5 @@ GPL-3.0-only. Consulta [`LICENSE`](LICENSE).
 - **Música.** El video de demostración incluye *"Luminestorm"* de **まんぼう二等兵** ([OpenTracks](https://opentracks.com/bgm/detail/24170), BGM libre de derechos).
 - **Tipografía.** [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL OFL 1.1), no incluida en el binario.
 - **Nombre.** "Evoker" es una referencia a *Persona 3*. Proyecto independiente hecho por fans, sin afiliación ni respaldo de Atlus o SEGA.
+- **Seguridad.** Gracias a [@amdelulu](https://github.com/amdelulu) por reportar responsablemente `GHSA-f93p-68gg-g6w5` (CWE-732, permisos `0600` en `config.toml` / estado / perfiles).
 - **Construido con** [Niri](https://github.com/YaLTeR/niri), `smithay-client-toolkit`, `cosmic-text`, `calloop` y `zbus`.
