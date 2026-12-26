@@ -19,6 +19,9 @@ impl WaylandState {
         let gamma_control_manager = globals
             .bind::<ZwlrGammaControlManagerV1, _, _>(qh, 1..=1, ())
             .ok();
+        let relative_pointer_manager = globals
+            .bind::<ZwpRelativePointerManagerV1, _, _>(qh, 1..=1, ())
+            .ok();
 
         // Bind fractional scaling + viewporter only as a pair; otherwise degrade cleanly to
         // integer `wl_surface.set_buffer_scale`.
@@ -126,6 +129,8 @@ impl WaylandState {
             wl_outputs: HashMap::new(),
             keyboards: HashMap::new(),
             pointers: HashMap::new(),
+            relative_pointer_manager,
+            relative_pointers: HashMap::new(),
             keyboard_focus_surface: None,
             keyboard_modifiers: Modifiers::default(),
             last_key_serial: 0,
@@ -380,6 +385,12 @@ impl WaylandState {
         self.destroy_all_night_light_controls();
         if let Some(gamma_mgr) = self.gamma_control_manager.take() {
             gamma_mgr.destroy();
+        }
+        for (_, rel) in self.relative_pointers.drain() {
+            rel.destroy();
+        }
+        if let Some(rel_mgr) = self.relative_pointer_manager.take() {
+            rel_mgr.destroy();
         }
         if let Some(lock_mgr) = self.session_lock_manager.take() {
             lock_mgr.destroy();

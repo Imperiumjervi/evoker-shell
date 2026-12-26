@@ -204,7 +204,7 @@ pub(super) fn draw_bars_tab(
     start_y: i32,
     section_h: u32,
     gap_i: i32,
-) {
+) -> i32 {
     let row_h = u32::try_from(scale.snap_px(21.0).max(16)).unwrap_or(21);
     let compact_gap = scale.snap_px(2.0).max(1);
     let row_step = i32::try_from(row_h)
@@ -537,7 +537,7 @@ pub(super) fn draw_bars_tab(
     y = y
         .saturating_add(i32::try_from(section_h).unwrap_or(17))
         .saturating_add(compact_gap);
-    let _ = draw_bar_module_grid(
+    draw_bar_module_grid(
         pixmap,
         text_engine,
         layout,
@@ -549,5 +549,5 @@ pub(super) fn draw_bars_tab(
         hov,
         chip_h,
         compact_gap,
-    );
+    )
 }

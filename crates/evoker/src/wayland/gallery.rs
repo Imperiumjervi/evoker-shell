@@ -199,13 +199,23 @@ impl WaylandState {
             let priority_center = state.selected_index();
             let token = handle
                 .insert_source(rx, |event, _, st| {
-                    if let ChannelEvent::Msg(ready) = event
-                        && let Some(ref mut g) = st.gallery
-                        && g.generation == ready.generation
-                        && g.state.paths().get(ready.index) == Some(&ready.path)
-                    {
-                        g.state.insert_thumbnail(ready.index, ready.thumb);
-                        g.surface.redraw.mark_dirty();
+                    if let ChannelEvent::Msg(ready) = event {
+                        let apply_provisional = if let Some(ref mut g) = st.gallery
+                            && g.generation == ready.generation
+                            && g.state.paths().get(ready.index) == Some(&ready.path)
+                        {
+                            let idx = ready.index;
+                            g.state.insert_thumbnail(idx, ready.thumb);
+                            g.surface.redraw.mark_dirty();
+                            idx == g.state.selected_index()
+                                && g.full_preview_index != Some(idx)
+                                && !g.preview_cache.contains(idx)
+                        } else {
+                            false
+                        };
+                        if apply_provisional {
+                            st.apply_provisional_thumbnail_preview();
+                        }
                     }
                 })
                 .ok();
@@ -293,6 +303,9 @@ impl WaylandState {
             preview_rx_token,
             preview_cache: GalleryPreviewLru::new(),
         });
+
+        // Kick off live preview immediately for the initially focused card.
+        self.trigger_gallery_live_preview();
 
         Ok(())
     }
@@ -442,25 +455,38 @@ impl WaylandState {
         }
     }
 
-    fn clear_stale_gallery_preview(&mut self) {
-        if let Some(ref mut g) = self.gallery {
-            g.full_preview_index = None;
-        }
-        if !self.wallpaper.is_preview_active() {
+    fn apply_provisional_thumbnail_preview(&mut self) {
+        let Some((idx, path, thumb)) = self.gallery.as_ref().and_then(|g| {
+            let idx = g.state.selected_index();
+            let path = g.state.paths().get(idx)?.clone();
+            let thumb = g.state.thumbnail(idx)?.clone();
+            Some((idx, path, thumb))
+        }) else {
+            return;
+        };
+        if self.is_current_committed_wallpaper(&path) {
             return;
         }
-        let cached_committed = self.wallpaper.current_path().and_then(|cur| {
-            let cur = cur.to_path_buf();
-            self.gallery
-                .as_ref()
-                .and_then(|g| g.preview_cache.find_by_path(&cur))
-        });
-        let needs_timer = self.wallpaper.restore_committed_with_prepared(
-            cached_committed.as_ref().map(|p| p.outputs.as_slice()),
-            false,
-            self.palette.bg,
-            Instant::now(),
-        );
+        if self
+            .gallery
+            .as_ref()
+            .is_some_and(|g| g.full_preview_index == Some(idx))
+        {
+            return;
+        }
+        let targets = self.wallpaper.output_physical_targets();
+        if targets.is_empty() {
+            return;
+        }
+        let outputs =
+            crate::sources::gallery_preview::prepare_provisional_from_thumbnail(&thumb, &targets);
+        if outputs.is_empty() {
+            return;
+        }
+        let animate = self.config.general.animations == AnimationsMode::Short;
+        let needs_timer =
+            self.wallpaper
+                .preview_prepared(&outputs, animate, self.palette.bg, Instant::now());
         if needs_timer {
             self.schedule_crossfade_timer();
         } else {
@@ -474,29 +500,73 @@ impl WaylandState {
             .as_ref()
             .is_some_and(|g| g.generation == generation && g.state.selected_index() == index);
         if matches {
-            self.clear_stale_gallery_preview();
+            if let Some(ref mut g) = self.gallery {
+                g.full_preview_index = None;
+            }
+            // Never abruptly flash back to the old committed wallpaper on decode failure;
+            // fall back to an instant thumbnail preview if loaded, or keep current preview until Esc.
+            self.apply_provisional_thumbnail_preview();
         }
     }
 
     fn apply_cached_gallery_preview(&mut self, idx: usize) {
-        let Some(path) = self
-            .gallery
-            .as_ref()
-            .and_then(|g| g.state.paths().get(idx).cloned())
+        let Some((path, already_full, has_cached, has_thumb)) =
+            self.gallery.as_ref().and_then(|g| {
+                let path = g.state.paths().get(idx)?.clone();
+                Some((
+                    path,
+                    g.full_preview_index == Some(idx),
+                    g.preview_cache.contains(idx),
+                    g.state.thumbnail(idx).is_some(),
+                ))
+            })
         else {
             return;
         };
 
         let animate = self.config.general.animations == AnimationsMode::Short;
-        if self.is_current_committed_wallpaper(&path) {
-            if self.wallpaper.is_preview_active() {
-                let cached_outputs = self
+        let action = crate::sources::gallery_preview::decide_preview_apply_action(
+            self.is_current_committed_wallpaper(&path),
+            already_full,
+            has_cached,
+            has_thumb,
+        );
+        match action {
+            crate::sources::gallery_preview::PreviewApplyAction::RestoreCommitted => {
+                if self.wallpaper.is_preview_active() {
+                    let cached_outputs = self
+                        .gallery
+                        .as_mut()
+                        .and_then(|g| g.preview_cache.get(idx))
+                        .map(|p| p.outputs.clone());
+                    let needs_timer = self.wallpaper.restore_committed_with_prepared(
+                        cached_outputs.as_deref(),
+                        animate,
+                        self.palette.bg,
+                        Instant::now(),
+                    );
+                    if needs_timer {
+                        self.schedule_crossfade_timer();
+                    } else {
+                        self.cancel_crossfade_timer();
+                    }
+                }
+                if let Some(ref mut g) = self.gallery {
+                    g.full_preview_index = None;
+                }
+            }
+            crate::sources::gallery_preview::PreviewApplyAction::AlreadyShown => {}
+            crate::sources::gallery_preview::PreviewApplyAction::ApplyFullCached => {
+                let Some(outputs) = self
                     .gallery
                     .as_mut()
                     .and_then(|g| g.preview_cache.get(idx))
-                    .map(|p| p.outputs.clone());
-                let needs_timer = self.wallpaper.restore_committed_with_prepared(
-                    cached_outputs.as_deref(),
+                    .map(|p| p.outputs.clone())
+                else {
+                    return;
+                };
+                let needs_timer = self.wallpaper.preview_prepared(
+                    &outputs,
                     animate,
                     self.palette.bg,
                     Instant::now(),
@@ -506,41 +576,21 @@ impl WaylandState {
                 } else {
                     self.cancel_crossfade_timer();
                 }
+                if let Some(ref mut g) = self.gallery {
+                    g.full_preview_index = Some(idx);
+                }
             }
-            if let Some(ref mut g) = self.gallery {
-                g.full_preview_index = None;
+            crate::sources::gallery_preview::PreviewApplyAction::ShowProvisionalThumbnail => {
+                if let Some(ref mut g) = self.gallery {
+                    g.full_preview_index = None;
+                }
+                self.apply_provisional_thumbnail_preview();
             }
-            return;
-        }
-
-        if self
-            .gallery
-            .as_ref()
-            .is_some_and(|g| g.full_preview_index == Some(idx))
-        {
-            return;
-        }
-
-        let Some(outputs) = self
-            .gallery
-            .as_mut()
-            .and_then(|g| g.preview_cache.get(idx))
-            .map(|p| p.outputs.clone())
-        else {
-            self.clear_stale_gallery_preview();
-            return;
-        };
-
-        let needs_timer =
-            self.wallpaper
-                .preview_prepared(&outputs, animate, self.palette.bg, Instant::now());
-        if needs_timer {
-            self.schedule_crossfade_timer();
-        } else {
-            self.cancel_crossfade_timer();
-        }
-        if let Some(ref mut g) = self.gallery {
-            g.full_preview_index = Some(idx);
+            crate::sources::gallery_preview::PreviewApplyAction::KeepCurrentUntilReady => {
+                if let Some(ref mut g) = self.gallery {
+                    g.full_preview_index = None;
+                }
+            }
         }
     }
 

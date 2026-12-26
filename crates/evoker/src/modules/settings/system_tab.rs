@@ -59,6 +59,23 @@ pub(super) fn activate_system_row(sys: &mut SystemConfig, idx: usize) -> Setting
     }
 }
 
+/// Common XKB keyboard layout presets cycled via Left/Right on `7:SISTEMA` (Enter edits freely).
+const XKB_LAYOUT_PRESETS: &[&str] = &[
+    "us", "latam", "es", "latam,us", "es,us", "gb", "de", "fr", "br",
+];
+
+fn cycle_xkb_layout(current: &str, dir: i32) -> String {
+    let cur = current.trim();
+    let pos = XKB_LAYOUT_PRESETS.iter().position(|&p| p == cur);
+    let next = match pos {
+        Some(i) if dir >= 0 => (i + 1) % XKB_LAYOUT_PRESETS.len(),
+        Some(i) => (i + XKB_LAYOUT_PRESETS.len() - 1) % XKB_LAYOUT_PRESETS.len(),
+        None if dir >= 0 => 0,
+        None => XKB_LAYOUT_PRESETS.len() - 1,
+    };
+    XKB_LAYOUT_PRESETS[next].to_owned()
+}
+
 fn step_i16(cur: i16, dir: i32, step: i16, min: i16, max: i16) -> i16 {
     let delta = if dir >= 0 { step } else { -step };
     cur.saturating_add(delta).clamp(min, max)
@@ -111,6 +128,10 @@ pub(super) fn step_system_row(sys: &mut SystemConfig, idx: usize, dir: i32) -> b
             sys.touchpad_natural_scroll = !sys.touchpad_natural_scroll;
             true
         }
+        10 => {
+            sys.keyboard_layout = cycle_xkb_layout(&sys.keyboard_layout, dir);
+            true
+        }
         11 => {
             sys.repeat_delay_ms = step_u16_by(
                 sys.repeat_delay_ms,
@@ -151,7 +172,7 @@ pub(super) fn draw_system_tab(
     scale: ScaleFactor,
     start_y: i32,
     section_h: u32,
-) {
+) -> i32 {
     let sys = &state.draft().system;
     let sel = state.selected();
     let hov = state.hovered();
@@ -383,6 +404,12 @@ pub(super) fn draw_system_tab(
     );
     y = y.saturating_add(sec_step);
 
+    let kb_editing = sel == 10 && editing;
+    let kb_val = if kb_editing {
+        sys.keyboard_layout.clone()
+    } else {
+        format_cycle_value(&sys.keyboard_layout)
+    };
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -391,10 +418,10 @@ pub(super) fn draw_system_tab(
         10,
         y,
         tr_settings(SettingsKey::SysKeyboardLayout),
-        &sys.keyboard_layout,
+        &kb_val,
         sel == 10,
         hov == Some(SettingsHit::Row(10)),
-        sel == 10 && editing,
+        kb_editing,
     );
     y = y.saturating_add(row_step);
 
@@ -424,4 +451,5 @@ pub(super) fn draw_system_tab(
         sel == 12,
         hov,
     );
+    y.saturating_add(i32::try_from(row_h).unwrap_or(26))
 }

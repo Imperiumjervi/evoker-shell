@@ -290,21 +290,48 @@ pub(super) fn draw_key_value_row(
         .content_x
         .saturating_add(i32::try_from(ctx.focus_bar_px).unwrap_or(3))
         .saturating_add(ctx.pad_i);
-    let _ = draw_text_in_band(pixmap, text_engine, label_x, y, ctx.row_h, label, colors.fg);
+    let pad_u = u32::try_from(ctx.pad_i.max(2)).unwrap_or(4);
+    let inner_avail = ctx
+        .content_w
+        .saturating_sub(ctx.focus_bar_px)
+        .saturating_sub(pad_u.saturating_mul(2));
 
     let display_val = if editing {
         format!("{value}_")
     } else {
         value.to_owned()
     };
-    let val_max_w = ctx.content_w / 2;
+    let label_w = text_engine.measure_line_width(label);
+    let reserved_label = label_w.min((inner_avail * 55) / 100);
+    let val_max_w = inner_avail
+        .saturating_sub(reserved_label)
+        .saturating_sub(pad_u)
+        .max(ctx.content_w / 2);
     let shown = truncate_for_width(text_engine, &display_val, val_max_w);
-    let val_w = i32::try_from(text_engine.measure_line_width(&shown)).unwrap_or(0);
+    let val_w = text_engine.measure_line_width(&shown);
+    let val_w_i = i32::try_from(val_w).unwrap_or(0);
     let val_x = ctx
         .content_x
         .saturating_add(i32::try_from(ctx.content_w).unwrap_or(0))
-        .saturating_sub(val_w)
+        .saturating_sub(val_w_i)
         .saturating_sub(ctx.pad_i);
+    let max_label_w = u32::try_from(
+        val_x
+            .saturating_sub(label_x)
+            .saturating_sub(ctx.pad_i)
+            .max(16),
+    )
+    .unwrap_or(16);
+    let label_shown = truncate_for_width(text_engine, label, max_label_w);
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        label_x,
+        y,
+        ctx.row_h,
+        &label_shown,
+        colors.fg,
+    );
     let val_fg = if ctx.applicable && (value == "[ON]" || value == "[x]") {
         ctx.accent
     } else {
@@ -372,20 +399,6 @@ pub(super) fn draw_stepper_row(
         );
     }
 
-    let label_x = ctx
-        .content_x
-        .saturating_add(i32::try_from(ctx.focus_bar_px).unwrap_or(3))
-        .saturating_add(ctx.pad_i);
-    let _ = draw_text_in_band(pixmap, text_engine, label_x, y, ctx.row_h, label, colors.fg);
-
-    layout.regions.push(SettingsHitRegion {
-        x: ctx.content_x,
-        y,
-        w: ctx.content_w,
-        h: ctx.row_h,
-        target: SettingsHit::Row(row_idx),
-    });
-
     let btn_h = ctx.row_h.saturating_sub(4).max(12);
     let btn_y = y.saturating_add(2);
     let btn_w = ctx.step_btn_w;
@@ -399,6 +412,31 @@ pub(super) fn draw_stepper_row(
     let val_slot_w = val_w.max(56);
     let val_x = inc_x.saturating_sub(val_slot_w + 4);
     let dec_x = val_x.saturating_sub(btn_w_i + 4);
+
+    let label_x = ctx
+        .content_x
+        .saturating_add(i32::try_from(ctx.focus_bar_px).unwrap_or(3))
+        .saturating_add(ctx.pad_i);
+    let max_label_w =
+        u32::try_from(dec_x.saturating_sub(label_x).saturating_sub(4).max(16)).unwrap_or(16);
+    let label_shown = truncate_for_width(text_engine, label, max_label_w);
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        label_x,
+        y,
+        ctx.row_h,
+        &label_shown,
+        colors.fg,
+    );
+
+    layout.regions.push(SettingsHitRegion {
+        x: ctx.content_x,
+        y,
+        w: ctx.content_w,
+        h: ctx.row_h,
+        target: SettingsHit::Row(row_idx),
+    });
 
     let dec_colors = if !ctx.applicable {
         ctx.disabled
@@ -472,9 +510,9 @@ pub(super) fn draw_bar_module_grid(
     chip_h: u32,
     gap_i: i32,
 ) -> i32 {
-    const COLS: usize = 6;
-    let total_gaps = u32::try_from(gap_i.saturating_mul(5)).unwrap_or(20);
-    let chip_w = ctx.content_w.saturating_sub(total_gaps) / 6;
+    const COLS: usize = 4;
+    let total_gaps = u32::try_from(gap_i.saturating_mul(3)).unwrap_or(12);
+    let chip_w = ctx.content_w.saturating_sub(total_gaps) / 4;
     let chip_w_i = i32::try_from(chip_w).unwrap_or(100);
     let chip_h_i = i32::try_from(chip_h).unwrap_or(24);
     let mut y = start_y;

@@ -136,6 +136,10 @@ use wayland_protocols::{
             wp_fractional_scale_manager_v1::{self, WpFractionalScaleManagerV1},
             wp_fractional_scale_v1::{self, WpFractionalScaleV1},
         },
+        relative_pointer::zv1::client::{
+            zwp_relative_pointer_manager_v1::{self, ZwpRelativePointerManagerV1},
+            zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
+        },
         viewporter::client::{
             wp_viewport::{self, WpViewport},
             wp_viewporter::{self, WpViewporter},
@@ -202,8 +206,8 @@ use crate::modules::quick_panel::{
     is_caffeine_active, remove_caffeine_marker, set_caffeine_marker, terminal_tool_argv,
 };
 use crate::modules::settings::{
-    SETTINGS_WIDTH, SettingsHit, SettingsLayout, SettingsOutcome, SettingsState, SettingsTab,
-    draw_settings,
+    SettingsHit, SettingsLayout, SettingsOutcome, SettingsState, SettingsTab, draw_settings,
+    settings_logical_size,
 };
 use crate::modules::tray_popup::{
     TRAY_POPUP_RIGHT_MARGIN, TRAY_POPUP_TOP_GAP, TRAY_POPUP_WIDTH, TrayPopupAction,
@@ -307,6 +311,8 @@ pub struct WaylandState {
     wl_outputs: HashMap<u64, wl_output::WlOutput>,
     keyboards: HashMap<ObjectId, wl_keyboard::WlKeyboard>,
     pointers: HashMap<ObjectId, wl_pointer::WlPointer>,
+    relative_pointer_manager: Option<ZwpRelativePointerManagerV1>,
+    relative_pointers: HashMap<ObjectId, ZwpRelativePointerV1>,
     keyboard_focus_surface: Option<ObjectId>,
     keyboard_modifiers: Modifiers,
     last_key_serial: u32,

@@ -526,3 +526,112 @@ fn settings_sidebar_and_scrollable_viewport_never_overlap_footer() {
     assert!(last_row.y >= layout.viewport_top);
     assert!(last_row.y + last_row.h as i32 <= layout.viewport_bottom);
 }
+
+#[test]
+fn effects_bottom_padding_bars_dimmed_values_and_system_xkb_polish() {
+    let mut log = Vec::new();
+    let mut text = TextEngine::load_default(&mut log).expect("text engine");
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::default();
+    let bg_px = palette.bg;
+
+    // 1) `6: EFFECTS` fits cleanly at preferred_height with zero half-cut hint bleeding into footer.
+    let mut st = SettingsState::new(Config::default());
+    let _ = st.select_tab(SettingsTab::Effects);
+    let eff_h = SettingsTab::Effects.preferred_height();
+    let mut pixmap = Pixmap::new(SETTINGS_WIDTH, eff_h).expect("effects pixmap");
+    let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
+    assert_eq!(layout.scroll_y, 0);
+    assert_eq!(
+        layout.max_scroll, 0,
+        "6: EFFECTS at preferred_height must include final hint + padding without clipping"
+    );
+    let right_x0 = (viewport::SIDEBAR_W as usize) + 8;
+    let right_x1 = (SETTINGS_WIDTH as usize) - 4;
+    let eff_stride = pixmap.width() as usize;
+    let eff_pixels = pixmap.pixels();
+    for py in (layout.viewport_bottom - 5)..layout.viewport_bottom {
+        for px in right_x0..right_x1 {
+            let p = eff_pixels[(py as usize) * eff_stride + px];
+            assert_eq!(
+                (p.red(), p.green(), p.blue()),
+                (bg_px.r, bg_px.g, bg_px.b),
+                "6: EFFECTS leaked text/pixels at ({px}, {py}) above footer divider {}",
+                layout.viewport_bottom
+            );
+        }
+    }
+
+    // 2) `2: BARS`: dimmed `Compact side rail mode` (row 14) and dimmed steppers render visible value text.
+    let mut bars_st = SettingsState::new(Config::default());
+    let _ = bars_st.select_tab(SettingsTab::Bars);
+    let bars_h = SettingsTab::Bars.preferred_height();
+    let mut bars_pm = Pixmap::new(SETTINGS_WIDTH, bars_h).expect("bars pixmap");
+    let bars_layout = draw_settings(&mut bars_pm, &mut text, &bars_st, &palette, scale);
+    let row14 = bars_layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::Row(14))
+        .expect("Compact side rail mode row");
+    assert!(!bars_tab::is_bars_row_applicable(&bars_st.draft().bars, 14));
+    let mut right_value_ink = 0usize;
+    let val_x0 = (row14.x + row14.w as i32 - 80).max(row14.x + 2) as usize;
+    let val_x1 = (row14.x + row14.w as i32 - 2) as usize;
+    let bars_stride = bars_pm.width() as usize;
+    let bars_pixels = bars_pm.pixels();
+    for py in (row14.y + 2)..(row14.y + row14.h as i32 - 2) {
+        for px in val_x0..val_x1 {
+            let p = bars_pixels[(py as usize) * bars_stride + px];
+            if (p.red(), p.green(), p.blue()) != (bg_px.r, bg_px.g, bg_px.b) {
+                right_value_ink += 1;
+            }
+        }
+    }
+    assert!(
+        right_value_ink > 10,
+        "dimmed row 14 (`Compact side rail mode`) must visibly render its `[OFF]` value"
+    );
+
+    // Widened `evoker:settings` clamps cleanly to smaller monitors and fits full labels.
+    assert_eq!(
+        settings_logical_size(Some((1920, 1080)), SettingsTab::Bars),
+        (SETTINGS_WIDTH, bars_h)
+    );
+    let (clamped_w, clamped_h) = settings_logical_size(Some((700, 480)), SettingsTab::Bars);
+    assert!((560..=700).contains(&clamped_w));
+    assert!((320..=480).contains(&clamped_h));
+
+    // At SETTINGS_WIDTH, `< modern (borderless) >` and `[x] workspaces` / `[x] launcher` fit untruncated.
+    let style_row = bars_layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::Row(1))
+        .expect("Style row");
+    assert!(
+        text.measure_line_width("< modern (borderless) >") < style_row.w - 40,
+        "Style column ({}) must fit `< modern (borderless) >` without truncation",
+        style_row.w
+    );
+    let ws_chip = bars_layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::Row(bars_tab::BARS_FIXED_ROWS))
+        .expect("Workspaces chip");
+    assert!(
+        text.measure_line_width("[x] workspaces") <= ws_chip.w - 8,
+        "Module chip ({}) must fit `[x] workspaces` without truncation",
+        ws_chip.w
+    );
+
+    // 3) `7: SYSTEM`: `Keyboard layout (XKB)` cycles presets with Left/Right and keeps inline edit.
+    let mut sys_st = SettingsState::new(Config::default());
+    let _ = sys_st.select_tab(SettingsTab::System);
+    let initial_kb = sys_st.draft().system.keyboard_layout.clone();
+    assert_eq!(
+        sys_st.click(SettingsHit::StepInc(10)),
+        SettingsOutcome::Redraw
+    );
+    assert_ne!(sys_st.draft().system.keyboard_layout, initial_kb);
+    assert_eq!(sys_st.click(SettingsHit::Row(10)), SettingsOutcome::Redraw);
+    assert!(sys_st.is_editing_text());
+}

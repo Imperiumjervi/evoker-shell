@@ -20,8 +20,20 @@ use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;
 
-/// Logical width of `evoker:settings` in pixels (left sidebar + scrollable right panel).
-pub const SETTINGS_WIDTH: u32 = 760;
+/// Logical width of `evoker:settings` in pixels (left sidebar + spacious scrollable right panel).
+pub const SETTINGS_WIDTH: u32 = 860;
+
+/// Computes logical `(width, height)` for `evoker:settings` clamped safely inside the active monitor.
+#[must_use]
+pub fn settings_logical_size(output_logical: Option<(u32, u32)>, tab: SettingsTab) -> (u32, u32) {
+    let pref_h = tab.preferred_height();
+    let Some((ow, oh)) = output_logical else {
+        return (SETTINGS_WIDTH, pref_h);
+    };
+    let max_w = ow.saturating_sub(32).max(560).min(ow.max(320));
+    let max_h = oh.saturating_sub(48).max(320).min(oh.max(240));
+    (SETTINGS_WIDTH.min(max_w), pref_h.min(max_h))
+}
 
 /// Default logical height of `evoker:settings` (runtime resizes per tab via [`SettingsTab::preferred_height`]).
 #[cfg(test)]
@@ -124,12 +136,12 @@ impl SettingsTab {
     pub const fn preferred_height(self) -> u32 {
         match self {
             Self::General => 540,
-            Self::Bars => 560,
+            Self::Bars => 572,
             Self::Widgets => 520,
             Self::Capture => 348,
             Self::Idle => 404,
-            Self::Effects => 560,
-            Self::System => 520,
+            Self::Effects => 584,
+            Self::System => 528,
         }
     }
 

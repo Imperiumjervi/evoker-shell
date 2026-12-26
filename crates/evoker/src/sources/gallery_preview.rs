@@ -13,9 +13,10 @@ use std::thread::{self, JoinHandle};
 use evoker_core::palette::{AccentOverride, Palette, PaletteProfile, PaletteScheme};
 
 use crate::modules::wallpaper::extract_palette_from_decoded_with_options;
-use crate::render::image::{cover_resize_bgra, decode_image_bounded};
-use crate::sources::live_wallpaper::{ensure_poster, is_live_wallpaper};
-use crate::sources::thumbs::trim_allocator_heap;
+use crate::render::image::{
+    MAX_DECODE_ALLOC_BYTES, MAX_DECODE_DIM, cover_resize_bgra, decode_image_bounded,
+};
+use crate::sources::thumbs::{ThumbnailData, trim_allocator_heap};
 
 /// Half-width of the pre-scaled full-resolution gallery prefetch window (`selected ± 1`).
 pub const PREFETCH_RADIUS: usize = 1;
@@ -26,11 +27,11 @@ pub const PREVIEW_LRU_MAX_ENTRIES: usize = 5;
 /// Maximum BGRA byte budget retained simultaneously in the gallery preview LRU cache (`32 MiB`).
 pub const PREVIEW_LRU_MAX_BYTES: usize = 32 * 1024 * 1024;
 
-/// Maximum source dimension allowed when decoding a live gallery preview (`6144 px`).
-pub const PREVIEW_DECODE_MAX_DIM: u32 = 6144;
+/// Maximum source dimension allowed when decoding a live gallery preview (aligned with `decode_image`).
+pub const PREVIEW_DECODE_MAX_DIM: u32 = MAX_DECODE_DIM;
 
-/// Maximum decoder working allocation for a single live gallery preview (`96 MiB`).
-pub const PREVIEW_DECODE_MAX_ALLOC: u64 = 96 * 1024 * 1024;
+/// Maximum decoder working allocation for a single live gallery preview (aligned with `decode_image`).
+pub const PREVIEW_DECODE_MAX_ALLOC: u64 = MAX_DECODE_ALLOC_BYTES;
 
 /// Physical BGRA buffer pre-scaled for one connected Wayland output (`Arc`-shared, zero deep clones).
 #[derive(Debug, Clone)]
@@ -259,8 +260,127 @@ impl LatestWinsQueue {
     }
 }
 
-/// Decodes `path` once (with bounded dimension & allocation caps), pre-scales it to every
-/// connected output size, and optionally extracts its dynamic palette off-thread.
+/// Action chosen when updating the live gallery preview for a newly focused item.
+/// Never reverts abruptly to the old committed wallpaper on cache miss or transient failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewApplyAction {
+    /// Focused item is the already-committed wallpaper: smoothly restore it.
+    RestoreCommitted,
+    /// Focused item already matches the full-resolution preview currently on screen.
+    AlreadyShown,
+    /// Focused item is cached at full resolution in the LRU: crossfade to it immediately.
+    ApplyFullCached,
+    /// Full-res is still decoding (or unavailable), but a thumbnail is in RAM: show provisional preview.
+    ShowProvisionalThumbnail,
+    /// Neither full-res nor thumbnail is ready yet: keep current visual state without flashing old wallpaper.
+    KeepCurrentUntilReady,
+}
+
+/// Pure transition decision for `evoker:gallery` live preview updates.
+#[must_use]
+pub const fn decide_preview_apply_action(
+    is_committed: bool,
+    already_full_preview: bool,
+    has_full_cached: bool,
+    has_thumbnail: bool,
+) -> PreviewApplyAction {
+    if is_committed {
+        PreviewApplyAction::RestoreCommitted
+    } else if already_full_preview {
+        PreviewApplyAction::AlreadyShown
+    } else if has_full_cached {
+        PreviewApplyAction::ApplyFullCached
+    } else if has_thumbnail {
+        PreviewApplyAction::ShowProvisionalThumbnail
+    } else {
+        PreviewApplyAction::KeepCurrentUntilReady
+    }
+}
+
+/// Fast centered cover-scale from a packed opaque RGBA thumbnail directly into physical output
+/// BGRA buffers (`< 1 ms` for 1080p, zero intermediate RGB allocation) for instant provisional
+/// preview while full-resolution decoding completes in the background.
+#[must_use]
+pub fn prepare_provisional_from_thumbnail(
+    thumb: &ThumbnailData,
+    targets: &[(u64, u32, u32)],
+) -> Vec<PreparedOutputBgra> {
+    let mut outputs = Vec::with_capacity(targets.len());
+    for &(output_id, dst_w, dst_h) in targets {
+        if let Some(bgra) =
+            fast_cover_scale_rgba_to_bgra(&thumb.rgba, thumb.width, thumb.height, dst_w, dst_h)
+        {
+            outputs.push(PreparedOutputBgra {
+                output_id,
+                width: dst_w,
+                height: dst_h,
+                bgra: Arc::new(bgra),
+            });
+        }
+    }
+    outputs
+}
+
+fn fast_cover_scale_rgba_to_bgra(
+    rgba: &[u8],
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> Option<Vec<u8>> {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return None;
+    }
+    let src_w_us = usize::try_from(src_w).ok()?;
+    let src_h_us = usize::try_from(src_h).ok()?;
+    let expected_src = src_w_us.checked_mul(src_h_us)?.checked_mul(4)?;
+    if rgba.len() != expected_src {
+        return None;
+    }
+    let dst_w_us = usize::try_from(dst_w).ok()?;
+    let dst_h_us = usize::try_from(dst_h).ok()?;
+    let total_bytes = dst_w_us.checked_mul(dst_h_us)?.checked_mul(4)?;
+    let _ = i32::try_from(total_bytes).ok()?;
+
+    let lhs = u64::from(src_w) * u64::from(dst_h);
+    let rhs = u64::from(dst_w) * u64::from(src_h);
+    let (crop_x, crop_y, crop_w, crop_h) = if lhs > rhs {
+        let desired_w =
+            (u64::from(src_h) * u64::from(dst_w) + u64::from(dst_h) / 2) / u64::from(dst_h);
+        let cw = u32::try_from(desired_w.clamp(1, u64::from(src_w))).unwrap_or(src_w);
+        ((src_w - cw) / 2, 0, cw, src_h)
+    } else if lhs < rhs {
+        let desired_h =
+            (u64::from(src_w) * u64::from(dst_h) + u64::from(dst_w) / 2) / u64::from(dst_w);
+        let ch = u32::try_from(desired_h.clamp(1, u64::from(src_h))).unwrap_or(src_h);
+        (0, (src_h - ch) / 2, src_w, ch)
+    } else {
+        (0, 0, src_w, src_h)
+    };
+
+    let mut x_map = Vec::with_capacity(dst_w_us);
+    for dx in 0..dst_w {
+        let sx = crop_x + ((u64::from(dx) * u64::from(crop_w)) / u64::from(dst_w)) as u32;
+        x_map.push(usize::try_from(sx.min(src_w - 1)).ok()? * 4);
+    }
+
+    let mut out = Vec::new();
+    out.try_reserve_exact(total_bytes).ok()?;
+    let src_stride = src_w_us * 4;
+    for dy in 0..dst_h {
+        let sy = crop_y + ((u64::from(dy) * u64::from(crop_h)) / u64::from(dst_h)) as u32;
+        let row_off = usize::try_from(sy.min(src_h - 1)).ok()? * src_stride;
+        let row = rgba.get(row_off..row_off + src_stride)?;
+        for &x_off in &x_map {
+            let px = row.get(x_off..x_off + 4)?;
+            out.extend_from_slice(&[px[2], px[1], px[0], 0xFF]);
+        }
+    }
+    Some(out)
+}
+
+/// Decodes `path` using the exact same decoder and limits as wallpaper `APPLY` (`decode_image`),
+/// pre-scales it to every connected output size, and optionally extracts its dynamic palette.
 /// Supports both static images and animated/video wallpapers (via cached first-frame poster).
 pub fn prepare_wallpaper_for_outputs(
     generation: u64,
@@ -272,13 +392,8 @@ pub fn prepare_wallpaper_for_outputs(
     if targets.is_empty() {
         return None;
     }
-    let decoded = if is_live_wallpaper(path) {
-        let poster = ensure_poster(path).ok();
-        let src = poster.as_deref().unwrap_or(path);
-        decode_image_bounded(src, PREVIEW_DECODE_MAX_DIM, PREVIEW_DECODE_MAX_ALLOC).ok()?
-    } else {
-        decode_image_bounded(path, PREVIEW_DECODE_MAX_DIM, PREVIEW_DECODE_MAX_ALLOC).ok()?
-    };
+    let decoded =
+        decode_image_bounded(path, PREVIEW_DECODE_MAX_DIM, PREVIEW_DECODE_MAX_ALLOC).ok()?;
     let palette = auto_palette.and_then(|(scheme, profile, accent)| {
         extract_palette_from_decoded_with_options(&decoded, scheme, profile)
             .ok()
@@ -504,127 +619,5 @@ impl Drop for GalleryPreviewWorker {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-    use std::path::PathBuf;
-    use std::process;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    use evoker_core::palette::{AccentOverride, PaletteProfile, PaletteScheme};
-    use image::{ImageFormat, Rgb, RgbImage};
-
-    use super::{
-        GalleryPreviewLru, LatestWinsQueue, PREFETCH_RADIUS, PreparedOutputBgra, PreparedWallpaper,
-        prefetch_order, prepare_wallpaper_for_outputs,
-    };
-
-    static SEQ: AtomicU64 = AtomicU64::new(0);
-
-    #[test]
-    fn latest_wins_queue_coalesces_stale_requests_and_forces_uncached_center() {
-        let mut q = LatestWinsQueue::new(0);
-        assert_eq!(q.revision, 1);
-
-        // Rapid navigation 0 -> 1 -> 5 -> 3 coalesces to latest target (3, moving left).
-        assert!(q.push(1, false));
-        assert!(q.push(5, false));
-        assert!(q.push(3, false));
-        assert_eq!(q.center, 3);
-        assert_eq!(q.direction, -1);
-        assert_eq!(q.revision, 4);
-
-        // Same center already cached does not trigger redundant decode.
-        assert!(!q.push(3, true));
-        assert_eq!(q.revision, 4);
-
-        // Same center evicted from LRU MUST wake up worker to re-decode.
-        assert!(q.push(3, false));
-        assert_eq!(q.revision, 5);
-    }
-
-    #[test]
-    fn prefetch_order_prioritizes_center_then_travel_direction() {
-        assert_eq!(prefetch_order(10, 4, PREFETCH_RADIUS, 1), vec![4, 5, 3]);
-        assert_eq!(prefetch_order(10, 4, PREFETCH_RADIUS, -1), vec![4, 3, 5]);
-        assert_eq!(prefetch_order(10, 0, PREFETCH_RADIUS, -1), vec![0, 1]);
-        assert_eq!(prefetch_order(10, 9, PREFETCH_RADIUS, 1), vec![9, 8]);
-        assert_eq!(prefetch_order(1, 0, PREFETCH_RADIUS, 1), vec![0]);
-        assert!(prefetch_order(0, 0, PREFETCH_RADIUS, 1).is_empty());
-    }
-
-    #[test]
-    fn prepare_wallpaper_for_outputs_scales_bgra_and_extracts_palette()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = PathBuf::from(format!(
-            "/tmp/evoker-preview-worker-test-{}-{nanos}-{seq}",
-            process::id()
-        ));
-        fs::create_dir_all(&dir)?;
-        let img_path = dir.join("wall.png");
-        RgbImage::from_pixel(32, 18, Rgb([40, 130, 210]))
-            .save_with_format(&img_path, ImageFormat::Png)?;
-
-        let prepared = prepare_wallpaper_for_outputs(
-            7,
-            2,
-            &img_path,
-            &[(1, 16, 9), (2, 8, 8)],
-            Some((
-                PaletteScheme::Auto,
-                PaletteProfile::Auto,
-                AccentOverride::Auto,
-            )),
-        );
-        let _ = fs::remove_dir_all(&dir);
-
-        let prepared = prepared.ok_or("expected prepared wallpaper")?;
-        assert_eq!(prepared.generation, 7);
-        assert_eq!(prepared.index, 2);
-        assert_eq!(prepared.outputs.len(), 2);
-        assert_eq!(prepared.outputs[0].bgra.len(), 16 * 9 * 4);
-        assert_eq!(prepared.outputs[1].bgra.len(), 8 * 8 * 4);
-        assert!(prepared.palette.is_some_and(|p| p.meets_wcag_aa()));
-        Ok(())
-    }
-
-    #[test]
-    fn gallery_preview_lru_enforces_entry_and_byte_budgets() {
-        let make = |idx: usize, bytes: usize| PreparedWallpaper {
-            generation: 1,
-            index: idx,
-            path: PathBuf::from(format!("/tmp/w{idx}.png")),
-            outputs: vec![PreparedOutputBgra {
-                output_id: 1,
-                width: 1,
-                height: 1,
-                bgra: std::sync::Arc::new(vec![0u8; bytes]),
-            }],
-            palette: None,
-        };
-
-        let mut lru = GalleryPreviewLru::with_limits(3, 250);
-        lru.insert(0, make(0, 100));
-        lru.insert(1, make(1, 100));
-        assert_eq!(lru.len(), 2);
-        assert_eq!(lru.total_bytes(), 200);
-
-        // Promote index 0 so index 1 becomes least-recently-used.
-        assert!(lru.get(0).is_some());
-        // Inserting index 2 (100 B) exceeds 250 B -> evicts LRU (1), keeps 0 and 2.
-        lru.insert(2, make(2, 100));
-        assert_eq!(lru.len(), 2);
-        assert_eq!(lru.total_bytes(), 200);
-        assert!(lru.get(1).is_none());
-        assert!(lru.get(0).is_some());
-        assert!(lru.get(2).is_some());
-
-        lru.clear();
-        assert!(lru.is_empty());
-        assert_eq!(lru.total_bytes(), 0);
-    }
-}
+#[path = "gallery_preview_tests.rs"]
+mod tests;

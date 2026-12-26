@@ -82,7 +82,8 @@ impl WaylandState {
             let slugs = evoker_core::config::list_profile_slugs(&paths.profiles_dir());
             state.set_profiles(slugs, None);
         }
-        let requested_size = (SETTINGS_WIDTH, state.tab().preferred_height());
+        let out_size = self.tracker.get(output_id).and_then(|o| o.logical_size);
+        let requested_size = settings_logical_size(out_size, state.tab());
         let surface = self.create_overlay_surface(
             output_id,
             "settings",
@@ -102,14 +103,21 @@ impl WaylandState {
 
     /// Resizes the `evoker:settings` layer surface to match the active tab's content height.
     fn sync_settings_surface_height(&mut self) {
-        let Some(ref mut settings) = self.settings else {
+        let Some((output_id, tab, cur_size)) = self
+            .settings
+            .as_ref()
+            .map(|s| (s.output_id, s.state.tab(), s.requested_size))
+        else {
             return;
         };
-        let target_h = settings.state.tab().preferred_height();
-        if settings.requested_size.1 != target_h {
-            settings.requested_size = (SETTINGS_WIDTH, target_h);
+        let out_size = self.tracker.get(output_id).and_then(|o| o.logical_size);
+        let target_size = settings_logical_size(out_size, tab);
+        if cur_size != target_size
+            && let Some(ref mut settings) = self.settings
+        {
+            settings.requested_size = target_size;
             if let Some(ref layer) = settings.surface.layer {
-                layer.set_size(SETTINGS_WIDTH, target_h);
+                layer.set_size(target_size.0, target_size.1);
                 layer.commit();
             }
             settings.surface.redraw.mark_dirty();

@@ -48,6 +48,10 @@ impl SeatHandler for WaylandState {
             && !self.pointers.contains_key(&seat.id())
             && let Ok(ptr) = self.seat_state.get_pointer(qh, &seat)
         {
+            if let Some(ref mgr) = self.relative_pointer_manager {
+                let rel = mgr.get_relative_pointer(&ptr, qh, seat.id());
+                self.relative_pointers.insert(seat.id(), rel);
+            }
             self.pointers.insert(seat.id(), ptr);
         }
     }
@@ -64,10 +68,13 @@ impl SeatHandler for WaylandState {
         {
             kb.release();
         }
-        if capability == Capability::Pointer
-            && let Some(ptr) = self.pointers.remove(&seat.id())
-        {
-            ptr.release();
+        if capability == Capability::Pointer {
+            if let Some(rel) = self.relative_pointers.remove(&seat.id()) {
+                rel.destroy();
+            }
+            if let Some(ptr) = self.pointers.remove(&seat.id()) {
+                ptr.release();
+            }
         }
     }
 
@@ -75,6 +82,9 @@ impl SeatHandler for WaylandState {
         self.clipboard.remove_seat(&seat);
         if let Some(kb) = self.keyboards.remove(&seat.id()) {
             kb.release();
+        }
+        if let Some(rel) = self.relative_pointers.remove(&seat.id()) {
+            rel.destroy();
         }
         if let Some(ptr) = self.pointers.remove(&seat.id()) {
             ptr.release();
@@ -329,6 +339,33 @@ impl Dispatch<ZwlrDataControlOfferV1, ()> for WaylandState {
     ) {
         if let zwlr_data_control_offer_v1::Event::Offer { mime_type } = event {
             state.clipboard.record_offer_mime(proxy.id(), mime_type);
+        }
+    }
+}
+
+impl Dispatch<ZwpRelativePointerManagerV1, ()> for WaylandState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZwpRelativePointerManagerV1,
+        _event: zwp_relative_pointer_manager_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwpRelativePointerV1, ObjectId> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZwpRelativePointerV1,
+        event: zwp_relative_pointer_v1::Event,
+        _seat_id: &ObjectId,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let zwp_relative_pointer_v1::Event::RelativeMotion { dx, dy, .. } = event {
+            state.handle_widget_drag_relative_motion(dx, dy);
         }
     }
 }

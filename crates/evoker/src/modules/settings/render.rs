@@ -164,7 +164,7 @@ pub fn draw_settings(
             canvas_h,
             palette.bg,
         );
-        draw_tab_body(
+        let content_end_y = draw_tab_body(
             &mut body_pixmap,
             text_engine,
             &mut body_layout,
@@ -177,19 +177,13 @@ pub fn draw_settings(
             section_h,
             gap_i,
         );
-        let note_extra = if matches!(state.tab(), SettingsTab::Effects | SettingsTab::Idle) {
-            i32::try_from(section_h).unwrap_or(17).saturating_add(gap_i)
-        } else {
-            0
-        };
-        let content_h = body_layout
+        let regions_end_y = body_layout
             .regions
             .iter()
             .map(|r| r.y.saturating_add(i32::try_from(r.h).unwrap_or(0)))
             .max()
-            .unwrap_or(0)
-            .saturating_add(note_extra)
-            .saturating_add(pad_i);
+            .unwrap_or(0);
+        let content_h = content_end_y.max(regions_end_y).saturating_add(pad_i);
         let viewport_h_i = i32::try_from(rects.viewport_h).unwrap_or(1);
         let (scroll_y, max_scroll) =
             viewport::resolve_scroll_y(state, &body_layout, content_h, viewport_h_i, pad_i);
@@ -240,7 +234,7 @@ fn draw_tab_body(
     row_step: i32,
     section_h: u32,
     gap_i: i32,
-) {
+) -> i32 {
     let mut y = start_y;
     let sel = state.selected();
     let hov = state.hovered();
@@ -504,38 +498,35 @@ fn draw_tab_body(
                 hov == Some(SettingsHit::Row(12)),
                 false,
             );
+            y.saturating_add(i32::try_from(gen_row_h).unwrap_or(23))
         }
-        SettingsTab::Bars => {
-            draw_bars_tab(
-                pixmap,
-                text_engine,
-                layout,
-                ctx,
-                palette,
-                scale,
-                draft,
-                sel,
-                hov,
-                y,
-                section_h,
-                gap_i,
-            );
-        }
-        SettingsTab::Widgets => {
-            widgets_tab::draw_widgets_tab(
-                pixmap,
-                text_engine,
-                layout,
-                ctx,
-                scale,
-                draft,
-                sel,
-                hov,
-                state.is_editing_text(),
-                y,
-                row_step,
-            );
-        }
+        SettingsTab::Bars => draw_bars_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            palette,
+            scale,
+            draft,
+            sel,
+            hov,
+            y,
+            section_h,
+            gap_i,
+        ),
+        SettingsTab::Widgets => widgets_tab::draw_widgets_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            scale,
+            draft,
+            sel,
+            hov,
+            state.is_editing_text(),
+            y,
+            row_step,
+        ),
         SettingsTab::Capture => {
             draw_key_value_row(
                 pixmap,
@@ -586,6 +577,7 @@ fn draw_tab_body(
                 hov == Some(SettingsHit::Row(2)),
                 false,
             );
+            y.saturating_add(i32::try_from(ctx.row_h).unwrap_or(25))
         }
         SettingsTab::Idle => {
             draw_stepper_row(
@@ -685,45 +677,47 @@ fn draw_tab_body(
             );
             y = y.saturating_add(row_step).saturating_add(gap_i);
 
+            let note = truncate_for_width(
+                text_engine,
+                tr_settings(SettingsKey::IdleNightLightNote),
+                ctx.content_w,
+            );
             let _ = draw_text_in_band(
                 pixmap,
                 text_engine,
                 ctx.content_x,
                 y,
                 section_h,
-                tr_settings(SettingsKey::IdleNightLightNote),
+                &note,
                 palette.muted,
             );
+            y.saturating_add(i32::try_from(section_h).unwrap_or(17))
         }
-        SettingsTab::Effects => {
-            effects_tab::draw_effects_tab(
-                pixmap,
-                text_engine,
-                layout,
-                ctx,
-                palette,
-                draft,
-                state.selected_profile(),
-                sel,
-                hov,
-                y,
-                row_step,
-                section_h,
-                gap_i,
-            );
-        }
-        SettingsTab::System => {
-            system_tab::draw_system_tab(
-                pixmap,
-                text_engine,
-                layout,
-                ctx,
-                palette,
-                state,
-                scale,
-                y,
-                section_h,
-            );
-        }
+        SettingsTab::Effects => effects_tab::draw_effects_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            palette,
+            draft,
+            state.selected_profile(),
+            sel,
+            hov,
+            y,
+            row_step,
+            section_h,
+            gap_i,
+        ),
+        SettingsTab::System => system_tab::draw_system_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            palette,
+            state,
+            scale,
+            y,
+            section_h,
+        ),
     }
 }

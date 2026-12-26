@@ -219,7 +219,7 @@ pub(super) fn draw_effects_tab(
     row_step: i32,
     section_h: u32,
     gap_i: i32,
-) {
+) -> i32 {
     let mut y = start_y;
 
     let bars_op = format!("{}%", draft.effects.bars_opacity);
@@ -446,13 +446,19 @@ pub(super) fn draw_effects_tab(
     );
     y = y.saturating_add(row_step);
 
+    let note = truncate_for_width(
+        text_engine,
+        tr_settings(SettingsKey::EffLiveNote),
+        ctx.content_w,
+    );
     let _ = draw_text_in_band(
         pixmap,
         text_engine,
         ctx.content_x,
         y,
         section_h,
-        tr_settings(SettingsKey::EffLiveNote),
+        &note,
         palette.muted,
     );
+    y.saturating_add(i32::try_from(section_h).unwrap_or(17))
 }

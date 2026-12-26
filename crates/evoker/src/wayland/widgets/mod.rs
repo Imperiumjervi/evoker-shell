@@ -707,7 +707,10 @@ impl WaylandState {
     pub(super) fn begin_widget_drag(&mut self, kind: WidgetKind, grab_x: f64, grab_y: f64) {
         if let Some(output_id) = self.widget_output_id(kind) {
             let start_pos = self.resolved_widget_pos(kind, output_id);
-            self.widget_drag = Some(WidgetDragState::begin(kind, start_pos, grab_x, grab_y));
+            let rel = !self.relative_pointers.is_empty();
+            self.widget_drag = Some(WidgetDragState::begin_with_relative(
+                kind, start_pos, grab_x, grab_y, rel,
+            ));
         }
     }
 
@@ -727,6 +730,36 @@ impl WaylandState {
         false
     }
 
+    fn commit_widget_drag_pos(&mut self, kind: WidgetKind, pos: WidgetPosition, need_frame: bool) {
+        self.widgets_layout.set(kind, pos);
+        if let Some(layer) = self.widget_layer(kind) {
+            layer.set_margin(pos.y, 0, 0, pos.x);
+            let wl_surface = layer.wl_surface();
+            if need_frame {
+                wl_surface.frame(&self.qh, FrameCallbackData(wl_surface.clone()));
+            }
+            wl_surface.commit();
+        }
+    }
+
+    pub(super) fn handle_widget_drag_relative_motion(&mut self, dx: f64, dy: f64) {
+        let Some(kind) = self.widget_drag.map(|d| d.kind) else {
+            return;
+        };
+        let Some(output_id) = self.widget_output_id(kind) else {
+            return;
+        };
+        let bounds = self.widget_output_bounds(output_id);
+        let (w, h) = Self::widget_size(kind);
+        if let Some(next_pos) = self
+            .widget_drag
+            .as_mut()
+            .and_then(|drag| drag.on_relative_motion(dx, dy, w, h, bounds))
+        {
+            self.commit_widget_drag_pos(kind, next_pos, false);
+        }
+    }
+
     pub(super) fn handle_widget_drag_motion(
         &mut self,
         kind: WidgetKind,
@@ -741,18 +774,12 @@ impl WaylandState {
         };
         let bounds = self.widget_output_bounds(output_id);
         let (w, h) = Self::widget_size(kind);
-        let next_pos = self
+        if let Some(next_pos) = self
             .widget_drag
             .as_mut()
-            .and_then(|drag| drag.on_motion(cur_x, cur_y, w, h, bounds, Instant::now()));
-        if let Some(next_pos) = next_pos {
-            self.widgets_layout.set(kind, next_pos);
-            if let Some(layer) = self.widget_layer(kind) {
-                layer.set_margin(next_pos.y, 0, 0, next_pos.x);
-                let wl_surface = layer.wl_surface();
-                wl_surface.frame(&self.qh, FrameCallbackData(wl_surface.clone()));
-                wl_surface.commit();
-            }
+            .and_then(|drag| drag.on_motion(cur_x, cur_y, w, h, bounds, Instant::now()))
+        {
+            self.commit_widget_drag_pos(kind, next_pos, true);
         }
         true
     }

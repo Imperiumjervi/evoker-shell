@@ -19,7 +19,7 @@ pub(super) fn draw_widgets_tab(
     editing_text: bool,
     start_y: i32,
     _row_step: i32,
-) {
+) -> i32 {
     let toggle_h = u32::try_from(scale.snap_px(22.0).max(16)).unwrap_or(22);
     let toggle_gap = scale.snap_px(2.0).max(1);
     let toggle_step = i32::try_from(toggle_h)
@@ -229,4 +229,5 @@ pub(super) fn draw_widgets_tab(
         hov == Some(SettingsHit::Row(wbase + 6)),
         sel == wbase + 6 && editing_text,
     );
+    y.saturating_add(i32::try_from(param_h).unwrap_or(24))
 }
