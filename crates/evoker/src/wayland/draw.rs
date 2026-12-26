@@ -3,11 +3,12 @@
 use super::*;
 use crate::render::opacity_percent_to_alpha;
 
-/// Resolved Wayland alpha and optional palette surface tones for crisp-text translucency.
+/// Resolved Wayland alpha, crisp-text surface tones, and optional shared accent outer border.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SurfaceOpacity {
     pub(super) alpha: u8,
     pub(super) preserve_bg: Option<[Rgb; 3]>,
+    pub(super) accent_border: Option<Rgb>,
 }
 
 impl WaylandState {
@@ -19,7 +20,16 @@ impl WaylandState {
         } else {
             None
         };
-        SurfaceOpacity { alpha, preserve_bg }
+        let accent_border = self
+            .config
+            .bars
+            .accent_border
+            .then_some(self.palette.accent1);
+        SurfaceOpacity {
+            alpha,
+            preserve_bg,
+            accent_border,
+        }
     }
 
     #[must_use]
@@ -125,11 +135,17 @@ impl WaylandState {
                             self.clock.text(),
                             self.config.bars.show_date,
                         );
+                        let pinned_labels: Vec<&str> =
+                            self.pinned_apps.iter().map(|p| p.label.as_str()).collect();
+                        let top_zones = self.config.bars.effective_top_zones();
+                        let rail_zones = self.config.bars.effective_rail_zones();
                         let top_view = bar_top::TopView {
                             modules: &self.config.bars.top,
+                            zones: Some(&top_zones),
                             style: self.config.bars.style,
                             workspaces: &workspaces,
                             apps: &apps,
+                            pinned_apps: &pinned_labels,
                             clock: if self.config.bars.layout.is_vertical() {
                                 self.clock.text()
                             } else {
@@ -188,6 +204,7 @@ impl WaylandState {
                                 &top_view,
                                 &bar_rail::RailExtras {
                                     bottom_modules: &self.config.bars.bottom,
+                                    zones: Some(&rail_zones),
                                     volume: self.audio.label(),
                                     metrics_enabled: self.config.modules.metrics_mode
                                         != MetricsMode::Off,
@@ -240,10 +257,12 @@ impl WaylandState {
                         );
                         let media_label = self.mpris.bar_label(30);
                         let rec_label = self.capture.rec_bar_label(Instant::now());
+                        let bottom_zones = self.config.bars.effective_bottom_zones();
                         let layout = bar_bottom::draw(
                             &mut painter,
                             &bar_bottom::BottomView {
                                 modules: &self.config.bars.bottom,
+                                zones: Some(&bottom_zones),
                                 style: self.config.bars.style,
                                 metrics_enabled: self.config.modules.metrics_mode
                                     != MetricsMode::Off,
@@ -370,6 +389,18 @@ impl WaylandState {
         }
         if let Some(ref mut pixmap) = surface.pixmap {
             draw(pixmap, render_scale);
+            if let Some(accent) = opacity.accent_border {
+                let bw = render_scale.border_width_px();
+                crate::render::stroke_rect_border(
+                    pixmap,
+                    0,
+                    0,
+                    pixmap.width(),
+                    pixmap.height(),
+                    bw,
+                    accent,
+                );
+            }
             surface.canvas.paint_pixmap_alpha(
                 wl_surface,
                 pixmap,

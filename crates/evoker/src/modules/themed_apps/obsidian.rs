@@ -350,11 +350,20 @@ fn scan_for_obsidian(
 
 fn patch_appearance_json(appearance_path: &Path, enable: bool) -> Result<(), String> {
     let mut map: Map<String, Value> = if appearance_path.is_file() {
-        fs::read_to_string(appearance_path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default()
+        let raw = fs::read_to_string(appearance_path)
+            .map_err(|e| format!("no se pudo leer `{}`: {e}", appearance_path.display()))?;
+        let parsed: Value = serde_json::from_str(&raw).map_err(|e| {
+            format!(
+                "`{}` contiene JSON inválido o comentarios JSONC ({e}); se omite para no sobrescribirlo",
+                appearance_path.display()
+            )
+        })?;
+        parsed.as_object().cloned().ok_or_else(|| {
+            format!(
+                "`{}` no es un objeto JSON; se omite para no sobrescribirlo",
+                appearance_path.display()
+            )
+        })?
     } else if enable {
         Map::new()
     } else {
@@ -388,11 +397,35 @@ fn patch_appearance_json(appearance_path: &Path, enable: bool) -> Result<(), Str
 
 /// Enables or disables the dynamic Evoker CSS theme across all discovered Obsidian vaults
 /// (plus writes a master copy in `~/.config/evoker/obsidian/evoker-theme.css`).
+type VaultCacheEntry = ((PathBuf, PathBuf), std::time::Instant, Vec<PathBuf>);
+static OBSIDIAN_VAULT_CACHE: std::sync::Mutex<Option<VaultCacheEntry>> =
+    std::sync::Mutex::new(None);
+const OBSIDIAN_VAULT_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn cached_obsidian_vaults(home: &Path, config_home: &Path) -> Vec<PathBuf> {
+    let key = (home.to_path_buf(), config_home.to_path_buf());
+    if let Ok(guard) = OBSIDIAN_VAULT_CACHE.lock()
+        && let Some((ref cached_key, at, ref vaults)) = *guard
+        && *cached_key == key
+        && at.elapsed() < OBSIDIAN_VAULT_CACHE_TTL
+    {
+        return vaults.clone();
+    }
+    let vaults = discover_obsidian_vaults(home, config_home);
+    if let Ok(mut guard) = OBSIDIAN_VAULT_CACHE.lock() {
+        *guard = Some((key, std::time::Instant::now(), vaults.clone()));
+    }
+    vaults
+}
+
 pub fn set_obsidian_enabled(
     paths: &ThemedAppsPaths,
     enabled: bool,
     palette: &Palette,
 ) -> Result<&'static str, String> {
+    if let Ok(mut guard) = OBSIDIAN_VAULT_CACHE.lock() {
+        *guard = None;
+    }
     let vaults = discover_obsidian_vaults(&paths.home_dir, &paths.config_home);
     let master_css = paths.obsidian_master_css();
 
@@ -429,10 +462,11 @@ pub fn set_obsidian_enabled(
 }
 
 /// Re-renders `evoker-theme.css` across all vaults when Obsidian theming is active.
+/// Uses a 60 s vault-discovery cache so wallpaper changes never walk `$HOME` synchronously.
 pub fn sync_obsidian_palette(paths: &ThemedAppsPaths, palette: &Palette) {
     let css = render_obsidian_css(palette);
     let _ = write_atomic(&paths.obsidian_master_css(), css.as_bytes(), false);
-    for vault in discover_obsidian_vaults(&paths.home_dir, &paths.config_home) {
+    for vault in cached_obsidian_vaults(&paths.home_dir, &paths.config_home) {
         let snippet_path = vault.join(".obsidian/snippets").join(OBSIDIAN_SNIPPET_FILE);
         let _ = write_atomic(&snippet_path, css.as_bytes(), false);
     }

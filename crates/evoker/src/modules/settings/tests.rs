@@ -1,6 +1,7 @@
 use evoker_core::config::{
     BAR_COMPACT_WIDTH_PCT_STEP, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN, BAR_MARGIN_X_STEP,
     BAR_MARGIN_Y_STEP, BAR_MODULE_GAP_STEP, BAR_PADDING_X_STEP, BAR_RAIL_WIDTH_STEP, BarStyle,
+    BarZone,
 };
 
 use super::*;
@@ -106,13 +107,47 @@ fn toggles_preserve_deterministic_order() {
     assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
     assert!(st.draft().bars.rail_compact);
 
-    // Toggle Workspaces off then on in bars.top (row 15).
+    // Row 15: Bar target selector (Top -> Bottom -> Rail -> Top).
     st.move_down();
-    assert!(st.draft().bars.top.contains(&BarModule::Workspaces));
-    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
-    assert!(!st.draft().bars.top.contains(&BarModule::Workspaces));
-    assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
-    assert_eq!(st.draft().bars.top.first(), Some(&BarModule::Workspaces));
+    assert_eq!(st.bars_target(), BarTarget::Top);
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(st.bars_target(), BarTarget::Bottom);
+    assert_eq!(st.press_left(), SettingsOutcome::Redraw);
+    assert_eq!(st.bars_target(), BarTarget::Top);
+
+    // Row 16: Workspaces zone cycles Left -> Center -> Right -> Off -> Left.
+    st.move_down();
+    assert_eq!(
+        st.draft()
+            .bars
+            .effective_top_zones()
+            .zone_of(BarModule::Workspaces),
+        Some(BarZone::Left)
+    );
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(
+        st.draft()
+            .bars
+            .effective_top_zones()
+            .zone_of(BarModule::Workspaces),
+        Some(BarZone::Center)
+    );
+    assert_eq!(st.press_right(), SettingsOutcome::Redraw);
+    assert_eq!(
+        st.draft()
+            .bars
+            .effective_top_zones()
+            .zone_of(BarModule::Workspaces),
+        Some(BarZone::Right)
+    );
+    assert_eq!(st.press_left(), SettingsOutcome::Redraw);
+    assert_eq!(
+        st.draft()
+            .bars
+            .effective_top_zones()
+            .zone_of(BarModule::Workspaces),
+        Some(BarZone::Center)
+    );
 
     // Toggle widgets.enabled: now_playing (row 4), ping (row 3), then pomodoro (row 0)
     // -> deterministic order [Pomodoro, Ping, NowPlaying].
@@ -133,13 +168,13 @@ fn toggles_preserve_deterministic_order() {
 #[test]
 fn steppers_clamp_to_config_bounds() {
     let mut st = SettingsState::new(Config::default());
-    // General -> font_size (row 6)
+    // General -> font_size (row 7)
     for _ in 0..40 {
-        assert_eq!(st.click(SettingsHit::StepDec(6)), SettingsOutcome::Redraw);
+        assert_eq!(st.click(SettingsHit::StepDec(7)), SettingsOutcome::Redraw);
     }
     assert_eq!(st.draft().general.font_size, FONT_SIZE_MIN);
     for _ in 0..40 {
-        assert_eq!(st.click(SettingsHit::StepInc(6)), SettingsOutcome::Redraw);
+        assert_eq!(st.click(SettingsHit::StepInc(7)), SettingsOutcome::Redraw);
     }
     assert_eq!(st.draft().general.font_size, FONT_SIZE_MAX);
 
@@ -152,16 +187,29 @@ fn steppers_clamp_to_config_bounds() {
     assert_eq!(st.click(SettingsHit::Row(2)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.scheme, PaletteScheme::Auto);
 
-    // General -> palette.profile (row 3) cycles Auto -> Vivid -> Wide -> Monochrome -> Auto
+    // General -> palette.profile (row 3) cycles Auto -> Vivid -> Wide -> Neon -> Monochrome -> Auto
     assert_eq!(st.draft().palette.profile, PaletteProfile::Auto);
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.profile, PaletteProfile::Vivid);
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.profile, PaletteProfile::Wide);
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().palette.profile, PaletteProfile::Neon);
+    assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.profile, PaletteProfile::Monochrome);
     assert_eq!(st.click(SettingsHit::Row(3)), SettingsOutcome::Redraw);
     assert_eq!(st.draft().palette.profile, PaletteProfile::Auto);
+
+    // General -> palette.accent (row 4) cycles Auto -> NeonCyan -> NeonMagenta
+    assert_eq!(
+        st.draft().palette.accent,
+        evoker_core::palette::AccentOverride::Auto
+    );
+    assert_eq!(st.click(SettingsHit::Row(4)), SettingsOutcome::Redraw);
+    assert_eq!(
+        st.draft().palette.accent,
+        evoker_core::palette::AccentOverride::NeonCyan
+    );
 
     // Bars -> height (row 2)
     st.select_tab(SettingsTab::Bars);
@@ -220,9 +268,9 @@ fn text_editing_and_discard_and_save() {
     assert!(!st.has_unsaved_changes());
     // Ctrl+S triggers SaveAndApply.
     assert_eq!(st.press_save(), SettingsOutcome::SaveAndApply);
-    // Refresh palette action row (General row 4).
+    // Refresh palette action row (General row 5).
     assert_eq!(
-        st.click(SettingsHit::Row(4)),
+        st.click(SettingsHit::Row(5)),
         SettingsOutcome::RefreshPalette
     );
 }
@@ -398,4 +446,323 @@ fn system_tab_opens_dedicated_windows_and_edits_input() {
     assert_eq!(st.draft().system.mouse_speed_pct, 10);
     assert_eq!(st.click(SettingsHit::Row(10)), SettingsOutcome::Redraw);
     assert!(st.is_editing_text());
+}
+
+#[test]
+fn stage4_settings_ux_helpers_and_layout_presets() {
+    assert_eq!(
+        short_font_display_name("/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf"),
+        "JetBrains Mono"
+    );
+    assert_eq!(
+        short_font_display_name("/usr/share/fonts/TTF/JetBrainsMonoNL-Regular.ttf"),
+        "JetBrains Mono NL"
+    );
+    assert_eq!(
+        short_font_display_name("/usr/share/fonts/TTF/JetBrainsMonoNerdFontMono-Regular.ttf"),
+        "JetBrains Mono Nerd"
+    );
+    assert_eq!(
+        short_font_display_name("/usr/share/fonts/FiraCode-Medium.ttf"),
+        "Fira Code"
+    );
+
+    // Content-fitted tab heights remove the empty gap on shorter tabs.
+    assert!(SettingsTab::Capture.preferred_height() < SettingsTab::Idle.preferred_height());
+    assert!(SettingsTab::Idle.preferred_height() < SettingsTab::General.preferred_height());
+    for tab in SettingsTab::ALL {
+        assert!(tab.preferred_height() <= 600);
+        assert!(!tr_settings(contextual_help_key(tab, 0)).is_empty());
+    }
+
+    // Layout applicability dimming rules.
+    let mut bars = evoker_core::config::BarsConfig {
+        layout: BarLayout::Edge,
+        ..Default::default()
+    };
+    assert!(bars_tab::is_bars_row_applicable(&bars, 2)); // height
+    assert!(!bars_tab::is_bars_row_applicable(&bars, 3)); // rail_width
+    assert!(!bars_tab::is_bars_row_applicable(&bars, 4)); // margin_x
+    assert!(!bars_tab::is_bars_row_applicable(&bars, 8)); // compact_width_pct
+
+    bars.switch_layout(BarLayout::LeftRail);
+    assert!(!bars_tab::is_bars_row_applicable(&bars, 2)); // height inapplicable on rail
+    assert!(bars_tab::is_bars_row_applicable(&bars, 3)); // rail_width
+    assert!(bars_tab::is_bars_row_applicable(&bars, 14)); // rail_compact
+}
+
+#[test]
+fn settings_sidebar_and_scrollable_viewport_never_overlap_footer() {
+    let mut log = Vec::new();
+    let mut text = TextEngine::load_default(&mut log).expect("text engine");
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::default();
+
+    for tab in SettingsTab::ALL {
+        let mut st = SettingsState::new(Config::default());
+        let _ = st.select_tab(tab);
+        let h = tab.preferred_height();
+        let mut pixmap = Pixmap::new(SETTINGS_WIDTH, h).expect("pixmap");
+        let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
+
+        assert!(layout.viewport_bottom > layout.viewport_top);
+        // All 7 tabs live vertically in the left sidebar.
+        let sidebar_tabs: Vec<_> = layout
+            .regions
+            .iter()
+            .filter(|r| matches!(r.target, SettingsHit::Tab(_)))
+            .collect();
+        assert_eq!(sidebar_tabs.len(), SettingsTab::ALL.len());
+        for pair in sidebar_tabs.windows(2) {
+            assert!(pair[1].y > pair[0].y, "sidebar tabs must stack vertically");
+            assert_eq!(pair[0].x, pair[1].x);
+        }
+
+        // Every interactive content row/stepper must be strictly clipped inside the viewport.
+        for r in &layout.regions {
+            if matches!(
+                r.target,
+                SettingsHit::Row(_)
+                    | SettingsHit::StepDec(_)
+                    | SettingsHit::StepInc(_)
+                    | SettingsHit::OrderPrev(_)
+                    | SettingsHit::OrderNext(_)
+                    | SettingsHit::ProfileAction(_)
+            ) {
+                assert!(
+                    r.y >= layout.viewport_top,
+                    "{tab:?}: row {:?} leaked above viewport ({} < {})",
+                    r.target,
+                    r.y,
+                    layout.viewport_top
+                );
+                assert!(
+                    r.y + r.h as i32 <= layout.viewport_bottom,
+                    "{tab:?}: row {:?} overlapped footer ({} > {})",
+                    r.target,
+                    r.y + r.h as i32,
+                    layout.viewport_bottom
+                );
+            }
+        }
+    }
+
+    // Moving focus to the last row in `6:EFECTOS` auto-scrolls it cleanly into the viewport.
+    let mut st = SettingsState::new(Config::default());
+    let _ = st.select_tab(SettingsTab::Effects);
+    for _ in 0..SettingsTab::Effects.row_count() {
+        let _ = st.move_down();
+    }
+    let last_idx = SettingsTab::Effects.row_count() - 1;
+    let mut pixmap = Pixmap::new(SETTINGS_WIDTH, 360).expect("compact viewport pixmap");
+    let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
+    assert!(layout.max_scroll > 0);
+    assert!(layout.scroll_y > 0);
+    let last_row = layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::Row(last_idx))
+        .expect("last row auto-scrolled into viewport");
+    assert!(last_row.y >= layout.viewport_top);
+    assert!(last_row.y + last_row.h as i32 <= layout.viewport_bottom);
+}
+
+#[test]
+fn effects_bottom_padding_bars_dimmed_values_and_system_xkb_polish() {
+    let mut log = Vec::new();
+    let mut text = TextEngine::load_default(&mut log).expect("text engine");
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::default();
+    let bg_px = palette.bg;
+
+    // 1) `6: EFFECTS` fits cleanly at preferred_height with zero half-cut hint bleeding into footer.
+    let mut st = SettingsState::new(Config::default());
+    let _ = st.select_tab(SettingsTab::Effects);
+    let eff_h = SettingsTab::Effects.preferred_height();
+    let mut pixmap = Pixmap::new(SETTINGS_WIDTH, eff_h).expect("effects pixmap");
+    let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
+    assert_eq!(layout.scroll_y, 0);
+    assert_eq!(
+        layout.max_scroll, 0,
+        "6: EFFECTS at preferred_height must include final hint + padding without clipping"
+    );
+    let right_x0 = (viewport::SIDEBAR_W as usize) + 8;
+    let right_x1 = (SETTINGS_WIDTH as usize) - 4;
+    let eff_stride = pixmap.width() as usize;
+    let eff_pixels = pixmap.pixels();
+    for py in (layout.viewport_bottom - 5)..layout.viewport_bottom {
+        for px in right_x0..right_x1 {
+            let p = eff_pixels[(py as usize) * eff_stride + px];
+            assert_eq!(
+                (p.red(), p.green(), p.blue()),
+                (bg_px.r, bg_px.g, bg_px.b),
+                "6: EFFECTS leaked text/pixels at ({px}, {py}) above footer divider {}",
+                layout.viewport_bottom
+            );
+        }
+    }
+
+    // 2) `2: BARS`: dimmed `Compact side rail mode` (row 14) and dimmed steppers render visible value text.
+    let mut bars_st = SettingsState::new(Config::default());
+    let _ = bars_st.select_tab(SettingsTab::Bars);
+    let bars_h = SettingsTab::Bars.preferred_height();
+    let mut bars_pm = Pixmap::new(SETTINGS_WIDTH, bars_h).expect("bars pixmap");
+    let bars_layout = draw_settings(&mut bars_pm, &mut text, &bars_st, &palette, scale);
+    let row14 = bars_layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::Row(14))
+        .expect("Compact side rail mode row");
+    assert!(!bars_tab::is_bars_row_applicable(&bars_st.draft().bars, 14));
+    let mut right_value_ink = 0usize;
+    let val_x0 = (row14.x + row14.w as i32 - 80).max(row14.x + 2) as usize;
+    let val_x1 = (row14.x + row14.w as i32 - 2) as usize;
+    let bars_stride = bars_pm.width() as usize;
+    let bars_pixels = bars_pm.pixels();
+    for py in (row14.y + 2)..(row14.y + row14.h as i32 - 2) {
+        for px in val_x0..val_x1 {
+            let p = bars_pixels[(py as usize) * bars_stride + px];
+            if (p.red(), p.green(), p.blue()) != (bg_px.r, bg_px.g, bg_px.b) {
+                right_value_ink += 1;
+            }
+        }
+    }
+    assert!(
+        right_value_ink > 10,
+        "dimmed row 14 (`Compact side rail mode`) must visibly render its `[OFF]` value"
+    );
+
+    // Widened `evoker:settings` clamps cleanly to smaller monitors and fits full labels.
+    assert_eq!(
+        settings_logical_size(Some((1920, 1080)), SettingsTab::Bars),
+        (SETTINGS_WIDTH, bars_h)
+    );
+    let (clamped_w, clamped_h) = settings_logical_size(Some((700, 480)), SettingsTab::Bars);
+    assert!((560..=700).contains(&clamped_w));
+    assert!((320..=480).contains(&clamped_h));
+
+    // At SETTINGS_WIDTH, `< modern (borderless) >` and `[x] workspaces` / `[x] launcher` fit untruncated.
+    let style_row = bars_layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::Row(1))
+        .expect("Style row");
+    assert!(
+        text.measure_line_width("< modern (borderless) >") < style_row.w - 40,
+        "Style column ({}) must fit `< modern (borderless) >` without truncation",
+        style_row.w
+    );
+    let ws_row = bars_layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::Row(bars_tab::BARS_MODULE_ROW_START))
+        .expect("Workspaces zone row");
+    assert!(
+        ws_row.w >= 300,
+        "Module zone row ({}) must span full panel width",
+        ws_row.w
+    );
+
+    // 3) `7: SYSTEM`: `Keyboard layout (XKB)` cycles presets with Left/Right and keeps inline edit.
+    let mut sys_st = SettingsState::new(Config::default());
+    let _ = sys_st.select_tab(SettingsTab::System);
+    let initial_kb = sys_st.draft().system.keyboard_layout.clone();
+    assert_eq!(
+        sys_st.click(SettingsHit::StepInc(10)),
+        SettingsOutcome::Redraw
+    );
+    assert_ne!(sys_st.draft().system.keyboard_layout, initial_kb);
+    assert_eq!(sys_st.click(SettingsHit::Row(10)), SettingsOutcome::Redraw);
+    assert!(sys_st.is_editing_text());
+}
+
+#[test]
+fn bidirectional_cycle_hit_regions_and_bars_zone_reordering() {
+    let mut log = Vec::new();
+    let mut text = TextEngine::load_default(&mut log).expect("text engine");
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::default();
+
+    let mut st = SettingsState::new(Config::default());
+    let _ = st.select_tab(SettingsTab::Bars);
+    let h = SettingsTab::Bars.preferred_height();
+    let mut pm = Pixmap::new(SETTINGS_WIDTH, h).expect("bars pixmap");
+    let layout = draw_settings(&mut pm, &mut text, &st, &palette, scale);
+
+    // Clicking `<` on Bar layout (row 0) steps backward Edge -> Custom; clicking `>` steps forward back to Edge -> Floating.
+    let layout_dec = layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::StepDec(0))
+        .expect("Bar layout `<` region");
+    let layout_inc = layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::StepInc(0))
+        .expect("Bar layout `>` region");
+    assert_eq!(
+        layout.hit_test(layout_dec.x + 2, layout_dec.y + 2),
+        Some(SettingsHit::StepDec(0))
+    );
+    assert_eq!(
+        layout.hit_test(layout_inc.x + 2, layout_inc.y + 2),
+        Some(SettingsHit::StepInc(0))
+    );
+    assert_eq!(st.draft().bars.layout, BarLayout::Edge);
+    assert_eq!(st.click(SettingsHit::StepDec(0)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.layout, BarLayout::Custom);
+    assert_eq!(st.click(SettingsHit::StepInc(0)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.layout, BarLayout::Edge);
+    assert_eq!(st.click(SettingsHit::StepInc(0)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.layout, BarLayout::Floating);
+    // Right-click on row 0 also steps backward (Floating -> Edge).
+    assert_eq!(st.right_click(SettingsHit::Row(0)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.layout, BarLayout::Edge);
+
+    // Clicking `<` and `>` on Bar style (row 1) toggles backward and forward cleanly.
+    let style_dec = layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::StepDec(1))
+        .expect("Bar style `<` region");
+    let style_inc = layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::StepInc(1))
+        .expect("Bar style `>` region");
+    assert_eq!(
+        layout.hit_test(style_dec.x + 2, style_dec.y + 2),
+        Some(SettingsHit::StepDec(1))
+    );
+    assert_eq!(
+        layout.hit_test(style_inc.x + 2, style_inc.y + 2),
+        Some(SettingsHit::StepInc(1))
+    );
+    assert_eq!(st.draft().bars.style, BarStyle::Classic);
+    assert_eq!(st.click(SettingsHit::StepDec(1)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.style, BarStyle::Modern);
+    assert_eq!(st.click(SettingsHit::StepInc(1)), SettingsOutcome::Redraw);
+    assert_eq!(st.draft().bars.style, BarStyle::Classic);
+
+    // Move Workspaces (row 16) to Right, then reorder it earlier with OrderPrev.
+    let ws_row = bars_tab::BARS_MODULE_ROW_START;
+    assert_eq!(
+        st.click(SettingsHit::StepInc(ws_row)),
+        SettingsOutcome::Redraw
+    ); // Center
+    assert_eq!(
+        st.click(SettingsHit::StepInc(ws_row)),
+        SettingsOutcome::Redraw
+    ); // Right
+    let right_before = st.draft().bars.effective_top_zones().right;
+    assert_eq!(right_before.last(), Some(&BarModule::Workspaces));
+    assert_eq!(
+        st.click(SettingsHit::OrderPrev(ws_row)),
+        SettingsOutcome::Redraw
+    );
+    let right_after = st.draft().bars.effective_top_zones().right;
+    assert_eq!(
+        right_after.get(right_after.len() - 2),
+        Some(&BarModule::Workspaces)
+    );
 }

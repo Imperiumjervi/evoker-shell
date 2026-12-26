@@ -78,8 +78,9 @@ impl WallpaperController {
         })
     }
 
-    /// Paints one decoded live frame onto every output matching `phys_size`, using `wp_viewporter`
-    /// GPU scaling and a bounded 2-slot SHM double-buffer (zero `memfd` growth).
+    /// Paints one decoded live frame onto every non-occluded configured output, using
+    /// `wp_viewporter` GPU scaling so mismatched secondary monitors stay synchronized.
+    /// Outputs where `skip_output(output_id)` returns `true` keep their last committed frame frozen.
     pub fn paint_live_frame(
         &mut self,
         phys_w: u32,
@@ -87,13 +88,31 @@ impl WallpaperController {
         stream_w: u32,
         stream_h: u32,
         bgra: &[u8],
+        skip_output: impl Fn(u64) -> bool,
     ) {
-        for entry in self.outputs.values_mut() {
-            if entry.effective_physical_size() != Some((phys_w, phys_h)) {
+        for (&id, entry) in &mut self.outputs {
+            if skip_output(id) {
                 continue;
             }
-            if stream_w != phys_w || stream_h != phys_h {
+            let Some(out_phys) = entry.effective_physical_size() else {
+                continue;
+            };
+            let needs_viewport =
+                stream_w != out_phys.0 || stream_h != out_phys.1 || out_phys != (phys_w, phys_h);
+            if needs_viewport {
                 let Some(ref vp) = entry.viewport else {
+                    if out_phys != (stream_w, stream_h) {
+                        continue;
+                    }
+                    // No viewporter but stream matches physical size directly.
+                    if let Some(ref layer) = entry.layer {
+                        let _ = entry.canvas.paint_live_bgra(
+                            layer.wl_surface(),
+                            stream_w,
+                            stream_h,
+                            bgra,
+                        );
+                    }
                     continue;
                 };
                 if let Some((lw, lh)) = entry.logical_size
@@ -121,6 +140,30 @@ impl WallpaperController {
             entry.canvas.reset_live_buffers();
             if redraw_poster && entry.logical_size.is_some() {
                 entry.dirty = true;
+            }
+        }
+    }
+
+    /// Frees any idle full-screen static BGRA heap buffers when no preview or crossfade is active.
+    pub fn release_rest_buffers_if_idle(&mut self) {
+        if self.preview_active || self.crossfade.is_some() {
+            return;
+        }
+        self.startup_decoded = None;
+        for entry in self.outputs.values_mut() {
+            entry.buffers.release_rest_buffers();
+        }
+    }
+
+    /// Releases static wallpaper BGRA heap copies (and optionally static SHM pools when an
+    /// external backend like `mpvpaper` renders its own background surface).
+    pub fn release_static_buffers_for_live(&mut self, shrink_static_pool: bool) {
+        self.startup_decoded = None;
+        self.crossfade = None;
+        for entry in self.outputs.values_mut() {
+            entry.buffers.release_rest_buffers();
+            if shrink_static_pool {
+                entry.canvas.shrink_static_pool();
             }
         }
     }
@@ -391,7 +434,7 @@ impl WallpaperController {
                     && let Some((pw, ph)) = entry.effective_physical_size()
                     && let Ok(old_bgra) = cover_resize_bgra(&old_decoded, pw, ph)
                 {
-                    entry.buffers.current_bgra = Some(old_bgra);
+                    entry.buffers.current_bgra = Some(std::sync::Arc::new(old_bgra));
                     entry.buffers.loaded_physical_size = Some((pw, ph));
                 }
             }
@@ -548,7 +591,7 @@ impl WallpaperController {
                             };
                             match resize_res {
                                 Ok(buf) => {
-                                    entry.buffers.current_bgra = Some(buf);
+                                    entry.buffers.current_bgra = Some(std::sync::Arc::new(buf));
                                     entry.buffers.loaded_physical_size =
                                         Some((physical_w, physical_h));
                                     entry.backdrop_dirty = true;
@@ -681,7 +724,11 @@ impl WallpaperController {
                 && !entry.backdrop_dirty
                 && (entry.backdrop_layer.is_none() || entry.backdrop_logical_size.is_some())
             {
+                let had_heap = entry.buffers.heap_bytes() > 0;
                 entry.buffers.release_rest_buffers();
+                if had_heap {
+                    crate::sources::thumbs::trim_allocator_heap();
+                }
             }
         }
 
@@ -694,6 +741,7 @@ impl WallpaperController {
                 .all(|e| e.buffers.loaded_physical_size.is_some())
         {
             self.startup_decoded = None;
+            crate::sources::thumbs::trim_allocator_heap();
         }
 
         Ok(())

@@ -19,7 +19,7 @@ pub(super) fn draw_widgets_tab(
     editing_text: bool,
     start_y: i32,
     _row_step: i32,
-) {
+) -> i32 {
     let toggle_h = u32::try_from(scale.snap_px(22.0).max(16)).unwrap_or(22);
     let toggle_gap = scale.snap_px(2.0).max(1);
     let toggle_step = i32::try_from(toggle_h)
@@ -170,6 +170,7 @@ pub(super) fn draw_widgets_tab(
     );
     y = y.saturating_add(param_step);
 
+    let ai_prov_val = format_cycle_value(draft.ai.provider.as_str());
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -178,9 +179,9 @@ pub(super) fn draw_widgets_tab(
         wbase + 4,
         y,
         tr_settings(SettingsKey::WidgetAiProvider),
-        draft.ai.provider.as_str(),
+        &ai_prov_val,
         sel == wbase + 4,
-        hov == Some(SettingsHit::Row(wbase + 4)),
+        is_row_hovered(hov, wbase + 4),
         false,
     );
     y = y.saturating_add(param_step);
@@ -188,7 +189,11 @@ pub(super) fn draw_widgets_tab(
     let model_shown = if sel == wbase + 5 && editing_text {
         draft.ai.model.clone()
     } else if draft.ai.model.trim().is_empty() {
-        format!("auto ({})", draft.ai.provider.default_model())
+        format!(
+            "{} ({})",
+            evoker_core::i18n::tr(evoker_core::i18n::TextKey::ValAuto).to_lowercase(),
+            draft.ai.provider.default_model()
+        )
     } else {
         draft.ai.model.clone()
     };
@@ -225,4 +230,5 @@ pub(super) fn draw_widgets_tab(
         hov == Some(SettingsHit::Row(wbase + 6)),
         sel == wbase + 6 && editing_text,
     );
+    y.saturating_add(i32::try_from(param_h).unwrap_or(24))
 }

@@ -60,9 +60,32 @@ pub struct ShellState {
     /// Optional CLI palette profile override persisted across daemon restarts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_profile: Option<PaletteProfile>,
+    /// User-favorited wallpaper paths persisted across gallery sessions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorite_wallpapers: Vec<String>,
 }
 
 impl ShellState {
+    /// Returns `true` when `path` is marked as a favorite wallpaper.
+    #[must_use]
+    pub fn is_favorite_wallpaper(&self, path: &Path) -> bool {
+        let key = path.to_string_lossy();
+        self.favorite_wallpapers.iter().any(|p| p == key.as_ref())
+    }
+
+    /// Toggles `path` in `favorite_wallpapers`, returning the new favorite state (`true` = favorited).
+    pub fn toggle_favorite_wallpaper(&mut self, path: &Path) -> bool {
+        let key = path.to_string_lossy().into_owned();
+        if let Some(pos) = self.favorite_wallpapers.iter().position(|p| p == &key) {
+            self.favorite_wallpapers.remove(pos);
+            false
+        } else {
+            self.favorite_wallpapers.push(key);
+            self.favorite_wallpapers.sort();
+            self.favorite_wallpapers.dedup();
+            true
+        }
+    }
     /// Parses a [`ShellState`] from a TOML string.
     pub fn from_toml_str(input: &str) -> Result<Self, StateError> {
         Ok(toml::from_str(input)?)
@@ -107,37 +130,43 @@ impl ShellState {
                 path: path.to_path_buf(),
             })?;
 
-        fs::create_dir_all(parent).map_err(|source| StateError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-
         let serialized = self.to_toml_string()?;
-        let (tmp_path, mut tmp_file) = create_unique_temp_file(parent, path)?;
-
-        let write_result = (|| -> io::Result<()> {
-            tmp_file.write_all(serialized.as_bytes())?;
-            tmp_file.sync_all()?;
-            drop(tmp_file);
-            fs::rename(&tmp_path, path)
-        })();
-
-        if let Err(source) = write_result {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(StateError::Io {
-                path: path.to_path_buf(),
-                source,
-            });
-        }
-
-        Ok(())
+        write_atomic_0600_in(parent, path, serialized.as_bytes()).map_err(|source| StateError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
     }
 }
 
-fn create_unique_temp_file(
-    parent: &Path,
-    target: &Path,
-) -> Result<(PathBuf, fs::File), StateError> {
+/// Atomically writes `data` to `path` via a unique `0o600` temp file (`O_EXCL`), `sync_all`, and `rename`.
+pub fn write_atomic_0600(path: &Path, data: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    write_atomic_0600_in(parent, path, data)
+}
+
+fn write_atomic_0600_in(parent: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(parent)?;
+    let (tmp_path, mut tmp_file) = create_unique_temp_file(parent, path)?;
+
+    let write_result = (|| -> io::Result<()> {
+        tmp_file.write_all(data)?;
+        tmp_file.sync_all()?;
+        drop(tmp_file);
+        fs::rename(&tmp_path, path)
+    })();
+
+    if let Err(source) = write_result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(source);
+    }
+
+    Ok(())
+}
+
+fn create_unique_temp_file(parent: &Path, target: &Path) -> io::Result<(PathBuf, fs::File)> {
     let base_name = target
         .file_name()
         .and_then(|n| n.to_str())
@@ -161,22 +190,14 @@ fn create_unique_temp_file(
         match opts.open(&candidate) {
             Ok(file) => return Ok((candidate, file)),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(source) => {
-                return Err(StateError::Io {
-                    path: candidate,
-                    source,
-                });
-            }
+            Err(source) => return Err(source),
         }
     }
 
-    Err(StateError::Io {
-        path: parent.to_path_buf(),
-        source: io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "unable to allocate unique temporary state file",
-        ),
-    })
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "unable to allocate unique temporary file",
+    ))
 }
 
 #[cfg(test)]
@@ -246,12 +267,14 @@ mod tests {
             night_light_enabled: Some(true),
             night_light_temp: Some(3750),
             palette_profile: Some(crate::palette::PaletteProfile::Wide),
+            favorite_wallpapers: vec!["/tmp/wallpapers/forest.webp".to_owned()],
         };
         saved.save(&paths)?;
         assert!(paths.state_file().is_file());
 
         let loaded = ShellState::load(&paths)?;
         assert_eq!(loaded, saved);
+        assert!(loaded.is_favorite_wallpaper(Path::new("/tmp/wallpapers/forest.webp")));
 
         // Overwrite atomically with `None` and ensure no leftover `.tmp` files remain.
         let cleared = ShellState {
@@ -261,6 +284,7 @@ mod tests {
             night_light_enabled: None,
             night_light_temp: None,
             palette_profile: None,
+            favorite_wallpapers: Vec::new(),
         };
         cleared.save(&paths)?;
         assert_eq!(ShellState::load(&paths)?, cleared);
@@ -317,6 +341,7 @@ mod tests {
                 night_light_enabled: None,
                 night_light_temp: None,
                 palette_profile: None,
+                favorite_wallpapers: Vec::new(),
             }
         );
 

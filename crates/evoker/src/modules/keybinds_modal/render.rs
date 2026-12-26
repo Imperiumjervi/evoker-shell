@@ -10,19 +10,27 @@ fn px_u32(scale: ScaleFactor, logical: f32, min_px: u32) -> u32 {
 }
 
 fn truncate_to_width(text_engine: &mut TextEngine, s: &str, max_px: u32) -> String {
-    if text_engine.shape_line(s).width_px <= max_px {
+    if text_engine.measure_line_width(s) <= max_px {
         return s.to_owned();
     }
-    let mut out = String::new();
-    for ch in s.chars() {
-        let mut cand = out.clone();
-        cand.push(ch);
-        cand.push('…');
-        if text_engine.shape_line(&cand).width_px > max_px {
-            break;
+    let indices: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+    let (mut lo, mut hi) = (0_usize, indices.len());
+    let mut scratch = String::with_capacity(s.len().min(64) + 4);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        let end = indices.get(mid).copied().unwrap_or(s.len());
+        scratch.clear();
+        scratch.push_str(&s[..end]);
+        scratch.push('…');
+        if text_engine.measure_line_width(&scratch) <= max_px {
+            lo = mid;
+        } else {
+            hi = mid - 1;
         }
-        out.push(ch);
     }
+    let end = indices.get(lo).copied().unwrap_or(0);
+    let mut out = String::with_capacity(end + 3);
+    out.push_str(&s[..end]);
     out.push('…');
     out
 }
@@ -80,7 +88,10 @@ pub fn draw_keybinds_modal(
     } else {
         ""
     };
-    let title = format!("[ ATAJOS DE TECLADO Y VENTANAS ({total}){star} ]");
+    let title = format!(
+        "[ {} ({total}){star} ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::KeybindsTitle)
+    );
     let _ = draw_text_in_band(
         pixmap,
         text_engine,
@@ -92,7 +103,7 @@ pub fn draw_keybinds_modal(
     );
 
     let hint = "/:buscar  +:nuevo  Enter:editar  Ctrl+S:guardar";
-    let hint_w = i32::try_from(text_engine.shape_line(hint).width_px).unwrap_or(0);
+    let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
     let hint_x = i32::try_from(w)
         .unwrap_or(720)
         .saturating_sub(pad)
@@ -132,7 +143,7 @@ pub fn draw_keybinds_modal(
         fill_rect(pixmap, tx, y, tab_w, tab_h, colors.bg);
         stroke_rect_border(pixmap, tx, y, tab_w, tab_h, border_w, colors.border);
         let lbl = cat.label();
-        let lw = i32::try_from(text_engine.shape_line(lbl).width_px).unwrap_or(0);
+        let lw = i32::try_from(text_engine.measure_line_width(lbl)).unwrap_or(0);
         let lx = tx.saturating_add(
             i32::try_from(tab_w)
                 .unwrap_or(70)
@@ -369,7 +380,7 @@ pub fn draw_keybinds_modal(
             } else {
                 truncate_to_width(text_engine, &row.key, key_col_w)
             };
-            let kw = i32::try_from(text_engine.shape_line(&key_disp).width_px).unwrap_or(0);
+            let kw = i32::try_from(text_engine.measure_line_width(&key_disp)).unwrap_or(0);
             let _ = draw_text_in_band(
                 pixmap,
                 text_engine,
@@ -630,7 +641,7 @@ pub fn draw_keybinds_modal(
         let colors: StateColors = theme.state_colors(st);
         fill_rect(pixmap, bx, footer_y, bw, footer_h, colors.bg);
         stroke_rect_border(pixmap, bx, footer_y, bw, footer_h, border_w, colors.border);
-        let lw = i32::try_from(text_engine.shape_line(label).width_px).unwrap_or(0);
+        let lw = i32::try_from(text_engine.measure_line_width(label)).unwrap_or(0);
         let lx = bx.saturating_add(
             i32::try_from(bw)
                 .unwrap_or(140)

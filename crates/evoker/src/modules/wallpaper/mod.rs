@@ -187,8 +187,8 @@ fn is_supported_image_extension(path: &Path) -> bool {
 #[derive(Debug, Default)]
 pub struct WallpaperBuffers {
     pub loaded_physical_size: Option<(u32, u32)>,
-    pub current_bgra: Option<Vec<u8>>,
-    pub previous_bgra: Option<Vec<u8>>,
+    pub current_bgra: Option<std::sync::Arc<Vec<u8>>>,
+    pub previous_bgra: Option<std::sync::Arc<Vec<u8>>>,
     pub last_painted_solid: Option<Rgb>,
 }
 
@@ -202,25 +202,28 @@ impl WallpaperBuffers {
         &mut self,
         phys_w: u32,
         phys_h: u32,
-        next_bgra: Vec<u8>,
+        next_bgra: impl Into<std::sync::Arc<Vec<u8>>>,
         animate: bool,
         interrupted_t: Option<f32>,
         fallback_solid: Rgb,
     ) -> bool {
+        let next_bgra = next_bgra.into();
         let expected_len = next_bgra.len();
         let mut has_prev = false;
 
         if animate && expected_len > 0 {
-            if let (Some(t), Some(mut prev), Some(curr)) = (
+            if let (Some(t), Some(prev), Some(curr)) = (
                 interrupted_t,
                 self.previous_bgra.take(),
                 self.current_bgra.take(),
             ) && prev.len() == expected_len
                 && curr.len() == expected_len
             {
-                blend_bgra_in_place(&mut prev, &curr, t);
+                let mut prev_vec =
+                    std::sync::Arc::try_unwrap(prev).unwrap_or_else(|a| (*a).clone());
+                blend_bgra_in_place(&mut prev_vec, &curr, t);
                 drop(curr);
-                self.previous_bgra = Some(prev);
+                self.previous_bgra = Some(std::sync::Arc::new(prev_vec));
                 has_prev = true;
             } else if let Some(old_curr) = self.current_bgra.take()
                 && old_curr.len() == expected_len
@@ -235,7 +238,7 @@ impl WallpaperBuffers {
                     for _ in 0..(expected_len / 4) {
                         synth.extend_from_slice(&px);
                     }
-                    self.previous_bgra = Some(synth);
+                    self.previous_bgra = Some(std::sync::Arc::new(synth));
                     has_prev = true;
                 } else {
                     self.previous_bgra = None;
@@ -267,8 +270,8 @@ impl WallpaperBuffers {
     /// Current heap bytes occupied by full-screen BGRA buffers (`0` at rest).
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
-        self.current_bgra.as_ref().map_or(0, Vec::len)
-            + self.previous_bgra.as_ref().map_or(0, Vec::len)
+        self.current_bgra.as_ref().map_or(0, |v| v.len())
+            + self.previous_bgra.as_ref().map_or(0, |v| v.len())
     }
 }
 

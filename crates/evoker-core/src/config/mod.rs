@@ -3,13 +3,12 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::i18n::Language;
-use crate::palette::{Palette, PaletteProfile, PaletteScheme};
+use crate::palette::{AccentOverride, Palette, PaletteProfile, PaletteScheme};
 use crate::theme::BAR_HEIGHT_DEFAULT_PX;
 use crate::{APP_ID, CRASH_LOG_FILENAME};
 
@@ -228,34 +227,6 @@ pub enum MetricsMode {
 mod bars;
 pub use self::bars::*;
 
-/// Visual chrome style for top and bottom bars (`classic` = boxed TUI chips, `modern` = boceto flush + thin separators).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BarStyle {
-    #[default]
-    Classic,
-    Modern,
-}
-
-/// Supported bar modules in Etapa 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BarModule {
-    Workspaces,
-    Apps,
-    Clock,
-    Battery,
-    Launcher,
-    Metrics,
-    Volume,
-    /// Compact system tray (SNI) icons + `+N` overflow chip; hidden when empty.
-    Tray,
-    /// Compact power-profile indicator (`PWR` / `BAL` / `PRF`); hidden when the daemon is absent.
-    PowerProfile,
-    /// Compact power/session button opening the `evoker:power` modal.
-    Power,
-}
-
 /// `[general]` configuration section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -288,6 +259,9 @@ pub struct PaletteConfig {
     pub mode: PaletteMode,
     pub scheme: PaletteScheme,
     pub profile: PaletteProfile,
+    /// Optional curated neon preset or `#RRGGBB` custom accent override (WCAG AA enforced).
+    #[serde(default)]
+    pub accent: AccentOverride,
     pub fixed: Palette,
 }
 
@@ -297,62 +271,8 @@ impl Default for PaletteConfig {
             mode: PaletteMode::Auto,
             scheme: PaletteScheme::Auto,
             profile: PaletteProfile::Auto,
+            accent: AccentOverride::Auto,
             fixed: Palette::default_fixed(),
-        }
-    }
-}
-
-/// `[bars]` configuration section.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct BarsConfig {
-    pub height: u16,
-    pub always_visible: bool,
-    pub style: BarStyle,
-    pub show_border: bool,
-    pub accent_border: bool,
-    pub border_width: u16,
-    pub layout: BarLayout,
-    pub margin_x: u16,
-    pub margin_y: u16,
-    pub module_gap: u16,
-    pub padding_x: u16,
-    pub rail_width: u16,
-    pub compact_width_pct: u16,
-    pub show_date: bool,
-    pub rail_compact: bool,
-    pub top: Vec<BarModule>,
-    pub bottom: Vec<BarModule>,
-}
-
-impl Default for BarsConfig {
-    fn default() -> Self {
-        Self {
-            height: BAR_HEIGHT_DEFAULT_PX,
-            always_visible: true,
-            style: BarStyle::Classic,
-            show_border: true,
-            accent_border: false,
-            border_width: BAR_BORDER_WIDTH_DEFAULT,
-            layout: BarLayout::Edge,
-            margin_x: u16::try_from(BAR_FLOATING_MARGIN_X).unwrap_or(12),
-            margin_y: u16::try_from(BAR_FLOATING_MARGIN_Y).unwrap_or(8),
-            module_gap: BAR_MODULE_GAP_DEFAULT,
-            padding_x: BAR_PADDING_X_DEFAULT,
-            rail_width: u16::try_from(BAR_RAIL_WIDTH_PX).unwrap_or(52),
-            compact_width_pct: BAR_COMPACT_WIDTH_PCT_DEFAULT,
-            show_date: true,
-            rail_compact: false,
-            top: vec![
-                BarModule::Workspaces,
-                BarModule::Apps,
-                BarModule::Clock,
-                BarModule::Battery,
-                BarModule::Tray,
-                BarModule::PowerProfile,
-                BarModule::Power,
-            ],
-            bottom: vec![BarModule::Launcher, BarModule::Metrics, BarModule::Volume],
         }
     }
 }
@@ -538,215 +458,8 @@ impl Default for PopupsConfig {
     }
 }
 
-/// Identifier of each Stage 4 desktop TUI widget (`Layer::Bottom`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WidgetKind {
-    Pomodoro,
-    Notes,
-    Ping,
-    #[serde(rename = "now_playing")]
-    NowPlaying,
-    Clock,
-    System,
-    Weather,
-    Calendar,
-    Clipboard,
-    Ai,
-}
-
-impl WidgetKind {
-    /// All ten built-in desktop widgets in deterministic order.
-    pub const ALL: [Self; 10] = [
-        Self::Pomodoro,
-        Self::Notes,
-        Self::Ping,
-        Self::NowPlaying,
-        Self::Clock,
-        Self::System,
-        Self::Weather,
-        Self::Calendar,
-        Self::Clipboard,
-        Self::Ai,
-    ];
-
-    /// Canonical lowercase identifier.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pomodoro => "pomodoro",
-            Self::Notes => "notes",
-            Self::Ping => "ping",
-            Self::NowPlaying => "now_playing",
-            Self::Clock => "clock",
-            Self::System => "system",
-            Self::Weather => "weather",
-            Self::Calendar => "calendar",
-            Self::Clipboard => "clipboard",
-            Self::Ai => "ai",
-        }
-    }
-
-    /// Layer-shell namespace suffix (`evoker:widget-*`).
-    #[must_use]
-    pub const fn surface_name(self) -> &'static str {
-        match self {
-            Self::Pomodoro => "widget-pomodoro",
-            Self::Notes => "widget-notes",
-            Self::Ping => "widget-ping",
-            Self::NowPlaying => "widget-now-playing",
-            Self::Clock => "widget-clock",
-            Self::System => "widget-system",
-            Self::Weather => "widget-weather",
-            Self::Calendar => "widget-calendar",
-            Self::Clipboard => "widget-clipboard",
-            Self::Ai => "widget-ai",
-        }
-    }
-}
-
-/// Absorbs removed v0.2.0 `command_*` TOML keys without failing `deny_unknown_fields`
-/// and omits them when serializing configs back to disk.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct LegacyIgnored;
-
-impl<'de> Deserialize<'de> for LegacyIgnored {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let _ = serde::de::IgnoredAny::deserialize(deserializer)?;
-        Ok(Self)
-    }
-}
-
-fn deserialize_widget_kinds<'de, D>(deserializer: D) -> Result<Vec<WidgetKind>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let raw = Vec::<String>::deserialize(deserializer)?;
-    let mut out = Vec::with_capacity(raw.len());
-    for item in raw {
-        match item.as_str() {
-            "pomodoro" => out.push(WidgetKind::Pomodoro),
-            "notes" => out.push(WidgetKind::Notes),
-            "ping" => out.push(WidgetKind::Ping),
-            "now_playing" => out.push(WidgetKind::NowPlaying),
-            "clock" => out.push(WidgetKind::Clock),
-            "system" => out.push(WidgetKind::System),
-            "weather" => out.push(WidgetKind::Weather),
-            "calendar" => out.push(WidgetKind::Calendar),
-            "clipboard" => out.push(WidgetKind::Clipboard),
-            "ai" => out.push(WidgetKind::Ai),
-            // Legacy v0.2.0 widget removed for security; ignore cleanly on load.
-            "command" => {}
-            other => {
-                return Err(serde::de::Error::unknown_variant(
-                    other,
-                    &[
-                        "pomodoro",
-                        "notes",
-                        "ping",
-                        "now_playing",
-                        "clock",
-                        "system",
-                        "weather",
-                        "calendar",
-                        "clipboard",
-                        "ai",
-                    ],
-                ));
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// `[widgets]` configuration section (Etapa 4A).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct WidgetsConfig {
-    #[serde(deserialize_with = "deserialize_widget_kinds")]
-    pub enabled: Vec<WidgetKind>,
-    pub pomodoro_work_mins: u16,
-    pub pomodoro_break_mins: u16,
-    #[serde(rename = "command_argv", default, skip_serializing)]
-    _legacy_command_argv: LegacyIgnored,
-    #[serde(rename = "command_timeout_secs", default, skip_serializing)]
-    _legacy_command_timeout_secs: LegacyIgnored,
-    pub ping_host: String,
-    pub ping_interval_ms: u64,
-    pub margin_x: i32,
-    pub margin_y: i32,
-}
-
-impl Default for WidgetsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: Vec::new(),
-            pomodoro_work_mins: WIDGET_POMODORO_WORK_DEFAULT,
-            pomodoro_break_mins: WIDGET_POMODORO_BREAK_DEFAULT,
-            _legacy_command_argv: LegacyIgnored,
-            _legacy_command_timeout_secs: LegacyIgnored,
-            ping_host: WIDGET_PING_HOST_DEFAULT.to_owned(),
-            ping_interval_ms: WIDGET_PING_INTERVAL_DEFAULT_MS,
-            margin_x: WIDGET_MARGIN_DEFAULT_PX,
-            margin_y: WIDGET_MARGIN_DEFAULT_PX,
-        }
-    }
-}
-
-/// `[idle]` automatic lock, monitor DPMS, and suspend timeouts (`swayidle.conf`).
-///
-/// A value of `0` disables the corresponding timeout. `lock_before_sleep = true`
-/// locks the session right before the system enters suspend or hibernation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct IdleConfig {
-    pub lock_timeout_secs: u32,
-    pub dpms_timeout_secs: u32,
-    pub suspend_timeout_secs: u32,
-    pub lock_before_sleep: bool,
-}
-
-impl IdleConfig {
-    /// Returns `true` when at least one `swayidle` rule is active.
-    #[must_use]
-    pub const fn has_any_rule(&self) -> bool {
-        self.lock_timeout_secs > 0
-            || self.dpms_timeout_secs > 0
-            || self.suspend_timeout_secs > 0
-            || self.lock_before_sleep
-    }
-}
-
-impl Default for IdleConfig {
-    fn default() -> Self {
-        Self {
-            lock_timeout_secs: IDLE_LOCK_DEFAULT_SECS,
-            dpms_timeout_secs: IDLE_DPMS_DEFAULT_SECS,
-            suspend_timeout_secs: IDLE_SUSPEND_DEFAULT_SECS,
-            lock_before_sleep: true,
-        }
-    }
-}
-
-/// `[night_light]` native Wayland warm color-temperature filter (`zwlr_gamma_control_manager_v1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct NightLightConfig {
-    pub enabled: bool,
-    pub temperature: u16,
-}
-
-impl Default for NightLightConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            temperature: NIGHT_LIGHT_TEMP_DEFAULT_K,
-        }
-    }
-}
+mod widgets;
+pub use self::widgets::*;
 
 /// Root Evoker Shell configuration (`$XDG_CONFIG_HOME/evoker/config.toml`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -774,9 +487,11 @@ pub struct Config {
 }
 
 mod ai;
+mod bar_zones;
 mod effects;
 mod paths;
 mod persistence;
+mod profiles;
 mod system;
 #[cfg(test)]
 mod tests;
@@ -785,7 +500,9 @@ mod tests_stage3;
 mod wallpaper;
 
 pub use self::ai::*;
+pub use self::bar_zones::*;
 pub use self::effects::*;
+pub use self::profiles::*;
 pub use self::system::*;
 pub use self::wallpaper::*;
 

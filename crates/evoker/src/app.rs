@@ -175,7 +175,8 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
                 Palette::fallback_accessible_for_options(cfg.palette.scheme, cfg.palette.profile)
             }
         },
-    };
+    }
+    .with_accent_override(cfg.palette.accent);
 
     let conn = Connection::connect_to_env().map_err(|e| WaylandError::Connect(e.to_string()))?;
     let (globals, event_queue) =
@@ -195,6 +196,7 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
             initial_night_light_enabled_override,
             initial_night_light_temp_override,
             initial_palette_profile_override,
+            initial_favorite_wallpapers: shell_state.favorite_wallpapers,
             palette: initial_palette,
         },
     )?;

@@ -157,6 +157,8 @@ pub struct ShapedLine {
 pub struct TextEngine {
     font_system: FontSystem,
     swash_cache: SwashCache,
+    swash_ops: u32,
+    cjk_loaded: bool,
     measure_buf: Buffer,
     no_ligatures: FontFeatures,
     loaded_path: PathBuf,
@@ -210,7 +212,6 @@ impl TextEngine {
             db.set_monospace_family(&family_name);
             db.set_sans_serif_family(&family_name);
             db.set_serif_family(&family_name);
-            load_optional_cjk_fallback(&mut db, &CJK_FALLBACK_FONT_PATHS);
             Ok((db, family_name))
         })?;
 
@@ -229,6 +230,8 @@ impl TextEngine {
         let engine = Self {
             font_system,
             swash_cache: SwashCache::new(),
+            swash_ops: 0,
+            cjk_loaded: false,
             measure_buf,
             no_ligatures: no_ligature_features(),
             loaded_path,
@@ -254,12 +257,32 @@ impl TextEngine {
         &self.loaded_path
     }
 
+    /// Lazily loads CJK fallback fonts on the first non-ASCII string (~18–20 MB idle RAM saved).
+    fn ensure_cjk_for(&mut self, text: &str) {
+        if !self.cjk_loaded && !text.is_ascii() {
+            self.cjk_loaded = true;
+            load_optional_cjk_fallback(self.font_system.db_mut(), &CJK_FALLBACK_FONT_PATHS);
+        }
+    }
+
+    fn bump_swash_cache(&mut self) {
+        const SWASH_CACHE_RESET_INTERVAL: u32 = 2048;
+        self.swash_ops = self.swash_ops.saturating_add(1);
+        if self.swash_ops >= SWASH_CACHE_RESET_INTERVAL {
+            self.swash_cache = SwashCache::new();
+            self.swash_ops = 0;
+        }
+    }
+
     /// Measures the shaped pixel width of `text` reusing an internal scratch `Buffer`
     /// (avoids allocating a new `cosmic_text::Buffer` on every layout/truncation query).
     pub fn measure_line_width(&mut self, text: &str) -> u32 {
         if text.is_empty() {
             return 0;
         }
+        self.ensure_cjk_for(text);
+        self.measure_buf
+            .set_metrics(Metrics::new(self.font_size_px, self.line_height_px));
         let attrs = Attrs::new()
             .family(Family::Name(&self.family_name))
             .font_features(self.no_ligatures.clone());
@@ -275,6 +298,92 @@ impl TextEngine {
         float_to_u32_ceil(max_run_w)
     }
 
+    /// Shapes and rasterizes a single line directly using the reusable scratch `Buffer`
+    /// (zero per-call `cosmic_text::Buffer` heap allocation). Returns shaped width in pixels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rasterize_line_in_band<F>(
+        &mut self,
+        text: &str,
+        font_size_px: Option<f32>,
+        origin_x: i32,
+        band_y: i32,
+        band_height: u32,
+        fg: Rgb,
+        mut plot: F,
+    ) -> u32
+    where
+        F: FnMut(i32, i32, u8),
+    {
+        if band_height == 0 || text.is_empty() {
+            return 0;
+        }
+        self.ensure_cjk_for(text);
+        let size_px = font_size_px
+            .filter(|s| s.is_finite() && *s >= 1.0)
+            .unwrap_or(self.font_size_px);
+        let line_height_px = if (size_px - self.font_size_px).abs() < f32::EPSILON {
+            self.line_height_px
+        } else {
+            (size_px * 1.25).ceil()
+        };
+        self.measure_buf
+            .set_metrics(Metrics::new(size_px, line_height_px));
+        let attrs = Attrs::new()
+            .family(Family::Name(&self.family_name))
+            .font_features(self.no_ligatures.clone());
+        self.measure_buf
+            .set_text(text, &attrs, Shaping::Advanced, None);
+        self.measure_buf
+            .shape_until_scroll(&mut self.font_system, false);
+
+        let max_run_w = self
+            .measure_buf
+            .layout_runs()
+            .map(|run| run.line_w)
+            .fold(0.0_f32, f32::max);
+        let width_px = float_to_u32_ceil(max_run_w);
+        let height_px = float_to_u32_ceil(line_height_px);
+        let origin_y = super::center_y_in_band(band_y, band_height, height_px);
+
+        self.bump_swash_cache();
+        let base_color = CosmicColor::rgb(fg.r, fg.g, fg.b);
+        self.measure_buf.draw(
+            &mut self.font_system,
+            &mut self.swash_cache,
+            base_color,
+            |gx, gy, w, h, color| {
+                let alpha = color.a();
+                if alpha == 0 || w == 0 || h == 0 {
+                    return;
+                }
+                let Some(px_start) = origin_x.checked_add(gx) else {
+                    return;
+                };
+                let Some(py_start) = origin_y.checked_add(gy) else {
+                    return;
+                };
+                let Ok(w_i32) = i32::try_from(w) else {
+                    return;
+                };
+                let Ok(h_i32) = i32::try_from(h) else {
+                    return;
+                };
+                for dy in 0..h_i32 {
+                    let Some(py) = py_start.checked_add(dy) else {
+                        continue;
+                    };
+                    for dx in 0..w_i32 {
+                        let Some(px) = px_start.checked_add(dx) else {
+                            continue;
+                        };
+                        plot(px, py, alpha);
+                    }
+                }
+            },
+        );
+        width_px
+    }
+
     /// Shapes a single unwrapped line of text with ligatures disabled (`calt=0`, `liga=0`).
     pub fn shape_line(&mut self, text: &str) -> ShapedLine {
         self.shape_line_sized(text, self.font_size_px)
@@ -282,6 +391,7 @@ impl TextEngine {
 
     /// Shapes a single unwrapped line of text at an explicit `font_size_px` (clamped to `>= 1.0`).
     pub fn shape_line_sized(&mut self, text: &str, font_size_px: f32) -> ShapedLine {
+        self.ensure_cjk_for(text);
         let size_px = if font_size_px.is_finite() && font_size_px >= 1.0 {
             font_size_px
         } else {
@@ -346,6 +456,7 @@ impl TextEngine {
     ) where
         F: FnMut(i32, i32, u8),
     {
+        self.bump_swash_cache();
         let base_color = CosmicColor::rgb(fg.r, fg.g, fg.b);
         shaped.buffer.draw(
             &mut self.font_system,

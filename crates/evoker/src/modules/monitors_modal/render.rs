@@ -72,7 +72,7 @@ pub fn draw_monitors_modal(
         content_x,
         border_i,
         header_h,
-        "[ GESTOR DE MONITORES ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MonitorsTitle),
         palette.accent1,
     );
     let hint = if state.dragging_index().is_some() {
@@ -84,7 +84,7 @@ pub fn draw_monitors_modal(
     } else {
         "ARRASTRA PARA ACOMODAR  ESC CERRAR"
     };
-    let hint_w = i32::try_from(text_engine.shape_line(hint).width_px).unwrap_or(0);
+    let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
     let hint_x = content_x
         .saturating_add(i32::try_from(content_w).unwrap_or(0))
         .saturating_sub(hint_w)
@@ -134,13 +134,15 @@ pub fn draw_monitors_modal(
         gy = gy.saturating_add(grid_step);
     }
 
-    // Compute world -> canvas projection
-    let projection = compute_projection(state.monitors(), content_x, canvas_y, content_w, canvas_h);
+    // Compute world -> canvas projection (frozen during mouse drag to prevent cursor drift)
+    let projection = state.drag_projection().unwrap_or_else(|| {
+        compute_projection(state.monitors(), content_x, canvas_y, content_w, canvas_h)
+    });
     layout.projection = projection;
 
     if state.monitors().is_empty() {
         let msg = "Sin monitores detectados por Niri";
-        let mw = i32::try_from(text_engine.shape_line(msg).width_px).unwrap_or(0);
+        let mw = i32::try_from(text_engine.measure_line_width(msg)).unwrap_or(0);
         let mx = content_x.saturating_add((i32::try_from(content_w).unwrap_or(0) - mw) / 2);
         let _ = draw_text_in_band(
             pixmap,
@@ -379,7 +381,7 @@ pub fn draw_monitors_modal(
         text_engine,
         &mut layout,
         (right_x, ctrl_y2, right_w, row_h),
-        "[ ALINEAR HORIZONTAL ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MonitorsAlignHorizontal),
         if state.hovered() == Some(MonitorsHit::AutoAlign) {
             hover
         } else {
@@ -509,7 +511,7 @@ fn draw_btn(
     let (x, y, w, h) = rect;
     fill_rect(pixmap, x, y, w, h, colors.bg);
     stroke_rect_border(pixmap, x, y, w, h, border_px, colors.border);
-    let tw = i32::try_from(text_engine.shape_line(label).width_px).unwrap_or(0);
+    let tw = i32::try_from(text_engine.measure_line_width(label)).unwrap_or(0);
     let tx = x.saturating_add((i32::try_from(w).unwrap_or(0).saturating_sub(tw)) / 2);
     let _ = draw_text_in_band(pixmap, text_engine, tx.max(x), y, h, label, colors.fg);
     layout

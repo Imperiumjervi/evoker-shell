@@ -53,34 +53,177 @@ pub enum PaletteProfile {
     Vivid,
     /// Wide-gamut complementary/triadic accent harmony across the color wheel.
     Wide,
+    /// High-saturation neon accent priority over deep/tinted surfaces (WCAG AA enforced).
+    Neon,
     /// Pure achromatic grayscale (blacks, grays, whites — zero chromatic tint).
     Monochrome,
 }
 
 impl PaletteProfile {
-    /// All four palette profiles in deterministic cycle order.
-    pub const ALL: [Self; 4] = [Self::Auto, Self::Vivid, Self::Wide, Self::Monochrome];
+    /// All five palette profiles in deterministic cycle order.
+    pub const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::Vivid,
+        Self::Wide,
+        Self::Neon,
+        Self::Monochrome,
+    ];
 
-    /// Canonical lowercase identifier (`"auto"`, `"vivid"`, `"wide"`, `"monochrome"`).
+    /// Canonical lowercase identifier (`"auto"`, `"vivid"`, `"wide"`, `"neon"`, `"monochrome"`).
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::Vivid => "vivid",
             Self::Wide => "wide",
+            Self::Neon => "neon",
             Self::Monochrome => "monochrome",
         }
     }
 
-    /// Returns the next profile in cycle order (`auto -> vivid -> wide -> monochrome -> auto`).
+    /// Returns the next profile in cycle order (`auto -> vivid -> wide -> neon -> monochrome -> auto`).
     #[must_use]
     pub const fn next(self) -> Self {
         match self {
             Self::Auto => Self::Vivid,
             Self::Vivid => Self::Wide,
-            Self::Wide => Self::Monochrome,
+            Self::Wide => Self::Neon,
+            Self::Neon => Self::Monochrome,
             Self::Monochrome => Self::Auto,
         }
+    }
+}
+
+/// Optional curated neon preset or custom `#RRGGBB` accent override (`[palette].accent`).
+///
+/// Preserves maximum chromatic saturation while enforcing WCAG AA contrast against the active
+/// `bg` and `surface` tokens via [`Palette::with_accent_override`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccentOverride {
+    /// Use the wallpaper-extracted or fixed palette accents unmodified.
+    #[default]
+    Auto,
+    /// Electric cyan neon (`#00F0FF` / `#39FF14`).
+    NeonCyan,
+    /// Electric magenta neon (`#FF2A9D` / `#00E5FF`).
+    NeonMagenta,
+    /// Acid lime neon (`#7CFF00` / `#00E5FF`).
+    NeonLime,
+    /// Warm amber neon (`#FFB000` / `#FF3D81`).
+    NeonAmber,
+    /// Ultraviolet neon (`#B266FF` / `#00E5FF`).
+    NeonViolet,
+    /// Laser coral neon (`#FF4D5A` / `#FFD166`).
+    NeonCoral,
+    /// User-supplied `#RRGGBB` hex accent color.
+    Custom(Rgb),
+}
+
+impl AccentOverride {
+    /// Built-in presets in deterministic cycle order for Settings UI.
+    pub const PRESETS: [Self; 7] = [
+        Self::Auto,
+        Self::NeonCyan,
+        Self::NeonMagenta,
+        Self::NeonLime,
+        Self::NeonAmber,
+        Self::NeonViolet,
+        Self::NeonCoral,
+    ];
+
+    /// Cycles across built-in presets (`Custom` steps cleanly into `Auto`/`NeonCoral`).
+    #[must_use]
+    pub fn cycle(self, dir: i32) -> Self {
+        let len = Self::PRESETS.len();
+        let pos = Self::PRESETS
+            .iter()
+            .position(|&p| p == self)
+            .unwrap_or(if dir < 0 { 0 } else { len - 1 });
+        let next = if dir < 0 {
+            (pos + len - 1) % len
+        } else {
+            (pos + 1) % len
+        };
+        Self::PRESETS[next]
+    }
+
+    /// Returns `(accent1_seed, Option<accent2_seed>)` for active overrides.
+    #[must_use]
+    pub const fn seed_pair(self) -> Option<(Rgb, Option<Rgb>)> {
+        match self {
+            Self::Auto => None,
+            Self::NeonCyan => Some((Rgb::new(0x00, 0xF0, 0xFF), Some(Rgb::new(0x39, 0xFF, 0x14)))),
+            Self::NeonMagenta => {
+                Some((Rgb::new(0xFF, 0x2A, 0x9D), Some(Rgb::new(0x00, 0xE5, 0xFF))))
+            }
+            Self::NeonLime => Some((Rgb::new(0x7C, 0xFF, 0x00), Some(Rgb::new(0x00, 0xE5, 0xFF)))),
+            Self::NeonAmber => Some((Rgb::new(0xFF, 0xB0, 0x00), Some(Rgb::new(0xFF, 0x3D, 0x81)))),
+            Self::NeonViolet => {
+                Some((Rgb::new(0xB2, 0x66, 0xFF), Some(Rgb::new(0x00, 0xE5, 0xFF))))
+            }
+            Self::NeonCoral => Some((Rgb::new(0xFF, 0x4D, 0x5A), Some(Rgb::new(0xFF, 0xD1, 0x66)))),
+            Self::Custom(rgb) => Some((rgb, None)),
+        }
+    }
+
+    /// Canonical TOML string representation (`"auto"`, `"neon_cyan"`, ..., or `"#RRGGBB"`).
+    #[must_use]
+    pub fn to_config_str(self) -> String {
+        match self {
+            Self::Auto => "auto".to_owned(),
+            Self::NeonCyan => "neon_cyan".to_owned(),
+            Self::NeonMagenta => "neon_magenta".to_owned(),
+            Self::NeonLime => "neon_lime".to_owned(),
+            Self::NeonAmber => "neon_amber".to_owned(),
+            Self::NeonViolet => "neon_violet".to_owned(),
+            Self::NeonCoral => "neon_coral".to_owned(),
+            Self::Custom(rgb) => rgb.to_hex(),
+        }
+    }
+
+    /// Short human-friendly label for UI controls.
+    #[must_use]
+    pub fn display_label(self) -> String {
+        match self {
+            Self::Auto => "Auto".to_owned(),
+            Self::NeonCyan => "Neon Cyan".to_owned(),
+            Self::NeonMagenta => "Neon Magenta".to_owned(),
+            Self::NeonLime => "Neon Lime".to_owned(),
+            Self::NeonAmber => "Neon Amber".to_owned(),
+            Self::NeonViolet => "Neon Violet".to_owned(),
+            Self::NeonCoral => "Neon Coral".to_owned(),
+            Self::Custom(rgb) => rgb.to_hex(),
+        }
+    }
+}
+
+impl FromStr for AccentOverride {
+    type Err = PaletteError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "auto" => Ok(Self::Auto),
+            "neon_cyan" | "cyan" => Ok(Self::NeonCyan),
+            "neon_magenta" | "magenta" => Ok(Self::NeonMagenta),
+            "neon_lime" | "lime" => Ok(Self::NeonLime),
+            "neon_amber" | "amber" => Ok(Self::NeonAmber),
+            "neon_violet" | "violet" => Ok(Self::NeonViolet),
+            "neon_coral" | "coral" => Ok(Self::NeonCoral),
+            _ => Rgb::from_hex(s.trim()).map(Self::Custom),
+        }
+    }
+}
+
+impl Serialize for AccentOverride {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_config_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for AccentOverride {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Self::from_str(&raw).map_err(serde::de::Error::custom)
     }
 }
 
@@ -239,7 +382,7 @@ impl Palette {
             bg: Rgb::new(0x11, 0x16, 0x1D),
             surface: Rgb::new(0x17, 0x1F, 0x29),
             chip_bg: Rgb::new(0x0A, 0x0E, 0x14),
-            border: Rgb::new(0x2C, 0x3B, 0x4B),
+            border: Rgb::new(0x58, 0x6E, 0x84),
             fg: Rgb::new(0xE6, 0xED, 0xF3),
             muted: Rgb::new(0x7D, 0x93, 0xA8),
             accent1: Rgb::new(0x5F, 0xC3, 0xD9),
@@ -398,6 +541,7 @@ impl Palette {
             && self.fg.contrast_ratio(self.chip_bg) >= WCAG_AA_TEXT_RATIO
             && self.border.contrast_ratio(self.bg) >= WCAG_AA_UI_RATIO
             && self.accent1.contrast_ratio(self.bg) >= WCAG_AA_UI_RATIO
+            && self.accent2.contrast_ratio(self.bg) >= WCAG_AA_UI_RATIO
             && self.muted.contrast_ratio(self.bg) >= WCAG_AA_UI_RATIO
             && self.muted.contrast_ratio(self.surface) >= WCAG_AA_UI_RATIO
     }
@@ -498,6 +642,35 @@ impl Palette {
     ) -> Self {
         Self::from_rgb_buffer_with_options(rgb, width, height, scheme, profile)
             .unwrap_or_else(|_| Self::fallback_accessible_for_options(scheme, profile))
+    }
+
+    /// Applies an [`AccentOverride`] onto `self`, prioritizing high neon saturation while
+    /// strictly enforcing WCAG AA contrast against `self.bg` and `self.surface`.
+    #[must_use]
+    pub fn with_accent_override(mut self, accent: AccentOverride) -> Self {
+        let Some((seed1, seed2_opt)) = accent.seed_pair() else {
+            return self;
+        };
+        let is_light = self.is_light();
+        let prefer_lighter = !is_light;
+        let target_ratio = WCAG_AA_TEXT_RATIO + 0.1;
+        let boosted1 = extract::boost_neon_saturation(seed1, is_light);
+        let seed2 = seed2_opt.unwrap_or_else(|| extract::derive_neon_companion(boosted1, is_light));
+        let boosted2 = extract::boost_neon_saturation(seed2, is_light);
+
+        self.accent1 = ensure_contrast_against(
+            boosted1,
+            &[self.bg, self.surface],
+            target_ratio,
+            prefer_lighter,
+        );
+        self.accent2 = ensure_contrast_against(
+            boosted2,
+            &[self.bg, self.surface],
+            target_ratio,
+            prefer_lighter,
+        );
+        self
     }
 }
 

@@ -284,6 +284,7 @@ fn build_dark_palette(
         }
         PaletteProfile::Vivid => ((chroma_ref * 0.52).clamp(0.18, 0.44), 0.0, 0.0, 0.0),
         PaletteProfile::Wide => ((chroma_ref * 0.42).clamp(0.14, 0.36), 16.0, -14.0, 24.0),
+        PaletteProfile::Neon => ((chroma_ref * 0.38).clamp(0.12, 0.32), 0.0, 0.0, 0.0),
     };
 
     let lum_norm = (stats.mean_lum / 0.42).clamp(0.0, 1.0);
@@ -323,6 +324,7 @@ fn build_dark_palette(
     let border_sat = match profile {
         PaletteProfile::Vivid => (base_sat * 1.15).clamp(0.24, 0.48),
         PaletteProfile::Wide => (base_sat * 1.05).clamp(0.20, 0.40),
+        PaletteProfile::Neon => (base_sat * 1.35).clamp(0.32, 0.62),
         PaletteProfile::Auto | PaletteProfile::Monochrome => (base_sat * 0.90).min(0.24),
     };
     let border_seed = hsl_to_rgb(stats.dominant_hue + border_hue_shift, border_sat, 0.44);
@@ -343,6 +345,7 @@ fn build_dark_palette(
             stats.wide_secondary_hue,
             (stats.wide_secondary_sat * 1.22).clamp(0.72, 0.92),
         ),
+        PaletteProfile::Neon => (0.98, stats.wide_secondary_hue, 0.96),
     };
 
     let accent1_seed = hsl_to_rgb(stats.dominant_hue, accent1_sat, 0.64);
@@ -378,6 +381,7 @@ fn build_light_palette(
         }
         PaletteProfile::Vivid => ((chroma_ref * 0.82).clamp(0.38, 0.56), 0.0, 0.0, 0.0),
         PaletteProfile::Wide => ((chroma_ref * 0.68).clamp(0.30, 0.48), 18.0, -14.0, 24.0),
+        PaletteProfile::Neon => ((chroma_ref * 0.55).clamp(0.22, 0.42), 0.0, 0.0, 0.0),
     };
 
     let lum_norm = ((stats.mean_lum - 0.42) / 0.58).clamp(0.0, 1.0);
@@ -434,6 +438,7 @@ fn build_light_palette(
             stats.wide_secondary_hue,
             (stats.wide_secondary_sat * 1.25).clamp(0.72, 0.94),
         ),
+        PaletteProfile::Neon => (0.98, stats.wide_secondary_hue, 0.96),
     };
 
     let accent1_seed = hsl_to_rgb(stats.dominant_hue, accent1_sat, 0.33);
@@ -541,6 +546,24 @@ fn search_lightness(
     }
 
     Some(best)
+}
+
+pub(super) fn boost_neon_saturation(color: Rgb, is_light: bool) -> Rgb {
+    let (h, s, l) = rgb_to_hsl(color);
+    let boosted_s = if s < 0.05 { s } else { s.max(0.92) };
+    let target_l = if is_light {
+        l.clamp(0.24, 0.42)
+    } else {
+        l.clamp(0.54, 0.72)
+    };
+    hsl_to_rgb(h, boosted_s, target_l)
+}
+
+pub(super) fn derive_neon_companion(primary: Rgb, is_light: bool) -> Rgb {
+    let (h, s, _) = rgb_to_hsl(primary);
+    let companion_h = (h + 150.0).rem_euclid(360.0);
+    let target_l = if is_light { 0.34 } else { 0.64 };
+    hsl_to_rgb(companion_h, s.max(0.90), target_l)
 }
 
 pub(super) fn angular_distance_deg(a: f64, b: f64) -> f64 {

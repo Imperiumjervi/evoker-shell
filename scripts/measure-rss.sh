@@ -4,8 +4,8 @@
 set -eu
 
 IDLE_SECS=60
-CEIL_RSS_KB=153600
-CEIL_PSS_KB=131072
+CEIL_RSS_KB=71680
+CEIL_PSS_KB=61440
 BIN_PATH=""
 
 usage() {
@@ -14,8 +14,8 @@ Uso: sh scripts/measure-rss.sh [OPCIONES]
 
 Opciones:
   --idle-secs N     Segundos de reposo a medir (default: 60)
-  --ceil-rss-kb N   Techo máximo de RSS en kB (default: 153600)
-  --ceil-pss-kb N   Techo máximo de PSS en kB (default: 131072)
+  --ceil-rss-kb N   Techo máximo de RSS en kB (default: 71680 = 70 MiB)
+  --ceil-pss-kb N   Techo máximo de PSS en kB (default: 61440 = 60 MiB)
   --bin PATH        Ruta al binario release de evoker
   -h, --help        Muestra esta ayuda
 USAGE
@@ -217,6 +217,8 @@ echo "=== STDERR ==="
 cat "$WORK/daemon.err" 2>/dev/null || true
 
 IDLE_RSS=$(awk -F= '/^IDLE_END_RSS_KB=/{print $2}' "$WORK/report.txt" 2>/dev/null || true)
+GAL_RSS=$(awk -F= '/^GALLERY_OPEN_RSS_KB=/{print $2}' "$WORK/report.txt" 2>/dev/null || true)
+GAL_PSS=$(awk -F= '/^GALLERY_OPEN_PSS_KB=/{print $2}' "$WORK/report.txt" 2>/dev/null || true)
 POST_RSS=$(awk -F= '/^POST_GALLERY_10S_RSS_KB=/{print $2}' "$WORK/report.txt" 2>/dev/null || true)
 POST_PSS=$(awk -F= '/^POST_GALLERY_10S_PSS_KB=/{print $2}' "$WORK/report.txt" 2>/dev/null || true)
 EV_EXIT=$(awk -F= '/^EVOKER_EXIT=/{print $2}' "$WORK/report.txt" 2>/dev/null || true)
@@ -231,6 +233,14 @@ if [ -z "$IDLE_RSS" ] || [ "$IDLE_RSS" -gt "$CEIL_RSS_KB" ]; then
     echo "FAIL: IDLE_END_RSS_KB ($IDLE_RSS) > techo ($CEIL_RSS_KB)"
     OK=0
 fi
+if [ -z "$GAL_RSS" ] || [ "$GAL_RSS" -gt "$CEIL_RSS_KB" ]; then
+    echo "FAIL: GALLERY_OPEN_RSS_KB ($GAL_RSS) > techo ($CEIL_RSS_KB)"
+    OK=0
+fi
+if [ -z "$GAL_PSS" ] || [ "$GAL_PSS" -gt "$CEIL_PSS_KB" ]; then
+    echo "FAIL: GALLERY_OPEN_PSS_KB ($GAL_PSS) > techo ($CEIL_PSS_KB)"
+    OK=0
+fi
 if [ -z "$POST_RSS" ] || [ "$POST_RSS" -gt "$CEIL_RSS_KB" ]; then
     echo "FAIL: POST_GALLERY_10S_RSS_KB ($POST_RSS) > techo ($CEIL_RSS_KB)"
     OK=0
@@ -239,13 +249,23 @@ if [ -z "$POST_PSS" ] || [ "$POST_PSS" -gt "$CEIL_PSS_KB" ]; then
     echo "FAIL: POST_GALLERY_10S_PSS_KB ($POST_PSS) > techo ($CEIL_PSS_KB)"
     OK=0
 fi
+if [ -n "$IDLE_RSS" ] && [ -n "$POST_RSS" ]; then
+    POST_LIMIT=$((IDLE_RSS + 12288))
+    if [ "$POST_LIMIT" -lt 43008 ]; then
+        POST_LIMIT=43008
+    fi
+    if [ "$POST_RSS" -gt "$POST_LIMIT" ]; then
+        echo "FAIL: retención post-galería excesiva: POST_GALLERY_10S_RSS_KB ($POST_RSS kB) > límite (${POST_LIMIT} kB)"
+        OK=0
+    fi
+fi
 if [ -n "$IDLE_DELTA" ] && [ "$IDLE_DELTA" -gt 4096 ]; then
     echo "FAIL: posible fuga lineal en reposo: IDLE_STEADY_DELTA_KB ($IDLE_DELTA kB) > 4096 kB"
     OK=0
 fi
 
 if [ "$OK" -eq 1 ]; then
-    echo "PASS: estable en reposo (delta=${IDLE_DELTA} kB) y bajo techo (RSS <= ${CEIL_RSS_KB} kB, PSS <= ${CEIL_PSS_KB} kB)."
+    echo "PASS: estable en reposo (delta=${IDLE_DELTA} kB), pico galería=${GAL_RSS} kB RSS / ${GAL_PSS} kB PSS, post-galería=${POST_RSS} kB RSS (techo <= ${CEIL_RSS_KB} kB RSS / ${CEIL_PSS_KB} kB PSS)."
     exit 0
 fi
 exit 1

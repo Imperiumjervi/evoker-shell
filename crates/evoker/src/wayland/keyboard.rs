@@ -71,6 +71,7 @@ impl WaylandState {
                             Some("5") => s.state.select_tab(SettingsTab::Idle),
                             Some("6") => s.state.select_tab(SettingsTab::Effects),
                             Some("7") => s.state.select_tab(SettingsTab::System),
+                            Some("8") => s.state.select_tab(SettingsTab::Profiles),
                             _ => SettingsOutcome::None,
                         },
                         _ => SettingsOutcome::None,
@@ -496,6 +497,9 @@ impl WaylandState {
 
         let keysym = event.keysym;
         if self.gallery.is_some() {
+            let plain = !self.keyboard_modifiers.ctrl
+                && !self.keyboard_modifiers.alt
+                && !self.keyboard_modifiers.logo;
             match keysym {
                 Keysym::Left | Keysym::h | Keysym::H => {
                     self.gallery_step_left();
@@ -503,12 +507,36 @@ impl WaylandState {
                 Keysym::Right | Keysym::l | Keysym::L => {
                     self.gallery_step_right();
                 }
+                Keysym::Tab | Keysym::ISO_Left_Tab => {
+                    self.gallery_cycle_filter();
+                }
+                Keysym::f | Keysym::F if plain => {
+                    self.gallery_toggle_favorite();
+                }
                 Keysym::Return | Keysym::KP_Enter => {
                     self.apply_gallery_selection();
                 }
                 Keysym::Escape => {
                     self.close_gallery();
                 }
+                _ if plain => match event.utf8.as_deref() {
+                    Some("1") => {
+                        self.gallery_set_filter(crate::modules::gallery::GalleryFilter::All)
+                    }
+                    Some("2") => {
+                        self.gallery_set_filter(crate::modules::gallery::GalleryFilter::Images)
+                    }
+                    Some("3") => {
+                        self.gallery_set_filter(crate::modules::gallery::GalleryFilter::Gifs)
+                    }
+                    Some("4") => {
+                        self.gallery_set_filter(crate::modules::gallery::GalleryFilter::Live)
+                    }
+                    Some("5") => {
+                        self.gallery_set_filter(crate::modules::gallery::GalleryFilter::Favorites)
+                    }
+                    _ => {}
+                },
                 _ => {}
             }
             return;

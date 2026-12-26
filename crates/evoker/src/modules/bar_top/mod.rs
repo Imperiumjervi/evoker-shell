@@ -1,11 +1,11 @@
-//! `evoker:bar-top`: supports all 10 `BarModule` items (workspaces, active-workspace apps,
-//! launcher, metrics, volume, clock, battery, tray, power-profile, and power/panel).
+//! `evoker:bar-top`: supports all 11 `BarModule` items freely placed across Left / Center / Right zones.
 
 pub(crate) mod cells;
 
 use evoker_core::{
-    config::{BarModule, BarStyle},
-    theme::{ComponentState, Theme},
+    config::{BarModule, BarStyle, BarZoneConfig},
+    palette::Palette,
+    theme::{ComponentState, SemanticColors, Theme},
 };
 
 use self::cells::{
@@ -26,6 +26,8 @@ pub enum TopHitTarget {
     Launcher,
     Workspace(u64),
     App(u64),
+    /// Pinned desktop app chip (`0..pinned_apps.len()`) resolved via `desktop_entries`.
+    PinnedApp(usize),
     /// Clock (plus optional cached weather) opening `evoker:calendar`.
     Clock,
     /// Visible tray item index (`0..TRAY_MAX_VISIBLE`).
@@ -103,9 +105,13 @@ impl TopLayout {
 #[derive(Default)]
 pub struct TopView<'a> {
     pub modules: &'a [BarModule],
+    /// Optional explicit Left / Center / Right zone layout; migrates from `modules` when `None`.
+    pub zones: Option<&'a BarZoneConfig>,
     pub style: BarStyle,
     pub workspaces: &'a [WorkspaceView],
     pub apps: &'a [AppView],
+    /// Short labels for optional `BarModule::PinnedApps` desktop launchers.
+    pub pinned_apps: &'a [&'a str],
     pub clock: &'a str,
     /// Last cached weather temperature (no network requests from the bar).
     pub weather: Option<&'a str>,
@@ -148,33 +154,152 @@ pub struct TopView<'a> {
     pub hovered: Option<TopHitTarget>,
 }
 
-type RightItem<'a> = (BarCell<'a>, Option<TopHitTarget>);
+type ZoneItem<'a> = (BarCell<'a>, Option<TopHitTarget>);
 
-/// Paints the top bar onto `p.pixmap` and returns its clickable regions.
-#[allow(clippy::too_many_lines)]
-pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
-    p.paint_frame();
-    let mut layout = TopLayout::default();
-    let bar_style = view.style;
-    let use_separators = bar_style == BarStyle::Modern;
-    let edge = p.edge_pad_px();
-    let gap = p.gap_px();
-    let bar_h = p.pixmap.height();
-    let palette = *p.palette;
-    let theme = Theme::from_palette(palette);
-    let semantic = theme.semantic_colors();
-    let disabled_fg = theme.state_colors(ComponentState::Disabled).fg;
-    let hover_bg = theme.state_colors(ComponentState::Hover).bg;
-
-    let mut right: Vec<RightItem<'_>> = Vec::new();
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn build_top_zone_items<'a>(
+    p: &Painter<'_>,
+    view: &TopView<'a>,
+    modules: &[BarModule],
+    palette: &Palette,
+    semantic: SemanticColors,
+    hover_bg: evoker_core::palette::Rgb,
+    disabled_fg: evoker_core::palette::Rgb,
+    use_separators: bool,
+) -> Vec<ZoneItem<'a>> {
+    let mut out: Vec<ZoneItem<'a>> = Vec::new();
+    let ws_min_w = p.px(WORKSPACE_MIN_W);
+    let app_min_w = p.px(APP_MIN_W);
     let tray_min_w = p.px(TRAY_CELL_W);
-    for module in view.modules {
+    let bar_style = view.style;
+
+    for &module in modules {
         match module {
+            BarModule::Launcher => {
+                let label = match bar_style {
+                    BarStyle::Modern => LAUNCHER_LABEL,
+                    BarStyle::Classic => LAUNCHER_LABEL_CLASSIC,
+                };
+                let target = TopHitTarget::Launcher;
+                let style = if view.launcher_open {
+                    FlushStyle {
+                        fill: Some(palette.surface),
+                        fg: palette.accent1,
+                        accent: Some((AccentEdge::Bottom, palette.accent1)),
+                    }
+                } else if view.hovered == Some(target) {
+                    FlushStyle {
+                        fill: Some(hover_bg),
+                        fg: palette.accent1,
+                        accent: Some((AccentEdge::Bottom, palette.accent1)),
+                    }
+                } else {
+                    FlushStyle {
+                        fill: Some(palette.surface),
+                        fg: palette.fg,
+                        accent: Some((AccentEdge::Bottom, palette.accent1)),
+                    }
+                };
+                push_group(
+                    &mut out,
+                    vec![(BarCell::Text(label.to_owned(), 0, style), Some(target))],
+                    use_separators,
+                );
+            }
+            BarModule::Workspaces if !view.workspaces.is_empty() => {
+                let group = view
+                    .workspaces
+                    .iter()
+                    .map(|w| {
+                        let target = TopHitTarget::Workspace(w.id);
+                        let style = workspace_flush_style(
+                            palette,
+                            semantic,
+                            w.focused,
+                            w.active,
+                            w.urgent,
+                            view.hovered == Some(target),
+                        );
+                        (
+                            BarCell::Text(w.label.clone(), ws_min_w, style),
+                            Some(target),
+                        )
+                    })
+                    .collect();
+                push_group(&mut out, group, use_separators);
+            }
+            BarModule::PinnedApps if !view.pinned_apps.is_empty() => {
+                let group = view
+                    .pinned_apps
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, &label)| {
+                        let target = TopHitTarget::PinnedApp(idx);
+                        let hovered = view.hovered == Some(target);
+                        let style = if hovered {
+                            FlushStyle {
+                                fill: Some(hover_bg),
+                                fg: palette.accent1,
+                                accent: Some((AccentEdge::Bottom, palette.accent2)),
+                            }
+                        } else {
+                            FlushStyle {
+                                fill: None,
+                                fg: palette.fg,
+                                accent: None,
+                            }
+                        };
+                        let segs = vec![
+                            ("◆ ".to_owned(), palette.accent2),
+                            (label.to_owned(), style.fg),
+                        ];
+                        (BarCell::Segments(segs, 0, style), Some(target))
+                    })
+                    .collect();
+                push_group(&mut out, group, use_separators);
+            }
+            BarModule::Apps if !view.apps.is_empty() => {
+                let group = view
+                    .apps
+                    .iter()
+                    .map(|a| {
+                        let target = TopHitTarget::App(a.id);
+                        let hovered = view.hovered == Some(target);
+                        let style = if a.focused || a.urgent || hovered {
+                            interactive_flush_style(
+                                palette,
+                                semantic,
+                                a.focused,
+                                a.urgent,
+                                hovered,
+                                palette.accent1,
+                                AccentEdge::Bottom,
+                            )
+                        } else {
+                            FlushStyle {
+                                fill: None,
+                                fg: palette.muted,
+                                accent: None,
+                            }
+                        };
+                        let dot_color = if a.urgent {
+                            semantic.danger
+                        } else if a.focused {
+                            palette.accent1
+                        } else {
+                            palette.muted
+                        };
+                        let segs = vec![("■ ".to_owned(), dot_color), (a.label.clone(), style.fg)];
+                        (BarCell::Segments(segs, app_min_w, style), Some(target))
+                    })
+                    .collect();
+                push_group(&mut out, group, use_separators);
+            }
             BarModule::Metrics if view.metrics_enabled => {
                 if let Some(text) = view.metrics {
                     let target = TopHitTarget::Metrics;
                     let style = interactive_flush_style(
-                        &palette,
+                        palette,
                         semantic,
                         view.metrics_open,
                         false,
@@ -182,12 +307,12 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         palette.accent1,
                         AccentEdge::Bottom,
                     );
-                    let segs = metrics_segments(text, style.fg, &palette)
+                    let segs = metrics_segments(text, style.fg, palette)
                         .into_iter()
                         .map(|(s, c)| (s.to_owned(), c))
                         .collect();
                     push_group(
-                        &mut right,
+                        &mut out,
                         vec![(BarCell::Segments(segs, 0, style), Some(target))],
                         use_separators,
                     );
@@ -196,7 +321,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
             BarModule::Volume if !view.volume.is_empty() => {
                 let target = TopHitTarget::Volume;
                 let mut style = interactive_flush_style(
-                    &palette,
+                    palette,
                     semantic,
                     view.audio_open,
                     false,
@@ -213,13 +338,13 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                 let segs = if view.volume == VOLUME_UNAVAILABLE_LABEL {
                     vec![(view.volume.to_owned(), style.fg)]
                 } else {
-                    volume_segments(view.volume, style.fg, &palette, semantic)
+                    volume_segments(view.volume, style.fg, palette, semantic)
                         .into_iter()
                         .map(|(s, c)| (s.to_owned(), c))
                         .collect()
                 };
                 push_group(
-                    &mut right,
+                    &mut out,
                     vec![(BarCell::Segments(segs, 0, style), Some(target))],
                     use_separators,
                 );
@@ -227,7 +352,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
             BarModule::Clock if !view.clock.is_empty() => {
                 let target = TopHitTarget::Clock;
                 let style = interactive_flush_style(
-                    &palette,
+                    palette,
                     semantic,
                     view.calendar_open,
                     false,
@@ -235,8 +360,8 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     palette.accent1,
                     AccentEdge::Bottom,
                 );
-                let cell = clock_weather_cell(view.clock, view.weather, style, &palette, semantic);
-                push_group(&mut right, vec![(cell, Some(target))], use_separators);
+                let cell = clock_weather_cell(view.clock, view.weather, style, palette, semantic);
+                push_group(&mut out, vec![(cell, Some(target))], use_separators);
             }
             BarModule::Battery => {
                 if let Some(text) = view.battery {
@@ -247,7 +372,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     };
                     let dot_color = battery_indicator_color(text, semantic);
                     push_group(
-                        &mut right,
+                        &mut out,
                         vec![(
                             BarCell::Segments(
                                 vec![("• ".to_owned(), dot_color), (text.to_owned(), style.fg)],
@@ -266,7 +391,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     for (idx, item) in view.tray_items.iter().take(TRAY_MAX_VISIBLE).enumerate() {
                         let target = TopHitTarget::TrayItem(idx);
                         let style = interactive_flush_style(
-                            &palette,
+                            palette,
                             semantic,
                             view.tray_open_item == Some(item.key.as_str()),
                             item.status.needs_attention(),
@@ -283,7 +408,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     if view.tray_hidden_count > 0 {
                         let target = TopHitTarget::TrayOverflow;
                         let style = interactive_flush_style(
-                            &palette,
+                            palette,
                             semantic,
                             view.tray_hidden_open,
                             false,
@@ -296,14 +421,14 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                             Some(target),
                         ));
                     }
-                    push_group(&mut right, group, use_separators);
+                    push_group(&mut out, group, use_separators);
                 }
             }
             BarModule::PowerProfile => {
                 if let Some(text) = view.power_profile {
                     let target = TopHitTarget::PowerProfile;
                     let style = interactive_flush_style(
-                        &palette,
+                        palette,
                         semantic,
                         view.power_profile_open,
                         false,
@@ -312,7 +437,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         AccentEdge::Bottom,
                     );
                     push_group(
-                        &mut right,
+                        &mut out,
                         vec![(BarCell::Text(text.to_owned(), 0, style), Some(target))],
                         use_separators,
                     );
@@ -348,7 +473,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                         None,
                     ));
                 }
-                push_group(&mut right, badges, use_separators);
+                push_group(&mut out, badges, use_separators);
 
                 let panel_target = TopHitTarget::QuickPanel;
                 let panel_label = match bar_style {
@@ -356,13 +481,13 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
                     BarStyle::Classic => PANEL_BUTTON_LABEL_CLASSIC,
                 };
                 push_group(
-                    &mut right,
+                    &mut out,
                     vec![(
                         BarCell::Text(
                             panel_label.to_owned(),
                             0,
                             accent_button_style(
-                                &palette,
+                                palette,
                                 view.quick_panel_open,
                                 view.hovered == Some(panel_target),
                                 palette.accent1,
@@ -376,13 +501,13 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
 
                 let target = TopHitTarget::Power;
                 push_group(
-                    &mut right,
+                    &mut out,
                     vec![(
                         BarCell::Text(
                             POWER_BUTTON_LABEL.to_owned(),
                             0,
                             accent_button_style(
-                                &palette,
+                                palette,
                                 view.power_open,
                                 view.hovered == Some(target),
                                 semantic.danger,
@@ -397,189 +522,44 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
             _ => {}
         }
     }
-    let (right_w, right_widths) = measure_group_row_widths(p, &right, gap);
-    let right_x = if right.is_empty() {
-        p.width().saturating_sub(edge)
-    } else {
-        p.width().saturating_sub(edge).saturating_sub(right_w)
-    };
-    let limit = right_x.saturating_sub(gap);
+    out
+}
 
-    let mut x = edge;
-    let mut left_drawn_any = false;
-    for module in view.modules {
-        match module {
-            BarModule::Launcher => {
-                if use_separators
-                    && left_drawn_any
-                    && x.saturating_add(p.separator_width()) <= limit
-                {
-                    x = x.saturating_add(p.separator(x));
-                }
-                let label = match bar_style {
-                    BarStyle::Modern => LAUNCHER_LABEL,
-                    BarStyle::Classic => LAUNCHER_LABEL_CLASSIC,
-                };
-                let cell_w = p.measure(label, 0);
-                if x.saturating_add(cell_w) <= limit {
-                    let target = TopHitTarget::Launcher;
-                    let (fill, fg, accent) = if view.launcher_open {
-                        (
-                            Some(palette.surface),
-                            palette.accent1,
-                            Some((AccentEdge::Bottom, palette.accent1)),
-                        )
-                    } else if view.hovered == Some(target) {
-                        (
-                            Some(hover_bg),
-                            palette.accent1,
-                            Some((AccentEdge::Bottom, palette.accent1)),
-                        )
-                    } else {
-                        (
-                            Some(palette.surface),
-                            palette.fg,
-                            Some((AccentEdge::Bottom, palette.accent1)),
-                        )
-                    };
-                    let drawn_w =
-                        p.draw_bar_cell(bar_style, x, 0, label, fill, fg, accent, palette.accent1);
-                    layout.regions.push(TopHitRegion {
-                        x,
-                        y: 0,
-                        w: u32::try_from(drawn_w).unwrap_or(0),
-                        h: bar_h,
-                        target,
-                    });
-                    x = x.saturating_add(drawn_w).saturating_add(gap);
-                    left_drawn_any = true;
-                }
-            }
-            BarModule::Workspaces if !view.workspaces.is_empty() => {
-                if use_separators
-                    && left_drawn_any
-                    && x.saturating_add(p.separator_width()) <= limit
-                {
-                    x = x.saturating_add(p.separator(x));
-                }
-                let min_w = p.px(WORKSPACE_MIN_W);
-                for w in view.workspaces {
-                    let cell_w = p.measure(&w.label, min_w);
-                    if x.saturating_add(cell_w) > limit {
-                        break;
-                    }
-                    let target = TopHitTarget::Workspace(w.id);
-                    let style = workspace_flush_style(
-                        &palette,
-                        semantic,
-                        w.focused,
-                        w.active,
-                        w.urgent,
-                        view.hovered == Some(target),
-                    );
-                    let drawn_w = p.draw_bar_cell(
-                        bar_style,
-                        x,
-                        min_w,
-                        &w.label,
-                        style.fill,
-                        style.fg,
-                        style.accent,
-                        palette.border,
-                    );
-                    layout.regions.push(TopHitRegion {
-                        x,
-                        y: 0,
-                        w: u32::try_from(drawn_w).unwrap_or(0),
-                        h: bar_h,
-                        target,
-                    });
-                    x = x.saturating_add(drawn_w).saturating_add(gap);
-                    left_drawn_any = true;
-                }
-            }
-            BarModule::Apps if !view.apps.is_empty() => {
-                if use_separators
-                    && left_drawn_any
-                    && x.saturating_add(p.separator_width()) <= limit
-                {
-                    x = x.saturating_add(p.separator(x));
-                }
-                let min_w = p.px(APP_MIN_W);
-                for a in view.apps {
-                    let target = TopHitTarget::App(a.id);
-                    let hovered = view.hovered == Some(target);
-                    let style = if a.focused || a.urgent || hovered {
-                        interactive_flush_style(
-                            &palette,
-                            semantic,
-                            a.focused,
-                            a.urgent,
-                            hovered,
-                            palette.accent1,
-                            AccentEdge::Bottom,
-                        )
-                    } else {
-                        FlushStyle {
-                            fill: None,
-                            fg: palette.muted,
-                            accent: None,
-                        }
-                    };
-                    let dot_color = if a.urgent {
-                        semantic.danger
-                    } else if a.focused {
-                        palette.accent1
-                    } else {
-                        palette.muted
-                    };
-                    let segs = [("■ ", dot_color), (a.label.as_str(), style.fg)];
-                    let cell_w = p.measure_segments(&segs, min_w);
-                    if x.saturating_add(cell_w) > limit {
-                        break;
-                    }
-                    let drawn_w = p.draw_bar_cell_segments(
-                        bar_style,
-                        x,
-                        min_w,
-                        &segs,
-                        style.fill,
-                        style.accent,
-                        palette.border,
-                    );
-                    layout.regions.push(TopHitRegion {
-                        x,
-                        y: 0,
-                        w: u32::try_from(drawn_w).unwrap_or(0),
-                        h: bar_h,
-                        target,
-                    });
-                    x = x.saturating_add(drawn_w).saturating_add(gap);
-                    left_drawn_any = true;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    // Right-aligned row painted left-to-right; stops at the first cell that overflows.
-    let mut rx = right_x.max(edge);
-    let width = p.width();
-    for (i, ((cell, target), &w)) in right.iter().zip(right_widths.iter()).enumerate() {
-        if rx.saturating_add(w) > width {
+#[allow(clippy::too_many_arguments)]
+fn paint_zone_row(
+    p: &mut Painter<'_>,
+    bar_style: BarStyle,
+    palette: &Palette,
+    start_x: i32,
+    max_x: i32,
+    gap: i32,
+    bar_h: u32,
+    items: &[ZoneItem<'_>],
+    widths: &[i32],
+    layout: &mut TopLayout,
+) -> i32 {
+    let mut x = start_x;
+    for (i, ((cell, target), &w)) in items.iter().zip(widths.iter()).enumerate() {
+        if matches!(cell, BarCell::Separator)
+            && let Some(&next_w) = widths.get(i + 1)
+            && x.saturating_add(w).saturating_add(next_w) > max_x
+        {
             break;
         }
-        let drawn_w = draw_bar_cell_item(p, bar_style, rx, cell, &palette);
+        if x.saturating_add(w) > max_x {
+            break;
+        }
+        let drawn_w = draw_bar_cell_item(p, bar_style, x, cell, palette);
         if let Some(target) = *target {
             layout.regions.push(TopHitRegion {
-                x: rx,
+                x,
                 y: 0,
                 w: u32::try_from(drawn_w).unwrap_or(0),
                 h: bar_h,
                 target,
             });
         }
-        let next_is_sep = right
+        let next_is_sep = items
             .get(i + 1)
             .is_some_and(|(c, _)| matches!(c, BarCell::Separator));
         let pad = if matches!(cell, BarCell::Separator) || next_is_sep {
@@ -587,7 +567,132 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         } else {
             gap
         };
-        rx = rx.saturating_add(drawn_w).saturating_add(pad);
+        x = x.saturating_add(drawn_w).saturating_add(pad);
+    }
+    x
+}
+
+/// Paints the top bar onto `p.pixmap` directly from its Left / Center / Right zones.
+pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
+    p.paint_frame();
+    let mut layout = TopLayout::default();
+    let bar_style = view.style;
+    let use_separators = bar_style == BarStyle::Modern;
+    let edge = p.edge_pad_px();
+    let gap = p.gap_px();
+    let width = p.width();
+    let bar_h = p.pixmap.height();
+    let palette = *p.palette;
+    let theme = Theme::from_palette(palette);
+    let semantic = theme.semantic_colors();
+    let disabled_fg = theme.state_colors(ComponentState::Disabled).fg;
+    let hover_bg = theme.state_colors(ComponentState::Hover).bg;
+
+    let migrated;
+    let zones = match view.zones {
+        Some(z) => z,
+        None => {
+            migrated = BarZoneConfig::from_legacy_top(view.modules);
+            &migrated
+        }
+    };
+
+    let left = build_top_zone_items(
+        p,
+        view,
+        &zones.left,
+        &palette,
+        semantic,
+        hover_bg,
+        disabled_fg,
+        use_separators,
+    );
+    let center = build_top_zone_items(
+        p,
+        view,
+        &zones.center,
+        &palette,
+        semantic,
+        hover_bg,
+        disabled_fg,
+        use_separators,
+    );
+    let right = build_top_zone_items(
+        p,
+        view,
+        &zones.right,
+        &palette,
+        semantic,
+        hover_bg,
+        disabled_fg,
+        use_separators,
+    );
+
+    let (_, left_widths) = measure_group_row_widths(p, &left, gap);
+    let (center_w, center_widths) = measure_group_row_widths(p, &center, gap);
+    let (right_w, right_widths) = measure_group_row_widths(p, &right, gap);
+
+    let right_x = if right.is_empty() {
+        width.saturating_sub(edge)
+    } else {
+        width.saturating_sub(edge).saturating_sub(right_w).max(edge)
+    };
+    let right_bound = if right.is_empty() {
+        width.saturating_sub(edge)
+    } else {
+        right_x.saturating_sub(gap)
+    };
+    let center_x = if center.is_empty() {
+        right_bound
+    } else {
+        let ideal = (width.saturating_sub(center_w)) / 2;
+        ideal.min(right_bound.saturating_sub(center_w)).max(edge)
+    };
+    let left_limit = if !center.is_empty() {
+        center_x.saturating_sub(gap)
+    } else {
+        right_bound
+    };
+
+    let _ = paint_zone_row(
+        p,
+        bar_style,
+        &palette,
+        edge,
+        left_limit,
+        gap,
+        bar_h,
+        &left,
+        &left_widths,
+        &mut layout,
+    );
+    if !center.is_empty() {
+        let _ = paint_zone_row(
+            p,
+            bar_style,
+            &palette,
+            center_x,
+            right_bound,
+            gap,
+            bar_h,
+            &center,
+            &center_widths,
+            &mut layout,
+        );
+    }
+    if !right.is_empty() {
+        let _ = paint_zone_row(
+            p,
+            bar_style,
+            &palette,
+            right_x,
+            width,
+            gap,
+            bar_h,
+            &right,
+            &right_widths,
+            &mut layout,
+        );
     }
     layout
 }

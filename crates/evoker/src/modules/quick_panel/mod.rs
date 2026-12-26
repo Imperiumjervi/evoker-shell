@@ -9,11 +9,11 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::render::Pixmap;
 use evoker_core::i18n::{TextKey, tr};
 use evoker_core::ipc::PowerProfileKind;
 use evoker_core::palette::{Palette, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::bluez::{BluetoothSnapshot, BluetoothState};
@@ -66,13 +66,18 @@ pub fn set_caffeine_marker(marker_path: &Path, enabled: bool) -> io::Result<()> 
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
         }
         let mut opts = OpenOptions::new();
         opts.write(true).create(true).truncate(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt as _;
-            opts.mode(0o600);
+            opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
         }
         let _ = opts.open(marker_path)?;
         Ok(())

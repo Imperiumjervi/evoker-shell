@@ -248,8 +248,16 @@ pub fn discover_flatpak_browser_configs(home: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
+fn read_optional_utf8(path: &Path) -> Result<String, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(err) => Err(format!("no se pudo leer `{}`: {err}", path.display())),
+    }
+}
+
 fn patch_css_import(file_path: &Path, import_line: &str, enable: bool) -> Result<(), String> {
-    let existing = fs::read_to_string(file_path).unwrap_or_default();
+    let existing = read_optional_utf8(file_path)?;
     let mut lines: Vec<&str> = existing
         .lines()
         .filter(|l| l.trim() != import_line)
@@ -267,7 +275,7 @@ fn patch_css_import(file_path: &Path, import_line: &str, enable: bool) -> Result
 }
 
 fn patch_user_js(path: &Path, enable: bool) -> Result<(), String> {
-    let existing = fs::read_to_string(path).unwrap_or_default();
+    let existing = read_optional_utf8(path)?;
     let mut kept = Vec::new();
     let mut inside = false;
     for line in existing.lines() {

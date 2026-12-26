@@ -300,9 +300,7 @@ function adapter_stop
                 rm -f (_evoker_rt_dir)"/caffeine" 2>/dev/null
                 _evoker_theme_disable
                 _evoker_style_disable
-                _evoker_theme_disable
-    _evoker_style_disable
-    _evoker_backdrop_disable
+                _evoker_backdrop_disable
                 return 0
             end
             sleep 0.1
@@ -319,6 +317,8 @@ function adapter_stop
     _evoker_rec_stop
     _evoker_swayidle_stop
     rm -f (_evoker_rt_dir)"/caffeine" 2>/dev/null
+    _evoker_theme_disable
+    _evoker_style_disable
     _evoker_backdrop_disable
     not adapter_status
 end

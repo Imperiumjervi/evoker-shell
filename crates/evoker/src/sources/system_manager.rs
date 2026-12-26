@@ -147,6 +147,19 @@ pub fn parse_niri_outputs_json(raw: &str) -> Vec<DetectedOutput> {
 
 /// Renders the Niri KDL fragment for `[system]` (`input`, `output` per monitor, and `binds`).
 #[must_use]
+fn escape_kdl_string(raw: &str) -> String {
+    raw.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\r', '\n', '\0'], "")
+}
+
+fn is_safe_kdl_keybind_combo(combo: &str) -> bool {
+    !combo.is_empty()
+        && combo
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'.' | b'-'))
+}
+
 pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
     let mut out = String::with_capacity(960);
     out.push_str("// Auto-generado por Evoker Shell ([system] en config.toml).\n");
@@ -166,8 +179,9 @@ pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
     out.push_str("\ninput {\n");
     out.push_str("    keyboard {\n");
     if !layout.is_empty() {
+        let escaped_layout = escape_kdl_string(layout);
         out.push_str("        xkb {\n");
-        let _ = writeln!(out, "            layout \"{layout}\"");
+        let _ = writeln!(out, "            layout \"{escaped_layout}\"");
         out.push_str("        }\n");
     }
     let _ = writeln!(out, "        repeat-delay {}", cfg.repeat_delay_ms);
@@ -205,8 +219,9 @@ pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
         if name.is_empty() {
             continue;
         }
+        let escaped_name = escape_kdl_string(name);
         let scale = f64::from(mon.scale_pct) / 100.0;
-        let _ = writeln!(out, "\noutput \"{name}\" {{");
+        let _ = writeln!(out, "\noutput \"{escaped_name}\" {{");
         if !mon.enabled {
             out.push_str("    off\n");
         }
@@ -221,7 +236,7 @@ pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
     let mut entries: Vec<(String, String)> = Vec::new();
     let mut push_dedup = |combo: &str, line: String| {
         let key_norm = combo.trim();
-        if key_norm.is_empty() {
+        if !is_safe_kdl_keybind_combo(key_norm) {
             return;
         }
         if let Some(pos) = entries
@@ -271,24 +286,26 @@ pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
         }
     }
     let term_combo = cfg.bind_terminal.trim();
-    if !term_combo.is_empty() && !term_bin.contains('"') {
+    if is_safe_kdl_keybind_combo(term_combo) {
+        let escaped_term = escape_kdl_string(term_bin);
         push_dedup(
             term_combo,
-            format!("    {term_combo} {{ spawn \"{term_bin}\"; }}"),
+            format!("    {term_combo} {{ spawn \"{escaped_term}\"; }}"),
         );
     }
 
     for custom in &cfg.custom_binds {
         let key = custom.key.trim();
         let body = crate::sources::niri_binds_parser::format_niri_bind_kdl_action(&custom.action);
-        if key.is_empty() || body.is_empty() {
+        if !is_safe_kdl_keybind_combo(key) || body.is_empty() {
             continue;
         }
         let lbl = custom.label.trim();
         let line = if lbl.is_empty() {
             format!("    {key} {{ {body} }}")
         } else {
-            format!("    {key} hotkey-overlay-title=\"{lbl}\" {{ {body} }}")
+            let escaped_lbl = escape_kdl_string(lbl);
+            format!("    {key} hotkey-overlay-title=\"{escaped_lbl}\" {{ {body} }}")
         };
         push_dedup(key, line);
     }

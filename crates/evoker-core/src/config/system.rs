@@ -215,33 +215,70 @@ impl Default for SystemConfig {
     }
 }
 
+fn has_balanced_quotes(value: &str) -> bool {
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for ch in value.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && in_quotes {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            in_quotes = !in_quotes;
+        }
+    }
+    !in_quotes && !escaped
+}
+
 fn validate_safe_kdl_action(field: &'static str, value: &str) -> Result<(), ConfigError> {
-    if value.contains('\0')
-        || value.contains('\n')
-        || value.contains('\r')
+    if value.chars().any(char::is_control)
         || value.contains('{')
         || value.contains('}')
+        || value.contains(';')
+        || value.contains("//")
+        || value.contains("/*")
+        || !has_balanced_quotes(value)
     {
         return Err(ConfigError::InvalidField {
             field,
-            reason: "contains forbidden KDL block/control characters",
+            reason: "contains forbidden KDL block/control/comment characters or unbalanced quotes",
         });
     }
     Ok(())
 }
 
 fn validate_safe_kdl_token(field: &'static str, value: &str) -> Result<(), ConfigError> {
-    if value.contains('\0')
-        || value.contains('\n')
-        || value.contains('\r')
+    if value.chars().any(char::is_control)
         || value.contains('"')
+        || value.contains('\\')
         || value.contains('{')
         || value.contains('}')
         || value.contains(';')
+        || value.contains("//")
+        || value.contains("/*")
     {
         return Err(ConfigError::InvalidField {
             field,
             reason: "contains forbidden KDL control characters",
+        });
+    }
+    Ok(())
+}
+
+fn validate_safe_kdl_keybind(field: &'static str, value: &str) -> Result<(), ConfigError> {
+    validate_safe_kdl_token(field, value)?;
+    if !value.is_empty()
+        && !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'.' | b'-'))
+    {
+        return Err(ConfigError::InvalidField {
+            field,
+            reason: "keybind combo must only contain [A-Za-z0-9_+.-]",
         });
     }
     Ok(())
@@ -272,6 +309,12 @@ impl SystemConfig {
     /// Validates numeric ranges and KDL-safe token syntax for all `[system]` fields.
     pub fn validate(&self) -> Result<(), ConfigError> {
         for mon in &self.monitors {
+            if mon.name.trim().is_empty() {
+                return Err(ConfigError::InvalidField {
+                    field: "system.monitors.name",
+                    reason: "must not be empty",
+                });
+            }
             validate_safe_kdl_token("system.monitors.name", &mon.name)?;
             if !(OUTPUT_SCALE_PCT_MIN..=OUTPUT_SCALE_PCT_MAX).contains(&mon.scale_pct) {
                 return Err(ConfigError::OutOfRange {
@@ -312,8 +355,8 @@ impl SystemConfig {
                 max: u64::from(KEYBOARD_REPEAT_RATE_MAX),
             });
         }
+        validate_safe_kdl_token("system.keyboard_layout", &self.keyboard_layout)?;
         for (field, val) in [
-            ("system.keyboard_layout", self.keyboard_layout.as_str()),
             ("system.bind_launcher", self.bind_launcher.as_str()),
             ("system.bind_quick_panel", self.bind_quick_panel.as_str()),
             ("system.bind_settings", self.bind_settings.as_str()),
@@ -337,10 +380,10 @@ impl SystemConfig {
                 self.bind_workspace_down.as_str(),
             ),
         ] {
-            validate_safe_kdl_token(field, val)?;
+            validate_safe_kdl_keybind(field, val)?;
         }
         for bind in &self.custom_binds {
-            validate_safe_kdl_token("system.custom_binds.key", &bind.key)?;
+            validate_safe_kdl_keybind("system.custom_binds.key", &bind.key)?;
             validate_safe_kdl_token("system.custom_binds.label", &bind.label)?;
             validate_safe_kdl_action("system.custom_binds.action", &bind.action)?;
         }
@@ -376,5 +419,40 @@ mod tests {
 
         assert!(Config::from_toml_str("[system]\nmouse_speed_pct = 150\n").is_err());
         assert!(Config::from_toml_str("[system]\nbind_close_window = \"Mod+Q;}\"\n").is_err());
+        assert!(Config::from_toml_str("[system]\nbind_close_window = \"Mod+Q // cmt\"\n").is_err());
+        assert!(Config::from_toml_str("[system]\nbind_close_window = \"Mod+Q\\\\x\"\n").is_err());
+        assert!(Config::from_toml_str("[system]\n[[system.monitors]]\nname = \"  \"\n").is_err());
+        assert!(
+            Config::from_toml_str(
+                "[system]\n[[system.custom_binds]]\nkey = \"Mod+X\"\naction = \"spawn \\\"a\\\"; quit\"\n"
+            )
+            .is_err()
+        );
+        assert!(
+            Config::from_toml_str(
+                "[system]\n[[system.custom_binds]]\nkey = \"Mod+X\"\naction = \"spawn \\\"unclosed\"\n"
+            )
+            .is_err()
+        );
+        assert!(Config::from_toml_str("[general]\nterminal = \"foot\\\" ; quit\"\n").is_err());
+        assert!(Config::from_toml_str("[wallpaper]\ndir = \"~//etc/passwd\"\n").is_err());
+        assert!(Config::from_toml_str("[system]\ntouchpad_speed_pct = -101\n").is_err());
+        assert!(Config::from_toml_str("[system]\ntouchpad_speed_pct = 101\n").is_err());
+        assert!(Config::from_toml_str("[system]\nrepeat_delay_ms = 50\n").is_err());
+        assert!(Config::from_toml_str("[system]\nrepeat_delay_ms = 2000\n").is_err());
+        assert!(Config::from_toml_str("[system]\nrepeat_rate = 1\n").is_err());
+        assert!(Config::from_toml_str("[system]\nrepeat_rate = 150\n").is_err());
+        assert!(
+            Config::from_toml_str(
+                "[system]\n[[system.monitors]]\nname = \"DP-1\"\nscale_pct = 30\n"
+            )
+            .is_err()
+        );
+        assert!(
+            Config::from_toml_str(
+                "[system]\n[[system.monitors]]\nname = \"DP-1\"\nscale_pct = 400\n"
+            )
+            .is_err()
+        );
     }
 }

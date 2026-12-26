@@ -100,19 +100,29 @@ pub fn draw_gallery(
         base_palette.fg,
     );
 
-    // Header action buttons laid out right-to-left: `[ < ] [ > ] [ APPLY ] [ X ]`.
+    // Header action buttons laid out right-to-left: `[ ★/☆ ] [ < ] [ > ] [ APPLY ] [ X ]`.
     let btn_gap = u32::try_from(scale.snap_px(6.0).max(3)).unwrap_or(6);
     let btn_pad_x = u32::try_from(scale.snap_px(8.0).max(4)).unwrap_or(8);
+    let fav_label = if state.is_selected_favorite() {
+        "★"
+    } else {
+        "☆"
+    };
     let buttons = [
         (GalleryHitTarget::Close, "X", true),
         (GalleryHitTarget::Apply, "APPLY", !state.is_empty()),
         (GalleryHitTarget::Next, ">", state.can_step_right()),
         (GalleryHitTarget::Prev, "<", state.can_step_left()),
+        (
+            GalleryHitTarget::ToggleFavorite,
+            fav_label,
+            !state.is_empty(),
+        ),
     ];
     let mut right_edge = width.saturating_sub(pad);
     for (target, label, enabled) in buttons {
         let formatted = format!("[ {label} ]");
-        let text_w = text_engine.shape_line(&formatted).width_px;
+        let text_w = text_engine.measure_line_width(&formatted);
         let btn_w = text_w.saturating_add(btn_pad_x.saturating_mul(2));
         if right_edge <= btn_w {
             break;
@@ -121,6 +131,8 @@ pub fn draw_gallery(
         if bx <= counter_x.saturating_add(56) {
             break;
         }
+        let is_fav_active =
+            target == GalleryHitTarget::ToggleFavorite && state.is_selected_favorite();
         let colors = if !enabled {
             ChipColors {
                 chip_bg: disabled_colors.bg,
@@ -132,6 +144,12 @@ pub fn draw_gallery(
                 chip_bg: hover_colors.bg,
                 border: hover_colors.border,
                 fg: hover_colors.fg,
+            }
+        } else if is_fav_active {
+            ChipColors {
+                chip_bg: focus_colors.bg,
+                border: base_palette.accent1,
+                fg: base_palette.accent1,
             }
         } else {
             ChipColors::from_palette(base_palette)
@@ -157,14 +175,78 @@ pub fn draw_gallery(
         right_edge = right_edge.saturating_sub(drawn_w).saturating_sub(btn_gap);
     }
 
-    // 3) Empty state: `[ GALLERY ]` + `NO WALLPAPERS`.
+    // 2b) Compact filter strip below header: `ALL | IMAGES | GIFS | LIVE | ★ FAV`.
+    let filter_bar_h = u32::try_from(scale.snap_px(26.0).max(18)).unwrap_or(26);
+    let filter_bar_y = header_bottom_y.saturating_add(i32::try_from(border_px).unwrap_or(1));
+    fill_rect(
+        pixmap,
+        i32::try_from(border_px).unwrap_or(1),
+        filter_bar_y,
+        width.saturating_sub(border_px.saturating_mul(2)),
+        filter_bar_h,
+        base_palette.bg,
+    );
+    let filter_bottom_y = filter_bar_y.saturating_add(i32::try_from(filter_bar_h).unwrap_or(26));
+    fill_rect(
+        pixmap,
+        i32::try_from(border_px).unwrap_or(1),
+        filter_bottom_y,
+        width.saturating_sub(border_px.saturating_mul(2)),
+        border_px,
+        base_palette.border,
+    );
+    let fchip_h = filter_bar_h.saturating_sub(6).max(14);
+    let fchip_y = filter_bar_y
+        .saturating_add(i32::try_from(filter_bar_h.saturating_sub(fchip_h) / 2).unwrap_or(3));
+    let mut fx = chip_x;
+    for filter in GalleryFilter::ALL {
+        let target = GalleryHitTarget::Filter(filter);
+        let active = state.filter() == filter;
+        let hovered = state.hovered() == Some(target);
+        let colors = if active {
+            ChipColors {
+                chip_bg: focus_colors.bg,
+                border: base_palette.accent1,
+                fg: base_palette.accent1,
+            }
+        } else if hovered {
+            ChipColors {
+                chip_bg: hover_colors.bg,
+                border: hover_colors.border,
+                fg: hover_colors.fg,
+            }
+        } else {
+            ChipColors::from_palette(base_palette)
+        };
+        let drawn_w = draw_chip_label_scaled(
+            pixmap,
+            text_engine,
+            (fx, fchip_y),
+            fchip_h,
+            filter.label(),
+            colors,
+            scale,
+        );
+        layout.regions.push(GalleryHitRegion {
+            x: fx,
+            y: fchip_y,
+            w: drawn_w,
+            h: fchip_h,
+            target,
+        });
+        fx = fx
+            .saturating_add(i32::try_from(drawn_w).unwrap_or(60))
+            .saturating_add(i32::try_from(btn_gap).unwrap_or(6));
+    }
+
+    // 3) Empty state (translated via i18n).
     if state.is_empty() {
         draw_empty_state(
             pixmap,
             text_engine,
             base_palette,
             scale,
-            header_bottom_y,
+            filter_bottom_y,
             width,
             height,
         );
@@ -172,7 +254,9 @@ pub fn draw_gallery(
     }
 
     // 4) Diagonal cascade body (max 7 cards, back-to-front).
-    let body_top = border_px.saturating_add(header_h).saturating_add(border_px);
+    let body_top = u32::try_from(filter_bottom_y.max(0))
+        .unwrap_or(0)
+        .saturating_add(border_px);
     let body_bottom = height.saturating_sub(footer_h).saturating_sub(border_px);
     let body_h = body_bottom.saturating_sub(body_top).max(1);
 
@@ -240,12 +324,12 @@ pub fn draw_gallery(
         let img_h = card_h.saturating_sub(inset.saturating_mul(2));
 
         if img_w > 0 && img_h > 0 {
-            if let Some(thumb) = state.thumbnail(slot.index) {
+            if let Some(thumb) = state.thumbnail(slot.orig_index) {
                 blit_thumbnail_cover(pixmap, thumb, img_x, img_y, img_w, img_h);
             } else {
                 fill_rect(pixmap, img_x, img_y, img_w, img_h, base_palette.chip_bg);
                 let loading = "LOADING...";
-                let lw = text_engine.shape_line(loading).width_px;
+                let lw = text_engine.measure_line_width(loading);
                 let lx =
                     img_x.saturating_add(i32::try_from(img_w.saturating_sub(lw) / 2).unwrap_or(0));
                 let _ = draw_text_in_band(
@@ -261,9 +345,9 @@ pub fn draw_gallery(
         }
 
         // Highlight central card with `[ SELECTED ]` chip (`chip_bg` + `accent1` border).
+        let badge_h = u32::try_from(scale.snap_px(22.0).max(16)).unwrap_or(22);
+        let badge_pad = scale.snap_px(8.0).max(4);
         if is_selected {
-            let badge_h = u32::try_from(scale.snap_px(22.0).max(16)).unwrap_or(22);
-            let badge_pad = scale.snap_px(8.0).max(4);
             let _ = draw_chip_label_scaled(
                 pixmap,
                 text_engine,
@@ -277,6 +361,34 @@ pub fn draw_gallery(
                     chip_bg: base_palette.chip_bg,
                     border: base_palette.accent1,
                     fg: base_palette.fg,
+                },
+                scale,
+            );
+        }
+
+        // Visible `★` star badge in top-right corner of favorited cards.
+        if state
+            .paths()
+            .get(slot.orig_index)
+            .is_some_and(|p| state.is_favorite(p))
+        {
+            let star_w = text_engine
+                .measure_line_width("[ ★ ]")
+                .saturating_add(u32::try_from(badge_pad.saturating_mul(2)).unwrap_or(16));
+            let star_x = card_x
+                .saturating_add(i32::try_from(card_w).unwrap_or(0))
+                .saturating_sub(i32::try_from(star_w).unwrap_or(36))
+                .saturating_sub(badge_pad);
+            let _ = draw_chip_label_scaled(
+                pixmap,
+                text_engine,
+                (star_x.max(card_x), card_y.saturating_add(badge_pad)),
+                badge_h,
+                "★",
+                ChipColors {
+                    chip_bg: base_palette.chip_bg,
+                    border: base_palette.accent1,
+                    fg: base_palette.accent1,
                 },
                 scale,
             );
@@ -319,7 +431,8 @@ pub fn draw_gallery(
     );
 
     let preview_palette = state
-        .thumbnail(state.selected_index())
+        .selected_orig_index()
+        .and_then(|idx| state.thumbnail(idx))
         .map_or(*base_palette, |t| t.palette);
     draw_palette_swatches(
         pixmap,
@@ -367,8 +480,8 @@ pub(super) fn draw_empty_state(
         palette.border,
     );
 
-    let msg = "NO WALLPAPERS";
-    let msg_w = text_engine.shape_line(msg).width_px;
+    let msg = tr(TextKey::GalleryEmpty);
+    let msg_w = text_engine.measure_line_width(msg);
     let msg_x = box_x.saturating_add(i32::try_from(box_w.saturating_sub(msg_w) / 2).unwrap_or(0));
     let _ = draw_text_in_band(pixmap, text_engine, msg_x, box_y, box_h, msg, palette.muted);
 }

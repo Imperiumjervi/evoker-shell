@@ -59,6 +59,23 @@ pub(super) fn activate_system_row(sys: &mut SystemConfig, idx: usize) -> Setting
     }
 }
 
+/// Common XKB keyboard layout presets cycled via Left/Right on `7:SISTEMA` (Enter edits freely).
+const XKB_LAYOUT_PRESETS: &[&str] = &[
+    "us", "latam", "es", "latam,us", "es,us", "gb", "de", "fr", "br",
+];
+
+fn cycle_xkb_layout(current: &str, dir: i32) -> String {
+    let cur = current.trim();
+    let pos = XKB_LAYOUT_PRESETS.iter().position(|&p| p == cur);
+    let next = match pos {
+        Some(i) if dir >= 0 => (i + 1) % XKB_LAYOUT_PRESETS.len(),
+        Some(i) => (i + XKB_LAYOUT_PRESETS.len() - 1) % XKB_LAYOUT_PRESETS.len(),
+        None if dir >= 0 => 0,
+        None => XKB_LAYOUT_PRESETS.len() - 1,
+    };
+    XKB_LAYOUT_PRESETS[next].to_owned()
+}
+
 fn step_i16(cur: i16, dir: i32, step: i16, min: i16, max: i16) -> i16 {
     let delta = if dir >= 0 { step } else { -step };
     cur.saturating_add(delta).clamp(min, max)
@@ -111,6 +128,10 @@ pub(super) fn step_system_row(sys: &mut SystemConfig, idx: usize, dir: i32) -> b
             sys.touchpad_natural_scroll = !sys.touchpad_natural_scroll;
             true
         }
+        10 => {
+            sys.keyboard_layout = cycle_xkb_layout(&sys.keyboard_layout, dir);
+            true
+        }
         11 => {
             sys.repeat_delay_ms = step_u16_by(
                 sys.repeat_delay_ms,
@@ -151,7 +172,7 @@ pub(super) fn draw_system_tab(
     scale: ScaleFactor,
     start_y: i32,
     section_h: u32,
-) {
+) -> i32 {
     let sys = &state.draft().system;
     let sel = state.selected();
     let hov = state.hovered();
@@ -210,17 +231,18 @@ pub(super) fn draw_system_tab(
     y = y.saturating_add(row_step).saturating_add(sec_gap);
 
     // Section 1: Dedicated visual windows
-    let _ = draw_text_in_band(
+    let _ = draw_section_header(
         pixmap,
         text_engine,
-        base_ctx.content_x,
+        base_ctx,
         y,
         section_h,
         tr_settings(SettingsKey::SysSecWindows),
-        palette.accent1,
+        palette,
     );
     y = y.saturating_add(sec_step);
 
+    let open_val = format_action_value(tr_settings(SettingsKey::SysBtnOpen));
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -229,7 +251,7 @@ pub(super) fn draw_system_tab(
         1,
         y,
         tr_settings(SettingsKey::SysMonitors),
-        tr_settings(SettingsKey::SysBtnOpen),
+        &open_val,
         sel == 1,
         hov == Some(SettingsHit::Row(1)),
         false,
@@ -242,7 +264,7 @@ pub(super) fn draw_system_tab(
         2,
         y,
         tr_settings(SettingsKey::SysKeybinds),
-        tr_settings(SettingsKey::SysBtnOpen),
+        &open_val,
         sel == 2,
         hov == Some(SettingsHit::Row(2)),
         false,
@@ -250,14 +272,14 @@ pub(super) fn draw_system_tab(
     y = y.saturating_add(row_step).saturating_add(sec_gap);
 
     // Section 2: Mouse & Touchpad
-    let _ = draw_text_in_band(
+    let _ = draw_section_header(
         pixmap,
         text_engine,
-        base_ctx.content_x,
+        base_ctx,
         y,
         section_h,
         tr_settings(SettingsKey::SysSecPointer),
-        palette.accent1,
+        palette,
     );
     y = y.saturating_add(sec_step);
 
@@ -274,6 +296,11 @@ pub(super) fn draw_system_tab(
         sel == 3,
         hov,
     );
+    let profile_val = format_cycle_value(if sys.mouse_accel_flat {
+        tr_settings(SettingsKey::SysMouseProfileFlat)
+    } else {
+        tr_settings(SettingsKey::SysMouseProfileAdaptive)
+    });
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -282,17 +309,18 @@ pub(super) fn draw_system_tab(
         4,
         y,
         tr_settings(SettingsKey::SysMouseProfile),
-        if sys.mouse_accel_flat {
-            tr_settings(SettingsKey::SysMouseProfileFlat)
-        } else {
-            tr_settings(SettingsKey::SysMouseProfileAdaptive)
-        },
+        &profile_val,
         sel == 4,
-        hov == Some(SettingsHit::Row(4)),
+        is_row_hovered(hov, 4),
         false,
     );
     y = y.saturating_add(row_step);
 
+    let scroll_val = format_cycle_value(if sys.mouse_natural_scroll {
+        tr_settings(SettingsKey::SysScrollNatural)
+    } else {
+        tr_settings(SettingsKey::SysScrollNormal)
+    });
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -301,13 +329,9 @@ pub(super) fn draw_system_tab(
         5,
         y,
         tr_settings(SettingsKey::SysMouseScroll),
-        if sys.mouse_natural_scroll {
-            tr_settings(SettingsKey::SysScrollNatural)
-        } else {
-            tr_settings(SettingsKey::SysScrollNormal)
-        },
+        &scroll_val,
         sel == 5,
-        hov == Some(SettingsHit::Row(5)),
+        is_row_hovered(hov, 5),
         false,
     );
     draw_key_value_row(
@@ -369,17 +393,23 @@ pub(super) fn draw_system_tab(
     y = y.saturating_add(row_step).saturating_add(sec_gap);
 
     // Section 3: Keyboard
-    let _ = draw_text_in_band(
+    let _ = draw_section_header(
         pixmap,
         text_engine,
-        base_ctx.content_x,
+        base_ctx,
         y,
         section_h,
         tr_settings(SettingsKey::SysSecKeyboard),
-        palette.accent1,
+        palette,
     );
     y = y.saturating_add(sec_step);
 
+    let kb_editing = sel == 10 && editing;
+    let kb_val = if kb_editing {
+        sys.keyboard_layout.clone()
+    } else {
+        format_cycle_value(&sys.keyboard_layout)
+    };
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -388,10 +418,10 @@ pub(super) fn draw_system_tab(
         10,
         y,
         tr_settings(SettingsKey::SysKeyboardLayout),
-        &sys.keyboard_layout,
+        &kb_val,
         sel == 10,
-        hov == Some(SettingsHit::Row(10)),
-        sel == 10 && editing,
+        is_row_hovered(hov, 10),
+        kb_editing,
     );
     y = y.saturating_add(row_step);
 
@@ -421,4 +451,5 @@ pub(super) fn draw_system_tab(
         sel == 12,
         hov,
     );
+    y.saturating_add(i32::try_from(row_h).unwrap_or(26))
 }

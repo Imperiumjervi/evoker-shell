@@ -2,9 +2,9 @@
 //! supporting synchronized `.lrc` playback (active line highlighted, neighbors dimmed, driven by
 //! a single timer to the next line) and manual scrolling for plain lyrics.
 
+use crate::render::Pixmap;
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::lyrics::LyricsStatus;
@@ -180,7 +180,7 @@ pub fn draw_lyrics_popup(
         border_i.saturating_add(pad_i),
         border_i,
         header_h,
-        "[ LYRICS ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::LyricsTitle),
         palette.accent1,
     );
 
@@ -193,7 +193,7 @@ pub fn draw_lyrics_popup(
         LyricsStatus::NotFound => "SIN LETRA",
         LyricsStatus::Offline => "SIN RED",
     };
-    let tag_w = i32::try_from(text_engine.shape_line(source_tag).width_px).unwrap_or(0);
+    let tag_w = i32::try_from(text_engine.measure_line_width(source_tag)).unwrap_or(0);
     let tag_x = i32::try_from(width)
         .unwrap_or(0)
         .saturating_sub(border_i)
@@ -220,7 +220,7 @@ pub fn draw_lyrics_popup(
     let content_w = inner_w.saturating_sub(pad.saturating_mul(2));
 
     let back_label = "[ ← MEDIA ]";
-    let back_text_w = text_engine.shape_line(back_label).width_px;
+    let back_text_w = text_engine.measure_line_width(back_label);
     let back_w = back_text_w.saturating_add(px_u32(scale, 10.0, 4));
     let back_h = sub_h.saturating_sub(px_u32(scale, 4.0, 2)).max(12);
     let back_x = content_x

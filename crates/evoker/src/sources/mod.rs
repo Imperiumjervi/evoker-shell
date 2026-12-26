@@ -20,6 +20,7 @@ pub mod live_wallpaper;
 pub mod lyrics;
 pub mod metrics;
 pub mod mpris;
+pub mod mpvpaper;
 pub mod network_manager;
 pub mod niri;
 pub mod niri_binds_parser;

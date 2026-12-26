@@ -20,7 +20,7 @@ SPICETIFY_DIR = HOME / ".config/spicetify/Themes/EvokerTUI"
 BTOP_CONF = HOME / ".config/btop/btop.conf"
 BTOP_THEMES = HOME / ".config/btop/themes"
 KITTY_THEME = HOME / ".config/kitty/current-theme.conf"
-FOOT_COLORS = HOME / ".config/foot/inir-colors.ini"
+FOOT_COLORS = HOME / ".config/foot/evoker-colors.ini"
 ALACRITTY_COLORS = HOME / ".config/alacritty/colors.toml"
 GTK3_CSS = HOME / ".config/gtk-3.0/gtk.css"
 GTK4_CSS = HOME / ".config/gtk-4.0/gtk.css"
@@ -731,7 +731,7 @@ def apply_live_shared_configs(pal):
 
     # Foot
     if FOOT_COLORS.parent.is_dir():
-        backup_once(FOOT_COLORS, "foot-inir-colors.ini")
+        backup_once(FOOT_COLORS, "foot-evoker-colors.ini")
         hb, hf, ha1 = bg.lstrip("#"), fg.lstrip("#"), acc1.lstrip("#")
         ah = [c.lstrip("#") for c in ansi]
         flines = [
@@ -873,7 +873,7 @@ def apply_live_shared_configs(pal):
 def disable_and_restore():
     restore_backup(KITTY_THEME, "kitty-current-theme.conf")
     subprocess.run(["pkill", "-USR1", "kitty"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    restore_backup(FOOT_COLORS, "foot-inir-colors.ini")
+    restore_backup(FOOT_COLORS, "foot-evoker-colors.ini")
     restore_backup(ALACRITTY_COLORS, "alacritty-colors.toml")
     restore_backup(GTK3_CSS, "gtk3.css")
     restore_backup(GTK4_CSS, "gtk4.css")

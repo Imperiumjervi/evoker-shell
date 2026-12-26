@@ -75,17 +75,7 @@ impl WaylandState {
         }
 
         // Close every open overlay before acquiring the session lock.
-        self.close_launcher();
-        self.close_gallery();
-        self.close_power_menu();
-        self.close_power_popup();
-        self.close_quick_panel();
-        self.close_tray_popup();
-        self.close_media_popup();
-        self.close_lyrics_popup();
-        self.close_t20_t25_popups();
-        self.close_osd();
-        self.close_notifications_surface();
+        self.close_all_overlays();
 
         let Some(ref manager) = self.session_lock_manager else {
             let msg = "ext-session-lock-v1 protocol unavailable in compositor";

@@ -26,6 +26,10 @@ impl SettingsHitRegion {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SettingsLayout {
     pub regions: Vec<SettingsHitRegion>,
+    pub scroll_y: i32,
+    pub max_scroll: i32,
+    pub viewport_top: i32,
+    pub viewport_bottom: i32,
 }
 
 impl SettingsLayout {
@@ -94,11 +98,29 @@ pub(super) struct DrawCtx {
     pub(super) normal: StateColors,
     pub(super) hover: StateColors,
     pub(super) focus: StateColors,
+    pub(super) disabled: StateColors,
+    pub(super) accent: evoker_core::palette::Rgb,
+    pub(super) applicable: bool,
 }
 
 impl DrawCtx {
+    pub(super) fn with_applicable(mut self, applicable: bool) -> Self {
+        self.applicable = applicable;
+        self
+    }
+
     pub(super) fn row_colors(self, selected: bool, hovered: bool) -> StateColors {
-        if selected {
+        if !self.applicable {
+            if selected {
+                StateColors {
+                    fg: self.disabled.fg,
+                    border: self.disabled.border,
+                    ..self.focus
+                }
+            } else {
+                self.disabled
+            }
+        } else if selected {
             self.focus
         } else if hovered {
             self.hover
@@ -106,6 +128,129 @@ impl DrawCtx {
             self.normal
         }
     }
+}
+
+/// Returns `true` when any hit target belonging to `row_idx` is hovered.
+#[must_use]
+pub(super) fn is_row_hovered(hov: Option<SettingsHit>, row_idx: usize) -> bool {
+    matches!(
+        hov,
+        Some(
+            SettingsHit::Row(i)
+                | SettingsHit::StepDec(i)
+                | SettingsHit::StepInc(i)
+                | SettingsHit::OrderPrev(i)
+                | SettingsHit::OrderNext(i)
+        ) if i == row_idx
+    )
+}
+
+/// Formats an enum/cycle control value as `< value >`.
+#[must_use]
+pub(super) fn format_cycle_value(value: &str) -> String {
+    format!("< {value} >")
+}
+
+/// Formats a sub-window/action trigger as `Label >`.
+#[must_use]
+pub(super) fn format_action_value(label: &str) -> String {
+    let trimmed = label.trim().trim_matches(['[', ']']).trim();
+    format!("{trimmed} >")
+}
+
+/// Formats a font file path into a readable short display name (e.g. `"JetBrains Mono"`).
+#[must_use]
+pub fn short_font_display_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let file = std::path::Path::new(trimmed)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(trimmed);
+    let base = file.split('-').next().unwrap_or(file).replace('_', " ");
+    if base.eq_ignore_ascii_case("JetBrainsMono") {
+        return "JetBrains Mono".to_owned();
+    }
+    if base.eq_ignore_ascii_case("JetBrainsMonoNL") {
+        return "JetBrains Mono NL".to_owned();
+    }
+    if base.eq_ignore_ascii_case("JetBrainsMonoNerdFontMono")
+        || base.eq_ignore_ascii_case("JetBrainsMonoNerdFont")
+    {
+        return "JetBrains Mono Nerd".to_owned();
+    }
+    let mut out = String::with_capacity(base.len() + 4);
+    let mut prev_lower = false;
+    for ch in base.chars() {
+        if prev_lower && ch.is_uppercase() {
+            out.push(' ');
+        }
+        out.push(ch);
+        prev_lower = ch.is_lowercase();
+    }
+    out
+}
+
+/// Returns the localized contextual help key for the currently focused `(tab, selected)` row.
+#[must_use]
+pub const fn contextual_help_key(tab: SettingsTab, selected: usize) -> SettingsKey {
+    match tab {
+        SettingsTab::General => match selected {
+            0..=7 => SettingsKey::HelpGeneralAppearance,
+            8..=10 => SettingsKey::HelpGeneralBehavior,
+            _ => SettingsKey::HelpGeneralApps,
+        },
+        SettingsTab::Bars => match selected {
+            0 => SettingsKey::HelpBarsLayout,
+            1..=9 => SettingsKey::HelpBarsStyle,
+            10..=14 => SettingsKey::HelpBarsBehavior,
+            _ => SettingsKey::HelpBarsModules,
+        },
+        SettingsTab::Widgets => SettingsKey::HelpWidgets,
+        SettingsTab::Capture => SettingsKey::HelpCapture,
+        SettingsTab::Idle => SettingsKey::HelpIdle,
+        SettingsTab::Effects => SettingsKey::HelpEffects,
+        SettingsTab::System => SettingsKey::HelpSystem,
+        SettingsTab::Profiles => SettingsKey::HelpEffectsProfiles,
+    }
+}
+
+/// Draws a lightweight uppercase section heading with a subtle right hairline divider.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_section_header(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    ctx: DrawCtx,
+    y: i32,
+    section_h: u32,
+    title: &str,
+    palette: &Palette,
+) -> i32 {
+    let tw = text_engine.measure_line_width(title);
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        ctx.content_x,
+        y,
+        section_h,
+        title,
+        palette.accent1,
+    );
+    let rule_x = ctx
+        .content_x
+        .saturating_add(i32::try_from(tw).unwrap_or(60))
+        .saturating_add(8);
+    let right_edge = ctx
+        .content_x
+        .saturating_add(i32::try_from(ctx.content_w).unwrap_or(0));
+    if right_edge > rule_x.saturating_add(8) {
+        let rule_w = u32::try_from(right_edge.saturating_sub(rule_x)).unwrap_or(0);
+        let rule_y = y.saturating_add(i32::try_from(section_h / 2).unwrap_or(8));
+        fill_rect(pixmap, rule_x, rule_y, rule_w, 1, palette.border);
+    }
+    y.saturating_add(i32::try_from(section_h).unwrap_or(17))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -155,21 +300,53 @@ pub(super) fn draw_key_value_row(
         .content_x
         .saturating_add(i32::try_from(ctx.focus_bar_px).unwrap_or(3))
         .saturating_add(ctx.pad_i);
-    let _ = draw_text_in_band(pixmap, text_engine, label_x, y, ctx.row_h, label, colors.fg);
+    let pad_u = u32::try_from(ctx.pad_i.max(2)).unwrap_or(4);
+    let inner_avail = ctx
+        .content_w
+        .saturating_sub(ctx.focus_bar_px)
+        .saturating_sub(pad_u.saturating_mul(2));
 
     let display_val = if editing {
         format!("{value}_")
     } else {
         value.to_owned()
     };
-    let val_max_w = ctx.content_w / 2;
+    let label_w = text_engine.measure_line_width(label);
+    let reserved_label = label_w.min((inner_avail * 55) / 100);
+    let val_max_w = inner_avail
+        .saturating_sub(reserved_label)
+        .saturating_sub(pad_u)
+        .max(ctx.content_w / 2);
     let shown = truncate_for_width(text_engine, &display_val, val_max_w);
-    let val_w = i32::try_from(text_engine.measure_line_width(&shown)).unwrap_or(0);
+    let val_w = text_engine.measure_line_width(&shown);
+    let val_w_i = i32::try_from(val_w).unwrap_or(0);
     let val_x = ctx
         .content_x
         .saturating_add(i32::try_from(ctx.content_w).unwrap_or(0))
-        .saturating_sub(val_w)
+        .saturating_sub(val_w_i)
         .saturating_sub(ctx.pad_i);
+    let max_label_w = u32::try_from(
+        val_x
+            .saturating_sub(label_x)
+            .saturating_sub(ctx.pad_i)
+            .max(16),
+    )
+    .unwrap_or(16);
+    let label_shown = truncate_for_width(text_engine, label, max_label_w);
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        label_x,
+        y,
+        ctx.row_h,
+        &label_shown,
+        colors.fg,
+    );
+    let val_fg = if ctx.applicable && (value == "[ON]" || value == "[x]") {
+        ctx.accent
+    } else {
+        colors.fg
+    };
     let _ = draw_text_in_band(
         pixmap,
         text_engine,
@@ -177,7 +354,7 @@ pub(super) fn draw_key_value_row(
         y,
         ctx.row_h,
         &shown,
-        colors.fg,
+        val_fg,
     );
 
     layout.regions.push(SettingsHitRegion {
@@ -187,6 +364,31 @@ pub(super) fn draw_key_value_row(
         h: ctx.row_h,
         target: SettingsHit::Row(row_idx),
     });
+
+    // Split `< value >` cycle selectors into real left (`-1`) and right (`+1`) hit regions.
+    if !editing && value.starts_with("< ") && value.ends_with(" >") {
+        let hit_x = val_x.max(label_x).saturating_sub(4).max(ctx.content_x);
+        let row_right = ctx
+            .content_x
+            .saturating_add(i32::try_from(ctx.content_w).unwrap_or(0));
+        let hit_w = u32::try_from(row_right.saturating_sub(hit_x).max(2)).unwrap_or(2);
+        let left_w = (hit_w / 2).max(1);
+        let right_w = hit_w.saturating_sub(left_w).max(1);
+        layout.regions.push(SettingsHitRegion {
+            x: hit_x,
+            y,
+            w: left_w,
+            h: ctx.row_h,
+            target: SettingsHit::StepDec(row_idx),
+        });
+        layout.regions.push(SettingsHitRegion {
+            x: hit_x.saturating_add(i32::try_from(left_w).unwrap_or(1)),
+            y,
+            w: right_w,
+            h: ctx.row_h,
+            target: SettingsHit::StepInc(row_idx),
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -232,20 +434,6 @@ pub(super) fn draw_stepper_row(
         );
     }
 
-    let label_x = ctx
-        .content_x
-        .saturating_add(i32::try_from(ctx.focus_bar_px).unwrap_or(3))
-        .saturating_add(ctx.pad_i);
-    let _ = draw_text_in_band(pixmap, text_engine, label_x, y, ctx.row_h, label, colors.fg);
-
-    layout.regions.push(SettingsHitRegion {
-        x: ctx.content_x,
-        y,
-        w: ctx.content_w,
-        h: ctx.row_h,
-        target: SettingsHit::Row(row_idx),
-    });
-
     let btn_h = ctx.row_h.saturating_sub(4).max(12);
     let btn_y = y.saturating_add(2);
     let btn_w = ctx.step_btn_w;
@@ -260,12 +448,41 @@ pub(super) fn draw_stepper_row(
     let val_x = inc_x.saturating_sub(val_slot_w + 4);
     let dec_x = val_x.saturating_sub(btn_w_i + 4);
 
-    let dec_colors = if hovered_hit == Some(SettingsHit::StepDec(row_idx)) {
+    let label_x = ctx
+        .content_x
+        .saturating_add(i32::try_from(ctx.focus_bar_px).unwrap_or(3))
+        .saturating_add(ctx.pad_i);
+    let max_label_w =
+        u32::try_from(dec_x.saturating_sub(label_x).saturating_sub(4).max(16)).unwrap_or(16);
+    let label_shown = truncate_for_width(text_engine, label, max_label_w);
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        label_x,
+        y,
+        ctx.row_h,
+        &label_shown,
+        colors.fg,
+    );
+
+    layout.regions.push(SettingsHitRegion {
+        x: ctx.content_x,
+        y,
+        w: ctx.content_w,
+        h: ctx.row_h,
+        target: SettingsHit::Row(row_idx),
+    });
+
+    let dec_colors = if !ctx.applicable {
+        ctx.disabled
+    } else if hovered_hit == Some(SettingsHit::StepDec(row_idx)) {
         ctx.hover
     } else {
         ctx.normal
     };
-    let inc_colors = if hovered_hit == Some(SettingsHit::StepInc(row_idx)) {
+    let inc_colors = if !ctx.applicable {
+        ctx.disabled
+    } else if hovered_hit == Some(SettingsHit::StepInc(row_idx)) {
         ctx.hover
     } else {
         ctx.normal
@@ -275,7 +492,7 @@ pub(super) fn draw_stepper_row(
         pixmap,
         text_engine,
         (dec_x, btn_y, btn_w, btn_h),
-        "-",
+        "<",
         dec_colors,
         ctx.border_px,
     );
@@ -293,7 +510,7 @@ pub(super) fn draw_stepper_row(
         pixmap,
         text_engine,
         (inc_x, btn_y, btn_w, btn_h),
-        "+",
+        ">",
         inc_colors,
         ctx.border_px,
     );
@@ -312,68 +529,6 @@ pub(super) fn draw_stepper_row(
         h: btn_h,
         target: SettingsHit::StepInc(row_idx),
     });
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn draw_bar_module_grid(
-    pixmap: &mut Pixmap,
-    text_engine: &mut TextEngine,
-    layout: &mut SettingsLayout,
-    ctx: DrawCtx,
-    start_y: i32,
-    row_idx_offset: usize,
-    active_list: &[BarModule],
-    selected: usize,
-    hovered_hit: Option<SettingsHit>,
-    chip_h: u32,
-    gap_i: i32,
-) -> i32 {
-    const COLS: usize = 5;
-    let total_gaps = u32::try_from(gap_i.saturating_mul(4)).unwrap_or(16);
-    let chip_w = ctx.content_w.saturating_sub(total_gaps) / 5;
-    let chip_w_i = i32::try_from(chip_w).unwrap_or(100);
-    let chip_h_i = i32::try_from(chip_h).unwrap_or(24);
-    let mut y = start_y;
-
-    for (i, &module) in ALL_BAR_MODULES.iter().enumerate() {
-        let col = i % COLS;
-        let row = i / COLS;
-        let row_idx = row_idx_offset + i;
-        let cx = ctx
-            .content_x
-            .saturating_add(i32::try_from(col).unwrap_or(0) * (chip_w_i + gap_i));
-        let cy = start_y.saturating_add(i32::try_from(row).unwrap_or(0) * (chip_h_i + gap_i));
-        let enabled = active_list.contains(&module);
-        let mark = if enabled { "[x]" } else { "[ ]" };
-        let label = format!("{mark} {}", bar_module_label(module));
-        let colors = ctx.row_colors(
-            selected == row_idx,
-            hovered_hit == Some(SettingsHit::Row(row_idx)),
-        );
-        fill_rect(pixmap, cx, cy, chip_w, chip_h, colors.bg);
-        stroke_rect_border(pixmap, cx, cy, chip_w, chip_h, ctx.border_px, colors.border);
-        if selected == row_idx {
-            fill_rect(pixmap, cx, cy, ctx.focus_bar_px, chip_h, colors.border);
-        }
-        let tx = cx
-            .saturating_add(i32::try_from(ctx.focus_bar_px).unwrap_or(3))
-            .saturating_add(4);
-        let shown = truncate_for_width(
-            text_engine,
-            &label,
-            chip_w.saturating_sub(ctx.focus_bar_px + 8),
-        );
-        let _ = draw_text_in_band(pixmap, text_engine, tx, cy, chip_h, &shown, colors.fg);
-        layout.regions.push(SettingsHitRegion {
-            x: cx,
-            y: cy,
-            w: chip_w,
-            h: chip_h,
-            target: SettingsHit::Row(row_idx),
-        });
-        y = cy.saturating_add(chip_h_i);
-    }
-    y
 }
 
 pub(super) fn step_u16(value: u16, dir: i32, min: u16, max: u16) -> u16 {
@@ -461,20 +616,6 @@ pub(super) fn cycle_rec_audio(current: RecAudioMode, dir: i32) -> RecAudioMode {
     ALL[next]
 }
 
-pub(super) fn toggle_bar_module(list: &mut Vec<BarModule>, module: BarModule) {
-    if let Some(pos) = list.iter().position(|&m| m == module) {
-        list.remove(pos);
-    } else {
-        list.push(module);
-        let ordered: Vec<BarModule> = ALL_BAR_MODULES
-            .iter()
-            .copied()
-            .filter(|m| list.contains(m))
-            .collect();
-        *list = ordered;
-    }
-}
-
 pub(super) fn toggle_widget_kind(list: &mut Vec<WidgetKind>, kind: WidgetKind) {
     if let Some(pos) = list.iter().position(|&k| k == kind) {
         list.remove(pos);
@@ -527,6 +668,7 @@ pub(super) fn bar_module_label(module: BarModule) -> &'static str {
     match module {
         BarModule::Workspaces => tr_settings(SettingsKey::ModWorkspaces),
         BarModule::Apps => tr_settings(SettingsKey::ModApps),
+        BarModule::PinnedApps => tr_settings(SettingsKey::ModPinnedApps),
         BarModule::Clock => tr_settings(SettingsKey::ModClock),
         BarModule::Battery => tr_settings(SettingsKey::ModBattery),
         BarModule::Launcher => tr_settings(SettingsKey::ModLauncher),
@@ -551,6 +693,7 @@ pub(super) fn widget_kind_label(kind: WidgetKind) -> &'static str {
         WidgetKind::Calendar => tr_settings(SettingsKey::WidgetCalendar),
         WidgetKind::Clipboard => tr_settings(SettingsKey::WidgetClipboard),
         WidgetKind::Ai => tr_settings(SettingsKey::WidgetAi),
+        WidgetKind::Lyrics => tr_settings(SettingsKey::WidgetLyrics),
     }
 }
 
@@ -577,6 +720,7 @@ pub(super) fn palette_profile_label(profile: PaletteProfile) -> &'static str {
         PaletteProfile::Auto => tr(TextKey::ValAuto),
         PaletteProfile::Vivid => tr(TextKey::ValVivid),
         PaletteProfile::Wide => tr(TextKey::ValWide),
+        PaletteProfile::Neon => tr_settings(SettingsKey::ValNeon),
         PaletteProfile::Monochrome => tr(TextKey::ValMonochrome),
     }
 }

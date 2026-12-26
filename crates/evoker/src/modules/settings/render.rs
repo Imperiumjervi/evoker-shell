@@ -22,6 +22,7 @@ pub fn draw_settings(
     let normal = theme.state_colors(ComponentState::Normal);
     let hover = theme.state_colors(ComponentState::Hover);
     let focus = theme.state_colors(ComponentState::Focus);
+    let disabled = theme.state_colors(ComponentState::Disabled);
     let error = theme.state_colors(ComponentState::Error);
     let border_px = scale.border_width_px();
     let border_i = i32::try_from(border_px).unwrap_or(1);
@@ -32,7 +33,6 @@ pub fn draw_settings(
     let gap_i = scale.snap_px(GAP).max(3);
     let row_gap_i = scale.snap_px(ROW_GAP).max(2);
     let header_h = px_u32(scale, HEADER_H, 18);
-    let tab_bar_h = px_u32(scale, TAB_BAR_H, 18);
     let row_h = px_u32(scale, ROW_H, 18);
     let section_h = px_u32(scale, SECTION_H, 12);
     let banner_h = px_u32(scale, BANNER_H, 14);
@@ -79,7 +79,7 @@ pub fn draw_settings(
     } else {
         tr(TextKey::HintDefault)
     };
-    let hint_w = i32::try_from(text_engine.shape_line(hint).width_px).unwrap_or(0);
+    let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
     let hint_x = content_x
         .saturating_add(i32::try_from(content_w).unwrap_or(0))
         .saturating_sub(hint_w);
@@ -93,56 +93,53 @@ pub fn draw_settings(
         palette.fg,
     );
 
-    // Tab bar (5 clickable tabs).
-    let tab_y = header_div_y.saturating_add(border_i);
-    let tab_count = u32::try_from(SettingsTab::ALL.len()).unwrap_or(5);
-    let last_tab_idx = SettingsTab::ALL.len().saturating_sub(1);
-    let tab_w = inner_w / tab_count;
-    let tab_w_i = i32::try_from(tab_w).unwrap_or(100);
-    for (idx, tab) in SettingsTab::ALL.iter().copied().enumerate() {
-        let tx = border_i.saturating_add(i32::try_from(idx).unwrap_or(0) * tab_w_i);
-        let tw = if idx == last_tab_idx {
-            inner_w.saturating_sub(tab_w.saturating_mul(u32::try_from(last_tab_idx).unwrap_or(0)))
-        } else {
-            tab_w
-        };
-        let colors = if state.tab() == tab {
-            focus
-        } else if state.hovered() == Some(SettingsHit::Tab(tab)) {
-            hover
-        } else {
-            normal
-        };
-        draw_button(
-            pixmap,
-            text_engine,
-            (tx, tab_y, tw, tab_bar_h),
-            tab.label(),
-            colors,
-            border_px,
-        );
-        layout.regions.push(SettingsHitRegion {
-            x: tx,
-            y: tab_y,
-            w: tw,
-            h: tab_bar_h,
-            target: SettingsHit::Tab(tab),
-        });
-    }
-    let tab_div_y = tab_y.saturating_add(i32::try_from(tab_bar_h).unwrap_or(28));
-    fill_rect(
-        pixmap,
+    // Footer geometry (computed upfront so the middle split body has an exact clipped viewport).
+    let footer_btn_y = i32::try_from(height)
+        .unwrap_or(0)
+        .saturating_sub(border_i)
+        .saturating_sub(pad_i)
+        .saturating_sub(i32::try_from(footer_btn_h).unwrap_or(28));
+    let banner_y = footer_btn_y
+        .saturating_sub(gap_i)
+        .saturating_sub(i32::try_from(banner_h).unwrap_or(22));
+    let footer_div_y = banner_y.saturating_sub(gap_i).saturating_sub(border_i);
+
+    let body_top_y = header_div_y.saturating_add(border_i);
+    let rects = viewport::SplitBodyRects::compute(
         border_i,
-        tab_div_y,
-        inner_w,
         border_px,
-        palette.border,
+        inner_w,
+        body_top_y,
+        footer_div_y,
+        scale,
+    );
+    layout.viewport_top = rects.viewport_top;
+    layout.viewport_bottom = rects.viewport_bottom;
+
+    // Left vertical sidebar (`1 General` .. `7 System`).
+    viewport::draw_sidebar(
+        pixmap,
+        text_engine,
+        &mut layout,
+        rects,
+        state,
+        palette,
+        scale,
+        normal,
+        hover,
+        focus,
+        border_px,
+        focus_bar_px,
     );
 
-    // Content body.
+    // Right scrollable panel rendered onto an offscreen canvas, then strictly clipped to viewport.
+    let body_content_w = rects
+        .right_w
+        .saturating_sub(pad.saturating_mul(2))
+        .saturating_sub(rects.scrollbar_w.saturating_add(6));
     let ctx = DrawCtx {
-        content_x,
-        content_w,
+        content_x: pad_i,
+        content_w: body_content_w,
         row_h,
         border_px,
         focus_bar_px,
@@ -151,20 +148,127 @@ pub fn draw_settings(
         normal,
         hover,
         focus,
+        disabled,
+        accent: palette.accent1,
+        applicable: true,
     };
-    let row_step = i32::try_from(row_h).unwrap_or(28).saturating_add(row_gap_i);
-    let mut y = tab_div_y.saturating_add(border_i).saturating_add(pad_i);
+    let row_step = i32::try_from(row_h).unwrap_or(25).saturating_add(row_gap_i);
+    let canvas_h = px_u32(scale, viewport::CONTENT_CANVAS_H, 900).max(rects.viewport_h);
+    let mut body_layout = SettingsLayout::default();
+    if let Some(mut body_pixmap) = Pixmap::new(rects.right_w.max(1), canvas_h) {
+        fill_rect(
+            &mut body_pixmap,
+            0,
+            0,
+            rects.right_w.max(1),
+            canvas_h,
+            palette.bg,
+        );
+        let content_end_y = draw_tab_body(
+            &mut body_pixmap,
+            text_engine,
+            &mut body_layout,
+            ctx,
+            palette,
+            state,
+            scale,
+            pad_i,
+            row_step,
+            section_h,
+            gap_i,
+        );
+        let regions_end_y = body_layout
+            .regions
+            .iter()
+            .map(|r| r.y.saturating_add(i32::try_from(r.h).unwrap_or(0)))
+            .max()
+            .unwrap_or(0);
+        let content_h = content_end_y.max(regions_end_y).saturating_add(pad_i);
+        let viewport_h_i = i32::try_from(rects.viewport_h).unwrap_or(1);
+        let (scroll_y, max_scroll) =
+            viewport::resolve_scroll_y(state, &body_layout, content_h, viewport_h_i, pad_i);
+        viewport::blit_clipped_viewport(pixmap, &body_pixmap, rects, scroll_y);
+        viewport::push_clipped_hit_regions(&mut layout, &body_layout, rects, scroll_y);
+        viewport::draw_scrollbar(pixmap, rects, content_h, scroll_y, max_scroll, palette);
+        layout.scroll_y = scroll_y;
+        layout.max_scroll = max_scroll;
+    }
+
+    viewport::draw_footer(
+        pixmap,
+        text_engine,
+        &mut layout,
+        state,
+        palette,
+        border_i,
+        border_px,
+        inner_w,
+        content_x,
+        content_w,
+        footer_div_y,
+        banner_y,
+        banner_h,
+        footer_btn_y,
+        footer_btn_h,
+        gap_i,
+        normal,
+        hover,
+        focus,
+        disabled,
+        error,
+    );
+
+    layout
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn draw_tab_body(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    layout: &mut SettingsLayout,
+    ctx: DrawCtx,
+    palette: &Palette,
+    state: &SettingsState,
+    scale: ScaleFactor,
+    start_y: i32,
+    row_step: i32,
+    section_h: u32,
+    gap_i: i32,
+) -> i32 {
+    let mut y = start_y;
     let sel = state.selected();
     let hov = state.hovered();
     let draft = state.draft();
 
     match state.tab() {
         SettingsTab::General => {
+            let gen_row_h = px_u32(scale, 23.0, 17);
+            let gen_gap = scale.snap_px(3.0).max(2);
+            let gen_step = i32::try_from(gen_row_h)
+                .unwrap_or(23)
+                .saturating_add(gen_gap);
+            let gctx = DrawCtx {
+                row_h: gen_row_h,
+                ..ctx
+            };
+            let is_auto_pal = draft.palette.mode == PaletteMode::Auto;
+
+            y = draw_section_header(
+                pixmap,
+                text_engine,
+                gctx,
+                y,
+                section_h,
+                tr_settings(SettingsKey::SecAppearance),
+                palette,
+            )
+            .saturating_add(gen_gap);
+
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx,
                 0,
                 y,
                 tr(TextKey::RowWallpaperDir),
@@ -173,133 +277,157 @@ pub fn draw_settings(
                 hov == Some(SettingsHit::Row(0)),
                 sel == 0 && state.is_editing_text(),
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let pal_mode_val = format_cycle_value(palette_mode_label(draft.palette.mode));
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx,
                 1,
                 y,
                 tr(TextKey::RowPaletteMode),
-                palette_mode_label(draft.palette.mode),
+                &pal_mode_val,
                 sel == 1,
-                hov == Some(SettingsHit::Row(1)),
+                is_row_hovered(hov, 1),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let pal_scheme_val = format_cycle_value(palette_scheme_label(draft.palette.scheme));
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx,
                 2,
                 y,
                 tr(TextKey::RowPaletteScheme),
-                palette_scheme_label(draft.palette.scheme),
+                &pal_scheme_val,
                 sel == 2,
-                hov == Some(SettingsHit::Row(2)),
+                is_row_hovered(hov, 2),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let pal_profile_val = format_cycle_value(palette_profile_label(draft.palette.profile));
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx.with_applicable(is_auto_pal),
                 3,
                 y,
                 tr(TextKey::RowPaletteProfile),
-                palette_profile_label(draft.palette.profile),
+                &pal_profile_val,
                 sel == 3,
-                hov == Some(SettingsHit::Row(3)),
+                is_row_hovered(hov, 3),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let accent_label = draft.palette.accent.display_label();
+            let accent_val = format_cycle_value(&accent_label);
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx,
                 4,
                 y,
-                tr(TextKey::RowRefreshPalette),
-                tr(TextKey::BtnRefreshPalette),
+                tr_settings(SettingsKey::RowAccentOverride),
+                &accent_val,
                 sel == 4,
-                hov == Some(SettingsHit::Row(4)),
+                is_row_hovered(hov, 4),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
+            let refresh_val = format_action_value(tr(TextKey::BtnRefreshPalette));
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx.with_applicable(is_auto_pal),
                 5,
                 y,
-                tr(TextKey::RowFontPrimary),
-                &draft.general.font_primary,
+                tr(TextKey::RowRefreshPalette),
+                &refresh_val,
                 sel == 5,
                 hov == Some(SettingsHit::Row(5)),
-                sel == 5 && state.is_editing_text(),
+                false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
+
+            let editing_font = sel == 6 && state.is_editing_text();
+            let font_display = if editing_font {
+                draft.general.font_primary.clone()
+            } else {
+                short_font_display_name(&draft.general.font_primary)
+            };
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                layout,
+                gctx,
+                6,
+                y,
+                tr(TextKey::RowFontPrimary),
+                &font_display,
+                sel == 6,
+                hov == Some(SettingsHit::Row(6)),
+                editing_font,
+            );
+            y = y.saturating_add(gen_step);
 
             let font_size_str = format!("{} pt", draft.general.font_size);
             draw_stepper_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
-                6,
+                layout,
+                gctx,
+                7,
                 y,
                 tr(TextKey::RowFontSize),
                 &font_size_str,
-                sel == 6,
+                sel == 7,
                 hov,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step).saturating_add(gen_gap);
 
-            draw_key_value_row(
+            y = draw_section_header(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
-                7,
+                gctx,
                 y,
-                tr(TextKey::RowAnimations),
-                animations_mode_label(draft.general.animations),
-                sel == 7,
-                hov == Some(SettingsHit::Row(7)),
-                false,
-            );
-            y = y.saturating_add(row_step);
+                section_h,
+                tr_settings(SettingsKey::SecBehavior),
+                palette,
+            )
+            .saturating_add(gen_gap);
 
+            let anim_val = format_cycle_value(animations_mode_label(draft.general.animations));
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx,
                 8,
                 y,
-                tr(TextKey::RowTerminal),
-                &draft.general.terminal,
+                tr(TextKey::RowAnimations),
+                &anim_val,
                 sel == 8,
-                hov == Some(SettingsHit::Row(8)),
-                sel == 8 && state.is_editing_text(),
+                is_row_hovered(hov, 8),
+                false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx,
                 9,
                 y,
                 tr(TextKey::RowLockOnStartup),
@@ -312,74 +440,99 @@ pub fn draw_settings(
                 hov == Some(SettingsHit::Row(9)),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step);
 
-            let lang_label = draft.general.language.settings_label();
+            let lang_label = format_cycle_value(&draft.general.language.settings_label());
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx,
                 10,
                 y,
                 tr(TextKey::RowLanguage),
                 &lang_label,
                 sel == 10,
-                hov == Some(SettingsHit::Row(10)),
+                is_row_hovered(hov, 10),
                 false,
             );
-            y = y.saturating_add(row_step);
+            y = y.saturating_add(gen_step).saturating_add(gen_gap);
+
+            y = draw_section_header(
+                pixmap,
+                text_engine,
+                gctx,
+                y,
+                section_h,
+                tr_settings(SettingsKey::SecApps),
+                palette,
+            )
+            .saturating_add(gen_gap);
 
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                gctx,
                 11,
                 y,
-                tr(TextKey::RowThemedApps),
-                tr(TextKey::BtnOpenWindow),
+                tr(TextKey::RowTerminal),
+                &draft.general.terminal,
                 sel == 11,
                 hov == Some(SettingsHit::Row(11)),
+                sel == 11 && state.is_editing_text(),
+            );
+            y = y.saturating_add(gen_step);
+
+            let apps_val = format_action_value(tr(TextKey::BtnOpenWindow));
+            draw_key_value_row(
+                pixmap,
+                text_engine,
+                layout,
+                gctx,
+                12,
+                y,
+                tr(TextKey::RowThemedApps),
+                &apps_val,
+                sel == 12,
+                hov == Some(SettingsHit::Row(12)),
                 false,
             );
+            y.saturating_add(i32::try_from(gen_row_h).unwrap_or(23))
         }
-        SettingsTab::Bars => {
-            draw_bars_tab(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                palette,
-                scale,
-                draft,
-                sel,
-                hov,
-                y,
-                section_h,
-                gap_i,
-            );
-        }
-        SettingsTab::Widgets => {
-            widgets_tab::draw_widgets_tab(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                scale,
-                draft,
-                sel,
-                hov,
-                state.is_editing_text(),
-                y,
-                row_step,
-            );
-        }
+        SettingsTab::Bars => draw_bars_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            palette,
+            scale,
+            draft,
+            state.bars_target(),
+            sel,
+            hov,
+            y,
+            section_h,
+            gap_i,
+        ),
+        SettingsTab::Widgets => widgets_tab::draw_widgets_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            scale,
+            draft,
+            sel,
+            hov,
+            state.is_editing_text(),
+            y,
+            row_step,
+        ),
         SettingsTab::Capture => {
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
+                layout,
                 ctx,
                 0,
                 y,
@@ -391,17 +544,18 @@ pub fn draw_settings(
             );
             y = y.saturating_add(row_step);
 
+            let rec_audio_val = format_cycle_value(rec_audio_label(draft.capture.rec_audio));
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
+                layout,
                 ctx,
                 1,
                 y,
                 tr_settings(SettingsKey::CapRecAudio),
-                rec_audio_label(draft.capture.rec_audio),
+                &rec_audio_val,
                 sel == 1,
-                hov == Some(SettingsHit::Row(1)),
+                is_row_hovered(hov, 1),
                 false,
             );
             y = y.saturating_add(row_step);
@@ -414,7 +568,7 @@ pub fn draw_settings(
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
+                layout,
                 ctx,
                 2,
                 y,
@@ -424,12 +578,13 @@ pub fn draw_settings(
                 hov == Some(SettingsHit::Row(2)),
                 false,
             );
+            y.saturating_add(i32::try_from(ctx.row_h).unwrap_or(25))
         }
         SettingsTab::Idle => {
             draw_stepper_row(
                 pixmap,
                 text_engine,
-                &mut layout,
+                layout,
                 ctx,
                 0,
                 y,
@@ -443,7 +598,7 @@ pub fn draw_settings(
             draw_stepper_row(
                 pixmap,
                 text_engine,
-                &mut layout,
+                layout,
                 ctx,
                 1,
                 y,
@@ -457,7 +612,7 @@ pub fn draw_settings(
             draw_stepper_row(
                 pixmap,
                 text_engine,
-                &mut layout,
+                layout,
                 ctx,
                 2,
                 y,
@@ -476,7 +631,7 @@ pub fn draw_settings(
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
+                layout,
                 ctx,
                 3,
                 y,
@@ -496,7 +651,7 @@ pub fn draw_settings(
             draw_key_value_row(
                 pixmap,
                 text_engine,
-                &mut layout,
+                layout,
                 ctx,
                 4,
                 y,
@@ -512,8 +667,8 @@ pub fn draw_settings(
             draw_stepper_row(
                 pixmap,
                 text_engine,
-                &mut layout,
-                ctx,
+                layout,
+                ctx.with_applicable(draft.night_light.enabled),
                 5,
                 y,
                 tr_settings(SettingsKey::IdleColorTemp),
@@ -523,130 +678,59 @@ pub fn draw_settings(
             );
             y = y.saturating_add(row_step).saturating_add(gap_i);
 
+            let note = truncate_for_width(
+                text_engine,
+                tr_settings(SettingsKey::IdleNightLightNote),
+                ctx.content_w,
+            );
             let _ = draw_text_in_band(
                 pixmap,
                 text_engine,
-                content_x,
+                ctx.content_x,
                 y,
                 section_h,
-                tr_settings(SettingsKey::IdleNightLightNote),
+                &note,
                 palette.muted,
             );
+            y.saturating_add(i32::try_from(section_h).unwrap_or(17))
         }
-        SettingsTab::Effects => {
-            effects_tab::draw_effects_tab(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                palette,
-                draft,
-                sel,
-                hov,
-                y,
-                row_step,
-                section_h,
-                gap_i,
-            );
-        }
-        SettingsTab::System => {
-            system_tab::draw_system_tab(
-                pixmap,
-                text_engine,
-                &mut layout,
-                ctx,
-                palette,
-                state,
-                scale,
-                y,
-                section_h,
-            );
-        }
-    }
-
-    // Footer: inline status/error banner + 3 action buttons.
-    let footer_btn_y = i32::try_from(height)
-        .unwrap_or(0)
-        .saturating_sub(border_i)
-        .saturating_sub(pad_i)
-        .saturating_sub(i32::try_from(footer_btn_h).unwrap_or(28));
-    let banner_y = footer_btn_y
-        .saturating_sub(gap_i)
-        .saturating_sub(i32::try_from(banner_h).unwrap_or(22));
-    let footer_div_y = banner_y.saturating_sub(gap_i).saturating_sub(border_i);
-
-    fill_rect(
-        pixmap,
-        border_i,
-        footer_div_y,
-        inner_w,
-        border_px,
-        palette.border,
-    );
-
-    if let Some(banner) = state.banner() {
-        let banner_colors = if banner.is_error { error } else { focus };
-        fill_rect(
-            pixmap,
-            content_x,
-            banner_y,
-            content_w,
-            banner_h,
-            banner_colors.bg,
-        );
-        stroke_rect_border(
-            pixmap,
-            content_x,
-            banner_y,
-            content_w,
-            banner_h,
-            border_px,
-            banner_colors.border,
-        );
-        let shown = truncate_for_width(text_engine, &banner.text, content_w.saturating_sub(12));
-        let _ = draw_text_in_band(
+        SettingsTab::Effects => effects_tab::draw_effects_tab(
             pixmap,
             text_engine,
-            content_x.saturating_add(6),
-            banner_y,
-            banner_h,
-            &shown,
-            banner_colors.fg,
-        );
-    }
-
-    let gap_u = u32::try_from(gap_i).unwrap_or(6);
-    let btn_w = content_w.saturating_sub(gap_u.saturating_mul(2)) / 3;
-    let btn_w_i = i32::try_from(btn_w).unwrap_or(180);
-    let buttons = [
-        (SettingsHit::SaveApply, tr(TextKey::BtnSaveApply), focus),
-        (SettingsHit::Discard, tr(TextKey::BtnDiscard), normal),
-        (SettingsHit::Close, tr(TextKey::BtnClose), normal),
-    ];
-    for (idx, (hit, label, base_colors)) in buttons.into_iter().enumerate() {
-        let bx = content_x.saturating_add(i32::try_from(idx).unwrap_or(0) * (btn_w_i + gap_i));
-        let bw = if idx == 2 {
-            content_w.saturating_sub((btn_w + gap_u).saturating_mul(2))
-        } else {
-            btn_w
-        };
-        let colors = if hov == Some(hit) { hover } else { base_colors };
-        draw_button(
+            layout,
+            ctx,
+            palette,
+            draft,
+            sel,
+            hov,
+            y,
+            row_step,
+            section_h,
+            gap_i,
+        ),
+        SettingsTab::System => system_tab::draw_system_tab(
             pixmap,
             text_engine,
-            (bx, footer_btn_y, bw, footer_btn_h),
-            label,
-            colors,
-            border_px,
-        );
-        layout.regions.push(SettingsHitRegion {
-            x: bx,
-            y: footer_btn_y,
-            w: bw,
-            h: footer_btn_h,
-            target: hit,
-        });
+            layout,
+            ctx,
+            palette,
+            state,
+            scale,
+            y,
+            section_h,
+        ),
+        SettingsTab::Profiles => profiles_tab::draw_profiles_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            palette,
+            state,
+            scale,
+            y,
+            row_step,
+            section_h,
+            gap_i,
+        ),
     }
-
-    layout
 }

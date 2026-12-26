@@ -56,6 +56,18 @@ impl EvokerPaths {
         self.config_dir.join("niri-effects.kdl")
     }
 
+    /// `$XDG_CONFIG_HOME/evoker/profiles`
+    #[must_use]
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.config_dir.join("profiles")
+    }
+
+    /// `$XDG_CONFIG_HOME/evoker/backups`
+    #[must_use]
+    pub fn backups_dir(&self) -> PathBuf {
+        self.config_dir.join("backups")
+    }
+
     /// `$XDG_CACHE_HOME/evoker/thumbs`
     #[must_use]
     pub fn thumbs_dir(&self) -> PathBuf {
@@ -168,6 +180,12 @@ pub fn expand_tilde(raw: &str, home: Option<&Path>) -> Result<PathBuf, ConfigErr
     }
 
     if let Some(rest) = raw.strip_prefix("~/") {
+        if rest.starts_with('/') {
+            return Err(ConfigError::InvalidField {
+                field: "path",
+                reason: "tilde path must not start with `~//`",
+            });
+        }
         let home_dir = non_empty_path(home).ok_or_else(|| ConfigError::MissingHomeDir {
             input: raw.to_owned(),
         })?;

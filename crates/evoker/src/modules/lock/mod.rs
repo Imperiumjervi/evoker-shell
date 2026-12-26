@@ -5,16 +5,16 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use crate::render::Pixmap;
 use evoker_core::i18n::{TextKey, active_lang, month_short, tr, weekday_full};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{
     TextEngine, draw_text_in_band, draw_text_in_band_sized, fill_rect, stroke_rect_border,
 };
 use crate::sources::clock::LocalDateTime;
-use crate::sources::pam_auth::{PamAuthResult, SecretBuffer, zeroize_bytes, zeroize_string};
+use crate::sources::pam_auth::{PamAuthResult, SecretBuffer, zeroize_bytes};
 use crate::wayland::output::ScaleFactor;
 
 /// Maximum UTF-8 byte length accepted in the password input buffer (matches `PAM_MAX_RESP_SIZE`).
@@ -138,7 +138,7 @@ pub struct LockState {
     hostname: String,
     clock_time: String,
     clock_date: String,
-    password: String,
+    password: Vec<u8>,
     caps_lock: bool,
     authenticating: bool,
     active_request_id: u64,
@@ -155,7 +155,7 @@ impl fmt::Debug for LockState {
             .field("hostname", &self.hostname)
             .field("clock_time", &self.clock_time)
             .field("clock_date", &self.clock_date)
-            .field("password_len", &self.password.chars().count())
+            .field("password_len", &self.password_char_count())
             .field("caps_lock", &self.caps_lock)
             .field("authenticating", &self.authenticating)
             .field("active_request_id", &self.active_request_id)
@@ -168,7 +168,8 @@ impl fmt::Debug for LockState {
 
 impl Drop for LockState {
     fn drop(&mut self) {
-        zeroize_string(&mut self.password);
+        zeroize_bytes(&mut self.password);
+        self.password.clear();
     }
 }
 
@@ -186,7 +187,7 @@ impl LockState {
             hostname,
             clock_time,
             clock_date,
-            password: String::new(),
+            password: Vec::with_capacity(MAX_PASSWORD_BYTES),
             caps_lock,
             authenticating: false,
             active_request_id: 0,
@@ -222,7 +223,9 @@ impl LockState {
 
     #[must_use]
     pub fn password_char_count(&self) -> usize {
-        self.password.chars().count()
+        std::str::from_utf8(&self.password)
+            .map(|s| s.chars().count())
+            .unwrap_or(self.password.len())
     }
 
     #[must_use]
@@ -315,7 +318,9 @@ impl LockState {
             if self.password.len().saturating_add(ch.len_utf8()) > MAX_PASSWORD_BYTES {
                 break;
             }
-            self.password.push(ch);
+            let mut buf = [0_u8; 4];
+            self.password
+                .extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
             changed = true;
         }
         if changed {
@@ -329,15 +334,13 @@ impl LockState {
         if self.authenticating || self.is_locked_out(now) {
             return false;
         }
-        let Some((idx, _)) = self.password.char_indices().next_back() else {
+        let Some((idx, _)) = std::str::from_utf8(&self.password)
+            .ok()
+            .and_then(|s| s.char_indices().next_back())
+        else {
             return false;
         };
-        // SAFETY: `idx` is a valid UTF-8 char boundary; we zeroize the tail bytes and immediately
-        // truncate `self.password` to `idx`.
-        unsafe {
-            let bytes = self.password.as_bytes_mut();
-            zeroize_bytes(&mut bytes[idx..]);
-        }
+        zeroize_bytes(&mut self.password[idx..]);
         self.password.truncate(idx);
         self.error_message = None;
         true
@@ -349,23 +352,26 @@ impl LockState {
             return false;
         }
         let had_content = !self.password.is_empty() || self.error_message.is_some();
-        zeroize_string(&mut self.password);
+        zeroize_bytes(&mut self.password);
+        self.password.clear();
         self.error_message = None;
         had_content
     }
 
-    /// Moves the password into a [`SecretBuffer`] and enters `AUTENTICANDO`.
+    /// Copies the password into a [`SecretBuffer`], zeroizes the preallocated buffer, and enters `AUTENTICANDO`.
     pub fn submit(&mut self, now: Instant) -> LockSubmitOutcome {
         if self.authenticating || self.is_locked_out(now) || self.password.is_empty() {
             return LockSubmitOutcome::Ignored;
         }
-        let raw = std::mem::take(&mut self.password);
+        let password = SecretBuffer::from_bytes(&self.password);
+        zeroize_bytes(&mut self.password);
+        self.password.clear();
         self.authenticating = true;
         self.error_message = None;
         self.active_request_id = self.active_request_id.wrapping_add(1);
         LockSubmitOutcome::Authenticate {
             request_id: self.active_request_id,
-            password: SecretBuffer::from_string(raw),
+            password,
         }
     }
 
@@ -380,7 +386,8 @@ impl LockState {
             return LockAuthOutcome::Ignored;
         }
         self.authenticating = false;
-        zeroize_string(&mut self.password);
+        zeroize_bytes(&mut self.password);
+        self.password.clear();
 
         match result {
             PamAuthResult::Authenticated => {
@@ -442,7 +449,8 @@ impl LockState {
             return false;
         }
         self.authenticating = false;
-        zeroize_string(&mut self.password);
+        zeroize_bytes(&mut self.password);
+        self.password.clear();
         self.error_message = Some("TIEMPO AGOTADO EN PAM — REINTENTA".to_owned());
         true
     }
@@ -453,7 +461,8 @@ impl LockState {
             return false;
         }
         self.authenticating = false;
-        zeroize_string(&mut self.password);
+        zeroize_bytes(&mut self.password);
+        self.password.clear();
         self.error_message = Some("HILO PAM REINICIADO — REINTENTA".to_owned());
         true
     }

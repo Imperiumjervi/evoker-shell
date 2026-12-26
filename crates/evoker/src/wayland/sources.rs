@@ -228,11 +228,38 @@ impl WaylandState {
         Ok(())
     }
 
+    /// Refreshes cached desktop entries for optional `BarModule::PinnedApps` only when enabled.
+    pub(super) fn refresh_pinned_apps_cache(&mut self) {
+        if self
+            .config
+            .bars
+            .top
+            .contains(&evoker_core::config::BarModule::PinnedApps)
+            && !self.config.bars.pinned_apps.is_empty()
+        {
+            let entries = scan_desktop_entries(self.home_dir.as_deref());
+            self.pinned_apps = resolve_pinned_apps(&self.config.bars.pinned_apps, &entries);
+        } else {
+            self.pinned_apps.clear();
+        }
+    }
+
     /// Applies a live `BarsConfig` transition: repaints existing surfaces in place when only
     /// modules or visual chrome changed, and rebuilds layer surfaces only when geometry changed.
     pub(super) fn apply_bars_update(&mut self, prev: &BarsConfig) {
         if prev.always_visible != self.config.bars.always_visible {
             self.bar_visibility = BarVisibility::new(self.config.bars.always_visible);
+        }
+        let prev_pinned = prev
+            .top
+            .contains(&evoker_core::config::BarModule::PinnedApps);
+        let next_pinned = self
+            .config
+            .bars
+            .top
+            .contains(&evoker_core::config::BarModule::PinnedApps);
+        if prev_pinned != next_pinned || prev.pinned_apps != self.config.bars.pinned_apps {
+            self.refresh_pinned_apps_cache();
         }
         self.bar_top_hover.clear();
         self.bar_bottom_hover.clear();
@@ -415,7 +442,8 @@ impl WaylandState {
     pub(super) fn on_niri_state_changed(&mut self) {
         let focused = self.niri.state.focused_output().map(str::to_owned);
         let _ = self.tracker.set_niri_focused_by_name(focused.as_deref());
-        self.mark_all_bars_dirty();
+        self.mark_bars_dirty();
+        self.evaluate_live_pause();
     }
 
     pub(super) fn start_clock(&mut self) {
@@ -424,7 +452,13 @@ impl WaylandState {
         };
         let (text, delay) = clock::sample();
         if self.clock.update(text) {
-            self.mark_all_bars_dirty();
+            self.mark_bars_dirty();
+            if let Some(ref mut w) = self.clock_widget {
+                w.surface.redraw.mark_dirty();
+            }
+            if let Some(ref mut w) = self.calendar_widget {
+                w.surface.redraw.mark_dirty();
+            }
         }
         if let Some(token) = self.clock_timer.take() {
             handle.remove(token);
@@ -432,7 +466,13 @@ impl WaylandState {
         if let Ok(token) = handle.insert_source(Timer::from_duration(delay), |_, _, state| {
             let (text, next) = clock::sample();
             if state.clock.update(text) {
-                state.mark_all_bars_dirty();
+                state.mark_bars_dirty();
+                if let Some(ref mut w) = state.clock_widget {
+                    w.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut w) = state.calendar_widget {
+                    w.surface.redraw.mark_dirty();
+                }
             }
             if let Some(ref mut lock_session) = state.session_lock {
                 let (lock_time, lock_date) = sample_lock_clock();
@@ -464,16 +504,23 @@ impl WaylandState {
                 match msg {
                     SystemBusEvent::Battery(reading) => {
                         if state.battery.update(reading) {
-                            state.mark_all_bars_dirty();
+                            state.mark_bars_dirty();
+                            if let Some(ref mut w) = state.system_widget {
+                                w.surface.redraw.mark_dirty();
+                            }
+                            state.evaluate_live_pause();
                         }
                     }
                     SystemBusEvent::Locked(locked) => {
+                        state.system_locked = locked;
                         if state.metrics.set_locked(locked) {
                             state.sync_metrics_timer();
                         }
+                        state.evaluate_live_pause();
                     }
                     SystemBusEvent::PowerProfiles(status) => {
                         state.on_power_profiles_event(status);
+                        state.evaluate_live_pause();
                     }
                     SystemBusEvent::Wifi(status) => {
                         if state.wifi.update(status) {
@@ -577,7 +624,10 @@ impl WaylandState {
         match event {
             AudioEvent::Volume(vol) => {
                 if self.audio.update(vol) {
-                    self.mark_all_bars_dirty();
+                    self.mark_bars_dirty();
+                    if let Some(ref mut w) = self.system_widget {
+                        w.surface.redraw.mark_dirty();
+                    }
                 }
                 self.sync_audio_popup();
                 let prev = self.last_audio_volume.replace(vol);
@@ -599,13 +649,32 @@ impl WaylandState {
         }
     }
 
-    /// Arms the metrics timer iff `metrics_mode != Off && !locked`; otherwise removes it (`0` timers).
+    /// Returns `true` when at least one active bar/widget/popup displays system metrics.
+    #[must_use]
+    pub(super) fn has_metrics_consumer(&self) -> bool {
+        let in_bars = self
+            .config
+            .bars
+            .top
+            .contains(&evoker_core::config::BarModule::Metrics)
+            || self
+                .config
+                .bars
+                .bottom
+                .contains(&evoker_core::config::BarModule::Metrics);
+        in_bars || self.system_widget.is_some() || self.metrics_popup.is_some()
+    }
+
+    /// Arms the metrics timer iff `metrics_mode != Off && !locked && has_metrics_consumer()`.
     pub(super) fn sync_metrics_timer(&mut self) {
         self.cancel_metrics_timer();
         let mode = self.config.modules.metrics_mode;
-        if mode == MetricsMode::Off {
+        if mode == MetricsMode::Off || !self.has_metrics_consumer() {
             if self.metrics.clear() {
-                self.mark_all_bars_dirty();
+                self.mark_bars_dirty();
+                if let Some(ref mut w) = self.system_widget {
+                    w.surface.redraw.mark_dirty();
+                }
             }
             return;
         }
@@ -614,7 +683,10 @@ impl WaylandState {
         }
 
         if self.metrics.sample_system(mode) {
-            self.mark_all_bars_dirty();
+            self.mark_bars_dirty();
+            if let Some(ref mut w) = self.system_widget {
+                w.surface.redraw.mark_dirty();
+            }
         }
         let Some(handle) = self.loop_handle.clone() else {
             return;
@@ -622,12 +694,15 @@ impl WaylandState {
         let interval = Duration::from_millis(self.config.modules.metrics_interval_ms);
         if let Ok(token) = handle.insert_source(Timer::from_duration(interval), |_, _, state| {
             let live_mode = state.config.modules.metrics_mode;
-            if !state.metrics.should_run_timer(live_mode) {
+            if !state.has_metrics_consumer() || !state.metrics.should_run_timer(live_mode) {
                 state.metrics_timer = None;
                 return TimeoutAction::Drop;
             }
             if state.metrics.sample_system(live_mode) {
-                state.mark_all_bars_dirty();
+                state.mark_bars_dirty();
+                if let Some(ref mut w) = state.system_widget {
+                    w.surface.redraw.mark_dirty();
+                }
             }
             TimeoutAction::ToDuration(Duration::from_millis(
                 state.config.modules.metrics_interval_ms,

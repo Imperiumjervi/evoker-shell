@@ -12,7 +12,7 @@ pub mod palette;
 pub mod state;
 pub mod theme;
 
-pub use state::{ShellState, StateError};
+pub use state::{ShellState, StateError, write_atomic_0600};
 
 /// Technical identifier used for XDG directories, sockets, and namespaces.
 pub const APP_ID: &str = "evoker";

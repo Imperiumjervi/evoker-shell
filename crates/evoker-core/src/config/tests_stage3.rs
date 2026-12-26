@@ -412,13 +412,19 @@ fn palette_scheme_defaults_custom_and_rejects_unknown_value() -> Result<(), Conf
         PaletteProfile::Wide
     );
     assert_eq!(
+        Config::from_toml_str("[palette]\nprofile = \"neon\"\n")?
+            .palette
+            .profile,
+        PaletteProfile::Neon
+    );
+    assert!(matches!(
         Config::from_toml_str("[palette]\nprofile = \"monochrome\"\n")?
             .palette
             .profile,
         PaletteProfile::Monochrome
-    );
+    ));
     assert!(matches!(
-        Config::from_toml_str("[palette]\nprofile = \"neon\"\n"),
+        Config::from_toml_str("[palette]\nprofile = \"unknown_profile\"\n"),
         Err(ConfigError::Toml(_))
     ));
     Ok(())

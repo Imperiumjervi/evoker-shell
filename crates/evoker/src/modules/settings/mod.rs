@@ -5,34 +5,48 @@
 //! `CAPTURA`, `ENERGÍA`), full mouse + keyboard navigation, inline text editing, atomic
 //! save/reload delegation, and zero timers in rest.
 
+use crate::render::Pixmap;
 use evoker_core::config::{
-    AnimationsMode, BarLayout, BarModule, BarStyle, Config, FONT_SIZE_MAX, FONT_SIZE_MIN,
-    IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K,
-    NIGHT_LIGHT_TEMP_STEP_K, PaletteMode, RecAudioMode, WIDGET_PING_INTERVAL_MAX_MS,
-    WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX, WIDGET_POMODORO_BREAK_MIN,
-    WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
+    AnimationsMode, BarLayout, BarModule, BarStyle, BarTarget, Config, FONT_SIZE_MAX,
+    FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K,
+    NIGHT_LIGHT_TEMP_MIN_K, NIGHT_LIGHT_TEMP_STEP_K, PaletteMode, RecAudioMode,
+    WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,
+    WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
 use evoker_core::i18n::{SettingsKey, TextKey, tr, tr_settings};
 use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;
 
-/// Logical width of `evoker:settings` in pixels.
-pub const SETTINGS_WIDTH: u32 = 680;
+/// Logical width of `evoker:settings` in pixels (left sidebar + spacious scrollable right panel).
+pub const SETTINGS_WIDTH: u32 = 860;
 
-/// Logical height of `evoker:settings` in pixels.
-pub const SETTINGS_HEIGHT: u32 = 548;
+/// Computes logical `(width, height)` for `evoker:settings` clamped safely inside the active monitor.
+#[must_use]
+pub fn settings_logical_size(output_logical: Option<(u32, u32)>, tab: SettingsTab) -> (u32, u32) {
+    let pref_h = tab.preferred_height();
+    let Some((ow, oh)) = output_logical else {
+        return (SETTINGS_WIDTH, pref_h);
+    };
+    let max_w = ow.saturating_sub(32).max(560).min(ow.max(320));
+    let max_h = oh.saturating_sub(48).max(320).min(oh.max(240));
+    (SETTINGS_WIDTH.min(max_w), pref_h.min(max_h))
+}
+
+/// Default logical height of `evoker:settings` (runtime resizes per tab via [`SettingsTab::preferred_height`]).
+#[cfg(test)]
+pub const SETTINGS_HEIGHT: u32 = 560;
 
 /// Step size in milliseconds for `widgets.ping_interval_ms`.
 pub const PING_INTERVAL_STEP_MS: u64 = 1000;
 
 /// All supported bar modules in deterministic display/persistence order.
-pub const ALL_BAR_MODULES: [BarModule; 10] = [
+pub const ALL_BAR_MODULES: [BarModule; 11] = [
     BarModule::Workspaces,
     BarModule::Apps,
+    BarModule::PinnedApps,
     BarModule::Clock,
     BarModule::Battery,
     BarModule::Launcher,
@@ -44,11 +58,9 @@ pub const ALL_BAR_MODULES: [BarModule; 10] = [
 ];
 
 const HEADER_H: f32 = 30.0;
-const TAB_BAR_H: f32 = 28.0;
-const ROW_H: f32 = 28.0;
-const ROW_GAP: f32 = 4.0;
-const CHIP_H: f32 = 22.0;
-const SECTION_H: f32 = 18.0;
+const ROW_H: f32 = 25.0;
+const ROW_GAP: f32 = 3.0;
+const SECTION_H: f32 = 17.0;
 const BANNER_H: f32 = 22.0;
 const FOOTER_BTN_H: f32 = 28.0;
 const PAD: f32 = 10.0;
@@ -56,7 +68,7 @@ const GAP: f32 = 6.0;
 const STEP_BTN_W: f32 = 24.0;
 const TEXT_MAX_CHARS: usize = 256;
 
-/// The 6 top-level tabs of `Ajustes de Evoker Shell`.
+/// The 8 top-level tabs of `Ajustes de Evoker Shell`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
@@ -66,10 +78,11 @@ pub enum SettingsTab {
     Idle,
     Effects,
     System,
+    Profiles,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Bars,
         Self::Widgets,
@@ -77,6 +90,7 @@ impl SettingsTab {
         Self::Idle,
         Self::Effects,
         Self::System,
+        Self::Profiles,
     ];
 
     #[must_use]
@@ -89,19 +103,21 @@ impl SettingsTab {
             Self::Idle => tr(TextKey::TabIdle),
             Self::Effects => tr(TextKey::TabEffects),
             Self::System => tr(TextKey::TabSystem),
+            Self::Profiles => tr(TextKey::TabProfiles),
         }
     }
 
     #[must_use]
     pub const fn row_count(self) -> usize {
         match self {
-            // wallpaper.dir, palette.mode, palette.scheme, palette.profile, [REFRESCAR PALETA],
-            // font_primary, font_size, animations, terminal, lock_on_startup, language, [APPS TEMATIZADAS]
-            Self::General => 12,
-            // layout, style, height, rail_width, margin_x, margin_y, module_gap, padding_x, compact_width_pct,
-            // border_width, always_visible, show_border, accent_border, show_date, rail_compact + 20 modules
-            Self::Bars => bars_tab::BARS_FIXED_ROWS + ALL_BAR_MODULES.len() * 2,
-            // 10 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
+            // Apariencia: wallpaper.dir, palette.mode, palette.scheme, palette.profile, palette.accent,
+            //   [REFRESCAR PALETA], font_primary, font_size
+            // Comportamiento: animations, lock_on_startup, language
+            // Apps: terminal, [APPS TEMATIZADAS]
+            Self::General => 13,
+            // layout..rail_compact (15) + bar target selector (1) + 11 module zone/order rows
+            Self::Bars => bars_tab::BARS_ROW_COUNT,
+            // 11 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
             // + ai.provider + ai.model + ai.api_key
             Self::Widgets => WidgetKind::ALL.len() + 7,
             // rec_dir, rec_audio, rec_remux_mp4
@@ -109,23 +125,41 @@ impl SettingsTab {
             // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep,
             // night_light.enabled, night_light.temperature
             Self::Idle => 6,
-            // bars/popups/widgets opacity, preserve_text, compositor_blur, xray, noise, saturation
+            // bars/popups/widgets opacity, preserve_text, compositor_blur, xray, noise, saturation, live wp
             Self::Effects => effects_tab::EFFECTS_ROW_COUNT,
-            // Niri monitors, mouse/touchpad, keyboard XKB/repeat, and 8 Evoker shortcuts
+            // Niri monitors, mouse/touchpad, keyboard XKB/repeat, and shortcuts
             Self::System => system_tab::SYSTEM_ROW_COUNT,
+            // Base rows (name, save current, include wallpaper); dynamic list appended by state
+            Self::Profiles => profiles_tab::PROFILES_FIXED_ROWS,
+        }
+    }
+
+    /// Tight content-fitted logical window height for `self` (always tall enough for the 8-item sidebar).
+    #[must_use]
+    pub const fn preferred_height(self) -> u32 {
+        match self {
+            Self::General => 540,
+            Self::Bars => 572,
+            Self::Widgets => 520,
+            Self::Capture => 372,
+            Self::Idle => 404,
+            Self::Effects => 532,
+            Self::System => 528,
+            Self::Profiles => 540,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::General => Self::System,
+            Self::General => Self::Profiles,
             Self::Bars => Self::General,
             Self::Widgets => Self::Bars,
             Self::Capture => Self::Widgets,
             Self::Idle => Self::Capture,
             Self::Effects => Self::Idle,
             Self::System => Self::Effects,
+            Self::Profiles => Self::System,
         }
     }
 
@@ -138,7 +172,8 @@ impl SettingsTab {
             Self::Capture => Self::Idle,
             Self::Idle => Self::Effects,
             Self::Effects => Self::System,
-            Self::System => Self::General,
+            Self::System => Self::Profiles,
+            Self::Profiles => Self::General,
         }
     }
 }
@@ -157,6 +192,9 @@ pub enum SettingsHit {
     Row(usize),
     StepDec(usize),
     StepInc(usize),
+    OrderPrev(usize),
+    OrderNext(usize),
+    ProfileAction(ProfileAction),
     SaveApply,
     Discard,
     Close,
@@ -179,6 +217,16 @@ pub enum SettingsOutcome {
     OpenMonitors,
     /// Open the dedicated `evoker:keybinds` Keybinds & Windows Manager.
     OpenKeybinds,
+    /// Apply the currently selected saved profile live (preserving user secrets).
+    ApplySelectedProfile,
+    /// Save the current visual config + palette snapshot under `profile_name`.
+    SaveCurrentProfile,
+    /// Overwrite the currently selected saved profile with current visual adjustments.
+    UpdateSelectedProfile,
+    /// Export the currently selected saved profile to `.evoker-rice.tar.gz`.
+    ExportSelectedProfile,
+    /// Delete the currently selected saved profile.
+    DeleteSelectedProfile,
     /// Close the modal.
     Close,
 }
@@ -193,11 +241,20 @@ pub struct SettingsState {
     editing_text: bool,
     hovered: Option<SettingsHit>,
     banner: Option<SettingsBanner>,
+    profiles: Vec<String>,
+    selected_profile: usize,
+    profile_name: String,
+    export_with_wallpaper: bool,
+    bars_target: BarTarget,
+    scroll_y: i32,
+    max_scroll: i32,
+    follow_selected: bool,
 }
 
 impl SettingsState {
     #[must_use]
     pub fn new(active: Config) -> Self {
+        let bars_target = active.bars.active_bar_target();
         Self {
             baseline: active.clone(),
             draft: active,
@@ -206,7 +263,71 @@ impl SettingsState {
             editing_text: false,
             hovered: None,
             banner: None,
+            profiles: Vec::new(),
+            selected_profile: 0,
+            profile_name: String::new(),
+            export_with_wallpaper: false,
+            bars_target,
+            scroll_y: 0,
+            max_scroll: 0,
+            follow_selected: true,
         }
+    }
+
+    #[must_use]
+    pub const fn bars_target(&self) -> BarTarget {
+        self.bars_target
+    }
+
+    #[must_use]
+    pub fn profile_name(&self) -> &str {
+        &self.profile_name
+    }
+
+    pub fn clear_profile_name(&mut self) {
+        self.profile_name.clear();
+    }
+
+    #[must_use]
+    pub const fn export_with_wallpaper(&self) -> bool {
+        self.export_with_wallpaper
+    }
+
+    #[must_use]
+    pub fn profiles(&self) -> &[String] {
+        &self.profiles
+    }
+
+    #[must_use]
+    pub const fn selected_profile_index(&self) -> usize {
+        self.selected_profile
+    }
+
+    #[must_use]
+    pub fn current_row_count(&self) -> usize {
+        if self.tab == SettingsTab::Profiles {
+            profiles_tab::PROFILES_FIXED_ROWS + self.profiles.len()
+        } else {
+            self.tab.row_count()
+        }
+    }
+
+    /// Populates the available saved profile slugs shown in `8:PERFILES`.
+    pub fn set_profiles(&mut self, slugs: Vec<String>, select: Option<&str>) {
+        self.profiles = slugs;
+        if let Some(target) = select
+            && let Some(pos) = self.profiles.iter().position(|s| s == target)
+        {
+            self.selected_profile = pos;
+        } else if self.selected_profile >= self.profiles.len() {
+            self.selected_profile = self.profiles.len().saturating_sub(1);
+        }
+    }
+
+    /// Currently highlighted saved profile slug, if any exists.
+    #[must_use]
+    pub fn selected_profile(&self) -> Option<&str> {
+        self.profiles.get(self.selected_profile).map(String::as_str)
     }
 
     #[must_use]
@@ -245,6 +366,36 @@ impl SettingsState {
     }
 
     #[must_use]
+    pub const fn scroll_y(&self) -> i32 {
+        self.scroll_y
+    }
+
+    #[must_use]
+    pub const fn follow_selected(&self) -> bool {
+        self.follow_selected
+    }
+
+    /// Scrolls the right-hand panel vertically by `delta_px` (mouse wheel).
+    pub fn scroll_by(&mut self, delta_px: i32) -> bool {
+        let next = self
+            .scroll_y
+            .saturating_add(delta_px)
+            .clamp(0, self.max_scroll.max(0));
+        self.follow_selected = false;
+        if next == self.scroll_y {
+            return false;
+        }
+        self.scroll_y = next;
+        true
+    }
+
+    /// Synchronizes clamped scroll bounds computed during [`draw_settings`].
+    pub fn sync_scroll_from_layout(&mut self, applied_scroll: i32, max_scroll: i32) {
+        self.scroll_y = applied_scroll.max(0);
+        self.max_scroll = max_scroll.max(0);
+    }
+
+    #[must_use]
     pub fn has_unsaved_changes(&self) -> bool {
         self.draft != self.baseline
     }
@@ -265,6 +416,7 @@ impl SettingsState {
 
     /// Updates baseline + draft after a successful save & reload.
     pub fn mark_saved(&mut self, applied: Config) {
+        self.bars_target = applied.bars.active_bar_target();
         self.baseline = applied.clone();
         self.draft = applied;
         self.editing_text = false;
@@ -280,13 +432,16 @@ impl SettingsState {
         true
     }
 
-    /// Switches to `tab` (exiting any active text edit).
+    /// Switches to `tab` (exiting any active text edit and resetting scroll to top).
     pub fn select_tab(&mut self, tab: SettingsTab) -> SettingsOutcome {
         if self.tab == tab && !self.editing_text {
             return SettingsOutcome::None;
         }
         self.tab = tab;
         self.selected = 0;
+        self.scroll_y = 0;
+        self.max_scroll = 0;
+        self.follow_selected = true;
         self.editing_text = false;
         SettingsOutcome::Redraw
     }
@@ -296,15 +451,23 @@ impl SettingsState {
             return SettingsOutcome::None;
         }
         self.selected -= 1;
+        if self.tab == SettingsTab::Profiles && self.selected >= profiles_tab::PROFILES_FIXED_ROWS {
+            self.selected_profile = self.selected - profiles_tab::PROFILES_FIXED_ROWS;
+        }
+        self.follow_selected = true;
         SettingsOutcome::Redraw
     }
 
     pub fn move_down(&mut self) -> SettingsOutcome {
-        let count = self.tab.row_count();
+        let count = self.current_row_count();
         if self.editing_text || self.selected + 1 >= count {
             return SettingsOutcome::None;
         }
         self.selected += 1;
+        if self.tab == SettingsTab::Profiles && self.selected >= profiles_tab::PROFILES_FIXED_ROWS {
+            self.selected_profile = self.selected - profiles_tab::PROFILES_FIXED_ROWS;
+        }
+        self.follow_selected = true;
         SettingsOutcome::Redraw
     }
 
@@ -413,10 +576,11 @@ impl SettingsState {
 
     /// Pointer click on `hit`.
     pub fn click(&mut self, hit: SettingsHit) -> SettingsOutcome {
+        let count = self.current_row_count();
         match hit {
             SettingsHit::Tab(tab) => self.select_tab(tab),
             SettingsHit::Row(idx) => {
-                if idx >= self.tab.row_count() {
+                if idx >= count {
                     return SettingsOutcome::None;
                 }
                 self.selected = idx;
@@ -429,7 +593,7 @@ impl SettingsState {
                 }
             }
             SettingsHit::StepDec(idx) => {
-                if idx >= self.tab.row_count() {
+                if idx >= count {
                     return SettingsOutcome::None;
                 }
                 self.selected = idx;
@@ -441,7 +605,7 @@ impl SettingsState {
                 }
             }
             SettingsHit::StepInc(idx) => {
-                if idx >= self.tab.row_count() {
+                if idx >= count {
                     return SettingsOutcome::None;
                 }
                 self.selected = idx;
@@ -452,9 +616,46 @@ impl SettingsState {
                     SettingsOutcome::None
                 }
             }
+            SettingsHit::OrderPrev(idx) => {
+                if idx >= count {
+                    return SettingsOutcome::None;
+                }
+                self.selected = idx;
+                self.editing_text = false;
+                if self.reorder_row(idx, -1) {
+                    SettingsOutcome::Redraw
+                } else {
+                    SettingsOutcome::None
+                }
+            }
+            SettingsHit::OrderNext(idx) => {
+                if idx >= count {
+                    return SettingsOutcome::None;
+                }
+                self.selected = idx;
+                self.editing_text = false;
+                if self.reorder_row(idx, 1) {
+                    SettingsOutcome::Redraw
+                } else {
+                    SettingsOutcome::None
+                }
+            }
+            SettingsHit::ProfileAction(action) => {
+                self.editing_text = false;
+                if self.selected_profile().is_none() {
+                    return SettingsOutcome::None;
+                }
+                match action {
+                    ProfileAction::Apply => SettingsOutcome::ApplySelectedProfile,
+                    ProfileAction::Update => SettingsOutcome::UpdateSelectedProfile,
+                    ProfileAction::Export => SettingsOutcome::ExportSelectedProfile,
+                    ProfileAction::Delete => SettingsOutcome::DeleteSelectedProfile,
+                }
+            }
             SettingsHit::SaveApply => self.press_save(),
             SettingsHit::Discard => {
                 self.draft = self.baseline.clone();
+                self.bars_target = self.draft.bars.active_bar_target();
                 self.editing_text = false;
                 self.set_status(tr(TextKey::BannerDiscarded));
                 SettingsOutcome::Redraw
@@ -466,298 +667,38 @@ impl SettingsState {
         }
     }
 
-    fn is_text_row(&self, idx: usize) -> bool {
-        let wbase = WidgetKind::ALL.len();
-        matches!(
-            (self.tab, idx),
-            (SettingsTab::General, 0 | 5 | 8) | (SettingsTab::Capture, 0)
-        ) || (self.tab == SettingsTab::Widgets
-            && (idx == wbase + 2 || idx == wbase + 5 || idx == wbase + 6))
-            || (self.tab == SettingsTab::System && system_tab::is_system_text_row(idx))
-    }
-
-    fn active_text_mut(&mut self) -> Option<&mut String> {
-        let wbase = WidgetKind::ALL.len();
-        match (self.tab, self.selected) {
-            (SettingsTab::General, 0) => Some(&mut self.draft.wallpaper.dir),
-            (SettingsTab::General, 5) => Some(&mut self.draft.general.font_primary),
-            (SettingsTab::General, 8) => Some(&mut self.draft.general.terminal),
-            (SettingsTab::Widgets, i) if i == wbase + 2 => Some(&mut self.draft.widgets.ping_host),
-            (SettingsTab::Widgets, i) if i == wbase + 5 => Some(&mut self.draft.ai.model),
-            (SettingsTab::Widgets, i) if i == wbase + 6 => Some(&mut self.draft.ai.api_key),
-            (SettingsTab::Capture, 0) => Some(&mut self.draft.capture.rec_dir),
-            (SettingsTab::System, i) => system_tab::system_text_mut(&mut self.draft.system, i),
-            _ => None,
+    /// Right-click on any `< value >` or stepper row steps backward (`-1`).
+    pub fn right_click(&mut self, hit: SettingsHit) -> SettingsOutcome {
+        let idx = match hit {
+            SettingsHit::Row(i) | SettingsHit::StepDec(i) | SettingsHit::StepInc(i) => i,
+            _ => return SettingsOutcome::None,
+        };
+        if idx >= self.current_row_count() {
+            return SettingsOutcome::None;
         }
-    }
-
-    fn activate_row(&mut self, idx: usize) -> SettingsOutcome {
-        self.banner = None;
-        if self.is_text_row(idx) {
-            self.editing_text = true;
-            return SettingsOutcome::Redraw;
-        }
-        match (self.tab, idx) {
-            (SettingsTab::General, 1) => {
-                self.draft.palette.mode = match self.draft.palette.mode {
-                    PaletteMode::Auto => PaletteMode::Fixed,
-                    PaletteMode::Fixed => PaletteMode::Auto,
-                };
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::General, 2) => {
-                self.draft.palette.scheme = cycle_palette_scheme(self.draft.palette.scheme, 1);
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::General, 3) => {
-                self.draft.palette.profile = cycle_palette_profile(self.draft.palette.profile, 1);
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::General, 4) => SettingsOutcome::RefreshPalette,
-            (SettingsTab::General, 7) => {
-                self.draft.general.animations = match self.draft.general.animations {
-                    AnimationsMode::Short => AnimationsMode::Off,
-                    AnimationsMode::Off => AnimationsMode::Short,
-                };
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::General, 9) => {
-                self.draft.general.lock_on_startup = !self.draft.general.lock_on_startup;
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::General, 10) => {
-                self.draft.general.language = self.draft.general.language.cycle(1);
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::General, 11) => SettingsOutcome::OpenThemedApps,
-            (SettingsTab::Bars, i) => bars_tab::activate_bars_row(&mut self.draft.bars, i),
-            (SettingsTab::Widgets, i) if i < WidgetKind::ALL.len() => {
-                let kind = WidgetKind::ALL[i];
-                toggle_widget_kind(&mut self.draft.widgets.enabled, kind);
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 4 => {
-                self.draft.ai.provider = self.draft.ai.provider.cycle(1);
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::Capture, 1) => {
-                self.draft.capture.rec_audio = cycle_rec_audio(self.draft.capture.rec_audio, 1);
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::Capture, 2) => {
-                self.draft.capture.rec_remux_mp4 = !self.draft.capture.rec_remux_mp4;
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::Idle, 3) => {
-                self.draft.idle.lock_before_sleep = !self.draft.idle.lock_before_sleep;
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::Idle, 4) => {
-                self.draft.night_light.enabled = !self.draft.night_light.enabled;
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::Effects, i) => effects_tab::activate_effects_row(
-                &mut self.draft.effects,
-                &mut self.draft.wallpaper,
-                i,
-            ),
-            (SettingsTab::System, i) => system_tab::activate_system_row(&mut self.draft.system, i),
-            _ => SettingsOutcome::None,
-        }
-    }
-
-    fn step_row(&mut self, idx: usize, dir: i32) -> bool {
-        match (self.tab, idx) {
-            (SettingsTab::General, 1) => {
-                self.draft.palette.mode = match self.draft.palette.mode {
-                    PaletteMode::Auto => PaletteMode::Fixed,
-                    PaletteMode::Fixed => PaletteMode::Auto,
-                };
-                self.banner = None;
-                true
-            }
-            (SettingsTab::General, 2) => {
-                self.draft.palette.scheme = cycle_palette_scheme(self.draft.palette.scheme, dir);
-                self.banner = None;
-                true
-            }
-            (SettingsTab::General, 3) => {
-                self.draft.palette.profile = cycle_palette_profile(self.draft.palette.profile, dir);
-                self.banner = None;
-                true
-            }
-            (SettingsTab::General, 6) => {
-                let next = step_u16(
-                    self.draft.general.font_size,
-                    dir,
-                    FONT_SIZE_MIN,
-                    FONT_SIZE_MAX,
-                );
-                if next != self.draft.general.font_size {
-                    self.draft.general.font_size = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::General, 7) => {
-                self.draft.general.animations = match self.draft.general.animations {
-                    AnimationsMode::Short => AnimationsMode::Off,
-                    AnimationsMode::Off => AnimationsMode::Short,
-                };
-                self.banner = None;
-                true
-            }
-            (SettingsTab::General, 10) => {
-                self.draft.general.language = self.draft.general.language.cycle(dir);
-                self.banner = None;
-                true
-            }
-            (SettingsTab::Bars, i) => {
-                let (handled, changed) = bars_tab::step_bars_row(&mut self.draft.bars, i, dir);
-                if changed {
-                    self.banner = None;
-                }
-                handled
-            }
-            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() => {
-                let next = step_u16(
-                    self.draft.widgets.pomodoro_work_mins,
-                    dir,
-                    WIDGET_POMODORO_WORK_MIN,
-                    WIDGET_POMODORO_WORK_MAX,
-                );
-                if next != self.draft.widgets.pomodoro_work_mins {
-                    self.draft.widgets.pomodoro_work_mins = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 1 => {
-                let next = step_u16(
-                    self.draft.widgets.pomodoro_break_mins,
-                    dir,
-                    WIDGET_POMODORO_BREAK_MIN,
-                    WIDGET_POMODORO_BREAK_MAX,
-                );
-                if next != self.draft.widgets.pomodoro_break_mins {
-                    self.draft.widgets.pomodoro_break_mins = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 3 => {
-                let next = step_u64(
-                    self.draft.widgets.ping_interval_ms,
-                    dir,
-                    PING_INTERVAL_STEP_MS,
-                    WIDGET_PING_INTERVAL_MIN_MS,
-                    WIDGET_PING_INTERVAL_MAX_MS,
-                );
-                if next != self.draft.widgets.ping_interval_ms {
-                    self.draft.widgets.ping_interval_ms = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 4 => {
-                self.draft.ai.provider = self.draft.ai.provider.cycle(dir);
-                self.banner = None;
-                true
-            }
-            (SettingsTab::Capture, 1) => {
-                self.draft.capture.rec_audio = cycle_rec_audio(self.draft.capture.rec_audio, dir);
-                self.banner = None;
-                true
-            }
-            (SettingsTab::Idle, 0) => {
-                let next = step_u32(
-                    self.draft.idle.lock_timeout_secs,
-                    dir,
-                    IDLE_TIMEOUT_STEP_SECS,
-                    0,
-                    IDLE_TIMEOUT_MAX_SECS,
-                );
-                if next != self.draft.idle.lock_timeout_secs {
-                    self.draft.idle.lock_timeout_secs = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Idle, 1) => {
-                let next = step_u32(
-                    self.draft.idle.dpms_timeout_secs,
-                    dir,
-                    IDLE_TIMEOUT_STEP_SECS,
-                    0,
-                    IDLE_TIMEOUT_MAX_SECS,
-                );
-                if next != self.draft.idle.dpms_timeout_secs {
-                    self.draft.idle.dpms_timeout_secs = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Idle, 2) => {
-                let next = step_u32(
-                    self.draft.idle.suspend_timeout_secs,
-                    dir,
-                    IDLE_TIMEOUT_STEP_SECS,
-                    0,
-                    IDLE_TIMEOUT_MAX_SECS,
-                );
-                if next != self.draft.idle.suspend_timeout_secs {
-                    self.draft.idle.suspend_timeout_secs = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Idle, 5) => {
-                let next = step_u16_by(
-                    self.draft.night_light.temperature,
-                    dir,
-                    NIGHT_LIGHT_TEMP_STEP_K,
-                    NIGHT_LIGHT_TEMP_MIN_K,
-                    NIGHT_LIGHT_TEMP_MAX_K,
-                );
-                if next != self.draft.night_light.temperature {
-                    self.draft.night_light.temperature = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Effects, i) => {
-                let (handled, changed) = effects_tab::step_effects_row(
-                    &mut self.draft.effects,
-                    &mut self.draft.wallpaper,
-                    i,
-                    dir,
-                );
-                if changed {
-                    self.banner = None;
-                }
-                handled
-            }
-            (SettingsTab::System, i) => {
-                let handled = system_tab::step_system_row(&mut self.draft.system, i, dir);
-                if handled {
-                    self.banner = None;
-                }
-                handled
-            }
-            _ => false,
+        self.selected = idx;
+        self.editing_text = false;
+        if self.step_row(idx, -1) {
+            SettingsOutcome::Redraw
+        } else {
+            SettingsOutcome::None
         }
     }
 }
 
+mod actions;
 mod bars_tab;
 use self::bars_tab::draw_bars_tab;
 
 mod controls;
 mod effects_tab;
+mod profiles_tab;
 mod render;
 mod system_tab;
+mod viewport;
 mod widgets_tab;
 pub use self::controls::*;
+pub use self::profiles_tab::ProfileAction;
 pub use self::render::*;
 
 #[cfg(test)]

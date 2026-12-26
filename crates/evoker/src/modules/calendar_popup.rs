@@ -4,11 +4,11 @@
 //! navigation (`h/l`, arrows, `PgUp/PgDn`, `t` today, `r` refresh weather, `Esc`) and `wl_pointer`
 //! support.
 
+use crate::render::Pixmap;
 use evoker_core::calendar::{CalendarDate, CalendarMonth, MonthGrid};
 use evoker_core::config::FirstWeekday;
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;
@@ -192,7 +192,7 @@ pub fn draw_calendar_popup(
         inner_x,
         y,
         header_hu,
-        "[ CALENDAR · WEATHER ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::CalendarWeatherTitle),
         palette.accent1,
     );
     y = y.saturating_add(header_h);
@@ -262,7 +262,7 @@ pub fn draw_calendar_popup(
         y + 2,
         today_w,
         nav_h.saturating_sub(4).max(1),
-        "HOY",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::Today),
         state.hovered == Some(CalendarHitTarget::Today),
     );
     layout.regions.push(CalendarHitRegion {

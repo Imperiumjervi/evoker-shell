@@ -1,6 +1,23 @@
 //! Now Playing MPRIS desktop TUI widget layout and renderer (Bocetos 1/2/4/5 style).
 
+use std::sync::Arc;
+
+use evoker_core::i18n::{TextKey, tr};
+
+use crate::modules::media_popup::blit_cover_centered;
+use crate::sources::mpris::CoverImage;
+
 use super::*;
+
+/// Strictly square logical side length (`48×48` px) for the cover art box in `[ MUSIC ]`.
+pub const NOW_PLAYING_COVER_PX: f32 = 48.0;
+
+/// Returns the strictly square `(width, height)` physical cover box size for `scale`.
+#[must_use]
+pub fn now_playing_cover_box(scale: ScaleFactor) -> (u32, u32) {
+    let side = u32::try_from(scale.snap_px(NOW_PLAYING_COVER_PX).max(40)).unwrap_or(48);
+    (side, side)
+}
 
 /// Clickable targets inside `evoker:widget-now-playing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +73,7 @@ pub struct NowPlayingView {
     pub can_next: bool,
     pub can_seek: bool,
     pub has_player: bool,
+    pub cover: Option<Arc<CoverImage>>,
     pub hovered: Option<NowPlayingHitTarget>,
 }
 
@@ -73,6 +91,7 @@ impl Default for NowPlayingView {
             can_next: false,
             can_seek: false,
             has_player: false,
+            cover: None,
             hovered: None,
         }
     }
@@ -88,12 +107,12 @@ pub fn draw_now_playing_widget(
 ) -> WidgetLayout<NowPlayingHitTarget> {
     let mut layout = WidgetLayout::default();
     let badge = if !view.has_player {
-        "SIN MEDIA"
+        tr(TextKey::MediaNoPlayer)
     } else {
         match view.status {
-            PlaybackStatus::Playing => "> PLAY",
-            PlaybackStatus::Paused => "|| PAUSA",
-            PlaybackStatus::Stopped => "STOP",
+            PlaybackStatus::Playing => tr(TextKey::MediaPlay),
+            PlaybackStatus::Paused => tr(TextKey::MediaPause),
+            PlaybackStatus::Stopped => tr(TextKey::MediaStopped),
         }
     };
     let is_playing = view.has_player && view.status == PlaybackStatus::Playing;
@@ -102,7 +121,7 @@ pub fn draw_now_playing_widget(
         text,
         palette,
         scale,
-        "[ MUSIC ]",
+        tr(TextKey::WidgetMusicTitle),
         Some(badge),
         is_playing,
     );
@@ -129,10 +148,53 @@ pub fn draw_now_playing_widget(
         target: NowPlayingHitTarget::Header,
     });
 
-    // Track info block (title + artist · album), clickable to open full `evoker:media` popup.
+    // Track info block (optional bounded cover art + title + artist · album),
+    // clickable to open full `evoker:media` popup.
     let info_y = y;
     let title_h = scale.snap_px(17.0).max(1);
     let title_hu = u32::try_from(title_h).unwrap_or(1);
+    let artist_h = scale.snap_px(15.0).max(1);
+    let artist_hu = u32::try_from(artist_h).unwrap_or(1);
+    let text_gap = scale.snap_px(2.0).max(1);
+    let cover_gap = scale.snap_px(8.0).max(4);
+    let (cover_w_px, cover_h_px) = now_playing_cover_box(scale);
+    let cover_i32 = i32::try_from(cover_h_px).unwrap_or(48);
+    let (text_x, title_max_chars, sub_max_chars) = if let Some(ref cover) = view.cover {
+        fill_rect(
+            pixmap,
+            inner_x,
+            info_y,
+            cover_w_px,
+            cover_h_px,
+            palette.chip_bg,
+        );
+        blit_cover_centered(pixmap, inner_x, info_y, cover_w_px, cover);
+        stroke_rect_border(
+            pixmap,
+            inner_x,
+            info_y,
+            cover_w_px,
+            cover_h_px,
+            border_px,
+            if is_playing {
+                palette.accent1
+            } else {
+                palette.border
+            },
+        );
+        let text_block_h = title_h.saturating_add(text_gap).saturating_add(artist_h);
+        let v_pad = cover_i32.saturating_sub(text_block_h) / 2;
+        y = info_y.saturating_add(v_pad.max(0));
+        (
+            inner_x
+                .saturating_add(i32::try_from(cover_w_px).unwrap_or(48))
+                .saturating_add(cover_gap),
+            20,
+            22,
+        )
+    } else {
+        (inner_x, 30, 33)
+    };
     let (title_text, title_fg) = if !view.has_player || view.title.trim().is_empty() {
         ("Sin reproducción".to_owned(), palette.muted)
     } else {
@@ -141,27 +203,29 @@ pub fn draw_now_playing_widget(
         } else {
             palette.fg
         };
-        (truncate_chars(view.title.trim(), 30), fg)
+        (truncate_chars(view.title.trim(), title_max_chars), fg)
     };
-    let _ = draw_text_in_band(pixmap, text, inner_x, y, title_hu, &title_text, title_fg);
-    y = y.saturating_add(title_h).saturating_add(scale.snap_px(1.0));
+    let _ = draw_text_in_band(pixmap, text, text_x, y, title_hu, &title_text, title_fg);
+    y = y.saturating_add(title_h).saturating_add(text_gap);
 
-    let artist_h = scale.snap_px(15.0).max(1);
-    let artist_hu = u32::try_from(artist_h).unwrap_or(1);
     let subline = if !view.has_player {
         "MPRIS inactivo".to_owned()
     } else {
         let artist = view.artist.trim();
         let album = view.album.trim();
         match (artist.is_empty(), album.is_empty()) {
-            (false, false) => truncate_chars(&format!("{artist} · {album}"), 33),
-            (false, true) => truncate_chars(artist, 33),
-            (true, false) => truncate_chars(album, 33),
+            (false, false) => truncate_chars(&format!("{artist} · {album}"), sub_max_chars),
+            (false, true) => truncate_chars(artist, sub_max_chars),
+            (true, false) => truncate_chars(album, sub_max_chars),
             (true, true) => "—".to_owned(),
         }
     };
-    let _ = draw_text_in_band(pixmap, text, inner_x, y, artist_hu, &subline, palette.muted);
+    let _ = draw_text_in_band(pixmap, text, text_x, y, artist_hu, &subline, palette.muted);
     y = y.saturating_add(artist_h);
+    if view.cover.is_some() {
+        let cover_bottom = info_y.saturating_add(cover_i32);
+        y = y.max(cover_bottom);
+    }
 
     let inner_wu = u32::try_from(inner_w).unwrap_or(1);
     if view.has_player {
@@ -183,7 +247,7 @@ pub fn draw_now_playing_widget(
         let _ = draw_text_in_band(pixmap, text, inner_x, y, ts_hu, elapsed, palette.accent1);
     }
     if let Some(ref dur) = view.duration_label {
-        let dw = i32::try_from(text.shape_line(dur).width_px).unwrap_or(0);
+        let dw = i32::try_from(text.measure_line_width(dur)).unwrap_or(0);
         let dx = inner_x.saturating_add(inner_w).saturating_sub(dw);
         let _ = draw_text_in_band(pixmap, text, dx, y, ts_hu, dur, palette.muted);
     }
@@ -258,14 +322,28 @@ pub fn draw_now_playing_widget(
     let btn_w = (inner_w.saturating_sub(gap.saturating_mul(2)) / 3).max(1);
     let btn_h = scale.snap_px(BUTTON_H).max(1);
     let buttons = [
-        (NowPlayingHitTarget::Prev, "|< PREV", false, view.can_prev),
+        (
+            NowPlayingHitTarget::Prev,
+            tr(TextKey::MediaPrev),
+            false,
+            view.can_prev,
+        ),
         (
             NowPlayingHitTarget::PlayPause,
-            if is_playing { "|| PAUSE" } else { "> PLAY" },
+            if is_playing {
+                tr(TextKey::MediaPause)
+            } else {
+                tr(TextKey::MediaPlay)
+            },
             is_playing,
             view.has_player,
         ),
-        (NowPlayingHitTarget::Next, "NEXT >|", false, view.can_next),
+        (
+            NowPlayingHitTarget::Next,
+            tr(TextKey::MediaNext),
+            false,
+            view.can_next,
+        ),
     ];
     for (idx, (target, label, active, enabled)) in buttons.into_iter().enumerate() {
         let idx_i32 = i32::try_from(idx).unwrap_or(0);
@@ -284,4 +362,52 @@ pub fn draw_now_playing_widget(
     }
 
     layout
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn music_widget_cover_box_is_strictly_square_and_aspect_fills_cleanly() {
+        for scale in [ScaleFactor::default(), ScaleFactor::from_integer(2)] {
+            let (w, h) = now_playing_cover_box(scale);
+            assert_eq!(w, h, "cover rect must be strictly square");
+            assert!(w >= 40, "cover side must be >= 40 px, got {w}");
+        }
+
+        // Non-square 120×60 source (left=red, center=green, right=blue) must crop to centered
+        // 60×60 green square and scale cleanly into 48×48 without distortion.
+        let src_w = 120u32;
+        let src_h = 60u32;
+        let mut rgba = Vec::with_capacity((src_w * src_h * 4) as usize);
+        for _y in 0..src_h {
+            for x in 0..src_w {
+                if x < 30 {
+                    rgba.extend_from_slice(&[240, 20, 20, 255]);
+                } else if x < 90 {
+                    rgba.extend_from_slice(&[20, 220, 40, 255]);
+                } else {
+                    rgba.extend_from_slice(&[20, 40, 240, 255]);
+                }
+            }
+        }
+        let cover = CoverImage {
+            width: src_w,
+            height: src_h,
+            premul_rgba: rgba,
+        };
+        let mut pixmap = Pixmap::new(64, 64).expect("pixmap");
+        let (side, _) = now_playing_cover_box(ScaleFactor::default());
+        blit_cover_centered(&mut pixmap, 4, 4, side, &cover);
+        // Center and near-corners of the 48×48 target must all be green (centered aspect-fill).
+        for (px, py) in [(6usize, 6usize), (28, 28), (49, 49)] {
+            let pixel = pixmap.pixels()[py * 64 + px];
+            assert!(
+                pixel.green() > 180 && pixel.red() < 60 && pixel.blue() < 80,
+                "expected centered green at ({px},{py}), got {:?}",
+                pixel
+            );
+        }
+    }
 }

@@ -41,8 +41,15 @@ jobs:
           sh -n scripts/install.sh
           sh -n scripts/uninstall.sh
           sh -n scripts/install-sddm.sh
-          shellcheck scripts/install.sh scripts/uninstall.sh scripts/install-sddm.sh
-          python3 -m py_compile config/hooks/render-themes.py
+          sh -n scripts/install-apps.sh
+          sh -n scripts/measure-rss.sh
+          sh -n config/apps/fastfetch/evoker-fastfetch.sh
+          sh -n config/apps/rmpc/evoker-rmpc.sh
+          sh -n config/apps/lazygit/evoker-lazygit.sh
+          sh -n config/apps/yazi/evoker-yazi.sh
+          shellcheck scripts/install.sh scripts/uninstall.sh scripts/install-sddm.sh scripts/install-apps.sh scripts/measure-rss.sh config/apps/fastfetch/evoker-fastfetch.sh config/apps/rmpc/evoker-rmpc.sh config/apps/lazygit/evoker-lazygit.sh config/apps/yazi/evoker-yazi.sh
+          python3 -m py_compile config/hooks/render-themes.py scripts/check-line-limits.py scripts/test-themed-apps.py
+          python3 scripts/test-themed-apps.py
           python3 scripts/check-line-limits.py
 
       - name: Build release binary
@@ -73,11 +80,17 @@ jobs:
           test -f README.es.md && cp README.es.md "${STAGE}/README.es.md" || true
           test -f LICENSE && cp LICENSE "${STAGE}/LICENSE" || true
           cp config/config.example.toml "${STAGE}/config/"
+          test -f config/niri-binds.example.kdl && cp config/niri-binds.example.kdl "${STAGE}/config/" || true
+          test -f config/swayidle-evoker.example && cp config/swayidle-evoker.example "${STAGE}/config/" || true
           test -f config/niri-shell-switcher-evoker.fish && cp config/niri-shell-switcher-evoker.fish "${STAGE}/config/" || true
+          test -d config/apps && cp -r config/apps "${STAGE}/config/" || true
+          test -d config/hooks && cp -r config/hooks "${STAGE}/config/" || true
           cp scripts/install.sh "${STAGE}/scripts/"
           cp scripts/uninstall.sh "${STAGE}/scripts/"
           cp scripts/install-sddm.sh "${STAGE}/scripts/"
+          cp scripts/install-apps.sh "${STAGE}/scripts/"
           test -f scripts/install.fish && cp scripts/install.fish "${STAGE}/scripts/" || true
+          test -f scripts/uninstall.fish && cp scripts/uninstall.fish "${STAGE}/scripts/" || true
           cp -r sddm/evoker "${STAGE}/sddm/"
           tar -czf "evoker-${TAG}-linux-x86_64.tar.gz" -C dist "evoker-${TAG}-linux-x86_64"
           sha256sum "evoker-${TAG}-linux-x86_64.tar.gz" > SHA256SUMS.txt

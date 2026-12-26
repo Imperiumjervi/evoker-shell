@@ -19,6 +19,7 @@ use calloop::channel::{self, Channel};
 /// PAM status codes from `/usr/include/security/_pam_types.h`.
 const PAM_SUCCESS: c_int = 0;
 const PAM_BUF_ERR: c_int = 5;
+const PAM_PERM_DENIED: c_int = 6;
 const PAM_AUTH_ERR: c_int = 7;
 const PAM_CRED_INSUFFICIENT: c_int = 8;
 const PAM_USER_UNKNOWN: c_int = 10;
@@ -93,28 +94,17 @@ pub fn zeroize_bytes(buf: &mut [u8]) {
     compiler_fence(Ordering::SeqCst);
 }
 
-/// Zeroizes all allocated bytes of `secret` and clears its length to `0`.
-pub fn zeroize_string(secret: &mut String) {
-    // SAFETY: We immediately clear the string after overwriting its backing bytes with zeroes
-    // (which are also valid UTF-8).
-    unsafe {
-        let bytes = secret.as_bytes_mut();
-        zeroize_bytes(bytes);
-    }
-    secret.clear();
-}
-
 /// Owned password buffer that automatically zeroizes its memory on `Drop` and redacts `Debug`.
 pub struct SecretBuffer {
     bytes: Vec<u8>,
 }
 
 impl SecretBuffer {
-    /// Wraps `secret` bytes (taking ownership without copying when possible).
+    /// Copies `secret` bytes into an owned, zeroized-on-drop buffer.
     #[must_use]
-    pub fn from_string(secret: String) -> Self {
+    pub fn from_bytes(secret: &[u8]) -> Self {
         Self {
-            bytes: secret.into_bytes(),
+            bytes: secret.to_vec(),
         }
     }
 
@@ -248,9 +238,11 @@ pub fn map_pam_status(status: c_int) -> PamAuthResult {
     match status {
         PAM_SUCCESS | PAM_NEW_AUTHTOK_REQD => PamAuthResult::Authenticated,
         PAM_MAXTRIES => PamAuthResult::MaxTries,
-        PAM_AUTH_ERR | PAM_CRED_INSUFFICIENT | PAM_USER_UNKNOWN | PAM_ACCT_EXPIRED => {
-            PamAuthResult::InvalidCredentials
-        }
+        PAM_AUTH_ERR
+        | PAM_CRED_INSUFFICIENT
+        | PAM_USER_UNKNOWN
+        | PAM_ACCT_EXPIRED
+        | PAM_PERM_DENIED => PamAuthResult::InvalidCredentials,
         other => PamAuthResult::Error(format!("PAM error ({other})")),
     }
 }
@@ -304,8 +296,8 @@ pub fn classify_pam_failure(status: c_int, messages: &[String]) -> PamAuthResult
     base
 }
 
-struct ConvContext<'a> {
-    secret: &'a SecretBuffer,
+struct ConvContext {
+    secret: Option<SecretBuffer>,
     messages: Vec<String>,
 }
 
@@ -330,9 +322,8 @@ unsafe extern "C" fn pam_conversation(
         return PAM_CONV_ERR;
     };
 
-    // SAFETY: `appdata_ptr` points to a live `&mut ConvContext` for the duration of `pam_authenticate`.
-    let ctx = unsafe { &mut *appdata_ptr.cast::<ConvContext<'_>>() };
-    let secret_bytes = ctx.secret.as_bytes();
+    // SAFETY: `appdata_ptr` points to a live `&mut ConvContext` for the lifetime of `pamh`.
+    let ctx = unsafe { &mut *appdata_ptr.cast::<ConvContext>() };
 
     // SAFETY: Linux-PAM frees the returned `pam_response` array via `free()`.
     let responses = unsafe { libc::calloc(count, size_of::<PamResponse>()).cast::<PamResponse>() };
@@ -344,6 +335,7 @@ unsafe extern "C" fn pam_conversation(
         // SAFETY: `msg` has `count` elements per the PAM conversation contract.
         let message_ptr = unsafe { *msg.add(i) };
         if message_ptr.is_null() {
+            // SAFETY: `responses` was allocated via `calloc` with `count` slots and `i <= count` initialized.
             unsafe { free_responses(responses, i) };
             return PAM_CONV_ERR;
         }
@@ -351,13 +343,20 @@ unsafe extern "C" fn pam_conversation(
         let style = unsafe { (*message_ptr).msg_style };
         match style {
             PAM_PROMPT_ECHO_OFF | PAM_PROMPT_ECHO_ON => {
+                let Some(secret_bytes) = ctx.secret.as_ref().map(SecretBuffer::as_bytes) else {
+                    // SAFETY: `responses` has `i <= count` initialized entries from `calloc`.
+                    unsafe { free_responses(responses, i) };
+                    return PAM_CONV_ERR;
+                };
                 let Some(alloc_len) = secret_bytes.len().checked_add(1) else {
+                    // SAFETY: `responses` has `i <= count` initialized entries from `calloc`.
                     unsafe { free_responses(responses, i) };
                     return PAM_BUF_ERR;
                 };
                 // SAFETY: Linux-PAM frees each `resp` string via `free()`.
                 let buf = unsafe { libc::malloc(alloc_len).cast::<u8>() };
                 if buf.is_null() {
+                    // SAFETY: `responses` has `i <= count` initialized entries from `calloc`.
                     unsafe { free_responses(responses, i) };
                     return PAM_BUF_ERR;
                 }
@@ -393,6 +392,7 @@ unsafe extern "C" fn pam_conversation(
                 }
             }
             _ => {
+                // SAFETY: `responses` has `i <= count` initialized entries from `calloc`.
                 unsafe { free_responses(responses, i) };
                 return PAM_CONV_ERR;
             }
@@ -406,6 +406,11 @@ unsafe extern "C" fn pam_conversation(
     PAM_SUCCESS
 }
 
+/// Zeroizes and frees `initialized` response entries and the `responses` array.
+///
+/// # Safety
+/// `responses` must be a non-null pointer returned by `libc::calloc` with at least `initialized`
+/// entries, where each non-null `.resp` was allocated via `libc::malloc` as a NUL-terminated string.
 unsafe fn free_responses(responses: *mut PamResponse, initialized: usize) {
     for j in 0..initialized {
         // SAFETY: `responses` has at least `initialized` entries allocated by `calloc`.
@@ -453,7 +458,7 @@ where
     };
 
     let mut conv_ctx = ConvContext {
-        secret: &password,
+        secret: Some(password),
         messages: Vec::new(),
     };
     let conv = PamConv {
@@ -472,37 +477,42 @@ where
         )
     };
     if start_rc != PAM_SUCCESS || pamh.is_null() {
-        drop(password);
+        drop(conv_ctx.secret.take());
         return on_result(PamAuthResult::Error(format!(
             "pam_start failed ({start_rc})"
         )));
     }
 
-    // SAFETY: `pamh` is valid and `conv_ctx` / `password` remain alive during `pam_authenticate`.
+    // SAFETY: `pamh` is valid and `conv_ctx` remains alive during `pam_authenticate`.
     let auth_rc = unsafe { pam_authenticate(pamh, PAM_SILENT) };
-    let captured_messages = std::mem::take(&mut conv_ctx.messages);
 
-    // Drop and zeroize the password buffer immediately once `pam_authenticate` finishes.
-    drop(password);
+    // Drop and zeroize the owned password buffer immediately once `pam_authenticate` finishes,
+    // leaving `conv_ctx.secret == None` for any `pam_acct_mgmt`/`pam_end` conversation callbacks.
+    drop(conv_ctx.secret.take());
 
-    let result = classify_pam_failure(auth_rc, &captured_messages);
-    let authenticated = matches!(result, PamAuthResult::Authenticated);
-    let keep_running = on_result(result);
-
-    // Best-effort `pam_acct_mgmt` AFTER delivering unlock so `pam_faillock.so` in the `account`
-    // stack clears `/run/faillock/<user>` across successful unlocks without ever blocking or
-    // rejecting unlock on non-root `pam_unix(login:account)` / `pam_systemd_home` quirks.
-    if authenticated {
-        // SAFETY: `pamh` is still open and owned exclusively by this worker thread.
-        let _ = unsafe { pam_acct_mgmt(pamh, PAM_SILENT) };
+    let mut final_rc = auth_rc;
+    if auth_rc == PAM_SUCCESS {
+        // Run `pam_acct_mgmt` before delivering unlock so `pam_faillock.so` clears counters AND
+        // explicitly disabled/expired accounts are rejected while tolerating non-root quirks.
+        // SAFETY: `pamh` is still open and `conv_ctx.secret` is `None`.
+        let acct_rc = unsafe { pam_acct_mgmt(pamh, PAM_SILENT) };
+        if matches!(
+            acct_rc,
+            PAM_ACCT_EXPIRED | PAM_PERM_DENIED | PAM_USER_UNKNOWN
+        ) {
+            final_rc = acct_rc;
+        }
     }
+
+    let captured_messages = std::mem::take(&mut conv_ctx.messages);
+    let result = classify_pam_failure(final_rc, &captured_messages);
 
     // SAFETY: `pamh` was created by `pam_start` and is closed exactly once here.
     unsafe {
-        let _ = pam_end(pamh, auth_rc);
+        let _ = pam_end(pamh, final_rc);
     }
 
-    keep_running
+    on_result(result)
 }
 
 struct PamJob {
@@ -586,7 +596,6 @@ mod tests {
         PAM_ACCT_EXPIRED, PAM_AUTH_ERR, PAM_MAXTRIES, PAM_NEW_AUTHTOK_REQD, PAM_SUCCESS,
         PamAuthResult, SecretBuffer, classify_pam_failure, current_hostname, current_username,
         map_pam_status, parse_pam_lockout_secs, resolve_pam_service_in, zeroize_bytes,
-        zeroize_string,
     };
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -603,24 +612,21 @@ mod tests {
     }
 
     #[test]
-    fn zeroize_overwrites_bytes_and_string_contents() {
-        let mut raw = b"super-secret-pass".to_vec();
+    fn zeroize_overwrites_bytes_contents() {
+        let mut raw = b"super-secret-pass-utf8-\xc3\xb1".to_vec();
+        let ptr = raw.as_ptr();
+        let len = raw.len();
         zeroize_bytes(&mut raw);
-        assert!(raw.iter().all(|&b| b == 0));
-
-        let mut text = String::from("clave-secreta-utf8-ñ");
-        let ptr = text.as_ptr();
-        let len = text.len();
-        zeroize_string(&mut text);
-        assert!(text.is_empty());
-        // SAFETY: `text` still owns its allocation of at least `len` bytes.
+        raw.clear();
+        assert!(raw.is_empty());
+        // SAFETY: `raw` still owns its allocation of at least `len` bytes.
         let backing = unsafe { std::slice::from_raw_parts(ptr, len) };
         assert!(backing.iter().all(|&b| b == 0));
     }
 
     #[test]
     fn secret_buffer_redacts_debug_output() {
-        let secret = SecretBuffer::from_string("my-password".to_owned());
+        let secret = SecretBuffer::from_bytes(b"my-password");
         assert!(!secret.as_bytes().is_empty());
         let formatted = format!("{secret:?}");
         assert!(!formatted.contains("my-password"));
@@ -687,5 +693,58 @@ mod tests {
             classify_pam_failure(PAM_AUTH_ERR, &[]),
             PamAuthResult::InvalidCredentials
         );
+        assert_eq!(
+            map_pam_status(super::PAM_PERM_DENIED),
+            PamAuthResult::InvalidCredentials
+        );
+    }
+
+    #[test]
+    fn pam_conversation_handles_cleared_secret_without_uaf() {
+        use std::ffi::{CString, c_void};
+        use std::ptr;
+
+        let mut ctx = super::ConvContext {
+            secret: None,
+            messages: Vec::new(),
+        };
+        let info_msg = CString::new("Account notice").expect("cstr");
+        let msg_info = super::PamMessage {
+            msg_style: super::PAM_TEXT_INFO,
+            msg: info_msg.as_ptr(),
+        };
+        let ptrs_info = [&raw const msg_info];
+        let mut resp_ptr: *mut super::PamResponse = ptr::null_mut();
+        // SAFETY: `ptrs_info`, `resp_ptr`, and `ctx` are valid stack allocations for the call.
+        let rc_info = unsafe {
+            super::pam_conversation(
+                1,
+                ptrs_info.as_ptr(),
+                &raw mut resp_ptr,
+                (&raw mut ctx).cast::<c_void>(),
+            )
+        };
+        assert_eq!(rc_info, super::PAM_SUCCESS);
+        assert_eq!(ctx.messages, vec!["Account notice".to_owned()]);
+        // SAFETY: `resp_ptr` was allocated by `pam_conversation` with 1 entry.
+        unsafe { super::free_responses(resp_ptr, 1) };
+
+        let msg_prompt = super::PamMessage {
+            msg_style: super::PAM_PROMPT_ECHO_OFF,
+            msg: ptr::null(),
+        };
+        let ptrs_prompt = [&raw const msg_prompt];
+        let mut resp_ptr2: *mut super::PamResponse = ptr::null_mut();
+        // SAFETY: `ptrs_prompt`, `resp_ptr2`, and `ctx` are valid stack allocations for the call.
+        let rc_prompt = unsafe {
+            super::pam_conversation(
+                1,
+                ptrs_prompt.as_ptr(),
+                &raw mut resp_ptr2,
+                (&raw mut ctx).cast::<c_void>(),
+            )
+        };
+        assert_eq!(rc_prompt, super::PAM_CONV_ERR);
+        assert!(resp_ptr2.is_null());
     }
 }

@@ -384,10 +384,9 @@ async fn toggle_mpris_playback(conn: &Connection, bus_name: &str) -> bool {
         return false;
     }
 
-    // Give Chromium/browser MediaSession a brief window to flip PlaybackStatus asynchronously
-    // before refreshing or trying the fallback `PlayPause` method.
+    // Query PlaybackStatus via D-Bus round-trip without blocking the async reactor,
+    // falling back to `PlayPause` when a player ignores explicit `Play`/`Pause`.
     if primary != "PlayPause" {
-        std::thread::sleep(Duration::from_millis(120));
         let after = proxy
             .get_property::<String>("PlaybackStatus")
             .await
@@ -405,7 +404,6 @@ async fn toggle_mpris_playback(conn: &Connection, bus_name: &str) -> bool {
             if !should_continue_after_call(&fallback) {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(100));
         }
     }
     true

@@ -2,13 +2,13 @@
 //! inspired by Dux Shell / DankMaterialShell: proportional draggable mini-monitors on a TUI grid
 //! canvas with magnetic edge snapping, scale, rotation, power toggle, and live Niri application.
 
+use crate::render::Pixmap;
 use evoker_core::config::{
     MonitorConfig, OUTPUT_SCALE_PCT_MAX, OUTPUT_SCALE_PCT_MIN, OUTPUT_SCALE_PCT_STEP,
     OutputTransform,
 };
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, StateColors, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::system_manager::DetectedOutput;
@@ -308,6 +308,11 @@ impl MonitorsState {
     }
 
     #[must_use]
+    pub fn drag_projection(&self) -> Option<CanvasProjection> {
+        self.drag.map(|d| d.projection)
+    }
+
+    #[must_use]
     pub const fn is_snapped(&self) -> bool {
         self.snapped
     }
@@ -426,18 +431,13 @@ impl MonitorsState {
 
     pub fn nudge_selected(&mut self, dx: i32, dy: i32) -> MonitorsOutcome {
         let idx = self.selected();
-        let Some(m) = self.monitors.get(idx) else {
+        let Some(m) = self.monitors.get_mut(idx) else {
             return MonitorsOutcome::None;
         };
-        let (sx, sy, _) = snap_to_neighbors(
-            &self.monitors,
-            idx,
-            m.x.saturating_add(dx.saturating_mul(NUDGE_STEP_PX)),
-            m.y.saturating_add(dy.saturating_mul(NUDGE_STEP_PX)),
-        );
-        if let Some(m) = self.monitors.get_mut(idx) {
-            m.x = sx;
-            m.y = sy;
+        m.x = m.x.saturating_add(dx.saturating_mul(NUDGE_STEP_PX));
+        m.y = m.y.saturating_add(dy.saturating_mul(NUDGE_STEP_PX));
+        if self.monitors.len() > 1 {
+            resolve_overlaps(&mut self.monitors, idx);
         }
         self.normalize_origins();
         MonitorsOutcome::Redraw
@@ -563,11 +563,22 @@ pub(crate) fn snap_to_neighbors(
 
     let snapped_x = best_dx <= SNAP_THRESHOLD_PX;
     let snapped_y = best_dy <= SNAP_THRESHOLD_PX;
-    (
-        if snapped_x { best_x } else { raw_x },
-        if snapped_y { best_y } else { raw_y },
-        snapped_x || snapped_y,
-    )
+    let cand_x = if snapped_x { best_x } else { raw_x };
+    let cand_y = if snapped_y { best_y } else { raw_y };
+    let overlaps_any = monitors.iter().enumerate().any(|(j, other)| {
+        if j == idx {
+            return false;
+        }
+        let (ow, oh) = other.logical_dims();
+        cand_x < other.x + ow
+            && cand_x + cw > other.x
+            && cand_y < other.y + oh
+            && cand_y + ch > other.y
+    });
+    if overlaps_any {
+        return (raw_x, raw_y, false);
+    }
+    (cand_x, cand_y, snapped_x || snapped_y)
 }
 
 /// If monitor `idx` overlaps another monitor on release, pushes it cleanly to the nearest flush edge.

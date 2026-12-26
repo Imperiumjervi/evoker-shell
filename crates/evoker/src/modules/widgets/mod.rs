@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
+use crate::render::Pixmap;
 use calloop::channel::Sender;
 use evoker_core::{
     config::{WidgetKind, WidgetsConfig},
@@ -18,7 +19,6 @@ use evoker_core::{
     theme::{ComponentState, Theme},
 };
 use serde::{Deserialize, Serialize};
-use tiny_skia::Pixmap;
 
 use crate::modules::bar_common::Painter;
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
@@ -34,7 +34,7 @@ pub const NOTES_HEIGHT: u32 = 196;
 /// Logical height of `evoker:widget-ping`.
 pub const PING_HEIGHT: u32 = 140;
 /// Logical height of `evoker:widget-now-playing`.
-pub const NOW_PLAYING_HEIGHT: u32 = 144;
+pub const NOW_PLAYING_HEIGHT: u32 = 156;
 /// Logical height of `evoker:widget-clock`.
 pub const CLOCK_HEIGHT: u32 = 96;
 /// Logical height of `evoker:widget-system`.
@@ -114,6 +114,7 @@ mod calendar;
 mod chrome;
 mod clipboard;
 mod clock;
+mod lyrics;
 mod notes;
 mod now_playing;
 mod ping;
@@ -126,6 +127,7 @@ pub use self::calendar::*;
 pub use self::chrome::*;
 pub use self::clipboard::*;
 pub use self::clock::*;
+pub use self::lyrics::*;
 pub use self::notes::*;
 pub use self::now_playing::*;
 pub use self::ping::*;

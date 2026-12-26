@@ -2,10 +2,10 @@
 //! anchored top-right under `bar-top`, 100 % opaque (`r = 0`, `1 px` border), keyboard
 //! (`↑/↓`, `Enter`, `Esc`) and `wl_pointer` (hover + click) navigable.
 
+use crate::render::Pixmap;
 use evoker_core::ipc::PowerProfileKind;
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::power_profiles::{ProfileOption, profile_label};
@@ -316,7 +316,7 @@ pub fn draw_power_popup(
             None
         };
         if let Some(tag) = tag {
-            let tag_w = i32::try_from(text_engine.shape_line(tag).width_px).unwrap_or(0);
+            let tag_w = i32::try_from(text_engine.measure_line_width(tag)).unwrap_or(0);
             let tag_x = list_x
                 .saturating_add(i32::try_from(list_w).unwrap_or(0))
                 .saturating_sub(tag_w)

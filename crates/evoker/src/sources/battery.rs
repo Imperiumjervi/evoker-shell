@@ -71,6 +71,12 @@ impl BatteryState {
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
     }
+
+    /// Raw battery reading (`percent`, `charging`), or `None` when no battery is present.
+    #[must_use]
+    pub const fn reading(&self) -> Option<BatteryReading> {
+        self.reading
+    }
 }
 
 /// Reads the first valid `BAT*` device from `/sys/class/power_supply/`.

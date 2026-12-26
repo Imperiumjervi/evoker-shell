@@ -18,7 +18,7 @@ pub(super) fn draw_button(
     let (x, y, w, h) = rect;
     fill_rect(pixmap, x, y, w, h, colors.bg);
     stroke_rect_border(pixmap, x, y, w, h, border_px, colors.border);
-    let text_w = i32::try_from(text_engine.shape_line(label).width_px).unwrap_or(0);
+    let text_w = i32::try_from(text_engine.measure_line_width(label)).unwrap_or(0);
     let tx = x.saturating_add((i32::try_from(w).unwrap_or(0) - text_w) / 2);
     let _ = draw_text_in_band(pixmap, text_engine, tx.max(x), y, h, label, colors.fg);
 }
@@ -129,7 +129,7 @@ pub fn draw_power_menu(
         let _ = draw_text_in_band(pixmap, text_engine, text_x, y, row_h, action.label(), fg);
         if action.requires_confirmation() {
             let tag = "· CONFIRMA";
-            let tag_w = i32::try_from(text_engine.shape_line(tag).width_px).unwrap_or(0);
+            let tag_w = i32::try_from(text_engine.measure_line_width(tag)).unwrap_or(0);
             let tag_x = content_x
                 .saturating_add(content_w_i)
                 .saturating_sub(tag_w)

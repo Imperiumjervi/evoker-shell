@@ -4,9 +4,9 @@
 //! Displays per-core CPU usage and frequency, RAM and swap, `hwmon` temperatures, optional
 //! integrated/discrete GPU stats, and battery details. Polled only while open.
 
+use crate::render::Pixmap;
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::metrics::DetailedMetricsSnapshot;
@@ -170,7 +170,7 @@ pub fn draw_metrics_popup(
         inner_x,
         y,
         header_hu,
-        "[ METRICAS · SISTEMA ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MetricsTitle),
         palette.accent1,
     );
     y = y.saturating_add(header_h);

@@ -131,6 +131,8 @@ impl AiConfig {
 
     /// Validates bounds and HTTPS-only custom endpoints.
     pub fn validate(&self) -> Result<(), super::ConfigError> {
+        const SYSTEM_PROMPT_MAX_BYTES: usize = 4096;
+
         if !(AI_MAX_TOKENS_MIN..=AI_MAX_TOKENS_MAX).contains(&self.max_tokens) {
             return Err(super::ConfigError::OutOfRange {
                 field: "ai.max_tokens",
@@ -140,21 +142,53 @@ impl AiConfig {
             });
         }
         let custom_url = self.base_url.trim();
-        if !custom_url.is_empty()
-            && (!custom_url.starts_with("https://")
+        if !custom_url.is_empty() {
+            let Some(after_scheme) = custom_url.strip_prefix("https://") else {
+                return Err(super::ConfigError::InvalidField {
+                    field: "ai.base_url",
+                    reason: "must be a valid https:// URL without spaces or control chars",
+                });
+            };
+            let host = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+            if host.is_empty()
                 || custom_url
                     .chars()
-                    .any(|c| c.is_control() || c.is_whitespace()))
-        {
+                    .any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(super::ConfigError::InvalidField {
+                    field: "ai.base_url",
+                    reason: "must include a non-empty host without spaces or control chars",
+                });
+            }
+        }
+        if self.api_key.chars().any(char::is_control) {
             return Err(super::ConfigError::InvalidField {
-                field: "ai.base_url",
-                reason: "must be a valid https:// URL without spaces or control chars",
+                field: "ai.api_key",
+                reason: "must not contain control characters",
             });
         }
-        if self.api_key.contains('\0') || self.model.contains('\0') {
+        let model = self.model.trim();
+        if model.chars().any(|c| c.is_control() || c.is_whitespace())
+            || model.contains("..")
+            || model.contains('?')
+            || model.contains('#')
+            || model.contains('\\')
+        {
             return Err(super::ConfigError::InvalidField {
-                field: "ai",
-                reason: "must not contain NUL bytes",
+                field: "ai.model",
+                reason: "must not contain control chars, whitespace, `..`, `?`, `#`, or `\\`",
+            });
+        }
+        if self.system_prompt.len() > SYSTEM_PROMPT_MAX_BYTES {
+            return Err(super::ConfigError::InvalidField {
+                field: "ai.system_prompt",
+                reason: "must be at most 4096 bytes",
+            });
+        }
+        if self.system_prompt.chars().any(char::is_control) {
+            return Err(super::ConfigError::InvalidField {
+                field: "ai.system_prompt",
+                reason: "must not contain control characters",
             });
         }
         Ok(())
@@ -189,10 +223,32 @@ mod tests {
         custom.ai.base_url = "http://insecure.example/v1".to_owned();
         assert!(custom.validate().is_err());
 
+        custom.ai.base_url = "https://".to_owned();
+        assert!(custom.validate().is_err());
+
         custom.ai.base_url = "https://openrouter.ai/api/v1/chat/completions".to_owned();
+        assert!(custom.validate().is_ok());
+
+        custom.ai.api_key = "sk-test\r\nX-Injected: 1".to_owned();
+        assert!(custom.validate().is_err());
+        custom.ai.api_key.clear();
+
+        custom.ai.model = "../evil?key=1".to_owned();
+        assert!(custom.validate().is_err());
+        custom.ai.model = "gemini-2.5-flash".to_owned();
+
+        custom.ai.system_prompt = "a".repeat(4097);
+        assert!(custom.validate().is_err());
+        custom.ai.system_prompt = "line1\nline2".to_owned();
+        assert!(custom.validate().is_err());
+        custom.ai.system_prompt = "Concise assistant.".to_owned();
         assert!(custom.validate().is_ok());
 
         custom.ai.max_tokens = 10;
         assert!(custom.validate().is_err());
+        custom.ai.max_tokens = 2049;
+        assert!(custom.validate().is_err());
+        custom.ai.max_tokens = 2048;
+        assert!(custom.validate().is_ok());
     }
 }

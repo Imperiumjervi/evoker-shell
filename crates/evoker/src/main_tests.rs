@@ -738,4 +738,44 @@ fn parses_maintenance_cli_subcommands() {
         parse_switcher_current_file("inir\n"),
         Some("inir".to_owned())
     );
+    assert_eq!(parse_args(["profile", "--help"]), Ok(Command::ProfileHelp));
+    assert_eq!(
+        parse_args(["profile", "list"]),
+        Ok(Command::Profile(crate::cli::ProfileArgs::List))
+    );
+}
+
+#[test]
+fn memory_and_wakeup_budget_invariants_hold() {
+    use std::time::Duration;
+
+    use crate::modules::gallery::{THUMB_MEMORY_BUDGET_BYTES, THUMB_WINDOW_RADIUS};
+    use crate::sources::gallery_preview::{PREVIEW_LRU_MAX_BYTES, PREVIEW_LRU_MAX_ENTRIES};
+    use crate::sources::live_wallpaper::{FrameAssembler, LIVE_RESUME_HYSTERESIS};
+    use crate::sources::mpris::{COVER_LRU_MAX_BYTES, COVER_LRU_MAX_ENTRIES};
+
+    const IDLE_BASELINE_BYTES: usize = 35 * 1024 * 1024;
+    const WORKER_SCRATCH_BUDGET_BYTES: usize = 12 * 1024 * 1024;
+    const STRICT_PROCESS_CEILING_BYTES: usize = 70 * 1024 * 1024;
+
+    const {
+        assert!(PREVIEW_LRU_MAX_ENTRIES <= 2);
+        assert!(PREVIEW_LRU_MAX_BYTES <= 12 * 1024 * 1024);
+        assert!(THUMB_MEMORY_BUDGET_BYTES <= 6 * 1024 * 1024);
+        assert!(THUMB_WINDOW_RADIUS <= 5);
+        assert!(COVER_LRU_MAX_ENTRIES <= 8);
+        assert!(COVER_LRU_MAX_BYTES <= 2 * 1024 * 1024);
+        assert!(
+            IDLE_BASELINE_BYTES
+                + PREVIEW_LRU_MAX_BYTES
+                + THUMB_MEMORY_BUDGET_BYTES
+                + COVER_LRU_MAX_BYTES
+                + WORKER_SCRATCH_BUDGET_BYTES
+                <= STRICT_PROCESS_CEILING_BYTES
+        );
+    }
+    let asm = FrameAssembler::new(1440, 810).expect("assembler");
+    assert_eq!(asm.frame().len(), 1440 * 810 * 4);
+    assert!(LIVE_RESUME_HYSTERESIS >= Duration::from_secs(1));
+    assert!(LIVE_RESUME_HYSTERESIS <= Duration::from_secs(2));
 }

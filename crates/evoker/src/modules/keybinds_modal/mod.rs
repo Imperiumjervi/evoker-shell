@@ -4,10 +4,10 @@
 //! bind discovered from `~/.config/niri/config.kdl` & included `.kdl` files, with `[+ NUEVO ATAJO]`
 //! custom shortcut creation, inline 3-field editing, search, category filters, and atomic Niri sync.
 
+use crate::render::Pixmap;
 use evoker_core::config::{CustomBindConfig, SystemConfig};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::niri_binds_parser::DiscoveredBind;
@@ -27,74 +27,8 @@ pub const KEYBINDS_HEIGHT: u32 = 532;
 pub(crate) const VISIBLE_ROWS: usize = 9;
 const MAX_FIELD_CHARS: usize = 128;
 
-/// Built-in 16 core shortcuts (`0..8` Evoker Shell, `8..16` Niri Windows/Workspaces).
-pub(crate) const BUILTIN_META: [(&str, &str, bool); 16] = [
-    ("Launcher", "evoker ctl launcher", true),
-    ("Panel rápido", "evoker ctl quick", true),
-    ("Ajustes", "evoker ctl settings", true),
-    ("Galería fondos", "evoker ctl gallery", true),
-    ("Bloquear", "evoker ctl lock", true),
-    ("Captura", "evoker ctl cap ui", true),
-    ("Menú energía", "evoker ctl power", true),
-    ("Apps tematizadas", "evoker ctl apps", true),
-    ("Cerrar ventana", "close-window", false),
-    ("Ventana flotante", "toggle-window-floating", false),
-    ("Pantalla completa", "fullscreen-window", false),
-    ("Vista general", "toggle-overview", false),
-    ("Terminal", "spawn terminal", false),
-    ("Ancho columna", "switch-preset-column-width", false),
-    ("Espacio arriba", "focus-workspace-up", false),
-    ("Espacio abajo", "focus-workspace-down", false),
-];
-
-/// Category filter tabs at the top of `evoker:keybinds`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BindCategory {
-    All,
-    Evoker,
-    Windows,
-    Custom,
-    Niri,
-}
-
-impl BindCategory {
-    pub const ALL: [Self; 5] = [
-        Self::All,
-        Self::Evoker,
-        Self::Windows,
-        Self::Custom,
-        Self::Niri,
-    ];
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::All => "TODOS",
-            Self::Evoker => "EVOKER",
-            Self::Windows => "VENTANAS",
-            Self::Custom => "PROPIOS",
-            Self::Niri => "NIRI",
-        }
-    }
-}
-
-/// Origin of a row in the unified keybind list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BindSource {
-    Builtin(usize),
-    Custom(usize),
-    Discovered(usize),
-}
-
-/// One display row resolved after filtering by category and search query.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BindRow {
-    pub source: BindSource,
-    pub tag: &'static str,
-    pub label: String,
-    pub action: String,
-    pub key: String,
-}
+mod catalog;
+pub use self::catalog::*;
 
 /// Which text input currently owns keyboard focus inside `evoker:keybinds`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +120,7 @@ pub struct KeybindsState {
     selected: usize,
     scroll: usize,
     edit: EditTarget,
+    editing_source: Option<BindSource>,
     hovered: Option<KeybindsHit>,
     banner: Option<KeybindsBanner>,
 }
@@ -202,6 +137,7 @@ impl KeybindsState {
             selected: 0,
             scroll: 0,
             edit: EditTarget::None,
+            editing_source: None,
             hovered: None,
             banner: None,
         }
@@ -284,143 +220,6 @@ impl KeybindsState {
         }
         self.hovered = hit;
         true
-    }
-
-    #[must_use]
-    pub fn builtin_key(&self, idx: usize) -> &str {
-        match idx {
-            0 => &self.draft.bind_launcher,
-            1 => &self.draft.bind_quick_panel,
-            2 => &self.draft.bind_settings,
-            3 => &self.draft.bind_gallery,
-            4 => &self.draft.bind_lock,
-            5 => &self.draft.bind_capture,
-            6 => &self.draft.bind_power,
-            7 => &self.draft.bind_apps,
-            8 => &self.draft.bind_close_window,
-            9 => &self.draft.bind_toggle_floating,
-            10 => &self.draft.bind_fullscreen,
-            11 => &self.draft.bind_overview,
-            12 => &self.draft.bind_terminal,
-            13 => &self.draft.bind_column_width,
-            14 => &self.draft.bind_workspace_up,
-            15 => &self.draft.bind_workspace_down,
-            _ => "",
-        }
-    }
-
-    fn builtin_key_mut(&mut self, idx: usize) -> Option<&mut String> {
-        match idx {
-            0 => Some(&mut self.draft.bind_launcher),
-            1 => Some(&mut self.draft.bind_quick_panel),
-            2 => Some(&mut self.draft.bind_settings),
-            3 => Some(&mut self.draft.bind_gallery),
-            4 => Some(&mut self.draft.bind_lock),
-            5 => Some(&mut self.draft.bind_capture),
-            6 => Some(&mut self.draft.bind_power),
-            7 => Some(&mut self.draft.bind_apps),
-            8 => Some(&mut self.draft.bind_close_window),
-            9 => Some(&mut self.draft.bind_toggle_floating),
-            10 => Some(&mut self.draft.bind_fullscreen),
-            11 => Some(&mut self.draft.bind_overview),
-            12 => Some(&mut self.draft.bind_terminal),
-            13 => Some(&mut self.draft.bind_column_width),
-            14 => Some(&mut self.draft.bind_workspace_up),
-            15 => Some(&mut self.draft.bind_workspace_down),
-            _ => None,
-        }
-    }
-
-    /// Resolves ALL keybinds matching the active category & search filter.
-    #[must_use]
-    pub fn visible_rows(&self) -> Vec<BindRow> {
-        let mut rows =
-            Vec::with_capacity(16 + self.draft.custom_binds.len() + self.discovered.len());
-
-        // 1. Custom user binds (always first in Custom/All so user creations are front-and-center)
-        if matches!(self.category, BindCategory::All | BindCategory::Custom) {
-            for (i, cb) in self.draft.custom_binds.iter().enumerate() {
-                rows.push(BindRow {
-                    source: BindSource::Custom(i),
-                    tag: "PROPIO",
-                    label: cb.label.clone(),
-                    action: cb.action.clone(),
-                    key: cb.key.clone(),
-                });
-            }
-        }
-
-        // 2. Built-in 16 core shortcuts (8 Evoker Shell + 8 Niri Windows/Workspaces)
-        for (i, (label, action, is_evoker)) in BUILTIN_META.iter().enumerate() {
-            let show = match self.category {
-                BindCategory::All => true,
-                BindCategory::Evoker => *is_evoker,
-                BindCategory::Windows => !*is_evoker,
-                BindCategory::Custom | BindCategory::Niri => false,
-            };
-            if show {
-                rows.push(BindRow {
-                    source: BindSource::Builtin(i),
-                    tag: if *is_evoker { "EVOKER" } else { "VENTANA" },
-                    label: (*label).to_owned(),
-                    action: (*action).to_owned(),
-                    key: self.builtin_key(i).to_owned(),
-                });
-            }
-        }
-
-        // 3. ALL discovered binds from ~/.config/niri/config.kdl & included .kdl files
-        if matches!(
-            self.category,
-            BindCategory::All | BindCategory::Niri | BindCategory::Evoker | BindCategory::Windows
-        ) {
-            for (i, d) in self.discovered.iter().enumerate() {
-                let is_evoker_src = d.source == "Evoker";
-                let cat_ok = match self.category {
-                    BindCategory::All | BindCategory::Niri => true,
-                    BindCategory::Evoker => is_evoker_src,
-                    BindCategory::Windows => !is_evoker_src,
-                    BindCategory::Custom => false,
-                };
-                if !cat_ok {
-                    continue;
-                }
-                // Avoid showing an exact duplicate already overridden in custom_binds
-                let overridden = self.draft.custom_binds.iter().any(|c| {
-                    c.key.eq_ignore_ascii_case(&d.key) && c.action.trim() == d.action.trim()
-                });
-                if overridden {
-                    continue;
-                }
-                rows.push(BindRow {
-                    source: BindSource::Discovered(i),
-                    tag: if is_evoker_src { "EVK-KDL" } else { "NIRI" },
-                    label: d.label.clone(),
-                    action: d.action.clone(),
-                    key: d.key.clone(),
-                });
-            }
-        }
-
-        let needle = self.search.trim().to_ascii_lowercase();
-        if !needle.is_empty() {
-            rows.retain(|r| {
-                r.key.to_ascii_lowercase().contains(&needle)
-                    || r.label.to_ascii_lowercase().contains(&needle)
-                    || r.action.to_ascii_lowercase().contains(&needle)
-                    || r.tag.to_ascii_lowercase().contains(&needle)
-            });
-        }
-        rows
-    }
-
-    #[must_use]
-    pub fn selected_row(&self, rows: &[BindRow]) -> Option<BindRow> {
-        if rows.is_empty() {
-            None
-        } else {
-            rows.get(self.selected.min(rows.len() - 1)).cloned()
-        }
     }
 
     fn clamp_selection(&mut self, len: usize) {
@@ -507,6 +306,7 @@ impl KeybindsState {
 
     pub fn start_search(&mut self) -> KeybindsOutcome {
         self.edit = EditTarget::Search;
+        self.editing_source = None;
         self.banner = None;
         KeybindsOutcome::Redraw
     }
@@ -532,6 +332,7 @@ impl KeybindsState {
         }
         self.clamp_selection(rows.len());
         self.edit = EditTarget::Key;
+        self.editing_source = Some(BindSource::Custom(new_idx));
         self.set_status("Edita Tecla, Nombre y Comando (Tab cambia de campo, Ctrl+S guarda)");
         KeybindsOutcome::Redraw
     }
@@ -543,6 +344,7 @@ impl KeybindsState {
         }
         self.draft.custom_binds.remove(custom_idx);
         self.edit = EditTarget::None;
+        self.editing_source = None;
         let len = self.visible_rows().len();
         self.clamp_selection(len);
         self.set_status("Atajo personalizado eliminado (pulsa GUARDAR Y APLICAR)");
@@ -556,13 +358,15 @@ impl KeybindsState {
             return KeybindsOutcome::None;
         };
         match row.source {
-            BindSource::Builtin(_) => {
+            BindSource::Builtin(bi) => {
                 self.edit = EditTarget::Key;
+                self.editing_source = Some(BindSource::Builtin(bi));
                 self.banner = None;
                 KeybindsOutcome::Redraw
             }
-            BindSource::Custom(_) => {
+            BindSource::Custom(ci) => {
                 self.edit = target;
+                self.editing_source = Some(BindSource::Custom(ci));
                 self.banner = None;
                 KeybindsOutcome::Redraw
             }
@@ -574,6 +378,9 @@ impl KeybindsState {
                         action: d.action,
                     });
                     let new_ci = self.draft.custom_binds.len() - 1;
+                    if !matches!(self.category, BindCategory::All | BindCategory::Custom) {
+                        self.category = BindCategory::All;
+                    }
                     let new_rows = self.visible_rows();
                     if let Some(pos) = new_rows
                         .iter()
@@ -583,6 +390,7 @@ impl KeybindsState {
                         self.clamp_selection(new_rows.len());
                     }
                     self.edit = target;
+                    self.editing_source = Some(BindSource::Custom(new_ci));
                     self.set_status(
                         "Atajo copiado a PROPIOS para editarlo y sobrescribirlo en Niri",
                     );
@@ -599,6 +407,7 @@ impl KeybindsState {
             EditTarget::None => self.begin_edit_field(EditTarget::Key),
             EditTarget::Search | EditTarget::Key | EditTarget::Label | EditTarget::Action => {
                 self.edit = EditTarget::None;
+                self.editing_source = None;
                 KeybindsOutcome::Redraw
             }
         }
@@ -615,18 +424,16 @@ impl KeybindsState {
             }
             EditTarget::Search => {
                 self.edit = EditTarget::None;
+                self.editing_source = None;
                 KeybindsOutcome::Redraw
             }
             EditTarget::Key => {
-                let rows = self.visible_rows();
-                if matches!(
-                    self.selected_row(&rows).map(|r| r.source),
-                    Some(BindSource::Custom(_))
-                ) {
+                if matches!(self.editing_source, Some(BindSource::Custom(_))) {
                     self.edit = EditTarget::Label;
                     KeybindsOutcome::Redraw
                 } else {
                     self.edit = EditTarget::None;
+                    self.editing_source = None;
                     KeybindsOutcome::Redraw
                 }
             }
@@ -644,6 +451,7 @@ impl KeybindsState {
     pub fn press_escape(&mut self) -> KeybindsOutcome {
         if self.is_editing() {
             self.edit = EditTarget::None;
+            self.editing_source = None;
             KeybindsOutcome::Redraw
         } else if !self.search.is_empty() {
             self.search.clear();
@@ -657,6 +465,7 @@ impl KeybindsState {
 
     pub fn press_save(&mut self) -> KeybindsOutcome {
         self.edit = EditTarget::None;
+        self.editing_source = None;
         KeybindsOutcome::SaveApply
     }
 
@@ -665,9 +474,11 @@ impl KeybindsState {
             EditTarget::None => None,
             EditTarget::Search => Some(&mut self.search),
             EditTarget::Key | EditTarget::Label | EditTarget::Action => {
-                let rows = self.visible_rows();
-                let row = self.selected_row(&rows)?;
-                match (row.source, self.edit) {
+                let source = self.editing_source.or_else(|| {
+                    let rows = self.visible_rows();
+                    self.selected_row(&rows).map(|r| r.source)
+                })?;
+                match (source, self.edit) {
                     (BindSource::Builtin(bi), EditTarget::Key) => self.builtin_key_mut(bi),
                     (BindSource::Custom(ci), EditTarget::Key) => {
                         self.draft.custom_binds.get_mut(ci).map(|c| &mut c.key)

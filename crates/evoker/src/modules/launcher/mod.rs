@@ -1,10 +1,10 @@
 //! Compact ephemeral launcher (`evoker:launcher`, `460x352 px`) with `APPS`, `ASCII`, and `CLIP`
 //! tabs, UTF-8 safe query editing (`ñ`/accents), and 100 % opaque TUI rendering (`r = 0`, `1 px` borders).
 
+use crate::render::Pixmap;
 use evoker_core::ipc::{IpcRequest, LauncherTab};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{
     ChipColors, TextEngine, draw_chip_label_scaled, draw_text_in_band, fill_rect,

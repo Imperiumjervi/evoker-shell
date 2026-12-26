@@ -146,7 +146,7 @@ pub fn draw_notes_widget(
         text,
         palette,
         scale,
-        "[ NOTAS ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetNotesTitle),
         Some(&count_badge),
         state.focused,
     );

@@ -54,7 +54,7 @@ pub fn draw_media_popup(
         border_i.saturating_add(pad_i),
         border_i,
         header_h,
-        "[ NOW PLAYING ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MediaTitle),
         palette.accent1,
     );
 
@@ -69,7 +69,7 @@ pub fn draw_media_popup(
         }
         None => "VACÍO".to_owned(),
     };
-    let tag_w = i32::try_from(text_engine.shape_line(&right_tag).width_px).unwrap_or(0);
+    let tag_w = i32::try_from(text_engine.measure_line_width(&right_tag)).unwrap_or(0);
     let tag_x = i32::try_from(width)
         .unwrap_or(0)
         .saturating_sub(border_i)
@@ -140,7 +140,7 @@ pub fn draw_media_popup(
         blit_cover_centered(pixmap, content_x, content_top, cover_box, cover);
     } else {
         let note_label = "[ NO ART ]";
-        let note_w = i32::try_from(text_engine.shape_line(note_label).width_px).unwrap_or(0);
+        let note_w = i32::try_from(text_engine.measure_line_width(note_label)).unwrap_or(0);
         let note_x = content_x
             .saturating_add((i32::try_from(cover_box).unwrap_or(0).saturating_sub(note_w)) / 2);
         let _ = draw_text_in_band(
@@ -236,8 +236,8 @@ pub fn draw_media_popup(
         .length_us
         .filter(|&l| l > 0)
         .map_or_else(|| "--:--".to_owned(), format_duration_mmss);
-    let pos_w = i32::try_from(text_engine.shape_line(&pos_text).width_px).unwrap_or(34);
-    let len_w = i32::try_from(text_engine.shape_line(&len_text).width_px).unwrap_or(34);
+    let pos_w = i32::try_from(text_engine.measure_line_width(&pos_text)).unwrap_or(34);
+    let len_w = i32::try_from(text_engine.measure_line_width(&len_text)).unwrap_or(34);
 
     let _ = draw_text_in_band(
         pixmap,
@@ -335,15 +335,24 @@ pub fn draw_media_popup(
     let underline_h = px_u32(scale, 2.0, 2).min(btn_h);
 
     let play_label = if player.status == PlaybackStatus::Playing {
-        "|| PAUSA"
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MediaPause)
     } else {
-        "> PLAY"
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MediaPlay)
     };
     let buttons = [
-        (MediaControl::Prev, "<< PREV"),
+        (
+            MediaControl::Prev,
+            evoker_core::i18n::tr(evoker_core::i18n::TextKey::MediaPrev),
+        ),
         (MediaControl::PlayPause, play_label),
-        (MediaControl::Next, "NEXT >>"),
-        (MediaControl::Lyrics, "LETRAS"),
+        (
+            MediaControl::Next,
+            evoker_core::i18n::tr(evoker_core::i18n::TextKey::MediaNext),
+        ),
+        (
+            MediaControl::Lyrics,
+            evoker_core::i18n::tr(evoker_core::i18n::TextKey::LyricsLabel),
+        ),
     ];
 
     let mut cur_x = content_x;
@@ -370,7 +379,7 @@ pub fn draw_media_popup(
             fill_rect(pixmap, cur_x, under_y, btn_w, underline_h, palette.accent1);
         }
 
-        let lbl_w = i32::try_from(text_engine.shape_line(label).width_px).unwrap_or(0);
+        let lbl_w = i32::try_from(text_engine.measure_line_width(label)).unwrap_or(0);
         let lbl_x = cur_x
             .saturating_add((i32::try_from(btn_w).unwrap_or(0).saturating_sub(lbl_w)) / 2)
             .max(cur_x.saturating_add(border_i));
@@ -429,24 +438,46 @@ pub(super) fn draw_footer(
     );
 }
 
-pub(super) fn blit_cover_centered(
+/// Blits `cover` into a strictly square `box_px × box_px` target at `(box_x, box_y)` using
+/// centered aspect-fill (`cover`) cropping and bilinear filtering (zero aspect distortion).
+pub(crate) fn blit_cover_centered(
     pixmap: &mut Pixmap,
     box_x: i32,
     box_y: i32,
     box_px: u32,
     cover: &CoverImage,
 ) {
+    if box_px == 0 || cover.width == 0 || cover.height == 0 {
+        return;
+    }
     let dst_w = pixmap.width();
     let dst_h = pixmap.height();
-    let dst = pixmap.data_mut();
+    let dst_pixels = pixmap.pixels_mut();
 
-    let draw_w = cover.width.min(box_px);
-    let draw_h = cover.height.min(box_px);
-    let off_x = box_x.saturating_add(i32::try_from(box_px.saturating_sub(draw_w) / 2).unwrap_or(0));
-    let off_y = box_y.saturating_add(i32::try_from(box_px.saturating_sub(draw_h) / 2).unwrap_or(0));
+    let src_w = cover.width as usize;
+    let src_h = cover.height as usize;
+    let crop_side = src_w.min(src_h) as f32;
+    let crop_x0 = (src_w as f32 - crop_side) * 0.5;
+    let crop_y0 = (src_h as f32 - crop_side) * 0.5;
+    let max_sx = src_w.saturating_sub(1);
+    let max_sy = src_h.saturating_sub(1);
+    let inv_box = crop_side / (box_px as f32);
 
-    for sy in 0..draw_h {
-        let dy = off_y.saturating_add(i32::try_from(sy).unwrap_or(0));
+    let sample_rgba = |x: usize, y: usize| -> [f32; 4] {
+        let idx = (y * src_w + x) * 4;
+        if idx + 3 >= cover.premul_rgba.len() {
+            return [0.0; 4];
+        }
+        [
+            f32::from(cover.premul_rgba[idx]),
+            f32::from(cover.premul_rgba[idx + 1]),
+            f32::from(cover.premul_rgba[idx + 2]),
+            f32::from(cover.premul_rgba[idx + 3]),
+        ]
+    };
+
+    for sy in 0..box_px {
+        let dy = box_y.saturating_add(i32::try_from(sy).unwrap_or(0));
         if dy < 0 {
             continue;
         }
@@ -456,8 +487,14 @@ pub(super) fn blit_cover_centered(
         if dy_u >= dst_h {
             break;
         }
-        for sx in 0..draw_w {
-            let dx = off_x.saturating_add(i32::try_from(sx).unwrap_or(0));
+        let fy = (crop_y0 + (sy as f32 + 0.5) * inv_box - 0.5).clamp(0.0, max_sy as f32);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let y0 = (fy.floor() as usize).min(max_sy);
+        let y1 = (y0 + 1).min(max_sy);
+        let ty = fy - (y0 as f32);
+
+        for sx in 0..box_px {
+            let dx = box_x.saturating_add(i32::try_from(sx).unwrap_or(0));
             if dx < 0 {
                 continue;
             }
@@ -467,28 +504,41 @@ pub(super) fn blit_cover_centered(
             if dx_u >= dst_w {
                 break;
             }
-            let src_idx = ((sy as usize) * (cover.width as usize) + (sx as usize)) * 4;
-            let dst_idx = ((dy_u as usize) * (dst_w as usize) + (dx_u as usize)) * 4;
-            if src_idx + 3 >= cover.premul_rgba.len() || dst_idx + 3 >= dst.len() {
-                continue;
-            }
-            let sr = u16::from(cover.premul_rgba[src_idx]);
-            let sg = u16::from(cover.premul_rgba[src_idx + 1]);
-            let sb = u16::from(cover.premul_rgba[src_idx + 2]);
-            let sa = u16::from(cover.premul_rgba[src_idx + 3]);
-            let inv_a = 255u16.saturating_sub(sa);
+            let fx = (crop_x0 + (sx as f32 + 0.5) * inv_box - 0.5).clamp(0.0, max_sx as f32);
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let x0 = (fx.floor() as usize).min(max_sx);
+            let x1 = (x0 + 1).min(max_sx);
+            let tx = fx - (x0 as f32);
 
+            let c00 = sample_rgba(x0, y0);
+            let c10 = sample_rgba(x1, y0);
+            let c01 = sample_rgba(x0, y1);
+            let c11 = sample_rgba(x1, y1);
+            let mut ch = [0u16; 4];
+            for i in 0..4 {
+                let top = c00[i] + (c10[i] - c00[i]) * tx;
+                let bot = c01[i] + (c11[i] - c01[i]) * tx;
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                {
+                    ch[i] = (top + (bot - top) * ty).round().clamp(0.0, 255.0) as u16;
+                }
+            }
+
+            let dst_idx = (dy_u as usize) * (dst_w as usize) + (dx_u as usize);
+            let Some(slot) = dst_pixels.get_mut(dst_idx) else {
+                continue;
+            };
+            let inv_a = 255u16.saturating_sub(ch[3]);
             // Porter-Duff source-over onto opaque destination; result alpha stays 255.
-            dst[dst_idx] =
-                u8::try_from((sr + (u16::from(dst[dst_idx]) * inv_a + 127) / 255).min(255))
-                    .unwrap_or(255);
-            dst[dst_idx + 1] =
-                u8::try_from((sg + (u16::from(dst[dst_idx + 1]) * inv_a + 127) / 255).min(255))
-                    .unwrap_or(255);
-            dst[dst_idx + 2] =
-                u8::try_from((sb + (u16::from(dst[dst_idx + 2]) * inv_a + 127) / 255).min(255))
-                    .unwrap_or(255);
-            dst[dst_idx + 3] = 255;
+            let r = u8::try_from((ch[0] + (u16::from(slot.red()) * inv_a + 127) / 255).min(255))
+                .unwrap_or(255);
+            let g = u8::try_from((ch[1] + (u16::from(slot.green()) * inv_a + 127) / 255).min(255))
+                .unwrap_or(255);
+            let b = u8::try_from((ch[2] + (u16::from(slot.blue()) * inv_a + 127) / 255).min(255))
+                .unwrap_or(255);
+            if let Some(px) = crate::render::PremultipliedColorU8::from_rgba(r, g, b, 255) {
+                *slot = px;
+            }
         }
     }
 }

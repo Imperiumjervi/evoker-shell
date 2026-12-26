@@ -5,13 +5,14 @@ use evoker_core::config::{
     EFFECTS_BLUR_NOISE_MAX_PCT, EFFECTS_BLUR_NOISE_MIN_PCT, EFFECTS_BLUR_SATURATION_MAX_PCT,
     EFFECTS_BLUR_SATURATION_MIN_PCT, EFFECTS_BLUR_SATURATION_STEP_PCT, EFFECTS_OPACITY_MAX_PCT,
     EFFECTS_OPACITY_MIN_PCT, EFFECTS_OPACITY_STEP_PCT, EffectsConfig, LIVE_FPS_MAX, LIVE_FPS_MIN,
-    LIVE_FPS_STEP, LIVE_SCALE_PCT_MAX, LIVE_SCALE_PCT_MIN, LIVE_SCALE_PCT_STEP, WallpaperConfig,
+    LIVE_FPS_STEP, LIVE_SCALE_PCT_MAX, LIVE_SCALE_PCT_MIN, LIVE_SCALE_PCT_STEP, LiveBackend,
+    LivePauseMode, WallpaperConfig,
 };
 
 use super::*;
 
-/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 3 live wallpaper controls).
-pub(super) const EFFECTS_ROW_COUNT: usize = 11;
+/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 5 live wallpaper).
+pub(super) const EFFECTS_ROW_COUNT: usize = 13;
 
 fn step_u8_by(val: u8, dir: i32, step: u8, min: u8, max: u8) -> u8 {
     if dir > 0 {
@@ -32,6 +33,22 @@ fn live_scale_label(pct: u8) -> String {
         ..=55 => format!("{pct}% ({})", tr_settings(SettingsKey::QualEco)),
         56..=85 => format!("{pct}% ({})", tr_settings(SettingsKey::QualBalanced)),
         _ => format!("{pct}% ({})", tr_settings(SettingsKey::QualNative)),
+    }
+}
+
+fn live_pause_label(mode: LivePauseMode) -> &'static str {
+    match mode {
+        LivePauseMode::Never => tr_settings(SettingsKey::LivePauseNever),
+        LivePauseMode::MaximizedOrFullscreen => tr_settings(SettingsKey::LivePauseMaximized),
+        LivePauseMode::AnyWindow => tr_settings(SettingsKey::LivePauseAnyWindow),
+    }
+}
+
+fn live_backend_label(backend: LiveBackend) -> &'static str {
+    match backend {
+        LiveBackend::Auto => tr_settings(SettingsKey::LiveBackendAuto),
+        LiveBackend::Mpvpaper => tr_settings(SettingsKey::LiveBackendMpvpaper),
+        LiveBackend::Builtin => tr_settings(SettingsKey::LiveBackendBuiltin),
     }
 }
 
@@ -56,6 +73,14 @@ pub(super) fn activate_effects_row(
         }
         8 => {
             wallpaper.live_enabled = !wallpaper.live_enabled;
+            SettingsOutcome::Redraw
+        }
+        11 => {
+            wallpaper.live_pause_mode = wallpaper.live_pause_mode.next();
+            SettingsOutcome::Redraw
+        }
+        12 => {
+            wallpaper.live_backend = wallpaper.live_backend.next();
             SettingsOutcome::Redraw
         }
         _ => SettingsOutcome::None,
@@ -158,6 +183,22 @@ pub(super) fn step_effects_row(
             wallpaper.live_scale_pct = next;
             (true, changed)
         }
+        11 => {
+            wallpaper.live_pause_mode = if dir >= 0 {
+                wallpaper.live_pause_mode.next()
+            } else {
+                wallpaper.live_pause_mode.prev()
+            };
+            (true, true)
+        }
+        12 => {
+            wallpaper.live_backend = if dir >= 0 {
+                wallpaper.live_backend.next()
+            } else {
+                wallpaper.live_backend.prev()
+            };
+            (true, true)
+        }
         _ => (false, false),
     }
 }
@@ -177,7 +218,7 @@ pub(super) fn draw_effects_tab(
     row_step: i32,
     section_h: u32,
     gap_i: i32,
-) {
+) -> i32 {
     let mut y = start_y;
 
     let bars_op = format!("{}%", draft.effects.bars_opacity);
@@ -345,13 +386,47 @@ pub(super) fn draw_effects_tab(
     );
     y = y.saturating_add(row_step);
 
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        11,
+        y,
+        tr_settings(SettingsKey::EffLivePause),
+        live_pause_label(draft.wallpaper.live_pause_mode),
+        sel == 11,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        12,
+        y,
+        tr_settings(SettingsKey::EffLiveBackend),
+        live_backend_label(draft.wallpaper.live_backend),
+        sel == 12,
+        hov,
+    );
+    y = y.saturating_add(row_step).saturating_add(gap_i);
+
+    let note = truncate_for_width(
+        text_engine,
+        tr_settings(SettingsKey::EffLiveNote),
+        ctx.content_w,
+    );
     let _ = draw_text_in_band(
         pixmap,
         text_engine,
         ctx.content_x,
         y,
         section_h,
-        tr_settings(SettingsKey::EffLiveNote),
+        &note,
         palette.muted,
     );
+    y.saturating_add(i32::try_from(section_h).unwrap_or(17))
 }

@@ -97,6 +97,24 @@ pub fn parse_release_json(raw: &[u8]) -> Result<ReleaseInfo, String> {
         .map_err(|err| format!("respuesta JSON inválida de GitHub Releases: {err}"))
 }
 
+const RELEASE_DOWNLOAD_PREFIX: &str =
+    "https://github.com/Imperiumjervi/evoker-shell/releases/download/";
+
+fn is_single_segment_filename(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+        && name != "."
+        && name != ".."
+        && !name.contains("..")
+}
+
+fn is_pinned_release_url(url: &str) -> bool {
+    url.starts_with(RELEASE_DOWNLOAD_PREFIX)
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 /// Selects the portable Linux tarball and `SHA256SUMS.txt` asset for `arch` (e.g. `x86_64`).
 #[must_use]
 pub fn select_release_assets<'a>(
@@ -107,15 +125,21 @@ pub fn select_release_assets<'a>(
     let archive = release
         .assets
         .iter()
-        .find(|a| a.name == expected_archive)
+        .find(|a| a.name == expected_archive && is_single_segment_filename(&a.name))
         .or_else(|| {
             let suffix = format!("-linux-{arch}.tar.gz");
-            release
-                .assets
-                .iter()
-                .find(|a| a.name.starts_with("evoker-") && a.name.ends_with(&suffix))
+            release.assets.iter().find(|a| {
+                a.name.starts_with("evoker-")
+                    && a.name.ends_with(&suffix)
+                    && is_single_segment_filename(&a.name)
+            })
         })?;
     let checksums = release.assets.iter().find(|a| a.name == "SHA256SUMS.txt")?;
+    if !is_pinned_release_url(&archive.browser_download_url)
+        || !is_pinned_release_url(&checksums.browser_download_url)
+    {
+        return None;
+    }
     Some(SelectedAssets {
         archive_name: &archive.name,
         archive_url: &archive.browser_download_url,
@@ -232,7 +256,14 @@ pub fn run_update(args: UpdateArgs, stdout: &mut dyn io::Write, stderr: &mut dyn
         return 1;
     }
 
-    if !args.assume_yes && stdin_is_tty() {
+    if !args.assume_yes {
+        if !stdin_is_tty() {
+            let _ = writeln!(
+                stderr,
+                "evoker: stdin no es una TTY; pasa `--yes` para confirmar la actualización en scripts."
+            );
+            return 1;
+        }
         let _ = write!(
             stdout,
             "¿Actualizar `{}` a {}? [s/N]: ",
@@ -308,7 +339,7 @@ fn download_verify_and_install(
     fs::create_dir_all(&extract_dir)
         .map_err(|err| format!("no se pudo crear directorio de extracción: {err}"))?;
     let tar_status = Command::new(&tar_bin)
-        .args(["-xzf"])
+        .args(["--no-same-owner", "--no-same-permissions", "-xzf"])
         .arg(&archive_path)
         .arg("-C")
         .arg(&extract_dir)
@@ -340,11 +371,23 @@ fn create_update_temp_dir(env_snap: &CliEnv) -> Result<PathBuf, String> {
         .resolve_paths()
         .map(|p| p.cache_dir)
         .unwrap_or_else(env::temp_dir);
+    fs::create_dir_all(&base).map_err(|err| {
+        format!(
+            "no se pudo crear directorio base `{}`: {err}",
+            base.display()
+        )
+    })?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let dir = base.join(format!("update-{}-{nanos}", process::id()));
-    fs::create_dir_all(&dir).map_err(|err| {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(&dir).map_err(|err| {
         format!(
             "no se pudo crear directorio temporal `{}`: {err}",
             dir.display()
@@ -371,23 +414,41 @@ fn compute_sha256(sha_bin: &Path, file_path: &Path) -> Result<String, String> {
     Ok(hash)
 }
 
+fn is_safe_extracted_regular_file(root_canon: &Path, candidate: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(candidate) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    fs::canonicalize(candidate).is_ok_and(|canon| canon.starts_with(root_canon))
+}
+
 fn find_extracted_evoker_binary(root: &Path) -> Result<PathBuf, String> {
+    let root_canon = fs::canonicalize(root)
+        .map_err(|err| format!("no se pudo canonicalizar directorio de extracción: {err}"))?;
     let direct = root.join("evoker");
-    if direct.is_file() {
+    if is_safe_extracted_regular_file(&root_canon, &direct) {
         return Ok(direct);
     }
     if let Ok(entries) = fs::read_dir(root) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_dir() {
                 let nested = path.join("evoker");
-                if nested.is_file() {
+                if is_safe_extracted_regular_file(&root_canon, &nested) {
                     return Ok(nested);
                 }
             }
         }
     }
-    Err("el archivo descargado no contiene un binario `evoker`".to_owned())
+    Err(
+        "el archivo descargado no contiene un binario regular `evoker` dentro del paquete"
+            .to_owned(),
+    )
 }
 
 fn resolve_install_target(home: Option<&Path>) -> Result<PathBuf, String> {
@@ -524,11 +585,11 @@ mod tests {
             "assets": [
                 {
                     "name": "evoker-v0.2.3-linux-x86_64.tar.gz",
-                    "browser_download_url": "https://example.invalid/evoker-v0.2.3-linux-x86_64.tar.gz"
+                    "browser_download_url": "https://github.com/Imperiumjervi/evoker-shell/releases/download/v0.2.3/evoker-v0.2.3-linux-x86_64.tar.gz"
                 },
                 {
                     "name": "SHA256SUMS.txt",
-                    "browser_download_url": "https://example.invalid/SHA256SUMS.txt"
+                    "browser_download_url": "https://github.com/Imperiumjervi/evoker-shell/releases/download/v0.2.3/SHA256SUMS.txt"
                 }
             ]
         }"#;
@@ -537,6 +598,39 @@ mod tests {
             .ok_or_else(|| "missing x86_64 assets".to_owned())?;
         assert_eq!(assets.archive_name, "evoker-v0.2.3-linux-x86_64.tar.gz");
         assert!(select_release_assets(&release, "aarch64").is_none());
+
+        // Reject unpinned URLs and path traversal archive names.
+        let hostile_url = br#"{
+            "tag_name": "v0.2.3",
+            "html_url": "https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.2.3",
+            "assets": [
+                {
+                    "name": "evoker-v0.2.3-linux-x86_64.tar.gz",
+                    "browser_download_url": "https://evil.example/evoker-v0.2.3-linux-x86_64.tar.gz"
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/Imperiumjervi/evoker-shell/releases/download/v0.2.3/SHA256SUMS.txt"
+                }
+            ]
+        }"#;
+        assert!(select_release_assets(&parse_release_json(hostile_url)?, "x86_64").is_none());
+
+        let traversal = br#"{
+            "tag_name": "v0.2.3",
+            "html_url": "https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.2.3",
+            "assets": [
+                {
+                    "name": "evoker-../../evil-linux-x86_64.tar.gz",
+                    "browser_download_url": "https://github.com/Imperiumjervi/evoker-shell/releases/download/v0.2.3/evoker-v0.2.3-linux-x86_64.tar.gz"
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/Imperiumjervi/evoker-shell/releases/download/v0.2.3/SHA256SUMS.txt"
+                }
+            ]
+        }"#;
+        assert!(select_release_assets(&parse_release_json(traversal)?, "x86_64").is_none());
 
         let sums = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  evoker-v0.2.3-linux-x86_64.tar.gz\n";
         assert_eq!(
@@ -553,6 +647,29 @@ mod tests {
         assert!(is_affirmative("s"));
         assert!(is_affirmative("Sí\n"));
         assert!(!is_affirmative("n"));
+        Ok(())
+    }
+
+    #[test]
+    fn find_extracted_binary_rejects_symlinks_and_accepts_regular_files() -> Result<(), String> {
+        use std::{fs, process};
+
+        let base = std::env::temp_dir().join(format!("evoker-upd-sym-{}", process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let extract = base.join("extract");
+        fs::create_dir_all(&extract).map_err(|e| e.to_string())?;
+        let outside = base.join("outside-bin");
+        fs::write(&outside, b"#!/bin/sh\n").map_err(|e| e.to_string())?;
+        std::os::unix::fs::symlink(&outside, extract.join("evoker")).map_err(|e| e.to_string())?;
+        assert!(
+            super::find_extracted_evoker_binary(&extract).is_err(),
+            "symlinked evoker binary must be rejected"
+        );
+        fs::remove_file(extract.join("evoker")).map_err(|e| e.to_string())?;
+        fs::write(extract.join("evoker"), b"regular-bin").map_err(|e| e.to_string())?;
+        let found = super::find_extracted_evoker_binary(&extract)?;
+        assert_eq!(found, extract.join("evoker"));
+        let _ = fs::remove_dir_all(&base);
         Ok(())
     }
 }

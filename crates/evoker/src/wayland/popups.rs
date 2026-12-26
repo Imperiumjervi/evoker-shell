@@ -8,6 +8,9 @@ impl WaylandState {
         let Some(ref mut popup) = self.calendar_popup else {
             return Ok(());
         };
+        if !popup.surface.redraw.is_dirty() {
+            return Ok(());
+        }
         let (line1, line2) = self.weather.popup_lines(&self.config.weather);
         let can_refresh = self.config.weather.enabled
             && !is_unset_location(self.config.weather.latitude, self.config.weather.longitude);
@@ -134,7 +137,7 @@ impl WaylandState {
     }
 
     pub(super) fn trigger_weather_fetch(&mut self, force: bool) {
-        let fallback_cache = HttpCache::new(PathBuf::from("/tmp/evoker-http-cache"));
+        let fallback_cache = HttpCache::disabled();
         let cache = self.http_cache.as_ref().unwrap_or(&fallback_cache);
         let plan = self.weather.plan_fetch(&self.config.weather, cache, force);
         if let WeatherFetchPlan::Fetch { url, cache_key } = plan {

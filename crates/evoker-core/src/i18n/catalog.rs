@@ -1,778 +1,298 @@
-//! Exhaustive compile-time string catalog for all 6 supported languages
-//! (`es`, `en`, `pt`, `fr`, `de`, `it`).
+//! Exhaustive compile-time 12-language string catalog backed by flat `[[&str; 12]; N]` tables.
 
 use super::ResolvedLang;
-use super::catalog_intl::tr_intl;
+use super::catalog_data_a::TEXT_TABLE_A;
+use super::catalog_data_b::TEXT_TABLE_B;
+use super::catalog_data_c::TEXT_TABLE_C;
 
-/// Typed UI translation keys. Every key has an explicit entry for all 6 languages.
+/// Typed UI translation keys. Every key has an explicit entry for all 12 languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
 pub enum TextKey {
-    // Settings header & tabs
-    SettingsTitle,
-    TabGeneral,
-    TabBars,
-    TabWidgets,
-    TabCapture,
-    TabIdle,
-    TabEffects,
-    TabSystem,
-    HintEditing,
-    HintModified,
-    HintDefault,
-    BtnSaveApply,
-    BtnDiscard,
-    BtnClose,
-    BannerSaved,
-    BannerDiscarded,
-    BannerPaletteRefreshed,
-
-    // Settings General rows
-    RowWallpaperDir,
-    RowPaletteMode,
-    RowPaletteScheme,
-    RowPaletteProfile,
-    RowRefreshPalette,
-    BtnRefreshPalette,
-    RowFontPrimary,
-    RowFontSize,
-    RowAnimations,
-    RowTerminal,
-    RowLockOnStartup,
-    RowLanguage,
-    RowThemedApps,
-    BtnOpenWindow,
-
-    // Palette / animation enum labels
-    ValAuto,
-    ValFixed,
-    ValLight,
-    ValDark,
-    ValVivid,
-    ValWide,
-    ValMonochrome,
-    ValShort,
-    ValOff,
-
-    // Quick Panel
-    QuickPanelTitle,
-    QuickDnd,
-    QuickCaffeine,
-    QuickTheme,
-    QuickNightLight,
-    QuickThemedApps,
-    QuickPowerProfile,
-    QuickOpen,
-    QuickPowerOff,
-    ProfileSaver,
-    ProfileBalanced,
-    ProfilePerformance,
-
-    // Themed Apps modal
-    AppsTitle,
-    AppsSubtitle,
-    AppsEnableAll,
-    AppsDisableAll,
-    AppsClose,
-    AppsActiveCounter,
-    AppsTileFastfetch,
-    AppsTileFastfetchLogo,
-    AppsTileNvim,
-    AppsTileRmpc,
-    AppsTileLazygit,
-    AppsTileYazi,
-    AppsTileBtop,
-    AppsTileTerminals,
-    AppsTileGtk,
-    AppsTileDesktop,
-
-    // Power Menu
-    PowerTitle,
-    PowerLock,
-    PowerLogout,
-    PowerSuspend,
-    PowerReboot,
-    PowerOff,
-    ConfirmLogout,
-    ConfirmReboot,
-    ConfirmPowerOff,
-
-    // Lockscreen
-    LockIdle,
-    LockTyping,
-    LockCapsLock,
-    LockAuthenticating,
-    LockIncorrect,
-    LockFaillock,
-
-    // Launcher & Gallery
-    EmptyMatches,
-    EmptyIpc,
-    EmptyClip,
+    SettingsTitle = 0,
+    TabGeneral = 1,
+    TabBars = 2,
+    TabWidgets = 3,
+    TabCapture = 4,
+    TabIdle = 5,
+    TabEffects = 6,
+    TabSystem = 7,
+    HintEditing = 8,
+    HintModified = 9,
+    HintDefault = 10,
+    BtnSaveApply = 11,
+    BtnDiscard = 12,
+    BtnClose = 13,
+    BannerSaved = 14,
+    BannerDiscarded = 15,
+    BannerPaletteRefreshed = 16,
+    RowWallpaperDir = 17,
+    RowPaletteMode = 18,
+    RowPaletteScheme = 19,
+    RowPaletteProfile = 20,
+    RowRefreshPalette = 21,
+    BtnRefreshPalette = 22,
+    RowFontPrimary = 23,
+    RowFontSize = 24,
+    RowAnimations = 25,
+    RowTerminal = 26,
+    RowLockOnStartup = 27,
+    RowLanguage = 28,
+    RowThemedApps = 29,
+    BtnOpenWindow = 30,
+    ValAuto = 31,
+    ValFixed = 32,
+    ValLight = 33,
+    ValDark = 34,
+    ValVivid = 35,
+    ValWide = 36,
+    ValMonochrome = 37,
+    ValShort = 38,
+    ValOff = 39,
+    QuickPanelTitle = 40,
+    QuickDnd = 41,
+    QuickCaffeine = 42,
+    QuickTheme = 43,
+    QuickNightLight = 44,
+    QuickThemedApps = 45,
+    QuickPowerProfile = 46,
+    QuickOpen = 47,
+    QuickPowerOff = 48,
+    ProfileSaver = 49,
+    ProfileBalanced = 50,
+    ProfilePerformance = 51,
+    AppsTitle = 52,
+    AppsSubtitle = 53,
+    AppsEnableAll = 54,
+    AppsDisableAll = 55,
+    AppsClose = 56,
+    AppsActiveCounter = 57,
+    AppsTileFastfetch = 58,
+    AppsTileFastfetchLogo = 59,
+    AppsTileNvim = 60,
+    AppsTileRmpc = 61,
+    AppsTileLazygit = 62,
+    AppsTileYazi = 63,
+    AppsTileBtop = 64,
+    AppsTileTerminals = 65,
+    AppsTileGtk = 66,
+    AppsTileDesktop = 67,
+    PowerTitle = 68,
+    PowerLock = 69,
+    PowerLogout = 70,
+    PowerSuspend = 71,
+    PowerReboot = 72,
+    PowerOff = 73,
+    ConfirmLogout = 74,
+    ConfirmReboot = 75,
+    ConfirmPowerOff = 76,
+    LockIdle = 77,
+    LockTyping = 78,
+    LockCapsLock = 79,
+    LockAuthenticating = 80,
+    LockIncorrect = 81,
+    LockFaillock = 82,
+    EmptyMatches = 83,
+    EmptyIpc = 84,
+    EmptyClip = 85,
+    CalendarTitle = 86,
+    Today = 87,
+    MonitorsTitle = 88,
+    MonitorsAlignHorizontal = 89,
+    KeybindsTitle = 90,
+    AppsTileObsidian = 91,
+    AppsTileBrowsers = 92,
+    AudioTitle = 93,
+    CalendarWeatherTitle = 94,
+    LyricsTitle = 95,
+    LyricsLabel = 96,
+    MediaTitle = 97,
+    MetricsTitle = 98,
+    TrayTitle = 99,
+    LockSessionTitle = 100,
+    WidgetNotesTitle = 101,
+    WidgetWeatherTitle = 102,
+    WidgetSystemTitle = 103,
+    WidgetClockTitle = 104,
+    WidgetClipboardTitle = 105,
+    WidgetMusicTitle = 106,
+    BannerIdleReloaded = 107,
+    BannerIdleStopped = 108,
+    BannerIdleNoBinary = 109,
+    BannerEffectsApplied = 110,
+    BannerEffectsInclude = 111,
+    BannerEffectsSaved = 112,
+    BannerSystemApplied = 113,
+    BannerSystemInclude = 114,
+    BannerSystemDisabled = 115,
+    WidgetLyricsTitle = 116,
+    MediaPrev = 117,
+    MediaPlay = 118,
+    MediaPause = 119,
+    MediaNext = 120,
+    MediaStopped = 121,
+    MediaNoPlayer = 122,
+    TabProfiles = 123,
+    GalleryEmpty = 124,
+    GalleryFilterAll = 125,
+    GalleryFilterImages = 126,
+    GalleryFilterGifs = 127,
+    GalleryFilterLive = 128,
+    GalleryFilterFav = 129,
 }
 
-macro_rules! l {
-    ($lang:expr, $es:expr, $en:expr, $pt:expr, $fr:expr, $de:expr, $it:expr) => {
-        match $lang {
-            ResolvedLang::Es => $es,
-            ResolvedLang::En => $en,
-            ResolvedLang::Pt => $pt,
-            ResolvedLang::Fr => $fr,
-            ResolvedLang::De => $de,
-            ResolvedLang::It => $it,
-            _ => "",
-        }
-    };
+impl TextKey {
+    /// Total number of `TextKey` variants.
+    pub const COUNT: usize = 130;
+
+    /// All `TextKey` variants in declaration order (used by exhaustive i18n tests).
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::SettingsTitle,
+        Self::TabGeneral,
+        Self::TabBars,
+        Self::TabWidgets,
+        Self::TabCapture,
+        Self::TabIdle,
+        Self::TabEffects,
+        Self::TabSystem,
+        Self::HintEditing,
+        Self::HintModified,
+        Self::HintDefault,
+        Self::BtnSaveApply,
+        Self::BtnDiscard,
+        Self::BtnClose,
+        Self::BannerSaved,
+        Self::BannerDiscarded,
+        Self::BannerPaletteRefreshed,
+        Self::RowWallpaperDir,
+        Self::RowPaletteMode,
+        Self::RowPaletteScheme,
+        Self::RowPaletteProfile,
+        Self::RowRefreshPalette,
+        Self::BtnRefreshPalette,
+        Self::RowFontPrimary,
+        Self::RowFontSize,
+        Self::RowAnimations,
+        Self::RowTerminal,
+        Self::RowLockOnStartup,
+        Self::RowLanguage,
+        Self::RowThemedApps,
+        Self::BtnOpenWindow,
+        Self::ValAuto,
+        Self::ValFixed,
+        Self::ValLight,
+        Self::ValDark,
+        Self::ValVivid,
+        Self::ValWide,
+        Self::ValMonochrome,
+        Self::ValShort,
+        Self::ValOff,
+        Self::QuickPanelTitle,
+        Self::QuickDnd,
+        Self::QuickCaffeine,
+        Self::QuickTheme,
+        Self::QuickNightLight,
+        Self::QuickThemedApps,
+        Self::QuickPowerProfile,
+        Self::QuickOpen,
+        Self::QuickPowerOff,
+        Self::ProfileSaver,
+        Self::ProfileBalanced,
+        Self::ProfilePerformance,
+        Self::AppsTitle,
+        Self::AppsSubtitle,
+        Self::AppsEnableAll,
+        Self::AppsDisableAll,
+        Self::AppsClose,
+        Self::AppsActiveCounter,
+        Self::AppsTileFastfetch,
+        Self::AppsTileFastfetchLogo,
+        Self::AppsTileNvim,
+        Self::AppsTileRmpc,
+        Self::AppsTileLazygit,
+        Self::AppsTileYazi,
+        Self::AppsTileBtop,
+        Self::AppsTileTerminals,
+        Self::AppsTileGtk,
+        Self::AppsTileDesktop,
+        Self::PowerTitle,
+        Self::PowerLock,
+        Self::PowerLogout,
+        Self::PowerSuspend,
+        Self::PowerReboot,
+        Self::PowerOff,
+        Self::ConfirmLogout,
+        Self::ConfirmReboot,
+        Self::ConfirmPowerOff,
+        Self::LockIdle,
+        Self::LockTyping,
+        Self::LockCapsLock,
+        Self::LockAuthenticating,
+        Self::LockIncorrect,
+        Self::LockFaillock,
+        Self::EmptyMatches,
+        Self::EmptyIpc,
+        Self::EmptyClip,
+        Self::CalendarTitle,
+        Self::Today,
+        Self::MonitorsTitle,
+        Self::MonitorsAlignHorizontal,
+        Self::KeybindsTitle,
+        Self::AppsTileObsidian,
+        Self::AppsTileBrowsers,
+        Self::AudioTitle,
+        Self::CalendarWeatherTitle,
+        Self::LyricsTitle,
+        Self::LyricsLabel,
+        Self::MediaTitle,
+        Self::MetricsTitle,
+        Self::TrayTitle,
+        Self::LockSessionTitle,
+        Self::WidgetNotesTitle,
+        Self::WidgetWeatherTitle,
+        Self::WidgetSystemTitle,
+        Self::WidgetClockTitle,
+        Self::WidgetClipboardTitle,
+        Self::WidgetMusicTitle,
+        Self::BannerIdleReloaded,
+        Self::BannerIdleStopped,
+        Self::BannerIdleNoBinary,
+        Self::BannerEffectsApplied,
+        Self::BannerEffectsInclude,
+        Self::BannerEffectsSaved,
+        Self::BannerSystemApplied,
+        Self::BannerSystemInclude,
+        Self::BannerSystemDisabled,
+        Self::WidgetLyricsTitle,
+        Self::MediaPrev,
+        Self::MediaPlay,
+        Self::MediaPause,
+        Self::MediaNext,
+        Self::MediaStopped,
+        Self::MediaNoPlayer,
+        Self::TabProfiles,
+        Self::GalleryEmpty,
+        Self::GalleryFilterAll,
+        Self::GalleryFilterImages,
+        Self::GalleryFilterGifs,
+        Self::GalleryFilterLive,
+        Self::GalleryFilterFav,
+    ];
 }
 
-/// Returns the static translation for `key` in `lang`.
+const _: () =
+    assert!(TEXT_TABLE_A.len() + TEXT_TABLE_B.len() + TEXT_TABLE_C.len() == TextKey::COUNT);
+
+/// Returns the static translation for `key` in `lang` (`O(1)` flat table lookup, zero `_ => ""`).
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub const fn tr_for(lang: ResolvedLang, key: TextKey) -> &'static str {
-    if !matches!(
-        lang,
-        ResolvedLang::Es
-            | ResolvedLang::En
-            | ResolvedLang::Pt
-            | ResolvedLang::Fr
-            | ResolvedLang::De
-            | ResolvedLang::It
-    ) {
-        return tr_intl(lang, key);
-    }
-    match key {
-        TextKey::SettingsTitle => l!(
-            lang,
-            "[ AJUSTES DE EVOKER SHELL ]",
-            "[ EVOKER SHELL SETTINGS ]",
-            "[ CONFIGURAÇÕES DO EVOKER SHELL ]",
-            "[ PARAMÈTRES D'EVOKER SHELL ]",
-            "[ EVOKER SHELL EINSTELLUNGEN ]",
-            "[ IMPOSTAZIONI DI EVOKER SHELL ]"
-        ),
-        TextKey::TabGeneral => l!(
-            lang,
-            "1:GENERAL",
-            "1:GENERAL",
-            "1:GERAL",
-            "1:GÉNÉRAL",
-            "1:ALLGEM.",
-            "1:GENERALE"
-        ),
-        TextKey::TabBars => l!(
-            lang,
-            "2:BARRAS",
-            "2:BARS",
-            "2:BARRAS",
-            "2:BARRES",
-            "2:LEISTEN",
-            "2:BARRE"
-        ),
-        TextKey::TabWidgets => l!(
-            lang,
-            "3:WIDGETS",
-            "3:WIDGETS",
-            "3:WIDGETS",
-            "3:WIDGETS",
-            "3:WIDGETS",
-            "3:WIDGET"
-        ),
-        TextKey::TabCapture => l!(
-            lang,
-            "4:CAPTURA",
-            "4:CAPTURE",
-            "4:CAPTURA",
-            "4:CAPTURE",
-            "4:AUFNAHME",
-            "4:CATTURA"
-        ),
-        TextKey::TabIdle => l!(
-            lang,
-            "5:ENERGÍA",
-            "5:POWER",
-            "5:ENERGIA",
-            "5:ÉNERGIE",
-            "5:ENERGIE",
-            "5:ENERGIA"
-        ),
-        TextKey::TabEffects => l!(
-            lang,
-            "6:EFECTOS",
-            "6:EFFECTS",
-            "6:EFEITOS",
-            "6:EFFETS",
-            "6:EFFEKTE",
-            "6:EFFETTI"
-        ),
-        TextKey::TabSystem => l!(
-            lang,
-            "7:SISTEMA",
-            "7:SYSTEM",
-            "7:SISTEMA",
-            "7:SYSTÈME",
-            "7:SYSTEM",
-            "7:SISTEMA"
-        ),
-        TextKey::HintEditing => l!(
-            lang,
-            "EDITANDO: ENTER/ESC",
-            "EDITING: ENTER/ESC",
-            "EDITANDO: ENTER/ESC",
-            "ÉDITION: ENTRÉE/ÉCHAP",
-            "BEARBEITEN: ENTER/ESC",
-            "MODIFICA: INVIO/ESC"
-        ),
-        TextKey::HintModified => l!(
-            lang,
-            "* MODIFICADO  CTRL+S",
-            "* MODIFIED  CTRL+S",
-            "* MODIFICADO  CTRL+S",
-            "* MODIFIÉ  CTRL+S",
-            "* GEÄNDERT  STRG+S",
-            "* MODIFICATO  CTRL+S"
-        ),
-        TextKey::HintDefault => l!(
-            lang,
-            "1-7 TABS  CTRL+S GUARDAR",
-            "1-7 TABS  CTRL+S SAVE",
-            "1-7 ABAS  CTRL+S SALVAR",
-            "1-7 ONGL.  CTRL+S ENREG.",
-            "1-7 TABS  STRG+S SPEICH.",
-            "1-7 SCHEDE  CTRL+S SALVA"
-        ),
-        TextKey::BtnSaveApply => l!(
-            lang,
-            "[GUARDAR Y APLICAR]",
-            "[SAVE & APPLY]",
-            "[SALVAR E APLICAR]",
-            "[ENREG. & APPLIQUER]",
-            "[SPEICHERN & ANW.]",
-            "[SALVA E APPLICA]"
-        ),
-        TextKey::BtnDiscard => l!(
-            lang,
-            "[DESCARTAR]",
-            "[DISCARD]",
-            "[DESCARTAR]",
-            "[ANNULER]",
-            "[VERWERFEN]",
-            "[ANNULLA]"
-        ),
-        TextKey::BtnClose => l!(
-            lang,
-            "[CERRAR]",
-            "[CLOSE]",
-            "[FECHAR]",
-            "[FERMER]",
-            "[SCHLIESSEN]",
-            "[CHIUDI]"
-        ),
-        TextKey::BannerSaved => l!(
-            lang,
-            "Configuración guardada y aplicada",
-            "Settings saved and applied",
-            "Configurações salvas e aplicadas",
-            "Paramètres enregistrés et appliqués",
-            "Einstellungen gespeichert und angewendet",
-            "Impostazioni salvate e applicate"
-        ),
-        TextKey::BannerDiscarded => l!(
-            lang,
-            "Cambios descartados",
-            "Changes discarded",
-            "Alterações descartadas",
-            "Modifications annulées",
-            "Änderungen verworfen",
-            "Modifiche annullate"
-        ),
-        TextKey::BannerPaletteRefreshed => l!(
-            lang,
-            "Paleta refrescada",
-            "Palette refreshed",
-            "Paleta atualizada",
-            "Palette actualisée",
-            "Palette aktualisiert",
-            "Tavolozza aggiornata"
-        ),
-        TextKey::RowWallpaperDir => l!(
-            lang,
-            "Carpeta de fondos",
-            "Wallpaper folder",
-            "Pasta de papéis de parede",
-            "Dossier de fonds d'écran",
-            "Hintergrundordner",
-            "Cartella sfondi"
-        ),
-        TextKey::RowPaletteMode => l!(
-            lang,
-            "Modo de paleta",
-            "Palette mode",
-            "Modo da paleta",
-            "Mode de palette",
-            "Palettenmodus",
-            "Modalità tavolozza"
-        ),
-        TextKey::RowPaletteScheme => l!(
-            lang,
-            "Tema de color",
-            "Color scheme",
-            "Esquema de cores",
-            "Thème de couleur",
-            "Farbschema",
-            "Tema colori"
-        ),
-        TextKey::RowPaletteProfile => l!(
-            lang,
-            "Perfil de colores",
-            "Color profile",
-            "Perfil de cores",
-            "Profil de couleurs",
-            "Farbprofil",
-            "Profilo colori"
-        ),
-        TextKey::RowRefreshPalette => l!(
-            lang,
-            "Actualizar colores",
-            "Refresh colors",
-            "Atualizar cores",
-            "Actualiser les couleurs",
-            "Farben aktualisieren",
-            "Aggiorna colori"
-        ),
-        TextKey::BtnRefreshPalette => l!(
-            lang,
-            "[REFRESCAR PALETA]",
-            "[REFRESH PALETTE]",
-            "[ATUALIZAR PALETA]",
-            "[ACTUALISER PALETTE]",
-            "[PALETTE AKTUAL.]",
-            "[AGGIORNA PALETTE]"
-        ),
-        TextKey::RowFontPrimary => l!(
-            lang,
-            "Fuente principal",
-            "Primary font",
-            "Fonte principal",
-            "Police principale",
-            "Hauptschriftart",
-            "Carattere principale"
-        ),
-        TextKey::RowFontSize => l!(
-            lang,
-            "Tamaño de fuente",
-            "Font size",
-            "Tamanho da fonte",
-            "Taille de police",
-            "Schriftgröße",
-            "Dimensione carattere"
-        ),
-        TextKey::RowAnimations => l!(
-            lang,
-            "Animaciones",
-            "Animations",
-            "Animações",
-            "Animations",
-            "Animationen",
-            "Animazioni"
-        ),
-        TextKey::RowTerminal => l!(
-            lang,
-            "Terminal predeterminada",
-            "Default terminal",
-            "Terminal padrão",
-            "Terminal par défaut",
-            "Standard-Terminal",
-            "Terminale predefinito"
-        ),
-        TextKey::RowLockOnStartup => l!(
-            lang,
-            "Bloquear al iniciar sesión",
-            "Lock on startup",
-            "Bloquear ao iniciar",
-            "Verrouiller au démarrage",
-            "Beim Start sperren",
-            "Blocca all'avvio"
-        ),
-        TextKey::RowLanguage => l!(
-            lang,
-            "Idioma de interfaz",
-            "Interface language",
-            "Idioma da interface",
-            "Langue de l'interface",
-            "Oberflächensprache",
-            "Lingua interfaccia"
-        ),
-        TextKey::RowThemedApps => l!(
-            lang,
-            "Apps tematizadas",
-            "Themed apps",
-            "Apps tematizados",
-            "Apps thématisées",
-            "Thematisierte Apps",
-            "App tematizzate"
-        ),
-        TextKey::BtnOpenWindow => l!(
-            lang,
-            "[ABRIR VENTANA]",
-            "[OPEN WINDOW]",
-            "[ABRIR JANELA]",
-            "[OUVRIR FENÊTRE]",
-            "[FENSTER ÖFFNEN]",
-            "[APRI FINESTRA]"
-        ),
-        TextKey::ValAuto => l!(
-            lang,
-            "automático",
-            "automatic",
-            "automático",
-            "automatique",
-            "automatisch",
-            "automatico"
-        ),
-        TextKey::ValFixed => l!(lang, "fijo", "fixed", "fixo", "fixe", "fest", "fisso"),
-        TextKey::ValLight => l!(lang, "claro", "light", "claro", "clair", "hell", "chiaro"),
-        TextKey::ValDark => l!(
-            lang, "oscuro", "dark", "escuro", "sombre", "dunkel", "scuro"
-        ),
-        TextKey::ValVivid => l!(lang, "vivo", "vivid", "vívido", "vif", "lebhaft", "vivido"),
-        TextKey::ValWide => l!(lang, "amplia", "wide", "amplo", "large", "weit", "ampio"),
-        TextKey::ValMonochrome => l!(
-            lang,
-            "monocromo",
-            "monochrome",
-            "monocromo",
-            "monochrome",
-            "monochrom",
-            "monocromo"
-        ),
-        TextKey::ValShort => l!(
-            lang, "suaves", "short", "suaves", "courtes", "kurz", "brevi"
-        ),
-        TextKey::ValOff => l!(
-            lang,
-            "desactivadas",
-            "disabled",
-            "desativadas",
-            "désactivées",
-            "deaktiviert",
-            "disattivate"
-        ),
-        TextKey::QuickPanelTitle => l!(
-            lang,
-            "QUICK PANEL",
-            "QUICK PANEL",
-            "PAINEL RÁPIDO",
-            "PANNEAU RAPIDE",
-            "SCHNELLMENÜ",
-            "PANNELLO RAPIDO"
-        ),
-        TextKey::QuickDnd => l!(
-            lang,
-            "No Molestar (DND)",
-            "Do Not Disturb (DND)",
-            "Não Perturbe (DND)",
-            "Ne Pas Déranger (DND)",
-            "Nicht stören (DND)",
-            "Non Disturbare (DND)"
-        ),
-        TextKey::QuickCaffeine => l!(
-            lang,
-            "Caffeine (sin bloqueo)",
-            "Caffeine (no sleep)",
-            "Caffeine (sem bloqueio)",
-            "Caffeine (sans veille)",
-            "Caffeine (kein Ruhez.)",
-            "Caffeine (no blocco)"
-        ),
-        TextKey::QuickTheme => l!(
-            lang,
-            "Tema (claro / oscuro)",
-            "Theme (light / dark)",
-            "Tema (claro / escuro)",
-            "Thème (clair / sombre)",
-            "Design (hell / dunkel)",
-            "Tema (chiaro / scuro)"
-        ),
-        TextKey::QuickNightLight => l!(
-            lang,
-            "Descanso visual",
-            "Night light",
-            "Luz noturna",
-            "Mode nuit",
-            "Nachtlicht",
-            "Luce notturna"
-        ),
-        TextKey::QuickThemedApps => l!(
-            lang,
-            "Apps tematizadas",
-            "Themed apps",
-            "Apps tematizados",
-            "Apps thématisées",
-            "Thematisierte Apps",
-            "App tematizzate"
-        ),
-        TextKey::QuickPowerProfile => l!(
-            lang,
-            "Perfil de energía",
-            "Power profile",
-            "Perfil de energia",
-            "Profil d'énergie",
-            "Energieprofil",
-            "Profilo energetico"
-        ),
-        TextKey::QuickOpen => l!(lang, "ABRIR", "OPEN", "ABRIR", "OUVRIR", "ÖFFNEN", "APRI"),
-        TextKey::QuickPowerOff => l!(lang, "APAGADO", "OFF", "DESLIG.", "ÉTEINT", "AUS", "SPENTO"),
-        TextKey::ProfileSaver => l!(
-            lang, "Ahorro", "Saver", "Economia", "Éco", "Sparen", "Risp."
-        ),
-        TextKey::ProfileBalanced => l!(
-            lang,
-            "Equilibrado",
-            "Balanced",
-            "Equilibrado",
-            "Équilibré",
-            "Ausgegl.",
-            "Bilanciato"
-        ),
-        TextKey::ProfilePerformance => l!(
-            lang,
-            "Rendimiento",
-            "Performance",
-            "Desempenho",
-            "Performance",
-            "Leistung",
-            "Prestazioni"
-        ),
-        TextKey::AppsTitle => l!(
-            lang,
-            "[ APPS TEMATIZADAS ]",
-            "[ THEMED APPS ]",
-            "[ APPS TEMATIZADOS ]",
-            "[ APPS THÉMATISÉES ]",
-            "[ THEMATISIERTE APPS ]",
-            "[ APP TEMATIZZATE ]"
-        ),
-        TextKey::AppsSubtitle => l!(
-            lang,
-            "Activa lo que gustes · Paleta viva desde palette.json · Reversible con respaldo",
-            "Toggle what you want · Live palette from palette.json · Reversible with backup",
-            "Ative o que quiser · Paleta viva de palette.json · Reversível com backup",
-            "Activez au choix · Palette live depuis palette.json · Réversible avec sauvegarde",
-            "Nach Wahl aktivieren · Live-Palette aus palette.json · Mit Backup rückgängig",
-            "Attiva ciò che vuoi · Tavolozza live da palette.json · Reversibile con backup"
-        ),
-        TextKey::AppsEnableAll => l!(
-            lang,
-            "ACTIVAR TODAS",
-            "ENABLE ALL",
-            "ATIVAR TODOS",
-            "TOUT ACTIVER",
-            "ALLE AKTIV.",
-            "ATTIVA TUTTE"
-        ),
-        TextKey::AppsDisableAll => l!(
-            lang,
-            "DESACTIVAR TODAS",
-            "DISABLE ALL",
-            "DESATIVAR TODOS",
-            "TOUT DÉSACT.",
-            "ALLE DEAKT.",
-            "DISATTIVA TUTTE"
-        ),
-        TextKey::AppsClose => l!(
-            lang,
-            "CERRAR",
-            "CLOSE",
-            "FECHAR",
-            "FERMER",
-            "SCHLIESSEN",
-            "CHIUDI"
-        ),
-        TextKey::AppsActiveCounter => l!(
-            lang, "ACTIVAS", "ACTIVE", "ATIVOS", "ACTIFS", "AKTIV", "ATTIVE"
-        ),
-        TextKey::AppsTileFastfetch => "Fastfetch (distro)",
-        TextKey::AppsTileFastfetchLogo => "Fastfetch · Logo",
-        TextKey::AppsTileNvim => "LazyVim / Neovim",
-        TextKey::AppsTileRmpc => "rmpc (MPD TUI)",
-        TextKey::AppsTileLazygit => "Lazygit (Git TUI)",
-        TextKey::AppsTileYazi => l!(
-            lang,
-            "Yazi (Archivos TUI)",
-            "Yazi (Files TUI)",
-            "Yazi (Arquivos TUI)",
-            "Yazi (Fichiers TUI)",
-            "Yazi (Dateien TUI)",
-            "Yazi (File TUI)"
-        ),
-        TextKey::AppsTileBtop => l!(
-            lang,
-            "btop (Monitor TUI)",
-            "btop (Monitor TUI)",
-            "btop (Monitor TUI)",
-            "btop (Moniteur TUI)",
-            "btop (Monitor TUI)",
-            "btop (Monitor TUI)"
-        ),
-        TextKey::AppsTileTerminals => l!(
-            lang,
-            "Terminales",
-            "Terminals",
-            "Terminais",
-            "Terminaux",
-            "Terminals",
-            "Terminali"
-        ),
-        TextKey::AppsTileGtk => "GTK 3 & 4",
-        TextKey::AppsTileDesktop => "Vesktop / Spicetify",
-        TextKey::PowerTitle => l!(
-            lang,
-            "[ ENERGÍA Y SESIÓN ]",
-            "[ POWER & SESSION ]",
-            "[ ENERGIA E SESSÃO ]",
-            "[ ÉNERGIE ET SESSION ]",
-            "[ ENERGIE & SITZUNG ]",
-            "[ ENERGIA E SESSIONE ]"
-        ),
-        TextKey::PowerLock => l!(
-            lang,
-            "Bloquear sesión",
-            "Lock session",
-            "Bloquear sessão",
-            "Verrouiller la session",
-            "Sitzung sperren",
-            "Blocca sessione"
-        ),
-        TextKey::PowerLogout => l!(
-            lang,
-            "Cerrar sesión (niri)",
-            "Log out (niri)",
-            "Encerrar sessão (niri)",
-            "Déconnexion (niri)",
-            "Abmelden (niri)",
-            "Disconnetti (niri)"
-        ),
-        TextKey::PowerSuspend => l!(
-            lang,
-            "Suspender equipo",
-            "Suspend system",
-            "Suspender sistema",
-            "Mettre en veille",
-            "Bereitschaft",
-            "Sospendi sistema"
-        ),
-        TextKey::PowerReboot => l!(
-            lang,
-            "Reiniciar equipo",
-            "Reboot system",
-            "Reiniciar sistema",
-            "Redémarrer",
-            "Neu starten",
-            "Riavvia sistema"
-        ),
-        TextKey::PowerOff => l!(
-            lang,
-            "Apagar equipo",
-            "Power off",
-            "Desligar sistema",
-            "Éteindre",
-            "Herunterfahren",
-            "Spegni sistema"
-        ),
-        TextKey::ConfirmLogout => l!(
-            lang,
-            "¿CERRAR SESIÓN?",
-            "LOG OUT NOW?",
-            "ENCERRAR SESSÃO?",
-            "SE DÉCONNECTER ?",
-            "JETZT ABMELDEN?",
-            "DISCONNETTERSI?"
-        ),
-        TextKey::ConfirmReboot => l!(
-            lang,
-            "¿REINICIAR EQUIPO?",
-            "REBOOT SYSTEM?",
-            "REINICIAR SISTEMA?",
-            "REDÉMARRER ?",
-            "NEU STARTEN?",
-            "RIAVVIARE?"
-        ),
-        TextKey::ConfirmPowerOff => l!(
-            lang,
-            "¿CONFIRMAR APAGADO?",
-            "CONFIRM POWER OFF?",
-            "CONFIRMAR DESLIGAMENTO?",
-            "CONFIRMER EXTINCTION ?",
-            "AUSSCHALTEN BESTÄTIGEN?",
-            "CONFERMARE SPEGNIMENTO?"
-        ),
-        TextKey::LockIdle => l!(
-            lang, "REPOSO", "IDLE", "REPOUSO", "VEILLE", "BEREIT", "ATTESA"
-        ),
-        TextKey::LockTyping => l!(
-            lang,
-            "ESCRIBIENDO",
-            "TYPING",
-            "DIGITANDO",
-            "SAISIE",
-            "EINGABE",
-            "SCRITTURA"
-        ),
-        TextKey::LockCapsLock => l!(
-            lang,
-            "BLOQ MAYÚS",
-            "CAPS LOCK",
-            "CAPS LOCK",
-            "VERR. MAJ",
-            "FESTSTELL",
-            "BLOC MAIUSC"
-        ),
-        TextKey::LockAuthenticating => l!(
-            lang,
-            "AUTENTICANDO",
-            "AUTHENTICATING",
-            "AUTENTICANDO",
-            "VÉRIFICATION",
-            "PRÜFUNG",
-            "VERIFICA"
-        ),
-        TextKey::LockIncorrect => l!(
-            lang,
-            "INCORRECTA",
-            "INCORRECT",
-            "INCORRETA",
-            "INCORRECT",
-            "FALSCH",
-            "ERRATA"
-        ),
-        TextKey::LockFaillock => l!(
-            lang, "ESPERA", "WAIT", "AGUARDE", "ATTENTE", "WARTEN", "ATTENDI"
-        ),
-        TextKey::EmptyMatches => l!(
-            lang,
-            "0 coincidencias",
-            "0 matches",
-            "0 resultados",
-            "0 résultat",
-            "0 Treffer",
-            "0 risultati"
-        ),
-        TextKey::EmptyIpc => l!(
-            lang,
-            "Comando IPC no reconocido",
-            "Unknown IPC command",
-            "Comando IPC desconhecido",
-            "Commande IPC inconnue",
-            "Unbekannter IPC-Befehl",
-            "Comando IPC sconosciuto"
-        ),
-        TextKey::EmptyClip => l!(
-            lang,
-            "Sin historial",
-            "No history",
-            "Sem histórico",
-            "Aucun historique",
-            "Kein Verlauf",
-            "Nessuna cronologia"
-        ),
+    let idx = key as usize;
+    let lang_idx = lang as usize;
+    if idx < TEXT_TABLE_A.len() {
+        TEXT_TABLE_A[idx][lang_idx]
+    } else if idx < TEXT_TABLE_A.len() + TEXT_TABLE_B.len() {
+        TEXT_TABLE_B[idx - TEXT_TABLE_A.len()][lang_idx]
+    } else {
+        TEXT_TABLE_C[idx - TEXT_TABLE_A.len() - TEXT_TABLE_B.len()][lang_idx]
     }
 }

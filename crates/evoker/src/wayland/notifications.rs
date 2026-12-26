@@ -68,11 +68,8 @@ impl WaylandState {
     }
 
     pub(super) fn notifications_top_margin(&self) -> i32 {
-        if self.bar_visibility.is_visible(BarKind::Top) {
-            i32::from(self.config.bars.height).saturating_add(NOTIF_TOP_MARGIN_GAP)
-        } else {
-            NOTIF_TOP_MARGIN_GAP
-        }
+        self.effective_top_bar_inset()
+            .saturating_add(NOTIF_TOP_MARGIN_GAP)
     }
 
     pub(super) fn handle_notifications_ipc(&mut self, action: NotificationsAction) -> IpcResponse {

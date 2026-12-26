@@ -252,7 +252,7 @@ const fn hex_val(b: u8) -> Option<u8> {
 
 /// Compact premultiplied-RGBA cover art resized to at most `cover_max_px × cover_max_px`.
 ///
-/// Kept only inside the open `evoker:media` popup and dropped immediately on close.
+/// Decoded premultiplied RGBA album art resized to `<= cover_max_px`, shared cheaply via `Arc`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoverImage {
     pub width: u32,
@@ -260,11 +260,118 @@ pub struct CoverImage {
     pub premul_rgba: Vec<u8>,
 }
 
-/// Decodes and resizes cover image bytes (PNG/JPEG/WebP) to fit within `max_px × max_px`.
+impl CoverImage {
+    /// Approximate heap bytes occupied by this decoded cover.
+    #[must_use]
+    pub fn byte_len(&self) -> usize {
+        self.premul_rgba.len()
+    }
+}
+
+/// Bounded decode dimension cap for cover art (prevents decompression bombs).
+const COVER_DECODE_MAX_DIM: u32 = 4096;
+/// Bounded decode allocation cap for cover art (`16 MiB`).
+const COVER_DECODE_MAX_ALLOC: u64 = 16 * 1024 * 1024;
+/// Default max cached covers shared by `evoker:media` and `evoker:widget-now-playing`.
+pub const COVER_LRU_MAX_ENTRIES: usize = 8;
+/// Default max RAM budget for cached covers (`2 MiB`).
+pub const COVER_LRU_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+/// Tiny bounded LRU cache for decoded album covers (`Arc<CoverImage>`), shared between
+/// `evoker:media` and `evoker:widget-now-playing` so switching tracks never spikes RAM.
+#[derive(Debug, Clone)]
+pub struct CoverArtLru {
+    entries: std::collections::VecDeque<((String, u32), std::sync::Arc<CoverImage>)>,
+    total_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl Default for CoverArtLru {
+    fn default() -> Self {
+        Self::with_limits(COVER_LRU_MAX_ENTRIES, COVER_LRU_MAX_BYTES)
+    }
+}
+
+impl CoverArtLru {
+    /// Creates a bounded cover LRU cache with explicit entry and byte limits.
+    #[must_use]
+    pub fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: std::collections::VecDeque::new(),
+            total_bytes: 0,
+            max_entries: max_entries.max(1),
+            max_bytes: max_bytes.max(1),
+        }
+    }
+
+    /// Looks up `(art_url, max_px)` and promotes it to most-recently-used.
+    pub fn get(&mut self, art_url: &str, max_px: u32) -> Option<std::sync::Arc<CoverImage>> {
+        let pos = self
+            .entries
+            .iter()
+            .position(|((u, px), _)| u == art_url && *px == max_px)?;
+        let entry = self.entries.remove(pos)?;
+        let img = std::sync::Arc::clone(&entry.1);
+        self.entries.push_back(entry);
+        Some(img)
+    }
+
+    /// Inserts or refreshes `(art_url, max_px)`, evicting oldest entries to honor limits.
+    pub fn insert(&mut self, art_url: String, max_px: u32, cover: std::sync::Arc<CoverImage>) {
+        let bytes = cover.byte_len();
+        if bytes > self.max_bytes {
+            return;
+        }
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|((u, px), _)| u == &art_url && *px == max_px)
+            && let Some((_, old)) = self.entries.remove(pos)
+        {
+            self.total_bytes = self.total_bytes.saturating_sub(old.byte_len());
+        }
+        while self.entries.len() >= self.max_entries
+            || self.total_bytes.saturating_add(bytes) > self.max_bytes
+        {
+            let Some((_, evicted)) = self.entries.pop_front() else {
+                break;
+            };
+            self.total_bytes = self.total_bytes.saturating_sub(evicted.byte_len());
+        }
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.entries.push_back(((art_url, max_px), cover));
+    }
+
+    /// Current cached entry count.
+    #[cfg(test)]
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Current cached pixel bytes.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+}
+
+/// Decodes and resizes cover image bytes (PNG/JPEG/WebP) with strict `image::Limits` bounds
+/// to fit within `max_px × max_px`.
 #[must_use]
 pub fn decode_cover_bytes(bytes: &[u8], max_px: u32) -> Option<CoverImage> {
     let cap = max_px.clamp(16, 256);
-    let img = image::load_from_memory(bytes).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(COVER_DECODE_MAX_DIM);
+    limits.max_image_height = Some(COVER_DECODE_MAX_DIM);
+    limits.max_alloc = Some(COVER_DECODE_MAX_ALLOC);
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
     let resized = if img.width() > cap || img.height() > cap {
         img.resize(cap, cap, FilterType::Triangle)
     } else {

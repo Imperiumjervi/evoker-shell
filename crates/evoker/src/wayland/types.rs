@@ -38,6 +38,12 @@ impl Redraw {
         self.dirty = true;
     }
 
+    /// Returns `true` when this surface is configured and needs a repaint.
+    #[must_use]
+    pub const fn is_dirty(&self) -> bool {
+        self.dirty && self.size.is_some()
+    }
+
     /// Returns the size to paint (and clears `dirty`) if a redraw is needed.
     pub fn take(&mut self) -> Option<(u32, u32)> {
         if self.dirty {
@@ -86,8 +92,10 @@ impl Drop for OutputSurface {
             vp.destroy();
         }
         // Dropping `LayerSurface` destroys `zwlr_layer_surface_v1` then `wl_surface`,
-        // after which `self.canvas` (`SlotPool`) drops cleanly.
+        // after which `self.pixmap` and `self.canvas` (`SlotPool`) drop cleanly.
         let _ = self.layer.take();
+        self.pixmap = None;
+        crate::sources::thumbs::trim_allocator_heap();
     }
 }
 
@@ -115,7 +123,7 @@ pub(super) struct GalleryOverlay {
     pub(super) full_preview_index: Option<usize>,
     pub(super) preview_worker: Option<GalleryPreviewWorker>,
     pub(super) preview_rx_token: Option<RegistrationToken>,
-    pub(super) preview_cache: HashMap<usize, PreparedWallpaper>,
+    pub(super) preview_cache: GalleryPreviewLru,
 }
 
 /// Ephemeral `evoker:launcher` overlay state (`460x352 px`); owns a dedicated `wl_shm` `SlotPool`
@@ -196,7 +204,7 @@ pub(super) struct MediaPopupOverlay {
     pub(super) surface: OutputSurface,
     pub(super) state: MediaPopupState,
     pub(super) layout: MediaPopupLayout,
-    pub(super) cover: Option<CoverImage>,
+    pub(super) cover: Option<std::sync::Arc<CoverImage>>,
     pub(super) cover_art_url: Option<String>,
     pub(super) progress_timer: Option<RegistrationToken>,
     pub(super) last_end_refresh: Option<Instant>,
@@ -270,6 +278,7 @@ pub(super) enum PendingHttpKind {
     Weather,
     AiChat {
         provider: evoker_core::config::AiProvider,
+        request_gen: u64,
     },
 }
 
@@ -352,5 +361,6 @@ pub struct StartupContext {
     pub initial_night_light_enabled_override: Option<bool>,
     pub initial_night_light_temp_override: Option<u16>,
     pub initial_palette_profile_override: Option<PaletteProfile>,
+    pub initial_favorite_wallpapers: Vec<String>,
     pub palette: Palette,
 }

@@ -1,12 +1,12 @@
 //! `wl_shm` helpers: pure buffer filling plus a thin `SlotPool` wrapper.
 
+use crate::render::Pixmap;
 use smithay_client_toolkit::globals::ProvidesBoundGlobal;
 use smithay_client_toolkit::reexports::client::protocol::{wl_shm, wl_surface::WlSurface};
 use smithay_client_toolkit::shm::{
     Shm,
     slot::{Buffer, CreateBufferError, SlotPool},
 };
-use tiny_skia::Pixmap;
 
 use crate::render::{
     RenderError, image::blend_bgra, pixmap_to_wl_shm_bgra, pixmap_to_wl_shm_bgra_alpha,
@@ -162,6 +162,29 @@ impl ShmCanvas {
         self.live_ring = None;
     }
 
+    /// Replaces any oversized static `SlotPool` with a tiny idle pool (`INITIAL_POOL_BYTES`)
+    /// so external live backends (`mpvpaper`) do not leave multi-MiB static SHM mappings resident.
+    pub fn shrink_static_pool(&mut self) {
+        self.live_ring = None;
+        if let Ok(tiny) = SlotPool::new(INITIAL_POOL_BYTES, &self.shm) {
+            self.pool = tiny;
+            self.resize = PoolResizeTracker::default();
+        }
+    }
+
+    /// If the static `SlotPool` grew beyond a single frame (e.g. during 60 Hz crossfade),
+    /// recreates it to exact single-frame size so extra `memfd` slots return to the OS.
+    pub fn compact_pool_if_oversized(&mut self, width: u32, height: u32) {
+        if let Ok(layout) = buffer_layout(width, height)
+            && self.pool.len() > layout.len.saturating_add(layout.len / 4)
+            && let Ok(fresh) = SlotPool::new(layout.len.max(INITIAL_POOL_BYTES), &self.shm)
+        {
+            self.pool = fresh;
+            self.resize = PoolResizeTracker::default();
+            let _ = self.resize.prepare(width, height);
+        }
+    }
+
     fn prepare_pool(&mut self, width: u32, height: u32) -> Result<BufferLayout, ShmError> {
         self.live_ring = None;
         let prev = self.resize;
@@ -222,6 +245,7 @@ impl ShmCanvas {
         height: u32,
         color: Rgb,
     ) -> Result<(), ShmError> {
+        self.compact_pool_if_oversized(width, height);
         let layout = self.prepare_pool(width, height)?;
         let (buffer, canvas) = self
             .pool
@@ -253,6 +277,7 @@ impl ShmCanvas {
                 expected_bytes: layout.len,
                 actual_bytes: src_bgra.len(),
             })?;
+        self.compact_pool_if_oversized(width, height);
         let layout = self.prepare_pool(width, height)?;
         let (buffer, canvas) = self
             .pool
@@ -290,6 +315,7 @@ impl ShmCanvas {
                 expected_bytes: layout.len,
                 actual_bytes: src_bgra.len(),
             })?;
+        self.compact_pool_if_oversized(width, height);
         let layout = self.prepare_pool(width, height)?;
         let (buffer, canvas) = self
             .pool
@@ -389,6 +415,10 @@ impl ShmCanvas {
             .as_ref()
             .is_none_or(|r| r.width != width || r.height != height);
         if needs_ring {
+            // Release any large static wallpaper SlotPool (8–33 MiB) while streaming via `live_ring`.
+            if let Ok(tiny_pool) = SlotPool::new(INITIAL_POOL_BYTES, &self.shm) {
+                self.pool = tiny_pool;
+            }
             let total_bytes = layout
                 .len
                 .checked_mul(2)

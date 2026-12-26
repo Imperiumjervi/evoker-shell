@@ -2,9 +2,9 @@
 //! cover art (`file://` / `https://`, resized to `cover_max_px`, freed on close), monotonic
 //! progress bar, capability-aware playback controls, and shortcut to `evoker:lyrics`.
 
+use crate::render::Pixmap;
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::mpris::{

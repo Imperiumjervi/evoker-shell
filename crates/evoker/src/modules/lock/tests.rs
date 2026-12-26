@@ -199,7 +199,7 @@ fn lock_screen_renders_100_percent_opaque_across_states_and_monitors() {
         assert_opaque(&pm);
         assert_eq!(
             pm.pixels()[0],
-            tiny_skia::PremultipliedColorU8::from_rgba(
+            crate::render::PremultipliedColorU8::from_rgba(
                 palette.border.r,
                 palette.border.g,
                 palette.border.b,

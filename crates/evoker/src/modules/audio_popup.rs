@@ -12,9 +12,9 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use crate::render::Pixmap;
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
-use tiny_skia::Pixmap;
 
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::audio::{AudioSink, VolumeState};
@@ -283,7 +283,7 @@ pub fn draw_audio_popup(
         inner_x,
         y,
         header_hu,
-        "[ AUDIO · BRILLO ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::AudioTitle),
         palette.accent1,
     );
     y = y.saturating_add(header_h);

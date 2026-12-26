@@ -132,9 +132,16 @@ impl ClipboardHistory {
 
 /// Selects the best UTF-8 text MIME type from a Wayland offer's advertised MIME list.
 ///
-/// Returns `None` for binary-only or non-text selections (e.g. `image/png`).
+/// Returns `None` for binary-only, non-text, or password-manager-sensitive selections
+/// (`x-kde-passwordManagerHint`).
 #[must_use]
 pub fn select_text_mime(offers: &[String]) -> Option<&str> {
+    if offers
+        .iter()
+        .any(|m| m.eq_ignore_ascii_case("x-kde-passwordManagerHint"))
+    {
+        return None;
+    }
     if let Some(mime) = offers
         .iter()
         .find(|m| m.eq_ignore_ascii_case("text/plain;charset=utf-8"))
@@ -457,5 +464,14 @@ mod tests {
             other => panic!("expected Complete, got {other:?}"),
         }
         Ok(())
+    }
+
+    #[test]
+    fn select_text_mime_ignores_password_manager_offers() {
+        let offers = vec![
+            "text/plain;charset=utf-8".to_owned(),
+            "x-kde-passwordManagerHint".to_owned(),
+        ];
+        assert_eq!(select_text_mime(&offers), None);
     }
 }

@@ -286,7 +286,7 @@ fn execute_request(
 }
 
 struct WorkerHandle {
-    req_tx: mpsc::Sender<HttpRequest>,
+    tx_slot: Arc<std::sync::Mutex<Option<mpsc::Sender<HttpRequest>>>>,
     alive: Arc<AtomicBool>,
     join: JoinHandle<()>,
 }
@@ -332,21 +332,30 @@ impl HttpClient {
     /// Submits an [`HttpRequest`], spawning the worker thread on demand if idle/absent.
     pub fn request(&mut self, req: HttpRequest) -> Result<(), HttpError> {
         if let Some(worker) = self.worker.as_ref()
-            && worker.alive.load(Ordering::Acquire)
-            && worker.req_tx.send(req.clone()).is_ok()
+            && let Ok(guard) = worker.tx_slot.lock()
+            && let Some(ref tx) = *guard
+            && tx.send(req.clone()).is_ok()
         {
             return Ok(());
         }
 
         // Clean up any previous finished worker before spawning a fresh one.
         if let Some(old) = self.worker.take() {
-            drop(old.req_tx);
+            if let Ok(mut guard) = old.tx_slot.lock() {
+                *guard = None;
+            }
             if old.join.is_finished() {
                 let _ = old.join.join();
             }
         }
 
         let (req_tx, req_rx) = mpsc::channel::<HttpRequest>();
+        req_tx
+            .send(req)
+            .map_err(|err| HttpError::WorkerUnavailable(err.to_string()))?;
+
+        let tx_slot = Arc::new(std::sync::Mutex::new(Some(req_tx)));
+        let worker_tx_slot = Arc::clone(&tx_slot);
         let alive = Arc::new(AtomicBool::new(true));
         let worker_alive = Arc::clone(&alive);
         let transport = Arc::clone(&self.transport);
@@ -356,23 +365,36 @@ impl HttpClient {
         let join = thread::Builder::new()
             .name("evoker-http".to_owned())
             .spawn(move || {
-                while let Ok(next_req) = req_rx.recv_timeout(idle_timeout) {
-                    let id = next_req.id;
-                    let result = execute_request(transport.as_ref(), &next_req);
-                    if event_tx.send(HttpEvent { id, result }).is_err() {
-                        break;
+                loop {
+                    match req_rx.recv_timeout(idle_timeout) {
+                        Ok(next_req) => {
+                            let id = next_req.id;
+                            let result = execute_request(transport.as_ref(), &next_req);
+                            if event_tx.send(HttpEvent { id, result }).is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => {
+                            if let Ok(mut guard) = worker_tx_slot.lock() {
+                                *guard = None;
+                            }
+                            while let Ok(next_req) = req_rx.try_recv() {
+                                let id = next_req.id;
+                                let result = execute_request(transport.as_ref(), &next_req);
+                                if event_tx.send(HttpEvent { id, result }).is_err() {
+                                    break;
+                                }
+                            }
+                            break;
+                        }
                     }
                 }
                 worker_alive.store(false, Ordering::Release);
             })
             .map_err(|err| HttpError::WorkerUnavailable(err.to_string()))?;
 
-        req_tx
-            .send(req)
-            .map_err(|err| HttpError::WorkerUnavailable(err.to_string()))?;
-
         self.worker = Some(WorkerHandle {
-            req_tx,
+            tx_slot,
             alive,
             join,
         });
@@ -383,7 +405,9 @@ impl HttpClient {
 impl Drop for HttpClient {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
-            drop(worker.req_tx);
+            if let Ok(mut guard) = worker.tx_slot.lock() {
+                *guard = None;
+            }
             if worker.join.is_finished() {
                 let _ = worker.join.join();
             }

@@ -67,7 +67,7 @@ pub fn draw_clock_widget(
         text,
         palette,
         scale,
-        "[ CLOCK ]",
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetClockTitle),
         badge,
         view.hovered == Some(ClockHitTarget::Body),
     );
@@ -137,7 +137,7 @@ pub fn draw_clock_widget(
         .saturating_add(scale.snap_px(10.0));
 
     let date_label = truncate_chars(&view.date_label, 14);
-    let date_w = i32::try_from(text.shape_line(&date_label).width_px).unwrap_or(0);
+    let date_w = i32::try_from(text.measure_line_width(&date_label)).unwrap_or(0);
     let right_x = inner_x
         .saturating_add(inner_w)
         .saturating_sub(date_w)

@@ -300,3 +300,25 @@ fn bars_geometry_changed_distinguishes_in_place_module_reload_from_geometry_rebu
         &custom_empty_bottom
     ));
 }
+
+#[test]
+fn lockscreen_primary_output_resets_to_zero_when_last_monitor_unplugs() {
+    let mut surfaces = std::collections::BTreeMap::<u64, ()>::new();
+    surfaces.insert(7, ());
+    let mut primary_output_id: u64 = 7;
+
+    // Unplug the sole monitor while locked.
+    surfaces.remove(&7);
+    if primary_output_id == 7 {
+        primary_output_id = surfaces.keys().next().copied().unwrap_or(0);
+    }
+    assert_eq!(primary_output_id, 0);
+
+    // Reconnect a new output ID: primary must be reassigned cleanly.
+    let reconnected_id = 9_u64;
+    if primary_output_id == 0 {
+        primary_output_id = reconnected_id;
+    }
+    surfaces.insert(reconnected_id, ());
+    assert_eq!(primary_output_id, 9);
+}

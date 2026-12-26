@@ -1,11 +1,11 @@
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::render::Pixmap;
 use evoker_core::{
     config::{WidgetKind, WidgetsConfig},
     palette::Palette,
 };
-use tiny_skia::Pixmap;
 
 use crate::modules::bar_common::test_support::{assert_opaque, engine};
 use crate::sources::mpris::PlaybackStatus;
@@ -156,8 +156,13 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         Some(PingHitTarget::ProbeNow)
     );
 
-    // 5. Now Playing (active track with album/timestamps + empty state)
+    // 5. Now Playing (active track with cover art, album/timestamps + empty state)
     let mut pix = Pixmap::new(WIDGET_WIDTH, NOW_PLAYING_HEIGHT).expect("pixmap");
+    let cover = std::sync::Arc::new(crate::sources::mpris::CoverImage {
+        width: 4,
+        height: 4,
+        premul_rgba: [200, 120, 80, 255].repeat(16),
+    });
     let active_view = NowPlayingView {
         title: "Feather".to_owned(),
         artist: "Nujabes".to_owned(),
@@ -170,6 +175,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         can_next: true,
         can_seek: true,
         has_player: true,
+        cover: Some(cover),
         hovered: Some(NowPlayingHitTarget::PlayPause),
     };
     let np_layout = draw_now_playing_widget(&mut pix, &mut text, &palette, scale, &active_view);
@@ -403,6 +409,83 @@ fn widgets_layout_store_atomic_round_trip() -> Result<(), Box<dyn std::error::Er
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())
+}
+
+#[test]
+fn cover_lru_evicts_oldest_and_lyrics_widget_renders_synced_lines() {
+    use std::sync::Arc;
+
+    use super::{
+        LYRICS_WIDGET_HEIGHT, LyricsWidgetHitTarget, LyricsWidgetView, draw_lyrics_widget,
+    };
+    use crate::sources::lyrics::{LyricsSource, LyricsStatus};
+    use crate::sources::mpris::{CoverArtLru, CoverImage};
+    use evoker_core::lrc::LrcLine;
+
+    let mk = |bytes: usize| {
+        Arc::new(CoverImage {
+            width: 1,
+            height: 1,
+            premul_rgba: vec![255; bytes],
+        })
+    };
+    let mut lru = CoverArtLru::with_limits(2, 200);
+    lru.insert("https://a".into(), 96, mk(80));
+    lru.insert("https://b".into(), 96, mk(80));
+    assert_eq!(lru.len(), 2);
+    assert_eq!(lru.total_bytes(), 160);
+    // Touch "https://a" so "https://b" becomes LRU.
+    assert!(lru.get("https://a", 96).is_some());
+    lru.insert("https://c".into(), 96, mk(80));
+    assert_eq!(lru.len(), 2);
+    assert!(lru.get("https://b", 96).is_none());
+    assert!(lru.get("https://a", 96).is_some());
+    assert!(lru.get("https://c", 96).is_some());
+
+    let Some(mut text) = engine() else {
+        return;
+    };
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::default();
+    let mut pix = Pixmap::new(WIDGET_WIDTH, LYRICS_WIDGET_HEIGHT).expect("pixmap");
+    let status = LyricsStatus::Synced {
+        source: LyricsSource::Local,
+        lines: vec![
+            LrcLine {
+                time_ms: 0,
+                text: "First line".to_owned(),
+            },
+            LrcLine {
+                time_ms: 4_000,
+                text: "Active chorus line".to_owned(),
+            },
+            LrcLine {
+                time_ms: 8_000,
+                text: "Next line".to_owned(),
+            },
+        ],
+    };
+    let view = LyricsWidgetView {
+        track_title: Some("Feather"),
+        track_artist: Some("Nujabes"),
+        status: &status,
+        active_line: Some(1),
+        hovered: None,
+    };
+    let layout = draw_lyrics_widget(&mut pix, &mut text, &palette, scale, &view);
+    assert_opaque(&pix);
+    assert!(
+        layout
+            .regions
+            .iter()
+            .any(|r| r.target == LyricsWidgetHitTarget::Header)
+    );
+    assert!(
+        layout
+            .regions
+            .iter()
+            .any(|r| r.target == LyricsWidgetHitTarget::OpenLyricsPopup)
+    );
 }
 
 #[test]

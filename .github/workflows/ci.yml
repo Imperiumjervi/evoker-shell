@@ -54,6 +54,7 @@ jobs:
       - name: Gate 6 — POSIX scripts, shellcheck & Python hooks
         run: |
           sh -n scripts/install.sh
+          sh -n scripts/uninstall.sh
           sh -n scripts/install-sddm.sh
           sh -n scripts/install-apps.sh
           sh -n scripts/measure-rss.sh
@@ -61,7 +62,7 @@ jobs:
           sh -n config/apps/rmpc/evoker-rmpc.sh
           sh -n config/apps/lazygit/evoker-lazygit.sh
           sh -n config/apps/yazi/evoker-yazi.sh
-          shellcheck scripts/install.sh scripts/install-sddm.sh scripts/install-apps.sh scripts/measure-rss.sh config/apps/fastfetch/evoker-fastfetch.sh config/apps/rmpc/evoker-rmpc.sh config/apps/lazygit/evoker-lazygit.sh config/apps/yazi/evoker-yazi.sh
+          shellcheck scripts/install.sh scripts/uninstall.sh scripts/install-sddm.sh scripts/install-apps.sh scripts/measure-rss.sh config/apps/fastfetch/evoker-fastfetch.sh config/apps/rmpc/evoker-rmpc.sh config/apps/lazygit/evoker-lazygit.sh config/apps/yazi/evoker-yazi.sh
           python3 -m py_compile config/hooks/render-themes.py scripts/check-line-limits.py scripts/test-themed-apps.py
           python3 scripts/test-themed-apps.py
 

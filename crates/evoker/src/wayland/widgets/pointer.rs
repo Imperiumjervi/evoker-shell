@@ -393,6 +393,9 @@ impl WaylandState {
             return true;
         }
 
-        self.handle_ai_widget_pointer(event)
+        if self.handle_ai_widget_pointer(event) {
+            return true;
+        }
+        self.handle_lyrics_widget_pointer(event)
     }
 }

@@ -2,6 +2,7 @@
 
 use super::*;
 use std::io::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 impl Config {
     /// Parses and validates a configuration from a TOML string.
@@ -24,10 +25,9 @@ impl Config {
     ///
     /// The written file has owner-only permissions (0600) because the
     /// configuration can contain secrets such as the AI `api_key`.
-    /// Invalid configuration are rejected before touching the filesystem.
+    /// Invalid configurations are rejected before touching the filesystem.
     pub fn save_atomic(&self, path: &Path) -> Result<(), ConfigError> {
         static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
         self.validate()?;
         let serialized = toml::to_string_pretty(self)?;
 
@@ -153,6 +153,50 @@ impl Config {
                 max: u64::from(BAR_BORDER_WIDTH_MAX),
             });
         }
+        if self.bars.top.len() > BAR_MODULES_MAX {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.top",
+                value: u64::try_from(self.bars.top.len()).unwrap_or(u64::MAX),
+                min: 0,
+                max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+            });
+        }
+        if self.bars.bottom.len() > BAR_MODULES_MAX {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.bottom",
+                value: u64::try_from(self.bars.bottom.len()).unwrap_or(u64::MAX),
+                min: 0,
+                max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+            });
+        }
+        for (field, total) in [
+            ("bars.top_zones", self.bars.top_zones.total_len()),
+            ("bars.bottom_zones", self.bars.bottom_zones.total_len()),
+            ("bars.rail_zones", self.bars.rail_zones.total_len()),
+        ] {
+            if total > BAR_MODULES_MAX {
+                return Err(ConfigError::OutOfRange {
+                    field,
+                    value: u64::try_from(total).unwrap_or(u64::MAX),
+                    min: 0,
+                    max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+                });
+            }
+        }
+        if self.bars.pinned_apps.len() > BAR_PINNED_APPS_MAX {
+            return Err(ConfigError::OutOfRange {
+                field: "bars.pinned_apps",
+                value: u64::try_from(self.bars.pinned_apps.len()).unwrap_or(u64::MAX),
+                min: 0,
+                max: u64::try_from(BAR_PINNED_APPS_MAX).unwrap_or(u64::MAX),
+            });
+        }
+        for app in &self.bars.pinned_apps {
+            validate_non_empty_field("bars.pinned_apps", app)?;
+        }
+        for preset in self.bars.layout_presets.values() {
+            validate_bar_preset_ranges(preset)?;
+        }
 
         if !(METRICS_INTERVAL_MIN_MS..=METRICS_INTERVAL_MAX_MS)
             .contains(&self.modules.metrics_interval_ms)
@@ -189,6 +233,20 @@ impl Config {
 
         validate_non_empty_field("general.font_primary", &self.general.font_primary)?;
         validate_non_empty_field("general.terminal", &self.general.terminal)?;
+        if self.general.terminal.chars().any(char::is_control)
+            || self.general.terminal.contains('"')
+            || self.general.terminal.contains('\\')
+            || self.general.terminal.contains('{')
+            || self.general.terminal.contains('}')
+            || self.general.terminal.contains(';')
+            || self.general.terminal.contains("//")
+            || self.general.terminal.contains("/*")
+        {
+            return Err(ConfigError::InvalidField {
+                field: "general.terminal",
+                reason: "contains forbidden KDL or control characters",
+            });
+        }
         validate_non_empty_field("wallpaper.dir", &self.wallpaper.dir)?;
         validate_tilde_syntax("general.font_primary", &self.general.font_primary)?;
         validate_tilde_syntax("wallpaper.dir", &self.wallpaper.dir)?;
@@ -342,7 +400,13 @@ impl Config {
                 max: WIDGET_PING_INTERVAL_MAX_MS,
             });
         }
-        if !(WIDGET_MARGIN_MIN_PX..=WIDGET_MARGIN_MAX_PX).contains(&self.widgets.margin_x) {
+        if self.widgets.margin_x < WIDGET_MARGIN_MIN_PX {
+            return Err(ConfigError::InvalidField {
+                field: "widgets.margin_x",
+                reason: "must be >= 0",
+            });
+        }
+        if self.widgets.margin_x > WIDGET_MARGIN_MAX_PX {
             return Err(ConfigError::OutOfRange {
                 field: "widgets.margin_x",
                 value: u64::try_from(self.widgets.margin_x).unwrap_or(u64::MAX),
@@ -350,7 +414,13 @@ impl Config {
                 max: u64::try_from(WIDGET_MARGIN_MAX_PX).unwrap_or(u64::MAX),
             });
         }
-        if !(WIDGET_MARGIN_MIN_PX..=WIDGET_MARGIN_MAX_PX).contains(&self.widgets.margin_y) {
+        if self.widgets.margin_y < WIDGET_MARGIN_MIN_PX {
+            return Err(ConfigError::InvalidField {
+                field: "widgets.margin_y",
+                reason: "must be >= 0",
+            });
+        }
+        if self.widgets.margin_y > WIDGET_MARGIN_MAX_PX {
             return Err(ConfigError::OutOfRange {
                 field: "widgets.margin_y",
                 value: u64::try_from(self.widgets.margin_y).unwrap_or(u64::MAX),
@@ -426,6 +496,114 @@ impl Config {
     }
 }
 
+fn validate_bar_preset_ranges(preset: &BarStylePreset) -> Result<(), ConfigError> {
+    if !(BAR_HEIGHT_MIN..=BAR_HEIGHT_MAX).contains(&preset.height) {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.height",
+            value: u64::from(preset.height),
+            min: u64::from(BAR_HEIGHT_MIN),
+            max: u64::from(BAR_HEIGHT_MAX),
+        });
+    }
+    if preset.margin_x > BAR_MARGIN_X_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.margin_x",
+            value: u64::from(preset.margin_x),
+            min: 0,
+            max: u64::from(BAR_MARGIN_X_MAX),
+        });
+    }
+    if preset.margin_y > BAR_MARGIN_Y_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.margin_y",
+            value: u64::from(preset.margin_y),
+            min: 0,
+            max: u64::from(BAR_MARGIN_Y_MAX),
+        });
+    }
+    if preset.module_gap > BAR_MODULE_GAP_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.module_gap",
+            value: u64::from(preset.module_gap),
+            min: 0,
+            max: u64::from(BAR_MODULE_GAP_MAX),
+        });
+    }
+    if !(BAR_PADDING_X_MIN..=BAR_PADDING_X_MAX).contains(&preset.padding_x) {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.padding_x",
+            value: u64::from(preset.padding_x),
+            min: u64::from(BAR_PADDING_X_MIN),
+            max: u64::from(BAR_PADDING_X_MAX),
+        });
+    }
+    if !(BAR_RAIL_WIDTH_MIN..=BAR_RAIL_WIDTH_MAX).contains(&preset.rail_width) {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.rail_width",
+            value: u64::from(preset.rail_width),
+            min: u64::from(BAR_RAIL_WIDTH_MIN),
+            max: u64::from(BAR_RAIL_WIDTH_MAX),
+        });
+    }
+    if !(BAR_COMPACT_WIDTH_PCT_MIN..=BAR_COMPACT_WIDTH_PCT_MAX).contains(&preset.compact_width_pct)
+    {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.compact_width_pct",
+            value: u64::from(preset.compact_width_pct),
+            min: u64::from(BAR_COMPACT_WIDTH_PCT_MIN),
+            max: u64::from(BAR_COMPACT_WIDTH_PCT_MAX),
+        });
+    }
+    if !(BAR_BORDER_WIDTH_MIN..=BAR_BORDER_WIDTH_MAX).contains(&preset.border_width) {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.border_width",
+            value: u64::from(preset.border_width),
+            min: u64::from(BAR_BORDER_WIDTH_MIN),
+            max: u64::from(BAR_BORDER_WIDTH_MAX),
+        });
+    }
+    if preset.top.len() > BAR_MODULES_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.top",
+            value: u64::try_from(preset.top.len()).unwrap_or(u64::MAX),
+            min: 0,
+            max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+        });
+    }
+    if preset.bottom.len() > BAR_MODULES_MAX {
+        return Err(ConfigError::OutOfRange {
+            field: "bars.layout_presets.bottom",
+            value: u64::try_from(preset.bottom.len()).unwrap_or(u64::MAX),
+            min: 0,
+            max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+        });
+    }
+    for (field, total) in [
+        (
+            "bars.layout_presets.top_zones",
+            preset.top_zones.total_len(),
+        ),
+        (
+            "bars.layout_presets.bottom_zones",
+            preset.bottom_zones.total_len(),
+        ),
+        (
+            "bars.layout_presets.rail_zones",
+            preset.rail_zones.total_len(),
+        ),
+    ] {
+        if total > BAR_MODULES_MAX {
+            return Err(ConfigError::OutOfRange {
+                field,
+                value: u64::try_from(total).unwrap_or(u64::MAX),
+                min: 0,
+                max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn validate_non_empty_field(field: &'static str, value: &str) -> Result<(), ConfigError> {
     if value.trim().is_empty() {
         return Err(ConfigError::InvalidField {
@@ -447,7 +625,7 @@ fn validate_non_empty_field(field: &'static str, value: &str) -> Result<(), Conf
 /// `Config::save_atomic` stores secrets such as the AI `api_key`, so the file
 /// must not be readable by other local users. `fs::write()` would create it
 /// with mode 0666 masked only by the process umask (typically 0644).
-fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
     use std::fs::OpenOptions;
 
     #[cfg(unix)]
@@ -494,6 +672,12 @@ fn validate_tilde_syntax(field: &'static str, value: &str) -> Result<(), ConfigE
         return Err(ConfigError::InvalidField {
             field,
             reason: "only `~` and `~/...` tilde syntax is supported",
+        });
+    }
+    if value.starts_with("~//") {
+        return Err(ConfigError::InvalidField {
+            field,
+            reason: "tilde path must not start with `~//`",
         });
     }
     Ok(())

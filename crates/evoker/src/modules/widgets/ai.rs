@@ -35,6 +35,7 @@ pub struct AiWidgetState {
     pub draft: String,
     pub focused: bool,
     pub in_flight: bool,
+    pub request_gen: u64,
     pub scroll_from_bottom: usize,
     pub error: Option<String>,
     pub hovered: Option<AiHitTarget>,
@@ -75,6 +76,7 @@ impl AiWidgetState {
         self.error = None;
         self.push_message(AiRole::User, trimmed);
         self.in_flight = true;
+        self.request_gen = self.request_gen.wrapping_add(1);
         self.scroll_from_bottom = 0;
         true
     }
@@ -93,10 +95,15 @@ impl AiWidgetState {
     }
 
     pub fn clear(&mut self) -> bool {
-        let had = !self.messages.is_empty() || self.error.is_some() || !self.draft.is_empty();
+        let had = !self.messages.is_empty()
+            || self.error.is_some()
+            || !self.draft.is_empty()
+            || self.in_flight;
         self.messages.clear();
         self.draft.clear();
         self.error = None;
+        self.in_flight = false;
+        self.request_gen = self.request_gen.wrapping_add(1);
         self.scroll_from_bottom = 0;
         had
     }
@@ -452,4 +459,21 @@ pub fn draw_ai_widget(
     });
 
     layout
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_resets_in_flight_and_advances_request_gen() {
+        let mut st = AiWidgetState::default();
+        st.push_draft_text("hello");
+        assert!(st.take_prompt_to_send());
+        assert!(st.in_flight);
+        let gen1 = st.request_gen;
+        assert!(st.clear());
+        assert!(!st.in_flight);
+        assert_ne!(st.request_gen, gen1);
+    }
 }

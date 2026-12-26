@@ -230,7 +230,7 @@ impl ThemedAppsPaths {
     }
     #[must_use]
     pub fn foot_colors(&self) -> PathBuf {
-        self.config_home.join("foot/inir-colors.ini")
+        self.config_home.join("foot/evoker-colors.ini")
     }
     #[must_use]
     pub fn kitty_theme(&self) -> PathBuf {
@@ -425,7 +425,14 @@ pub(super) fn restore_or_remove(dst: &Path, backup_dir: &Path, name: &str) -> io
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::rename(bak, dst)?;
+        match fs::rename(&bak, dst) {
+            Ok(()) => {}
+            Err(err) if err.raw_os_error() == Some(libc::EXDEV) => {
+                fs::copy(&bak, dst)?;
+                fs::remove_file(&bak)?;
+            }
+            Err(err) => return Err(err),
+        }
         return Ok(true);
     }
     if dst.is_file() {
