@@ -23,10 +23,6 @@ A lightweight, self-contained TUI-inspired Wayland desktop shell for [Niri](http
 
 <div align="center">
 
-[![Evoker Shell v0.3.0 Demo](assets/preview/v0.3/bar-floating-modern.jpg)](assets/preview/v0.3/demo-v0.3.mp4)
-
-
-
 https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
 
 

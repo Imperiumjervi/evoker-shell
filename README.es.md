@@ -23,9 +23,7 @@ Shell de escritorio Wayland ligera, autocontenida y de estética TUI para [Niri]
 
 <div align="center">
 
-[![Demo de Evoker Shell v0.3.0](assets/preview/v0.3/bar-floating-modern.jpg)](assets/preview/v0.3/demo-v0.3.mp4)
-
-**[▶ Ver Demo v0.3.0 (sin audio)](assets/preview/v0.3/demo-v0.3.mp4)**
+https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
 
 </div>
 
