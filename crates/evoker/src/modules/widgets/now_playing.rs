@@ -2,10 +2,22 @@
 
 use std::sync::Arc;
 
+use evoker_core::i18n::{TextKey, tr};
+
 use crate::modules::media_popup::blit_cover_centered;
 use crate::sources::mpris::CoverImage;
 
 use super::*;
+
+/// Strictly square logical side length (`48×48` px) for the cover art box in `[ MUSIC ]`.
+pub const NOW_PLAYING_COVER_PX: f32 = 48.0;
+
+/// Returns the strictly square `(width, height)` physical cover box size for `scale`.
+#[must_use]
+pub fn now_playing_cover_box(scale: ScaleFactor) -> (u32, u32) {
+    let side = u32::try_from(scale.snap_px(NOW_PLAYING_COVER_PX).max(40)).unwrap_or(48);
+    (side, side)
+}
 
 /// Clickable targets inside `evoker:widget-now-playing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,12 +107,12 @@ pub fn draw_now_playing_widget(
 ) -> WidgetLayout<NowPlayingHitTarget> {
     let mut layout = WidgetLayout::default();
     let badge = if !view.has_player {
-        "SIN MEDIA"
+        tr(TextKey::MediaNoPlayer)
     } else {
         match view.status {
-            PlaybackStatus::Playing => "> PLAY",
-            PlaybackStatus::Paused => "|| PAUSA",
-            PlaybackStatus::Stopped => "STOP",
+            PlaybackStatus::Playing => tr(TextKey::MediaPlay),
+            PlaybackStatus::Paused => tr(TextKey::MediaPause),
+            PlaybackStatus::Stopped => tr(TextKey::MediaStopped),
         }
     };
     let is_playing = view.has_player && view.status == PlaybackStatus::Playing;
@@ -109,7 +121,7 @@ pub fn draw_now_playing_widget(
         text,
         palette,
         scale,
-        evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetMusicTitle),
+        tr(TextKey::WidgetMusicTitle),
         Some(badge),
         is_playing,
     );
@@ -143,25 +155,26 @@ pub fn draw_now_playing_widget(
     let title_hu = u32::try_from(title_h).unwrap_or(1);
     let artist_h = scale.snap_px(15.0).max(1);
     let artist_hu = u32::try_from(artist_h).unwrap_or(1);
-    let text_gap = scale.snap_px(1.0);
+    let text_gap = scale.snap_px(2.0).max(1);
     let cover_gap = scale.snap_px(8.0).max(4);
-    let cover_box_px = u32::try_from(scale.snap_px(36.0).max(20)).unwrap_or(36);
+    let (cover_w_px, cover_h_px) = now_playing_cover_box(scale);
+    let cover_i32 = i32::try_from(cover_h_px).unwrap_or(48);
     let (text_x, title_max_chars, sub_max_chars) = if let Some(ref cover) = view.cover {
         fill_rect(
             pixmap,
             inner_x,
             info_y,
-            cover_box_px,
-            cover_box_px,
+            cover_w_px,
+            cover_h_px,
             palette.chip_bg,
         );
-        blit_cover_centered(pixmap, inner_x, info_y, cover_box_px, cover);
+        blit_cover_centered(pixmap, inner_x, info_y, cover_w_px, cover);
         stroke_rect_border(
             pixmap,
             inner_x,
             info_y,
-            cover_box_px,
-            cover_box_px,
+            cover_w_px,
+            cover_h_px,
             border_px,
             if is_playing {
                 palette.accent1
@@ -169,12 +182,15 @@ pub fn draw_now_playing_widget(
                 palette.border
             },
         );
+        let text_block_h = title_h.saturating_add(text_gap).saturating_add(artist_h);
+        let v_pad = cover_i32.saturating_sub(text_block_h) / 2;
+        y = info_y.saturating_add(v_pad.max(0));
         (
             inner_x
-                .saturating_add(i32::try_from(cover_box_px).unwrap_or(36))
+                .saturating_add(i32::try_from(cover_w_px).unwrap_or(48))
                 .saturating_add(cover_gap),
+            20,
             22,
-            24,
         )
     } else {
         (inner_x, 30, 33)
@@ -207,7 +223,7 @@ pub fn draw_now_playing_widget(
     let _ = draw_text_in_band(pixmap, text, text_x, y, artist_hu, &subline, palette.muted);
     y = y.saturating_add(artist_h);
     if view.cover.is_some() {
-        let cover_bottom = info_y.saturating_add(i32::try_from(cover_box_px).unwrap_or(36));
+        let cover_bottom = info_y.saturating_add(cover_i32);
         y = y.max(cover_bottom);
     }
 
@@ -306,14 +322,28 @@ pub fn draw_now_playing_widget(
     let btn_w = (inner_w.saturating_sub(gap.saturating_mul(2)) / 3).max(1);
     let btn_h = scale.snap_px(BUTTON_H).max(1);
     let buttons = [
-        (NowPlayingHitTarget::Prev, "|< PREV", false, view.can_prev),
+        (
+            NowPlayingHitTarget::Prev,
+            tr(TextKey::MediaPrev),
+            false,
+            view.can_prev,
+        ),
         (
             NowPlayingHitTarget::PlayPause,
-            if is_playing { "|| PAUSE" } else { "> PLAY" },
+            if is_playing {
+                tr(TextKey::MediaPause)
+            } else {
+                tr(TextKey::MediaPlay)
+            },
             is_playing,
             view.has_player,
         ),
-        (NowPlayingHitTarget::Next, "NEXT >|", false, view.can_next),
+        (
+            NowPlayingHitTarget::Next,
+            tr(TextKey::MediaNext),
+            false,
+            view.can_next,
+        ),
     ];
     for (idx, (target, label, active, enabled)) in buttons.into_iter().enumerate() {
         let idx_i32 = i32::try_from(idx).unwrap_or(0);
@@ -332,4 +362,52 @@ pub fn draw_now_playing_widget(
     }
 
     layout
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn music_widget_cover_box_is_strictly_square_and_aspect_fills_cleanly() {
+        for scale in [ScaleFactor::default(), ScaleFactor::from_integer(2)] {
+            let (w, h) = now_playing_cover_box(scale);
+            assert_eq!(w, h, "cover rect must be strictly square");
+            assert!(w >= 40, "cover side must be >= 40 px, got {w}");
+        }
+
+        // Non-square 120×60 source (left=red, center=green, right=blue) must crop to centered
+        // 60×60 green square and scale cleanly into 48×48 without distortion.
+        let src_w = 120u32;
+        let src_h = 60u32;
+        let mut rgba = Vec::with_capacity((src_w * src_h * 4) as usize);
+        for _y in 0..src_h {
+            for x in 0..src_w {
+                if x < 30 {
+                    rgba.extend_from_slice(&[240, 20, 20, 255]);
+                } else if x < 90 {
+                    rgba.extend_from_slice(&[20, 220, 40, 255]);
+                } else {
+                    rgba.extend_from_slice(&[20, 40, 240, 255]);
+                }
+            }
+        }
+        let cover = CoverImage {
+            width: src_w,
+            height: src_h,
+            premul_rgba: rgba,
+        };
+        let mut pixmap = Pixmap::new(64, 64).expect("pixmap");
+        let (side, _) = now_playing_cover_box(ScaleFactor::default());
+        blit_cover_centered(&mut pixmap, 4, 4, side, &cover);
+        // Center and near-corners of the 48×48 target must all be green (centered aspect-fill).
+        for (px, py) in [(6usize, 6usize), (28, 28), (49, 49)] {
+            let pixel = pixmap.pixels()[py * 64 + px];
+            assert!(
+                pixel.green() > 180 && pixel.red() < 60 && pixel.blue() < 80,
+                "expected centered green at ({px},{py}), got {:?}",
+                pixel
+            );
+        }
+    }
 }

@@ -1,6 +1,6 @@
 //! Flat 12-language static table for `TextKey` (part C: secondary modals, popups, widgets, and Settings banners).
 
-pub(super) const TEXT_TABLE_C: [[&str; 12]; 31] = [
+pub(super) const TEXT_TABLE_C: [[&str; 12]; 37] = [
     // CalendarTitle
     [
         "[ CALENDARIO ]",
@@ -455,5 +455,95 @@ pub(super) const TEXT_TABLE_C: [[&str; 12]; 31] = [
         "ŞARKI SÖZÜ",
         "歌詞",
         "歌词",
+    ],
+    // MediaPrev
+    [
+        "|< ANT",
+        "|< PREV",
+        "|< ANT",
+        "|< PRÉC",
+        "|< ZUR.",
+        "|< PREC",
+        "|< ПРЕД",
+        "|< POPRZ",
+        "|< VOR.",
+        "|< ÖNCE",
+        "|< 前へ",
+        "|< 上一首",
+    ],
+    // MediaPlay
+    [
+        "> PLAY",
+        "> PLAY",
+        "> PLAY",
+        "> LIRE",
+        "> PLAY",
+        "> PLAY",
+        "> ИГР.",
+        "> GRAJ",
+        "> PLAY",
+        "> OYNAT",
+        "> 再生",
+        "> 播放",
+    ],
+    // MediaPause
+    [
+        "|| PAUSA",
+        "|| PAUSE",
+        "|| PAUSA",
+        "|| PAUSE",
+        "|| PAUSE",
+        "|| PAUSA",
+        "|| ПАУЗА",
+        "|| PAUZA",
+        "|| PAUZE",
+        "|| DURAK",
+        "|| 一時停止",
+        "|| 暂停",
+    ],
+    // MediaNext
+    [
+        "SIG >|",
+        "NEXT >|",
+        "PRÓX >|",
+        "SUIV >|",
+        "WEIT >|",
+        "SUCC >|",
+        "СЛЕД >|",
+        "NAST >|",
+        "VOLG >|",
+        "SONRA >|",
+        "次へ >|",
+        "下一首 >|",
+    ],
+    // MediaStopped
+    [
+        "DETENIDO",
+        "STOPPED",
+        "PARADO",
+        "ARRÊTÉ",
+        "GESTOPPT",
+        "FERMO",
+        "СТОП",
+        "STOP",
+        "GESTOPT",
+        "DURDU",
+        "停止",
+        "已停止",
+    ],
+    // MediaNoPlayer
+    [
+        "SIN MEDIA",
+        "NO MEDIA",
+        "SEM MÍDIA",
+        "AUCUN MÉDIA",
+        "KEIN MEDIUM",
+        "NESSUN MEDIA",
+        "НЕТ МЕДИА",
+        "BRAK MEDIÓW",
+        "GEEN MEDIA",
+        "MEDYA YOK",
+        "メディアなし",
+        "无媒体",
     ],
 ];

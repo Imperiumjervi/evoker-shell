@@ -34,7 +34,7 @@ pub const NOTES_HEIGHT: u32 = 196;
 /// Logical height of `evoker:widget-ping`.
 pub const PING_HEIGHT: u32 = 140;
 /// Logical height of `evoker:widget-now-playing`.
-pub const NOW_PLAYING_HEIGHT: u32 = 144;
+pub const NOW_PLAYING_HEIGHT: u32 = 156;
 /// Logical height of `evoker:widget-clock`.
 pub const CLOCK_HEIGHT: u32 = 96;
 /// Logical height of `evoker:widget-system`.
