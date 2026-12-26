@@ -724,7 +724,11 @@ impl WallpaperController {
                 && !entry.backdrop_dirty
                 && (entry.backdrop_layer.is_none() || entry.backdrop_logical_size.is_some())
             {
+                let had_heap = entry.buffers.heap_bytes() > 0;
                 entry.buffers.release_rest_buffers();
+                if had_heap {
+                    crate::sources::thumbs::trim_allocator_heap();
+                }
             }
         }
 
@@ -737,6 +741,7 @@ impl WallpaperController {
                 .all(|e| e.buffers.loaded_physical_size.is_some())
         {
             self.startup_decoded = None;
+            crate::sources::thumbs::trim_allocator_heap();
         }
 
         Ok(())

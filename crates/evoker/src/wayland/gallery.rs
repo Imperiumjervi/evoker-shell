@@ -340,8 +340,9 @@ impl WaylandState {
 
         gallery.preview_cache.clear();
         gallery.state.clear_thumbnails();
-        // Dropping `gallery` destroys `OutputSurface` (WpFractionalScaleV1, WpViewport,
-        // LayerSurface, and dedicated `ShmCanvas`/`SlotPool`).
+        gallery.layout.regions.clear();
+        gallery.layout.regions.shrink_to_fit();
+        // Dropping `gallery` destroys `OutputSurface`, `LayerSurface`, and its `SlotPool`.
         drop(gallery);
 
         if revert_preview && self.wallpaper.is_preview_active() {
@@ -352,15 +353,24 @@ impl WaylandState {
                 self.palette.bg,
                 Instant::now(),
             );
-            if needs_timer {
-                self.schedule_crossfade_timer();
-            } else {
-                self.cancel_crossfade_timer();
-            }
+            self.sync_crossfade_timer(needs_timer);
         }
         drop(cached_committed);
         self.wallpaper.release_rest_buffers_if_idle();
         trim_allocator_heap();
+        // One-shot post-close trim once worker threads exit and any crossfade settles.
+        if let Some(ref handle) = self.loop_handle {
+            let _ = handle.insert_source(
+                Timer::from_duration(Duration::from_millis(600)),
+                |_, _, st| {
+                    if st.gallery.is_none() {
+                        st.wallpaper.release_rest_buffers_if_idle();
+                        trim_allocator_heap();
+                    }
+                    TimeoutAction::Drop
+                },
+            );
+        }
     }
 
     pub(super) fn cancel_gallery_slide_timer(&mut self) {
@@ -478,11 +488,7 @@ impl WaylandState {
         let needs_timer =
             self.wallpaper
                 .preview_prepared(&outputs, animate, self.palette.bg, Instant::now());
-        if needs_timer {
-            self.schedule_crossfade_timer();
-        } else {
-            self.cancel_crossfade_timer();
-        }
+        self.sync_crossfade_timer(needs_timer);
     }
 
     fn handle_gallery_preview_failed(&mut self, generation: u64, index: usize) {
@@ -535,11 +541,7 @@ impl WaylandState {
                         self.palette.bg,
                         Instant::now(),
                     );
-                    if needs_timer {
-                        self.schedule_crossfade_timer();
-                    } else {
-                        self.cancel_crossfade_timer();
-                    }
+                    self.sync_crossfade_timer(needs_timer);
                 }
                 if let Some(ref mut g) = self.gallery {
                     g.full_preview_index = None;
@@ -561,11 +563,7 @@ impl WaylandState {
                     self.palette.bg,
                     Instant::now(),
                 );
-                if needs_timer {
-                    self.schedule_crossfade_timer();
-                } else {
-                    self.cancel_crossfade_timer();
-                }
+                self.sync_crossfade_timer(needs_timer);
                 if let Some(ref mut g) = self.gallery {
                     g.full_preview_index = Some(idx);
                 }
@@ -642,6 +640,14 @@ impl WaylandState {
         }
     }
 
+    fn sync_crossfade_timer(&mut self, needs_timer: bool) {
+        if needs_timer {
+            self.schedule_crossfade_timer();
+        } else {
+            self.cancel_crossfade_timer();
+        }
+    }
+
     fn commit_active_gallery_preview(
         &mut self,
         resolved_path: PathBuf,
@@ -649,11 +655,7 @@ impl WaylandState {
         stderr: &mut dyn io::Write,
     ) -> Result<bool, String> {
         let still_fading = self.wallpaper.commit_active_preview(resolved_path.clone());
-        if still_fading {
-            self.schedule_crossfade_timer();
-        } else {
-            self.cancel_crossfade_timer();
-        }
+        self.sync_crossfade_timer(still_fading);
         let palette_updated =
             self.apply_auto_palette_if_enabled(precomputed_palette, &resolved_path)?;
         self.save_shell_state(Some(resolved_path), stderr);
@@ -675,11 +677,7 @@ impl WaylandState {
             Instant::now(),
         );
         trim_allocator_heap();
-        if needs_timer {
-            self.schedule_crossfade_timer();
-        } else {
-            self.cancel_crossfade_timer();
-        }
+        self.sync_crossfade_timer(needs_timer);
         let palette_updated =
             self.apply_auto_palette_if_enabled(prepared.palette, &resolved_path)?;
         self.save_shell_state(Some(resolved_path), stderr);
@@ -727,55 +725,50 @@ impl WaylandState {
     }
 
     pub(super) fn gallery_select_card(&mut self, idx: usize) {
-        let now = Instant::now();
         if self
             .gallery
             .as_mut()
-            .is_some_and(|g| g.state.select_index(idx, now))
+            .is_some_and(|g| g.state.select_index(idx, Instant::now()))
         {
             self.finish_gallery_navigation(true);
         }
     }
 
     pub(super) fn gallery_step_left(&mut self) {
-        let now = Instant::now();
         if self
             .gallery
             .as_mut()
-            .is_some_and(|g| g.state.step_left(now))
+            .is_some_and(|g| g.state.step_left(Instant::now()))
         {
             self.finish_gallery_navigation(true);
         }
     }
 
     pub(super) fn gallery_step_right(&mut self) {
-        let now = Instant::now();
         if self
             .gallery
             .as_mut()
-            .is_some_and(|g| g.state.step_right(now))
+            .is_some_and(|g| g.state.step_right(Instant::now()))
         {
             self.finish_gallery_navigation(true);
         }
     }
 
     pub(super) fn gallery_set_filter(&mut self, filter: crate::modules::gallery::GalleryFilter) {
-        let now = Instant::now();
         if self
             .gallery
             .as_mut()
-            .is_some_and(|g| g.state.set_filter(filter, now))
+            .is_some_and(|g| g.state.set_filter(filter, Instant::now()))
         {
             self.finish_gallery_navigation(false);
         }
     }
 
     pub(super) fn gallery_cycle_filter(&mut self) {
-        let now = Instant::now();
         if self
             .gallery
             .as_mut()
-            .is_some_and(|g| g.state.cycle_filter(now))
+            .is_some_and(|g| g.state.cycle_filter(Instant::now()))
         {
             self.finish_gallery_navigation(false);
         }

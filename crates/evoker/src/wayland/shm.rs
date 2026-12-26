@@ -172,6 +172,19 @@ impl ShmCanvas {
         }
     }
 
+    /// If the static `SlotPool` grew beyond a single frame (e.g. during 60 Hz crossfade),
+    /// recreates it to exact single-frame size so extra `memfd` slots return to the OS.
+    pub fn compact_pool_if_oversized(&mut self, width: u32, height: u32) {
+        if let Ok(layout) = buffer_layout(width, height)
+            && self.pool.len() > layout.len.saturating_add(layout.len / 4)
+            && let Ok(fresh) = SlotPool::new(layout.len.max(INITIAL_POOL_BYTES), &self.shm)
+        {
+            self.pool = fresh;
+            self.resize = PoolResizeTracker::default();
+            let _ = self.resize.prepare(width, height);
+        }
+    }
+
     fn prepare_pool(&mut self, width: u32, height: u32) -> Result<BufferLayout, ShmError> {
         self.live_ring = None;
         let prev = self.resize;
@@ -232,6 +245,7 @@ impl ShmCanvas {
         height: u32,
         color: Rgb,
     ) -> Result<(), ShmError> {
+        self.compact_pool_if_oversized(width, height);
         let layout = self.prepare_pool(width, height)?;
         let (buffer, canvas) = self
             .pool
@@ -263,6 +277,7 @@ impl ShmCanvas {
                 expected_bytes: layout.len,
                 actual_bytes: src_bgra.len(),
             })?;
+        self.compact_pool_if_oversized(width, height);
         let layout = self.prepare_pool(width, height)?;
         let (buffer, canvas) = self
             .pool
@@ -300,6 +315,7 @@ impl ShmCanvas {
                 expected_bytes: layout.len,
                 actual_bytes: src_bgra.len(),
             })?;
+        self.compact_pool_if_oversized(width, height);
         let layout = self.prepare_pool(width, height)?;
         let (buffer, canvas) = self
             .pool

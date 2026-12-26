@@ -309,6 +309,7 @@ impl ThumbLoader {
         ));
         let shared_bg = Arc::clone(&shared);
 
+        let mut paths = paths;
         let worker = thread::Builder::new()
             .name("evoker-thumbs".to_owned())
             .spawn(move || {
@@ -317,7 +318,7 @@ impl ThumbLoader {
                 let mut loaded: HashSet<usize> = HashSet::new();
                 let mut processed_rev: u64 = 0;
 
-                loop {
+                'worker: loop {
                     let (center, rev) = {
                         let mut guard = match lock.lock() {
                             Ok(g) => g,
@@ -330,7 +331,7 @@ impl ThumbLoader {
                             };
                         }
                         if guard.cancelled {
-                            break;
+                            break 'worker;
                         }
                         (guard.center, guard.revision)
                     };
@@ -349,7 +350,7 @@ impl ThumbLoader {
                                 Err(poisoned) => poisoned.into_inner(),
                             };
                             if guard.cancelled {
-                                return;
+                                break 'worker;
                             }
                             if guard.revision != rev {
                                 interrupted = true;
@@ -368,7 +369,8 @@ impl ThumbLoader {
                                         Err(poisoned) => poisoned.into_inner(),
                                     };
                                     if guard.cancelled {
-                                        return;
+                                        drop(thumb);
+                                        break 'worker;
                                     }
                                     if guard.revision != rev {
                                         interrupted = true;
@@ -382,7 +384,7 @@ impl ThumbLoader {
                                     thumb,
                                 };
                                 if tx.send(msg).is_err() {
-                                    return;
+                                    break 'worker;
                                 }
                                 loaded.insert(idx);
                             }
@@ -403,6 +405,16 @@ impl ThumbLoader {
                         trim_allocator_heap();
                     }
                 }
+
+                loaded.clear();
+                loaded.shrink_to_fit();
+                paths.clear();
+                paths.shrink_to_fit();
+                drop(loaded);
+                drop(paths);
+                drop(thumbs_dir);
+                drop(tx);
+                trim_allocator_heap();
             })
             .ok();
 

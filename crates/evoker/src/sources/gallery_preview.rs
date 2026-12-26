@@ -71,7 +71,7 @@ pub struct GalleryPreviewLru {
 }
 
 impl GalleryPreviewLru {
-    /// Creates an LRU cache with the default gallery limits (`5` entries, `32 MiB`).
+    /// Creates an LRU cache with the default gallery limits (`2` entries, `12 MiB`).
     #[must_use]
     pub fn new() -> Self {
         Self::with_limits(PREVIEW_LRU_MAX_ENTRIES, PREVIEW_LRU_MAX_BYTES)
@@ -465,6 +465,8 @@ impl GalleryPreviewWorker {
         ));
         let shared_bg = Arc::clone(&shared);
 
+        let mut paths = paths;
+        let mut targets = targets;
         let worker = thread::Builder::new()
             .name("evoker-gallery-preview".to_owned())
             .spawn(move || {
@@ -473,7 +475,7 @@ impl GalleryPreviewWorker {
                 let mut sent: HashSet<usize> = HashSet::new();
                 let mut processed_rev: u64 = 0;
 
-                loop {
+                'worker: loop {
                     let (center, direction, rev, center_cached) = {
                         let mut guard = match lock.lock() {
                             Ok(g) => g,
@@ -486,9 +488,7 @@ impl GalleryPreviewWorker {
                             };
                         }
                         if guard.cancelled {
-                            sent.clear();
-                            sent.shrink_to_fit();
-                            break;
+                            break 'worker;
                         }
                         (
                             guard.queue.center,
@@ -515,7 +515,7 @@ impl GalleryPreviewWorker {
                                 Err(poisoned) => poisoned.into_inner(),
                             };
                             if guard.cancelled {
-                                return;
+                                break 'worker;
                             }
                             if guard.queue.revision != rev {
                                 interrupted = true;
@@ -538,14 +538,15 @@ impl GalleryPreviewWorker {
                                     Err(poisoned) => poisoned.into_inner(),
                                 };
                                 if guard.cancelled {
-                                    return;
+                                    drop(prepared);
+                                    break 'worker;
                                 }
                                 let in_window = idx.abs_diff(guard.queue.center) <= PREFETCH_RADIUS;
                                 (in_window, guard.queue.revision != rev)
                             };
                             if keep_sending {
                                 if tx.send(GalleryPreviewEvent::Ready(prepared)).is_err() {
-                                    return;
+                                    break 'worker;
                                 }
                                 sent.insert(idx);
                             }
@@ -571,7 +572,7 @@ impl GalleryPreviewWorker {
                                     })
                                     .is_err()
                             {
-                                return;
+                                break 'worker;
                             }
                             sent.insert(idx);
                         }
@@ -582,6 +583,18 @@ impl GalleryPreviewWorker {
                         trim_allocator_heap();
                     }
                 }
+
+                sent.clear();
+                sent.shrink_to_fit();
+                paths.clear();
+                paths.shrink_to_fit();
+                targets.clear();
+                targets.shrink_to_fit();
+                drop(sent);
+                drop(paths);
+                drop(targets);
+                drop(tx);
+                trim_allocator_heap();
             })
             .ok();
 
