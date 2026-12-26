@@ -196,6 +196,7 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
             initial_night_light_enabled_override,
             initial_night_light_temp_override,
             initial_palette_profile_override,
+            initial_favorite_wallpapers: shell_state.favorite_wallpapers,
             palette: initial_palette,
         },
     )?;

@@ -132,11 +132,18 @@ pub enum TextKey {
     MediaNext = 120,
     MediaStopped = 121,
     MediaNoPlayer = 122,
+    TabProfiles = 123,
+    GalleryEmpty = 124,
+    GalleryFilterAll = 125,
+    GalleryFilterImages = 126,
+    GalleryFilterGifs = 127,
+    GalleryFilterLive = 128,
+    GalleryFilterFav = 129,
 }
 
 impl TextKey {
     /// Total number of `TextKey` variants.
-    pub const COUNT: usize = 123;
+    pub const COUNT: usize = 130;
 
     /// All `TextKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -263,6 +270,13 @@ impl TextKey {
         Self::MediaNext,
         Self::MediaStopped,
         Self::MediaNoPlayer,
+        Self::TabProfiles,
+        Self::GalleryEmpty,
+        Self::GalleryFilterAll,
+        Self::GalleryFilterImages,
+        Self::GalleryFilterGifs,
+        Self::GalleryFilterLive,
+        Self::GalleryFilterFav,
     ];
 }
 

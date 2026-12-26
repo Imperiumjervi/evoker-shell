@@ -701,7 +701,6 @@ fn draw_tab_body(
             ctx,
             palette,
             draft,
-            state.selected_profile(),
             sel,
             hov,
             y,
@@ -719,6 +718,19 @@ fn draw_tab_body(
             scale,
             y,
             section_h,
+        ),
+        SettingsTab::Profiles => profiles_tab::draw_profiles_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            palette,
+            state,
+            scale,
+            y,
+            row_step,
+            section_h,
+            gap_i,
         ),
     }
 }

@@ -417,6 +417,7 @@ pub struct WaylandState {
     palette: Palette,
     palette_scheme_override: Option<PaletteScheme>,
     palette_profile_override: Option<PaletteProfile>,
+    favorite_wallpapers: Vec<String>,
     last_exported_palette: Option<Palette>,
     palette_transition: Option<PaletteTransition>,
     loop_handle: Option<LoopHandle<'static, Self>>,

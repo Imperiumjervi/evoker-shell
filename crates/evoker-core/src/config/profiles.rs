@@ -19,7 +19,8 @@ use crate::palette::{AccentOverride, Palette, PaletteProfile, PaletteScheme};
 
 use super::persistence::create_private_file;
 use super::{
-    AnimationsMode, BarsConfig, Config, ConfigError, EffectsConfig, FONT_SIZE_DEFAULT, PaletteMode,
+    AnimationsMode, BarsConfig, Config, ConfigError, EffectsConfig, FONT_SIZE_DEFAULT,
+    LIVE_FPS_DEFAULT, LIVE_SCALE_PCT_DEFAULT, LiveBackend, LivePauseMode, PaletteMode,
     WIDGET_MARGIN_DEFAULT_PX, WidgetKind,
 };
 
@@ -187,10 +188,33 @@ impl Default for ProfileWidgets {
     }
 }
 
+/// Visual-only subset of `[wallpaper]` live-engine settings (zero host paths).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProfileLiveWallpaper {
+    pub live_enabled: bool,
+    pub live_fps: u16,
+    pub live_scale_pct: u8,
+    pub live_pause_mode: LivePauseMode,
+    pub live_backend: LiveBackend,
+}
+
+impl Default for ProfileLiveWallpaper {
+    fn default() -> Self {
+        Self {
+            live_enabled: true,
+            live_fps: LIVE_FPS_DEFAULT,
+            live_scale_pct: LIVE_SCALE_PCT_DEFAULT,
+            live_pause_mode: LivePauseMode::default(),
+            live_backend: LiveBackend::default(),
+        }
+    }
+}
+
 /// Shareable Evoker visual profile ("Saved Theme" / Rice).
 ///
 /// Structurally excludes all secrets and host-local paths (`[ai]`, `[weather]`, `[capture]`,
-/// `[lyrics]`, `[idle]`, `[system]`, `[wallpaper]`).
+/// `[lyrics]`, `[idle]`, `[system]`, `[wallpaper]` paths).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RiceProfile {
@@ -199,6 +223,8 @@ pub struct RiceProfile {
     pub palette: ProfilePalette,
     pub bars: BarsConfig,
     pub effects: EffectsConfig,
+    #[serde(default)]
+    pub live_wallpaper: ProfileLiveWallpaper,
     pub widgets: ProfileWidgets,
 }
 
@@ -231,6 +257,13 @@ impl RiceProfile {
             },
             bars: config.bars.clone(),
             effects: config.effects,
+            live_wallpaper: ProfileLiveWallpaper {
+                live_enabled: config.wallpaper.live_enabled,
+                live_fps: config.wallpaper.live_fps,
+                live_scale_pct: config.wallpaper.live_scale_pct,
+                live_pause_mode: config.wallpaper.live_pause_mode,
+                live_backend: config.wallpaper.live_backend,
+            },
             widgets: ProfileWidgets {
                 enabled: config.widgets.enabled.clone(),
                 margin_x: config.widgets.margin_x,
@@ -290,6 +323,11 @@ pub fn apply_profile_to_config(
 
     merged.bars = profile.bars.clone();
     merged.effects = profile.effects;
+    merged.wallpaper.live_enabled = profile.live_wallpaper.live_enabled;
+    merged.wallpaper.live_fps = profile.live_wallpaper.live_fps;
+    merged.wallpaper.live_scale_pct = profile.live_wallpaper.live_scale_pct;
+    merged.wallpaper.live_pause_mode = profile.live_wallpaper.live_pause_mode;
+    merged.wallpaper.live_backend = profile.live_wallpaper.live_backend;
 
     merged.widgets.enabled = profile.widgets.enabled.clone();
     merged.widgets.margin_x = profile.widgets.margin_x;

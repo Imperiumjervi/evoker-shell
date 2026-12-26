@@ -264,3 +264,122 @@ fn thumbnail_cache_evicts_outside_active_window() {
     state.insert_thumbnail(15, solid_thumb(Rgb::new(40, 50, 60), 16, 16));
     assert!(state.thumbnail(15).is_some());
 }
+
+#[test]
+fn gallery_extension_classification_filters_favorites_and_empty_navigation() {
+    use super::{GalleryFilter, GalleryHitTarget, WallpaperMediaKind, classify_wallpaper_kind};
+
+    // 1) Extension classification: Images vs GIFs vs Live videos.
+    for p in ["a.png", "b.JPG", "c.jpeg", "d.webp", "e.BMP"] {
+        assert_eq!(
+            classify_wallpaper_kind(Path::new(p)),
+            Some(WallpaperMediaKind::Image),
+            "{p}"
+        );
+    }
+    assert_eq!(
+        classify_wallpaper_kind(Path::new("loop.GIF")),
+        Some(WallpaperMediaKind::Gif)
+    );
+    for p in ["clip.mp4", "bg.webm", "scene.mkv", "reel.MOV"] {
+        assert_eq!(
+            classify_wallpaper_kind(Path::new(p)),
+            Some(WallpaperMediaKind::Live),
+            "{p}"
+        );
+    }
+    assert_eq!(classify_wallpaper_kind(Path::new("notes.txt")), None);
+
+    // 2) Filtering by tab + favorites toggle + safe empty filter navigation.
+    let now = Instant::now();
+    let mixed = vec![
+        PathBuf::from("/walls/01_lake.png"),
+        PathBuf::from("/walls/02_city.webp"),
+        PathBuf::from("/walls/03_rain.gif"),
+        PathBuf::from("/walls/04_cyber.mp4"),
+    ];
+    let mut state = GalleryState::new(mixed, None, AnimationsMode::Off)
+        .with_favorites(&["/walls/02_city.webp".to_owned()]);
+    assert_eq!(state.len(), 4);
+    assert!(!state.is_selected_favorite());
+
+    assert!(state.set_filter(GalleryFilter::Images, now));
+    assert_eq!(state.len(), 2);
+    assert_eq!(state.selected_path(), Some(Path::new("/walls/01_lake.png")));
+
+    assert!(state.set_filter(GalleryFilter::Gifs, now));
+    assert_eq!(state.len(), 1);
+    assert_eq!(state.selected_path(), Some(Path::new("/walls/03_rain.gif")));
+
+    assert!(state.set_filter(GalleryFilter::Live, now));
+    assert_eq!(state.len(), 1);
+    assert_eq!(
+        state.selected_path(),
+        Some(Path::new("/walls/04_cyber.mp4"))
+    );
+
+    // Toggle favorite on the live video, then verify Favorites filter has 2 items.
+    let toggled = state.toggle_selected_favorite(now);
+    assert_eq!(toggled, Some((PathBuf::from("/walls/04_cyber.mp4"), true)));
+    assert!(state.set_filter(GalleryFilter::Favorites, now));
+    assert_eq!(state.len(), 2);
+    assert_eq!(
+        state.selected_path(),
+        Some(Path::new("/walls/04_cyber.mp4"))
+    );
+
+    // Unfavorite both items inside Favorites -> empty filter handles navigation cleanly.
+    assert_eq!(
+        state.toggle_selected_favorite(now),
+        Some((PathBuf::from("/walls/04_cyber.mp4"), false))
+    );
+    assert_eq!(state.len(), 1);
+    assert_eq!(
+        state.toggle_selected_favorite(now),
+        Some((PathBuf::from("/walls/02_city.webp"), false))
+    );
+    assert!(state.is_empty());
+    assert!(!state.step_left(now));
+    assert!(!state.step_right(now));
+    assert!(state.selected_path().is_none());
+    assert!(state.visible_slots().is_empty());
+
+    // Render with filter strip + favorite toggle button and verify hit regions.
+    let mut log = Vec::new();
+    let Ok(mut engine) = TextEngine::load_default(&mut log) else {
+        return;
+    };
+    let palette = Palette::default();
+    let Ok(mut pm) = new_opaque_pixmap(880, 460, palette.bg) else {
+        return;
+    };
+    assert!(state.set_filter(GalleryFilter::All, now));
+    let layout = draw_gallery(
+        &mut pm,
+        &mut engine,
+        &state,
+        &palette,
+        ScaleFactor::default(),
+        now,
+    );
+    for f in GalleryFilter::ALL {
+        let r = layout
+            .regions
+            .iter()
+            .find(|reg| reg.target == GalleryHitTarget::Filter(f))
+            .expect("filter chip region");
+        assert_eq!(
+            layout.hit_test(r.x + 2, r.y + 2),
+            Some(GalleryHitTarget::Filter(f))
+        );
+    }
+    let fav_r = layout
+        .regions
+        .iter()
+        .find(|reg| reg.target == GalleryHitTarget::ToggleFavorite)
+        .expect("favorite toggle region");
+    assert_eq!(
+        layout.hit_test(fav_r.x + 2, fav_r.y + 2),
+        Some(GalleryHitTarget::ToggleFavorite)
+    );
+}

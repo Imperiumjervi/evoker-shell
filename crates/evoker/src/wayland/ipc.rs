@@ -193,6 +193,7 @@ impl WaylandState {
                 night_light_enabled: self.night_light_enabled_override,
                 night_light_temp: self.night_light_temp_override,
                 palette_profile: self.palette_profile_override,
+                favorite_wallpapers: self.favorite_wallpapers.clone(),
             };
             if let Err(err) = persisted.save(paths) {
                 let _ = writeln!(

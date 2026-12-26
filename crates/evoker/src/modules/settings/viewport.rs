@@ -6,7 +6,7 @@ use super::*;
 /// Logical width of the left navigation sidebar (`~180 px`).
 pub(super) const SIDEBAR_W: f32 = 180.0;
 /// Logical height of each vertical section item in the left sidebar.
-pub(super) const SIDEBAR_ITEM_H: f32 = 30.0;
+pub(super) const SIDEBAR_ITEM_H: f32 = 26.0;
 /// Logical width of the slim right-edge TUI scrollbar lane.
 pub(super) const SCROLLBAR_W: f32 = 6.0;
 /// Offscreen logical canvas height for rendering any tab's full unclipped body.

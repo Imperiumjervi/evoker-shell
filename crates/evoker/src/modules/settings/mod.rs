@@ -68,7 +68,7 @@ const GAP: f32 = 6.0;
 const STEP_BTN_W: f32 = 24.0;
 const TEXT_MAX_CHARS: usize = 256;
 
-/// The 6 top-level tabs of `Ajustes de Evoker Shell`.
+/// The 8 top-level tabs of `Ajustes de Evoker Shell`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
@@ -78,10 +78,11 @@ pub enum SettingsTab {
     Idle,
     Effects,
     System,
+    Profiles,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Bars,
         Self::Widgets,
@@ -89,6 +90,7 @@ impl SettingsTab {
         Self::Idle,
         Self::Effects,
         Self::System,
+        Self::Profiles,
     ];
 
     #[must_use]
@@ -101,6 +103,7 @@ impl SettingsTab {
             Self::Idle => tr(TextKey::TabIdle),
             Self::Effects => tr(TextKey::TabEffects),
             Self::System => tr(TextKey::TabSystem),
+            Self::Profiles => tr(TextKey::TabProfiles),
         }
     }
 
@@ -114,7 +117,7 @@ impl SettingsTab {
             Self::General => 13,
             // layout..rail_compact (15) + bar target selector (1) + 11 module zone/order rows
             Self::Bars => bars_tab::BARS_ROW_COUNT,
-            // 10 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
+            // 11 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
             // + ai.provider + ai.model + ai.api_key
             Self::Widgets => WidgetKind::ALL.len() + 7,
             // rec_dir, rec_audio, rec_remux_mp4
@@ -126,33 +129,37 @@ impl SettingsTab {
             Self::Effects => effects_tab::EFFECTS_ROW_COUNT,
             // Niri monitors, mouse/touchpad, keyboard XKB/repeat, and shortcuts
             Self::System => system_tab::SYSTEM_ROW_COUNT,
+            // Base rows (name, save current, include wallpaper); dynamic list appended by state
+            Self::Profiles => profiles_tab::PROFILES_FIXED_ROWS,
         }
     }
 
-    /// Tight content-fitted logical window height for `self` (always tall enough for the 7-item sidebar).
+    /// Tight content-fitted logical window height for `self` (always tall enough for the 8-item sidebar).
     #[must_use]
     pub const fn preferred_height(self) -> u32 {
         match self {
             Self::General => 540,
             Self::Bars => 572,
             Self::Widgets => 520,
-            Self::Capture => 348,
+            Self::Capture => 372,
             Self::Idle => 404,
-            Self::Effects => 584,
+            Self::Effects => 532,
             Self::System => 528,
+            Self::Profiles => 540,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::General => Self::System,
+            Self::General => Self::Profiles,
             Self::Bars => Self::General,
             Self::Widgets => Self::Bars,
             Self::Capture => Self::Widgets,
             Self::Idle => Self::Capture,
             Self::Effects => Self::Idle,
             Self::System => Self::Effects,
+            Self::Profiles => Self::System,
         }
     }
 
@@ -165,7 +172,8 @@ impl SettingsTab {
             Self::Capture => Self::Idle,
             Self::Idle => Self::Effects,
             Self::Effects => Self::System,
-            Self::System => Self::General,
+            Self::System => Self::Profiles,
+            Self::Profiles => Self::General,
         }
     }
 }
@@ -186,6 +194,7 @@ pub enum SettingsHit {
     StepInc(usize),
     OrderPrev(usize),
     OrderNext(usize),
+    ProfileAction(ProfileAction),
     SaveApply,
     Discard,
     Close,
@@ -210,8 +219,14 @@ pub enum SettingsOutcome {
     OpenKeybinds,
     /// Apply the currently selected saved profile live (preserving user secrets).
     ApplySelectedProfile,
-    /// Save the current visual config + palette snapshot as a new shareable profile.
+    /// Save the current visual config + palette snapshot under `profile_name`.
     SaveCurrentProfile,
+    /// Overwrite the currently selected saved profile with current visual adjustments.
+    UpdateSelectedProfile,
+    /// Export the currently selected saved profile to `.evoker-rice.tar.gz`.
+    ExportSelectedProfile,
+    /// Delete the currently selected saved profile.
+    DeleteSelectedProfile,
     /// Close the modal.
     Close,
 }
@@ -228,6 +243,8 @@ pub struct SettingsState {
     banner: Option<SettingsBanner>,
     profiles: Vec<String>,
     selected_profile: usize,
+    profile_name: String,
+    export_with_wallpaper: bool,
     bars_target: BarTarget,
     scroll_y: i32,
     max_scroll: i32,
@@ -248,6 +265,8 @@ impl SettingsState {
             banner: None,
             profiles: Vec::new(),
             selected_profile: 0,
+            profile_name: String::new(),
+            export_with_wallpaper: false,
             bars_target,
             scroll_y: 0,
             max_scroll: 0,
@@ -260,7 +279,40 @@ impl SettingsState {
         self.bars_target
     }
 
-    /// Populates the available saved profile slugs shown in `6:EFECTOS`.
+    #[must_use]
+    pub fn profile_name(&self) -> &str {
+        &self.profile_name
+    }
+
+    pub fn clear_profile_name(&mut self) {
+        self.profile_name.clear();
+    }
+
+    #[must_use]
+    pub const fn export_with_wallpaper(&self) -> bool {
+        self.export_with_wallpaper
+    }
+
+    #[must_use]
+    pub fn profiles(&self) -> &[String] {
+        &self.profiles
+    }
+
+    #[must_use]
+    pub const fn selected_profile_index(&self) -> usize {
+        self.selected_profile
+    }
+
+    #[must_use]
+    pub fn current_row_count(&self) -> usize {
+        if self.tab == SettingsTab::Profiles {
+            profiles_tab::PROFILES_FIXED_ROWS + self.profiles.len()
+        } else {
+            self.tab.row_count()
+        }
+    }
+
+    /// Populates the available saved profile slugs shown in `8:PERFILES`.
     pub fn set_profiles(&mut self, slugs: Vec<String>, select: Option<&str>) {
         self.profiles = slugs;
         if let Some(target) = select
@@ -268,7 +320,7 @@ impl SettingsState {
         {
             self.selected_profile = pos;
         } else if self.selected_profile >= self.profiles.len() {
-            self.selected_profile = 0;
+            self.selected_profile = self.profiles.len().saturating_sub(1);
         }
     }
 
@@ -276,20 +328,6 @@ impl SettingsState {
     #[must_use]
     pub fn selected_profile(&self) -> Option<&str> {
         self.profiles.get(self.selected_profile).map(String::as_str)
-    }
-
-    /// Cycles the highlighted saved profile forward/backward.
-    pub fn cycle_profile(&mut self, dir: i32) -> bool {
-        if self.profiles.len() <= 1 {
-            return false;
-        }
-        let len = self.profiles.len();
-        if dir >= 0 {
-            self.selected_profile = (self.selected_profile + 1) % len;
-        } else {
-            self.selected_profile = (self.selected_profile + len - 1) % len;
-        }
-        true
     }
 
     #[must_use]
@@ -413,16 +451,22 @@ impl SettingsState {
             return SettingsOutcome::None;
         }
         self.selected -= 1;
+        if self.tab == SettingsTab::Profiles && self.selected >= profiles_tab::PROFILES_FIXED_ROWS {
+            self.selected_profile = self.selected - profiles_tab::PROFILES_FIXED_ROWS;
+        }
         self.follow_selected = true;
         SettingsOutcome::Redraw
     }
 
     pub fn move_down(&mut self) -> SettingsOutcome {
-        let count = self.tab.row_count();
+        let count = self.current_row_count();
         if self.editing_text || self.selected + 1 >= count {
             return SettingsOutcome::None;
         }
         self.selected += 1;
+        if self.tab == SettingsTab::Profiles && self.selected >= profiles_tab::PROFILES_FIXED_ROWS {
+            self.selected_profile = self.selected - profiles_tab::PROFILES_FIXED_ROWS;
+        }
         self.follow_selected = true;
         SettingsOutcome::Redraw
     }
@@ -532,10 +576,11 @@ impl SettingsState {
 
     /// Pointer click on `hit`.
     pub fn click(&mut self, hit: SettingsHit) -> SettingsOutcome {
+        let count = self.current_row_count();
         match hit {
             SettingsHit::Tab(tab) => self.select_tab(tab),
             SettingsHit::Row(idx) => {
-                if idx >= self.tab.row_count() {
+                if idx >= count {
                     return SettingsOutcome::None;
                 }
                 self.selected = idx;
@@ -548,7 +593,7 @@ impl SettingsState {
                 }
             }
             SettingsHit::StepDec(idx) => {
-                if idx >= self.tab.row_count() {
+                if idx >= count {
                     return SettingsOutcome::None;
                 }
                 self.selected = idx;
@@ -560,7 +605,7 @@ impl SettingsState {
                 }
             }
             SettingsHit::StepInc(idx) => {
-                if idx >= self.tab.row_count() {
+                if idx >= count {
                     return SettingsOutcome::None;
                 }
                 self.selected = idx;
@@ -572,7 +617,7 @@ impl SettingsState {
                 }
             }
             SettingsHit::OrderPrev(idx) => {
-                if idx >= self.tab.row_count() {
+                if idx >= count {
                     return SettingsOutcome::None;
                 }
                 self.selected = idx;
@@ -584,7 +629,7 @@ impl SettingsState {
                 }
             }
             SettingsHit::OrderNext(idx) => {
-                if idx >= self.tab.row_count() {
+                if idx >= count {
                     return SettingsOutcome::None;
                 }
                 self.selected = idx;
@@ -593,6 +638,18 @@ impl SettingsState {
                     SettingsOutcome::Redraw
                 } else {
                     SettingsOutcome::None
+                }
+            }
+            SettingsHit::ProfileAction(action) => {
+                self.editing_text = false;
+                if self.selected_profile().is_none() {
+                    return SettingsOutcome::None;
+                }
+                match action {
+                    ProfileAction::Apply => SettingsOutcome::ApplySelectedProfile,
+                    ProfileAction::Update => SettingsOutcome::UpdateSelectedProfile,
+                    ProfileAction::Export => SettingsOutcome::ExportSelectedProfile,
+                    ProfileAction::Delete => SettingsOutcome::DeleteSelectedProfile,
                 }
             }
             SettingsHit::SaveApply => self.press_save(),
@@ -616,7 +673,7 @@ impl SettingsState {
             SettingsHit::Row(i) | SettingsHit::StepDec(i) | SettingsHit::StepInc(i) => i,
             _ => return SettingsOutcome::None,
         };
-        if idx >= self.tab.row_count() {
+        if idx >= self.current_row_count() {
             return SettingsOutcome::None;
         }
         self.selected = idx;
@@ -635,11 +692,13 @@ use self::bars_tab::draw_bars_tab;
 
 mod controls;
 mod effects_tab;
+mod profiles_tab;
 mod render;
 mod system_tab;
 mod viewport;
 mod widgets_tab;
 pub use self::controls::*;
+pub use self::profiles_tab::ProfileAction;
 pub use self::render::*;
 
 #[cfg(test)]

@@ -526,6 +526,7 @@ fn settings_sidebar_and_scrollable_viewport_never_overlap_footer() {
                     | SettingsHit::StepInc(_)
                     | SettingsHit::OrderPrev(_)
                     | SettingsHit::OrderNext(_)
+                    | SettingsHit::ProfileAction(_)
             ) {
                 assert!(
                     r.y >= layout.viewport_top,

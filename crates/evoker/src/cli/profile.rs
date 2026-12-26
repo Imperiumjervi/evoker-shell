@@ -349,7 +349,7 @@ fn is_allowed_wallpaper_ext(ext: &str) -> bool {
         .any(|v| ext.eq_ignore_ascii_case(v))
 }
 
-fn resolve_exportable_wallpaper(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn resolve_exportable_wallpaper(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;

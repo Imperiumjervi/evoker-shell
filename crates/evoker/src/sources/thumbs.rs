@@ -96,6 +96,7 @@ fn is_supported_wallpaper_ext(path: &Path) -> bool {
         || ext.eq_ignore_ascii_case("jpg")
         || ext.eq_ignore_ascii_case("jpeg")
         || ext.eq_ignore_ascii_case("webp")
+        || ext.eq_ignore_ascii_case("bmp")
 }
 
 /// Computes a deterministic 128-bit FNV-1a lowercase hex key from

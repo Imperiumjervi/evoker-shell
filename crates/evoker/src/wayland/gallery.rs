@@ -125,18 +125,7 @@ impl WaylandState {
     }
 
     pub(super) fn open_gallery(&mut self) -> Result<(), String> {
-        self.close_tray_popup();
-        self.close_power_popup();
-        self.close_quick_panel();
-        self.close_power_menu();
-        self.close_settings();
-        self.close_themed_apps();
-        self.close_system_modals();
-        self.close_media_popup();
-        self.close_lyrics_popup();
-        self.close_t20_t25_popups();
-        self.close_launcher();
-        self.close_gallery();
+        self.close_all_overlays();
 
         let output_id = self
             .tracker
@@ -185,18 +174,19 @@ impl WaylandState {
             paths,
             self.wallpaper.current_path(),
             self.config.general.animations,
-        );
+        )
+        .with_favorites(&self.favorite_wallpapers);
 
         self.gallery_generation = self.gallery_generation.wrapping_add(1);
         let generation = self.gallery_generation;
 
-        let (loader, thumb_token) = if !state.is_empty()
+        let (loader, thumb_token) = if !state.paths().is_empty()
             && let Some(ref handle) = self.loop_handle
         {
             let (tx, rx) = calloop::channel::channel::<ThumbReady>();
             let thumbs_dir = self.paths.as_ref().map(EvokerPaths::thumbs_dir);
             let spawn_paths = state.paths().to_vec();
-            let priority_center = state.selected_index();
+            let priority_center = state.selected_orig_index().unwrap_or(0);
             let token = handle
                 .insert_source(rx, |event, _, st| {
                     if let ChannelEvent::Msg(ready) = event {
@@ -207,7 +197,7 @@ impl WaylandState {
                             let idx = ready.index;
                             g.state.insert_thumbnail(idx, ready.thumb);
                             g.surface.redraw.mark_dirty();
-                            idx == g.state.selected_index()
+                            g.state.selected_orig_index() == Some(idx)
                                 && g.full_preview_index != Some(idx)
                                 && !g.preview_cache.contains(idx)
                         } else {
@@ -240,14 +230,14 @@ impl WaylandState {
             self.config.palette.profile,
             self.config.palette.accent,
         ));
-        let (preview_worker, preview_rx_token) = if !state.is_empty()
+        let (preview_worker, preview_rx_token) = if !state.paths().is_empty()
             && !preview_targets.is_empty()
             && let Some(ref handle) = self.loop_handle
         {
             let (tx, rx) =
                 calloop::channel::channel::<crate::sources::gallery_preview::GalleryPreviewEvent>();
             let spawn_paths = state.paths().to_vec();
-            let initial_center = state.selected_index();
+            let initial_center = state.selected_orig_index().unwrap_or(0);
             let token = handle
                 .insert_source(rx, |event, _, st| {
                     if let ChannelEvent::Msg(ev) = event {
@@ -423,11 +413,11 @@ impl WaylandState {
     }
 
     fn handle_gallery_prepared_ready(&mut self, prepared: PreparedWallpaper) {
-        let Some((selected, matches_gen, in_window, matches_path)) =
+        let Some((selected_orig, matches_gen, in_window, matches_path)) =
             self.gallery.as_ref().map(|g| {
-                let sel = g.state.selected_index();
+                let sel = g.state.selected_orig_index();
                 let gen_ok = g.generation == prepared.generation;
-                let in_win = prepared.index.abs_diff(sel) <= PREFETCH_RADIUS;
+                let in_win = g.state.is_orig_in_window(prepared.index, PREFETCH_RADIUS);
                 let path_ok = g.state.paths().get(prepared.index) == Some(&prepared.path);
                 (sel, gen_ok, in_win, path_ok)
             })
@@ -450,14 +440,14 @@ impl WaylandState {
             g.preview_cache.insert(idx, prepared);
         }
 
-        if idx == selected {
+        if selected_orig == Some(idx) {
             self.apply_cached_gallery_preview(idx);
         }
     }
 
     fn apply_provisional_thumbnail_preview(&mut self) {
         let Some((idx, path, thumb)) = self.gallery.as_ref().and_then(|g| {
-            let idx = g.state.selected_index();
+            let idx = g.state.selected_orig_index()?;
             let path = g.state.paths().get(idx)?.clone();
             let thumb = g.state.thumbnail(idx)?.clone();
             Some((idx, path, thumb))
@@ -495,10 +485,9 @@ impl WaylandState {
     }
 
     fn handle_gallery_preview_failed(&mut self, generation: u64, index: usize) {
-        let matches = self
-            .gallery
-            .as_ref()
-            .is_some_and(|g| g.generation == generation && g.state.selected_index() == index);
+        let matches = self.gallery.as_ref().is_some_and(|g| {
+            g.generation == generation && g.state.selected_orig_index() == Some(index)
+        });
         if matches {
             if let Some(ref mut g) = self.gallery {
                 g.full_preview_index = None;
@@ -597,13 +586,13 @@ impl WaylandState {
     /// Updates background workers and triggers an instant zero-stall crossfade if the selected
     /// wallpaper is already pre-scaled in the bounded gallery LRU cache.
     pub(super) fn trigger_gallery_live_preview(&mut self) {
-        let Some(idx) = self.gallery.as_mut().map(|g| {
-            let sel = g.state.selected_index();
+        let Some(idx) = self.gallery.as_mut().and_then(|g| {
+            let sel = g.state.selected_orig_index()?;
             let center_cached = g.preview_cache.contains(sel);
             if let Some(ref worker) = g.preview_worker {
                 worker.set_center(sel, center_cached);
             }
-            sel
+            Some(sel)
         }) else {
             return;
         };
@@ -613,7 +602,9 @@ impl WaylandState {
     pub(super) fn apply_gallery_selection(&mut self) {
         let (chosen, idx, already_previewed, cached_prepared) =
             self.gallery.as_mut().map_or((None, 0, false, None), |g| {
-                let idx = g.state.selected_index();
+                let Some(idx) = g.state.selected_orig_index() else {
+                    return (None, 0, false, None);
+                };
                 let path = g.state.selected_path().map(Path::to_path_buf);
                 let already =
                     g.full_preview_index == Some(idx) && self.wallpaper.is_preview_active();
@@ -719,63 +710,87 @@ impl WaylandState {
         Ok(true)
     }
 
+    fn finish_gallery_navigation(&mut self, animate_slide: bool) {
+        if let Some(ref mut g) = self.gallery {
+            g.surface.redraw.mark_dirty();
+            if let Some(orig) = g.state.selected_orig_index()
+                && let Some(ref loader) = g.loader
+            {
+                loader.set_center(orig);
+            }
+        }
+        if animate_slide && self.config.general.animations == AnimationsMode::Short {
+            self.schedule_gallery_slide_timer();
+        }
+        self.trigger_gallery_live_preview();
+    }
+
     pub(super) fn gallery_select_card(&mut self, idx: usize) {
         let now = Instant::now();
-        let moved = self
+        if self
             .gallery
             .as_mut()
-            .is_some_and(|g| g.state.select_index(idx, now));
-        if moved {
-            if let Some(ref mut g) = self.gallery {
-                g.surface.redraw.mark_dirty();
-                if let Some(ref loader) = g.loader {
-                    loader.set_center(g.state.selected_index());
-                }
-            }
-            if self.config.general.animations == AnimationsMode::Short {
-                self.schedule_gallery_slide_timer();
-            }
-            self.trigger_gallery_live_preview();
+            .is_some_and(|g| g.state.select_index(idx, now))
+        {
+            self.finish_gallery_navigation(true);
         }
     }
 
     pub(super) fn gallery_step_left(&mut self) {
         let now = Instant::now();
-        let moved = self
+        if self
             .gallery
             .as_mut()
-            .is_some_and(|g| g.state.step_left(now));
-        if moved {
-            if let Some(ref mut g) = self.gallery {
-                g.surface.redraw.mark_dirty();
-                if let Some(ref loader) = g.loader {
-                    loader.set_center(g.state.selected_index());
-                }
-            }
-            if self.config.general.animations == AnimationsMode::Short {
-                self.schedule_gallery_slide_timer();
-            }
-            self.trigger_gallery_live_preview();
+            .is_some_and(|g| g.state.step_left(now))
+        {
+            self.finish_gallery_navigation(true);
         }
     }
 
     pub(super) fn gallery_step_right(&mut self) {
         let now = Instant::now();
-        let moved = self
+        if self
             .gallery
             .as_mut()
-            .is_some_and(|g| g.state.step_right(now));
-        if moved {
-            if let Some(ref mut g) = self.gallery {
-                g.surface.redraw.mark_dirty();
-                if let Some(ref loader) = g.loader {
-                    loader.set_center(g.state.selected_index());
-                }
-            }
-            if self.config.general.animations == AnimationsMode::Short {
-                self.schedule_gallery_slide_timer();
-            }
-            self.trigger_gallery_live_preview();
+            .is_some_and(|g| g.state.step_right(now))
+        {
+            self.finish_gallery_navigation(true);
+        }
+    }
+
+    pub(super) fn gallery_set_filter(&mut self, filter: crate::modules::gallery::GalleryFilter) {
+        let now = Instant::now();
+        if self
+            .gallery
+            .as_mut()
+            .is_some_and(|g| g.state.set_filter(filter, now))
+        {
+            self.finish_gallery_navigation(false);
+        }
+    }
+
+    pub(super) fn gallery_cycle_filter(&mut self) {
+        let now = Instant::now();
+        if self
+            .gallery
+            .as_mut()
+            .is_some_and(|g| g.state.cycle_filter(now))
+        {
+            self.finish_gallery_navigation(false);
+        }
+    }
+
+    pub(super) fn gallery_toggle_favorite(&mut self) {
+        let now = Instant::now();
+        let updated = self.gallery.as_mut().and_then(|g| {
+            g.state.toggle_selected_favorite(now)?;
+            Some(g.state.favorite_list())
+        });
+        if let Some(favs) = updated {
+            self.favorite_wallpapers = favs;
+            let mut stderr = io::stderr();
+            self.save_shell_state(None, &mut stderr);
+            self.finish_gallery_navigation(false);
         }
     }
 }

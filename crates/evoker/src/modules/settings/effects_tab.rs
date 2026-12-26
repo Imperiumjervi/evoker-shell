@@ -11,8 +11,8 @@ use evoker_core::config::{
 
 use super::*;
 
-/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 5 live wallpaper + 2 profile rows).
-pub(super) const EFFECTS_ROW_COUNT: usize = 15;
+/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 5 live wallpaper).
+pub(super) const EFFECTS_ROW_COUNT: usize = 13;
 
 fn step_u8_by(val: u8, dir: i32, step: u8, min: u8, max: u8) -> u8 {
     if dir > 0 {
@@ -212,7 +212,6 @@ pub(super) fn draw_effects_tab(
     ctx: DrawCtx,
     palette: &Palette,
     draft: &Config,
-    selected_profile: Option<&str>,
     sel: usize,
     hov: Option<SettingsHit>,
     start_y: i32,
@@ -414,37 +413,6 @@ pub(super) fn draw_effects_tab(
         hov,
     );
     y = y.saturating_add(row_step).saturating_add(gap_i);
-
-    let prof_label = selected_profile.unwrap_or_else(|| tr_settings(SettingsKey::ProfileNone));
-    draw_stepper_row(
-        pixmap,
-        text_engine,
-        layout,
-        ctx,
-        13,
-        y,
-        tr_settings(SettingsKey::EffSavedProfile),
-        prof_label,
-        sel == 13,
-        hov,
-    );
-    y = y.saturating_add(row_step);
-
-    let save_prof_val = format_action_value(tr_settings(SettingsKey::BtnSaveProfile));
-    draw_key_value_row(
-        pixmap,
-        text_engine,
-        layout,
-        ctx,
-        14,
-        y,
-        tr_settings(SettingsKey::EffSaveProfile),
-        &save_prof_val,
-        sel == 14,
-        hov == Some(SettingsHit::Row(14)),
-        false,
-    );
-    y = y.saturating_add(row_step);
 
     let note = truncate_for_width(
         text_engine,

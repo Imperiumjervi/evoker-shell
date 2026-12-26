@@ -7,7 +7,9 @@ impl SettingsState {
         let wbase = WidgetKind::ALL.len();
         matches!(
             (self.tab, idx),
-            (SettingsTab::General, 0 | 6 | 11) | (SettingsTab::Capture, 0)
+            (SettingsTab::General, 0 | 6 | 11)
+                | (SettingsTab::Capture, 0)
+                | (SettingsTab::Profiles, 0)
         ) || (self.tab == SettingsTab::Widgets
             && (idx == wbase + 2 || idx == wbase + 5 || idx == wbase + 6))
             || (self.tab == SettingsTab::System && system_tab::is_system_text_row(idx))
@@ -24,6 +26,7 @@ impl SettingsState {
             (SettingsTab::Widgets, i) if i == wbase + 6 => Some(&mut self.draft.ai.api_key),
             (SettingsTab::Capture, 0) => Some(&mut self.draft.capture.rec_dir),
             (SettingsTab::System, i) => system_tab::system_text_mut(&mut self.draft.system, i),
+            (SettingsTab::Profiles, 0) => Some(&mut self.profile_name),
             _ => None,
         }
     }
@@ -99,20 +102,26 @@ impl SettingsState {
                 self.draft.night_light.enabled = !self.draft.night_light.enabled;
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::Effects, 13) => {
-                if self.selected_profile().is_some() {
-                    SettingsOutcome::ApplySelectedProfile
-                } else {
-                    SettingsOutcome::None
-                }
-            }
-            (SettingsTab::Effects, 14) => SettingsOutcome::SaveCurrentProfile,
             (SettingsTab::Effects, i) => effects_tab::activate_effects_row(
                 &mut self.draft.effects,
                 &mut self.draft.wallpaper,
                 i,
             ),
             (SettingsTab::System, i) => system_tab::activate_system_row(&mut self.draft.system, i),
+            (SettingsTab::Profiles, 1) => SettingsOutcome::SaveCurrentProfile,
+            (SettingsTab::Profiles, 2) => {
+                self.export_with_wallpaper = !self.export_with_wallpaper;
+                SettingsOutcome::Redraw
+            }
+            (SettingsTab::Profiles, i) if i >= profiles_tab::PROFILES_FIXED_ROWS => {
+                let idx = i - profiles_tab::PROFILES_FIXED_ROWS;
+                if idx < self.profiles.len() {
+                    self.selected_profile = idx;
+                    SettingsOutcome::Redraw
+                } else {
+                    SettingsOutcome::None
+                }
+            }
             _ => SettingsOutcome::None,
         }
     }
@@ -278,12 +287,6 @@ impl SettingsState {
                 );
                 if next != self.draft.night_light.temperature {
                     self.draft.night_light.temperature = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Effects, 13) => {
-                if self.cycle_profile(dir) {
                     self.banner = None;
                 }
                 true

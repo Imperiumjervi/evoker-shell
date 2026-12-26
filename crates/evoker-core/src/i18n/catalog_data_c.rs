@@ -1,6 +1,6 @@
 //! Flat 12-language static table for `TextKey` (part C: secondary modals, popups, widgets, and Settings banners).
 
-pub(super) const TEXT_TABLE_C: [[&str; 12]; 37] = [
+pub(super) const TEXT_TABLE_C: [[&str; 12]; 44] = [
     // CalendarTitle
     [
         "[ CALENDARIO ]",
@@ -545,5 +545,99 @@ pub(super) const TEXT_TABLE_C: [[&str; 12]; 37] = [
         "MEDYA YOK",
         "メディアなし",
         "无媒体",
+    ],
+    // TabProfiles
+    [
+        "8:PERFILES",
+        "8:PROFILES",
+        "8:PERFIS",
+        "8:PROFILS",
+        "8:PROFILE",
+        "8:PROFILI",
+        "8:ПРОФИЛИ",
+        "8:PROFILE",
+        "8:PROFIELEN",
+        "8:PROFİLLER",
+        "8:プロファイル",
+        "8:配置文件",
+    ],
+    // GalleryEmpty
+    [
+        "SIN FONDOS EN ESTE FILTRO",
+        "NO WALLPAPERS IN THIS FILTER",
+        "SEM PAPÉIS NESTE FILTRO",
+        "AUCUN FOND DANS CE FILTRE",
+        "KEINE HINTERGRÜNDE IN DIESEM FILTER",
+        "NESSUNO SFONDO IN QUESTO FILTRO",
+        "НЕТ ОБОЕВ В ЭТОМ ФИЛЬТРЕ",
+        "BRAK TAPET W TYM FILTRZE",
+        "GEEN ACHTERGRONDEN IN DIT FILTER",
+        "BU FİLTREDE DUVAR KAĞIDI YOK",
+        "このフィルターに壁紙がありません",
+        "此筛选下没有壁纸",
+    ],
+    // GalleryFilterAll
+    [
+        "TODOS",
+        "ALL",
+        "TODOS",
+        "TOUS",
+        "ALLE",
+        "TUTTI",
+        "ВСЕ",
+        "WSZYST.",
+        "ALLE",
+        "TÜMÜ",
+        "すべて",
+        "全部",
+    ],
+    // GalleryFilterImages
+    [
+        "IMÁGENES",
+        "IMAGES",
+        "IMAGENS",
+        "IMAGES",
+        "BILDER",
+        "IMMAGINI",
+        "ИЗОБР.",
+        "OBRAZY",
+        "BEELDEN",
+        "RESİMLER",
+        "画像",
+        "图片",
+    ],
+    // GalleryFilterGifs
+    [
+        "GIFS", "GIFS", "GIFS", "GIFS", "GIFS", "GIFS", "GIF", "GIFY", "GIFS", "GİF", "GIF", "动图",
+    ],
+    // GalleryFilterLive
+    [
+        "LIVE",
+        "LIVE",
+        "LIVE",
+        "LIVE",
+        "LIVE",
+        "LIVE",
+        "LIVE",
+        "LIVE",
+        "LIVE",
+        "CANLI",
+        "ライブ",
+        "动态",
+    ],
+    // GalleryFilterFav
+    [
+        "★ FAV",
+        "★ FAV",
+        "★ FAV",
+        "★ FAV",
+        "★ FAV",
+        "★ FAV",
+        "★ ИЗБР",
+        "★ ULUB",
+        "★ FAV",
+        "★ FAV",
+        "★ お気入",
+        "★ 收藏",
     ],
 ];

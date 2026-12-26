@@ -427,6 +427,8 @@ impl WaylandState {
                                 self.gallery_select_card(idx);
                             }
                         }
+                        Some(GalleryHitTarget::Filter(f)) => self.gallery_set_filter(f),
+                        Some(GalleryHitTarget::ToggleFavorite) => self.gallery_toggle_favorite(),
                         Some(GalleryHitTarget::Prev) => self.gallery_step_left(),
                         Some(GalleryHitTarget::Next) => self.gallery_step_right(),
                         Some(GalleryHitTarget::Apply) => self.apply_gallery_selection(),

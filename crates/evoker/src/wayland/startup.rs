@@ -238,6 +238,7 @@ impl WaylandState {
             palette: ctx.palette,
             palette_scheme_override: ctx.initial_palette_scheme_override,
             palette_profile_override: ctx.initial_palette_profile_override,
+            favorite_wallpapers: ctx.initial_favorite_wallpapers,
             last_exported_palette: None,
             palette_transition: None,
             loop_handle: None,

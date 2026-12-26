@@ -60,9 +60,32 @@ pub struct ShellState {
     /// Optional CLI palette profile override persisted across daemon restarts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub palette_profile: Option<PaletteProfile>,
+    /// User-favorited wallpaper paths persisted across gallery sessions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorite_wallpapers: Vec<String>,
 }
 
 impl ShellState {
+    /// Returns `true` when `path` is marked as a favorite wallpaper.
+    #[must_use]
+    pub fn is_favorite_wallpaper(&self, path: &Path) -> bool {
+        let key = path.to_string_lossy();
+        self.favorite_wallpapers.iter().any(|p| p == key.as_ref())
+    }
+
+    /// Toggles `path` in `favorite_wallpapers`, returning the new favorite state (`true` = favorited).
+    pub fn toggle_favorite_wallpaper(&mut self, path: &Path) -> bool {
+        let key = path.to_string_lossy().into_owned();
+        if let Some(pos) = self.favorite_wallpapers.iter().position(|p| p == &key) {
+            self.favorite_wallpapers.remove(pos);
+            false
+        } else {
+            self.favorite_wallpapers.push(key);
+            self.favorite_wallpapers.sort();
+            self.favorite_wallpapers.dedup();
+            true
+        }
+    }
     /// Parses a [`ShellState`] from a TOML string.
     pub fn from_toml_str(input: &str) -> Result<Self, StateError> {
         Ok(toml::from_str(input)?)
@@ -244,12 +267,14 @@ mod tests {
             night_light_enabled: Some(true),
             night_light_temp: Some(3750),
             palette_profile: Some(crate::palette::PaletteProfile::Wide),
+            favorite_wallpapers: vec!["/tmp/wallpapers/forest.webp".to_owned()],
         };
         saved.save(&paths)?;
         assert!(paths.state_file().is_file());
 
         let loaded = ShellState::load(&paths)?;
         assert_eq!(loaded, saved);
+        assert!(loaded.is_favorite_wallpaper(Path::new("/tmp/wallpapers/forest.webp")));
 
         // Overwrite atomically with `None` and ensure no leftover `.tmp` files remain.
         let cleared = ShellState {
@@ -259,6 +284,7 @@ mod tests {
             night_light_enabled: None,
             night_light_temp: None,
             palette_profile: None,
+            favorite_wallpapers: Vec::new(),
         };
         cleared.save(&paths)?;
         assert_eq!(ShellState::load(&paths)?, cleared);
@@ -315,6 +341,7 @@ mod tests {
                 night_light_enabled: None,
                 night_light_temp: None,
                 palette_profile: None,
+                favorite_wallpapers: Vec::new(),
             }
         );
 

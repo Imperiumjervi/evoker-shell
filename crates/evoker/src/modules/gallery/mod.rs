@@ -1,12 +1,14 @@
 //! Ephemeral diagonal cascade wallpaper gallery (`evoker:gallery`):
-//! pure state, 180 ms slide animation, max 7 visible cards, and 100 % opaque TUI rendering.
+//! pure state, media-type filters (`ALL`/`IMAGES`/`GIFS`/`LIVE`/`★ FAV`), favorites,
+//! 180 ms slide animation, max 7 visible cards, and 100 % opaque TUI rendering.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::render::{Pixmap, PremultipliedColorU8};
 use evoker_core::config::AnimationsMode;
+use evoker_core::i18n::{TextKey, tr};
 use evoker_core::palette::{Palette, Rgb};
 use evoker_core::theme::{ComponentState, Theme};
 
@@ -26,6 +28,83 @@ pub const SLIDE_DURATION: Duration = Duration::from_millis(180);
 /// Default logical overlay dimensions when output logical size is unknown.
 pub const DEFAULT_GALLERY_LOGICAL_SIZE: (u32, u32) = (960, 500);
 
+/// High-level media classification derived purely from file extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WallpaperMediaKind {
+    Image,
+    Gif,
+    Live,
+}
+
+/// Classifies a wallpaper file path by its extension (`png/jpg/jpeg/webp/bmp`, `gif`, or video).
+#[must_use]
+pub fn classify_wallpaper_kind(path: &Path) -> Option<WallpaperMediaKind> {
+    let ext = path.extension()?.to_str()?;
+    if ext.eq_ignore_ascii_case("png")
+        || ext.eq_ignore_ascii_case("jpg")
+        || ext.eq_ignore_ascii_case("jpeg")
+        || ext.eq_ignore_ascii_case("webp")
+        || ext.eq_ignore_ascii_case("bmp")
+    {
+        Some(WallpaperMediaKind::Image)
+    } else if ext.eq_ignore_ascii_case("gif") {
+        Some(WallpaperMediaKind::Gif)
+    } else if ext.eq_ignore_ascii_case("mp4")
+        || ext.eq_ignore_ascii_case("webm")
+        || ext.eq_ignore_ascii_case("mkv")
+        || ext.eq_ignore_ascii_case("mov")
+        || ext.eq_ignore_ascii_case("avi")
+        || ext.eq_ignore_ascii_case("m4v")
+    {
+        Some(WallpaperMediaKind::Live)
+    } else {
+        None
+    }
+}
+
+/// Active media/favorite filter tab in `evoker:gallery`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GalleryFilter {
+    #[default]
+    All,
+    Images,
+    Gifs,
+    Live,
+    Favorites,
+}
+
+impl GalleryFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Images,
+        Self::Gifs,
+        Self::Live,
+        Self::Favorites,
+    ];
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => tr(TextKey::GalleryFilterAll),
+            Self::Images => tr(TextKey::GalleryFilterImages),
+            Self::Gifs => tr(TextKey::GalleryFilterGifs),
+            Self::Live => tr(TextKey::GalleryFilterLive),
+            Self::Favorites => tr(TextKey::GalleryFilterFav),
+        }
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::All => Self::Images,
+            Self::Images => Self::Gifs,
+            Self::Gifs => Self::Live,
+            Self::Live => Self::Favorites,
+            Self::Favorites => Self::All,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SlideAnim {
     from_offset: f32,
@@ -35,7 +114,10 @@ struct SlideAnim {
 /// One visible card slot in back-to-front painter's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GallerySlot {
+    /// Index inside the currently active filtered view (`0..state.len()`).
     pub index: usize,
+    /// Stable index inside `state.paths()` (used for thumbnail & preview caches).
+    pub orig_index: usize,
     pub offset: i8,
 }
 
@@ -43,6 +125,8 @@ pub struct GallerySlot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GalleryHitTarget {
     Card(usize),
+    Filter(GalleryFilter),
+    ToggleFavorite,
     Prev,
     Next,
     Apply,
@@ -87,17 +171,25 @@ impl GalleryLayout {
     }
 }
 
-/// Half-width of the in-memory thumbnail window around the active card
-/// (7 visible cards + 3 cards of margin per side = at most 13 decoded thumbnails in RAM).
-pub const THUMB_WINDOW_RADIUS: usize = 6;
+/// Half-width of the in-memory thumbnail window around the active card.
+/// Bounded to keep decoded thumbnails well under the `<= 6 MiB` RAM ceiling
+/// (`2 * 5 + 1 = 11` cards max, ~2.5 MiB RGBA at 320x180).
+pub const THUMB_WINDOW_RADIUS: usize = 5;
 
-/// Pure gallery state: wallpaper paths, active selection, in-memory thumbnail cache, and slide animation.
+/// Strict byte budget (`6 MiB`) for in-memory decoded gallery thumbnails.
+pub const THUMB_MEMORY_BUDGET_BYTES: usize = 6 * 1024 * 1024;
+
+/// Pure gallery state: master wallpaper paths, active filter view, favorites, thumbnails, and slide animation.
 #[derive(Debug, Clone)]
 pub struct GalleryState {
-    paths: Vec<PathBuf>,
+    all_paths: Vec<PathBuf>,
+    filtered: Vec<usize>,
+    filter: GalleryFilter,
+    favorites: HashSet<String>,
     selected: usize,
     hovered: Option<GalleryHitTarget>,
     thumbs: HashMap<usize, ThumbnailData>,
+    thumb_bytes: usize,
     slide: Option<SlideAnim>,
     animations: AnimationsMode,
 }
@@ -113,13 +205,118 @@ impl GalleryState {
         let selected = current_wallpaper
             .and_then(|cur| paths.iter().position(|p| p.as_path() == cur))
             .unwrap_or(0);
+        let filtered: Vec<usize> = (0..paths.len()).collect();
         Self {
-            paths,
+            all_paths: paths,
+            filtered,
+            filter: GalleryFilter::All,
+            favorites: HashSet::new(),
             selected,
             hovered: None,
             thumbs: HashMap::new(),
+            thumb_bytes: 0,
             slide: None,
             animations,
+        }
+    }
+
+    /// Seeds the persisted favorite wallpaper paths onto this gallery state.
+    #[must_use]
+    pub fn with_favorites(mut self, favs: &[String]) -> Self {
+        self.favorites = favs.iter().cloned().collect();
+        self
+    }
+
+    #[must_use]
+    pub const fn filter(&self) -> GalleryFilter {
+        self.filter
+    }
+
+    #[must_use]
+    pub fn is_favorite(&self, path: &Path) -> bool {
+        self.favorites.contains(path.to_string_lossy().as_ref())
+    }
+
+    #[must_use]
+    pub fn is_selected_favorite(&self) -> bool {
+        self.selected_path().is_some_and(|p| self.is_favorite(p))
+    }
+
+    /// Returns the sorted list of favorited wallpaper path strings for persistence.
+    #[must_use]
+    pub fn favorite_list(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.favorites.iter().cloned().collect();
+        out.sort();
+        out
+    }
+
+    /// Switches the active filter tab, keeping the currently selected wallpaper if present or
+    /// clamping safely to `0`. Returns `true` when the filter changed.
+    pub fn set_filter(&mut self, filter: GalleryFilter, _now: Instant) -> bool {
+        if self.filter == filter {
+            return false;
+        }
+        let prev_orig = self.selected_orig_index();
+        self.filter = filter;
+        self.rebuild_filtered(prev_orig);
+        self.slide = None;
+        self.prune_thumbnails_to_window();
+        true
+    }
+
+    /// Cycles to the next filter tab (`ALL -> IMAGES -> GIFS -> LIVE -> ★ FAV -> ALL`).
+    pub fn cycle_filter(&mut self, now: Instant) -> bool {
+        self.set_filter(self.filter.next(), now)
+    }
+
+    /// Toggles favorite status on the currently selected wallpaper.
+    /// Returns `Some((path, is_now_favorite))`, or `None` when the active filter is empty.
+    pub fn toggle_selected_favorite(&mut self, _now: Instant) -> Option<(PathBuf, bool)> {
+        let path = self.selected_path()?.to_path_buf();
+        let key = path.to_string_lossy().into_owned();
+        let now_fav = if self.favorites.remove(&key) {
+            false
+        } else {
+            self.favorites.insert(key);
+            true
+        };
+        if self.filter == GalleryFilter::Favorites {
+            let prev_selected = self.selected;
+            self.rebuild_filtered(None);
+            if !self.filtered.is_empty() {
+                self.selected = prev_selected.min(self.filtered.len() - 1);
+            }
+            self.slide = None;
+            self.prune_thumbnails_to_window();
+        }
+        Some((path, now_fav))
+    }
+
+    fn matches_filter(&self, path: &Path) -> bool {
+        match self.filter {
+            GalleryFilter::All => true,
+            GalleryFilter::Images => {
+                classify_wallpaper_kind(path) == Some(WallpaperMediaKind::Image)
+            }
+            GalleryFilter::Gifs => classify_wallpaper_kind(path) == Some(WallpaperMediaKind::Gif),
+            GalleryFilter::Live => classify_wallpaper_kind(path) == Some(WallpaperMediaKind::Live),
+            GalleryFilter::Favorites => self.is_favorite(path),
+        }
+    }
+
+    fn rebuild_filtered(&mut self, preserve_orig: Option<usize>) {
+        self.filtered.clear();
+        for (idx, path) in self.all_paths.iter().enumerate() {
+            if self.matches_filter(path) {
+                self.filtered.push(idx);
+            }
+        }
+        if let Some(orig) = preserve_orig
+            && let Some(pos) = self.filtered.iter().position(|&i| i == orig)
+        {
+            self.selected = pos;
+        } else {
+            self.selected = 0;
         }
     }
 
@@ -140,37 +337,46 @@ impl GalleryState {
 
     #[must_use]
     pub const fn can_step_left(&self) -> bool {
-        self.selected > 0 && self.paths.len() > 1
+        self.selected > 0 && self.filtered.len() > 1
     }
 
     #[must_use]
     pub fn can_step_right(&self) -> bool {
-        self.paths.len() > 1 && self.selected + 1 < self.paths.len()
+        self.filtered.len() > 1 && self.selected + 1 < self.filtered.len()
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.paths.len()
+        self.filtered.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.paths.is_empty()
+        self.filtered.is_empty()
     }
 
+    /// Master unfiltered list of wallpaper paths (indexed by `orig_index`).
     #[must_use]
     pub fn paths(&self) -> &[PathBuf] {
-        &self.paths
+        &self.all_paths
     }
 
+    /// Active selection position inside the currently filtered view (`0..self.len()`).
     #[must_use]
     pub const fn selected_index(&self) -> usize {
         self.selected
     }
 
+    /// Master index inside `self.paths()` for the currently selected card, if any.
+    #[must_use]
+    pub fn selected_orig_index(&self) -> Option<usize> {
+        self.filtered.get(self.selected).copied()
+    }
+
     #[must_use]
     pub fn selected_path(&self) -> Option<&Path> {
-        self.paths.get(self.selected).map(PathBuf::as_path)
+        let orig = self.selected_orig_index()?;
+        self.all_paths.get(orig).map(PathBuf::as_path)
     }
 
     /// Updates animation mode (used on live config reload).
@@ -181,40 +387,101 @@ impl GalleryState {
         }
     }
 
-    /// Returns `true` when `index` falls inside `selected ± THUMB_WINDOW_RADIUS`.
+    /// Returns `true` when `orig_index` falls within `selected ± radius` of the active filtered list.
     #[must_use]
-    pub const fn is_within_thumb_window(&self, index: usize) -> bool {
-        index.abs_diff(self.selected) <= THUMB_WINDOW_RADIUS
+    pub fn is_orig_in_window(&self, orig_index: usize, radius: usize) -> bool {
+        if self.filtered.is_empty() {
+            return false;
+        }
+        let lo = self.selected.saturating_sub(radius);
+        let hi = self
+            .selected
+            .saturating_add(radius)
+            .min(self.filtered.len() - 1);
+        self.filtered[lo..=hi].contains(&orig_index)
+    }
+
+    /// Returns `true` when `orig_index` falls inside `selected ± THUMB_WINDOW_RADIUS`.
+    #[must_use]
+    pub fn is_within_thumb_window(&self, orig_index: usize) -> bool {
+        self.is_orig_in_window(orig_index, THUMB_WINDOW_RADIUS)
     }
 
     /// Evicts cached thumbnails outside `selected ± THUMB_WINDOW_RADIUS` to keep RAM bounded.
     pub fn prune_thumbnails_to_window(&mut self) {
-        let selected = self.selected;
-        self.thumbs
-            .retain(|&idx, _| idx.abs_diff(selected) <= THUMB_WINDOW_RADIUS);
+        let allowed: HashSet<usize> = if self.filtered.is_empty() {
+            HashSet::new()
+        } else {
+            let lo = self.selected.saturating_sub(THUMB_WINDOW_RADIUS);
+            let hi = self
+                .selected
+                .saturating_add(THUMB_WINDOW_RADIUS)
+                .min(self.filtered.len() - 1);
+            self.filtered[lo..=hi].iter().copied().collect()
+        };
+        self.thumbs.retain(|idx, _| allowed.contains(idx));
+        self.recompute_thumb_bytes();
     }
 
-    /// Stores a decoded thumbnail + preview palette for card `index` if within the active window.
-    pub fn insert_thumbnail(&mut self, index: usize, thumb: ThumbnailData) {
-        if index < self.paths.len() && self.is_within_thumb_window(index) {
-            self.thumbs.insert(index, thumb);
+    fn recompute_thumb_bytes(&mut self) {
+        self.thumb_bytes = self.thumbs.values().map(|t| t.rgba.len()).sum();
+    }
+
+    /// Stores a decoded thumbnail + preview palette for `orig_index` if within the active window,
+    /// enforcing [`THUMB_MEMORY_BUDGET_BYTES`].
+    pub fn insert_thumbnail(&mut self, orig_index: usize, thumb: ThumbnailData) {
+        if orig_index >= self.all_paths.len() || !self.is_within_thumb_window(orig_index) {
+            return;
+        }
+        let new_bytes = thumb.rgba.len();
+        if let Some(prev) = self.thumbs.insert(orig_index, thumb) {
+            self.thumb_bytes = self.thumb_bytes.saturating_sub(prev.rgba.len());
+        }
+        self.thumb_bytes = self.thumb_bytes.saturating_add(new_bytes);
+        // Evict furthest thumbnails from the active card whenever memory budget is exceeded.
+        while self.thumb_bytes > THUMB_MEMORY_BUDGET_BYTES && self.thumbs.len() > 1 {
+            let sel_orig = self.selected_orig_index();
+            let victim = self
+                .thumbs
+                .keys()
+                .copied()
+                .filter(|&k| Some(k) != sel_orig)
+                .max_by_key(|&k| {
+                    self.filtered
+                        .iter()
+                        .position(|&x| x == k)
+                        .map_or(usize::MAX, |pos| pos.abs_diff(self.selected))
+                });
+            let Some(v) = victim else {
+                break;
+            };
+            if let Some(removed) = self.thumbs.remove(&v) {
+                self.thumb_bytes = self.thumb_bytes.saturating_sub(removed.rgba.len());
+            }
         }
     }
 
     #[must_use]
-    pub fn thumbnail(&self, index: usize) -> Option<&ThumbnailData> {
-        self.thumbs.get(&index)
+    pub fn thumbnail(&self, orig_index: usize) -> Option<&ThumbnailData> {
+        self.thumbs.get(&orig_index)
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn thumbnail_bytes(&self) -> usize {
+        self.thumb_bytes
     }
 
     /// Releases all in-memory thumbnail pixel buffers immediately (called on gallery close).
     pub fn clear_thumbnails(&mut self) {
         self.thumbs.clear();
         self.thumbs.shrink_to_fit();
+        self.thumb_bytes = 0;
     }
 
     /// Moves selection one step left. Returns `true` if the selection changed.
     pub fn step_left(&mut self, now: Instant) -> bool {
-        if self.selected == 0 || self.paths.len() <= 1 {
+        if self.selected == 0 || self.filtered.len() <= 1 {
             return false;
         }
         let current_visual = self.slide_offset(now);
@@ -226,7 +493,7 @@ impl GalleryState {
 
     /// Moves selection one step right. Returns `true` if the selection changed.
     pub fn step_right(&mut self, now: Instant) -> bool {
-        if self.paths.len() <= 1 || self.selected + 1 >= self.paths.len() {
+        if self.filtered.len() <= 1 || self.selected + 1 >= self.filtered.len() {
             return false;
         }
         let current_visual = self.slide_offset(now);
@@ -236,10 +503,10 @@ impl GalleryState {
         true
     }
 
-    /// Selects an arbitrary valid wallpaper `index`. Returns `true` if selection changed.
+    /// Selects an arbitrary valid filtered `index`. Returns `true` if selection changed.
     #[allow(clippy::cast_precision_loss)]
     pub fn select_index(&mut self, index: usize, now: Instant) -> bool {
-        if index >= self.paths.len() || index == self.selected {
+        if index >= self.filtered.len() || index == self.selected {
             return false;
         }
         let current_visual = self.slide_offset(now);
@@ -320,7 +587,7 @@ impl GalleryState {
     /// sorted back-to-front so outer cards render behind the central selected card.
     #[must_use]
     pub fn visible_slots(&self) -> Vec<GallerySlot> {
-        if self.paths.is_empty() {
+        if self.filtered.is_empty() {
             return Vec::new();
         }
         let mut slots = Vec::with_capacity(MAX_VISIBLE_CARDS);
@@ -334,9 +601,13 @@ impl GalleryState {
                     .checked_add(usize::from(offset.unsigned_abs()))
             };
             if let Some(index) = idx_opt
-                && index < self.paths.len()
+                && let Some(&orig_index) = self.filtered.get(index)
             {
-                slots.push(GallerySlot { index, offset });
+                slots.push(GallerySlot {
+                    index,
+                    orig_index,
+                    offset,
+                });
             }
         }
         slots

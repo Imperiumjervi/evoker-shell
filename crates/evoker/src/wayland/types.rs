@@ -359,5 +359,6 @@ pub struct StartupContext {
     pub initial_night_light_enabled_override: Option<bool>,
     pub initial_night_light_temp_override: Option<u16>,
     pub initial_palette_profile_override: Option<PaletteProfile>,
+    pub initial_favorite_wallpapers: Vec<String>,
     pub palette: Palette,
 }
