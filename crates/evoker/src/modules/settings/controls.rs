@@ -26,6 +26,10 @@ impl SettingsHitRegion {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SettingsLayout {
     pub regions: Vec<SettingsHitRegion>,
+    pub scroll_y: i32,
+    pub max_scroll: i32,
+    pub viewport_top: i32,
+    pub viewport_bottom: i32,
 }
 
 impl SettingsLayout {
@@ -193,7 +197,7 @@ pub const fn contextual_help_key(tab: SettingsTab, selected: usize) -> SettingsK
         SettingsTab::Capture => SettingsKey::HelpCapture,
         SettingsTab::Idle => SettingsKey::HelpIdle,
         SettingsTab::Effects => {
-            if selected >= 12 {
+            if selected >= 13 {
                 SettingsKey::HelpEffectsProfiles
             } else {
                 SettingsKey::HelpEffects
@@ -415,7 +419,7 @@ pub(super) fn draw_stepper_row(
         pixmap,
         text_engine,
         (dec_x, btn_y, btn_w, btn_h),
-        "-",
+        "<",
         dec_colors,
         ctx.border_px,
     );
@@ -433,7 +437,7 @@ pub(super) fn draw_stepper_row(
         pixmap,
         text_engine,
         (inc_x, btn_y, btn_w, btn_h),
-        "+",
+        ">",
         inc_colors,
         ctx.border_px,
     );

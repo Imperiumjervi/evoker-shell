@@ -247,6 +247,20 @@ impl WaylandState {
                         self.apply_settings_outcome(outcome);
                     }
                 }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let step = axis_step(vertical.discrete, vertical.absolute);
+                    if step != 0
+                        && let Some(ref mut settings) = self.settings
+                    {
+                        let px_step = settings.surface.render_scale().snap_px(36.0).max(20);
+                        if settings
+                            .state
+                            .scroll_by(i32::from(step).saturating_mul(px_step))
+                        {
+                            settings.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
                 _ => {}
             }
             return;

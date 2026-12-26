@@ -15,23 +15,33 @@ use crate::sources::live_wallpaper::{
     FrameAssembler, FrameStep, LivePauseAction, LivePauseController, LivePauseInputs, LiveStream,
     TranscodeJob, is_live_wallpaper,
 };
+use crate::sources::mpvpaper::{MpvpaperSession, ResolvedLiveBackend, resolve_live_backend};
 use crate::sources::power_profiles::PowerProfilesStatus;
 
-/// Identity of a running/failed stream: `(video path, physical size, stream size, fps)`.
-type LiveKey = (PathBuf, (u32, u32), (u32, u32), u16);
+/// Identity of a running/failed stream: `(video path, backend, physical size, stream size, fps)`.
+type LiveKey = (PathBuf, ResolvedLiveBackend, (u32, u32), (u32, u32), u16);
 
-/// Active `ffmpeg` stream, its single reusable frame buffer, and frame-pacing state.
+enum LiveRunner {
+    Builtin {
+        pipe_token: Option<RegistrationToken>,
+        frame_timer: Option<RegistrationToken>,
+        asm: FrameAssembler,
+        frame_interval: Duration,
+        last_painted: Option<Instant>,
+        stream: LiveStream,
+        transcode: Option<TranscodeJob>,
+    },
+    Mpvpaper {
+        session: MpvpaperSession,
+    },
+}
+
+/// Active live wallpaper backend (`mpvpaper` GPU zero-copy or built-in `ffmpeg` pipe).
 struct RunningLive {
     key: LiveKey,
-    pipe_token: Option<RegistrationToken>,
-    frame_timer: Option<RegistrationToken>,
     resume_timer: Option<RegistrationToken>,
-    asm: FrameAssembler,
-    frame_interval: Duration,
-    last_painted: Option<Instant>,
-    stream: LiveStream,
-    transcode: Option<TranscodeJob>,
     pause_ctrl: LivePauseController,
+    runner: LiveRunner,
 }
 
 /// Live wallpaper runtime state owned by [`WaylandState`].
@@ -46,19 +56,29 @@ impl WaylandState {
     /// background transcode job, drops live SHM `memfd` rings, and trims allocator heap).
     pub(super) fn stop_live_wallpaper(&mut self, restore_poster: bool) {
         if let Some(mut live) = self.live_wp.running.take() {
+            let was_builtin = matches!(live.runner, LiveRunner::Builtin { .. });
             if let Some(ref handle) = self.loop_handle {
-                if let Some(token) = live.pipe_token.take() {
-                    handle.remove(token);
-                }
-                if let Some(token) = live.frame_timer.take() {
-                    handle.remove(token);
-                }
                 if let Some(token) = live.resume_timer.take() {
                     handle.remove(token);
                 }
+                if let LiveRunner::Builtin {
+                    ref mut pipe_token,
+                    ref mut frame_timer,
+                    ..
+                } = live.runner
+                {
+                    if let Some(token) = pipe_token.take() {
+                        handle.remove(token);
+                    }
+                    if let Some(token) = frame_timer.take() {
+                        handle.remove(token);
+                    }
+                }
             }
             drop(live);
-            self.wallpaper.reset_live_pools(restore_poster);
+            if was_builtin {
+                self.wallpaper.reset_live_pools(restore_poster);
+            }
             trim_allocator_heap();
         }
     }
@@ -143,12 +163,31 @@ impl WaylandState {
             LivePauseAction::PauseNow => {
                 self.cancel_live_frame_timer();
                 self.cancel_live_resume_timer();
-                let pipe_tok = self.live_wp.running.as_ref().and_then(|l| l.pipe_token);
-                if let (Some(handle), Some(tok)) = (&self.loop_handle, pipe_tok) {
+                let mut pipe_to_disable = None;
+                let mut trimmed = false;
+                if let Some(ref mut live) = self.live_wp.running {
+                    match live.runner {
+                        LiveRunner::Builtin {
+                            pipe_token,
+                            ref mut stream,
+                            ref mut asm,
+                            ..
+                        } => {
+                            pipe_to_disable = pipe_token;
+                            stream.pause();
+                            asm.release_buffer();
+                            trimmed = true;
+                        }
+                        LiveRunner::Mpvpaper { ref mut session } => {
+                            session.pause();
+                        }
+                    }
+                }
+                if let (Some(handle), Some(tok)) = (&self.loop_handle, pipe_to_disable) {
                     let _ = handle.disable(&tok);
                 }
-                if let Some(ref mut live) = self.live_wp.running {
-                    live.stream.pause();
+                if trimmed {
+                    trim_allocator_heap();
                 }
             }
             LivePauseAction::ScheduleResume(delay) => {
@@ -174,14 +213,25 @@ impl WaylandState {
             }
             LivePauseAction::ResumeNow => {
                 self.cancel_live_resume_timer();
-                let pipe_tok = if let Some(ref mut live) = self.live_wp.running {
-                    live.stream.resume();
-                    live.last_painted = None;
-                    live.pipe_token
-                } else {
-                    None
-                };
-                if let (Some(handle), Some(tok)) = (&self.loop_handle, pipe_tok) {
+                let mut pipe_to_enable = None;
+                if let Some(ref mut live) = self.live_wp.running {
+                    match live.runner {
+                        LiveRunner::Builtin {
+                            pipe_token,
+                            ref mut stream,
+                            ref mut last_painted,
+                            ..
+                        } => {
+                            stream.resume();
+                            *last_painted = None;
+                            pipe_to_enable = pipe_token;
+                        }
+                        LiveRunner::Mpvpaper { ref mut session } => {
+                            session.resume();
+                        }
+                    }
+                }
+                if let (Some(handle), Some(tok)) = (&self.loop_handle, pipe_to_enable) {
                     let _ = handle.enable(&tok);
                 }
             }
@@ -190,7 +240,11 @@ impl WaylandState {
 
     fn cancel_live_frame_timer(&mut self) {
         if let Some(ref mut live) = self.live_wp.running
-            && let Some(tok) = live.frame_timer.take()
+            && let LiveRunner::Builtin {
+                ref mut frame_timer,
+                ..
+            } = live.runner
+            && let Some(tok) = frame_timer.take()
             && let Some(ref handle) = self.loop_handle
         {
             handle.remove(tok);
@@ -209,6 +263,7 @@ impl WaylandState {
     /// Reconciles the running stream with the desired one; cheap no-op when nothing changed.
     pub(super) fn sync_live_wallpaper(&mut self, stderr: &mut dyn io::Write) {
         let gallery_previewing = self.wallpaper.is_preview_active();
+        let resolved_backend = resolve_live_backend(self.config.wallpaper.live_backend);
         let desired: Option<LiveKey> = if self.session_lock.is_some()
             || gallery_previewing
             || !self.config.wallpaper.live_enabled
@@ -224,6 +279,7 @@ impl WaylandState {
                         .map(|(phys, stream)| {
                             (
                                 p.to_path_buf(),
+                                resolved_backend,
                                 phys,
                                 stream,
                                 self.config.wallpaper.live_fps,
@@ -249,10 +305,37 @@ impl WaylandState {
         if self.live_wp.failed.as_ref() == Some(&key) {
             return;
         }
+        let (path, backend, _phys, (sw, sh), fps) = key.clone();
+        if backend == ResolvedLiveBackend::Mpvpaper {
+            let output_names: Vec<String> = self
+                .wl_outputs
+                .keys()
+                .filter_map(|id| self.tracker.get(*id).and_then(|o| o.name.clone()))
+                .collect();
+            match MpvpaperSession::spawn(&output_names, &path) {
+                Ok(session) => {
+                    self.live_wp.running = Some(RunningLive {
+                        key,
+                        resume_timer: None,
+                        pause_ctrl: LivePauseController::default(),
+                        runner: LiveRunner::Mpvpaper { session },
+                    });
+                    self.evaluate_live_pause();
+                    return;
+                }
+                Err(err) => {
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: mpvpaper failed for `{}` ({err}); falling back to builtin",
+                        evoker_core::APP_ID,
+                        path.display()
+                    );
+                }
+            }
+        }
         let Some(handle) = self.loop_handle.clone() else {
             return;
         };
-        let (path, _phys, (sw, sh), fps) = key.clone();
         let Some(asm) = FrameAssembler::new(sw, sh) else {
             self.live_wp.failed = Some(key);
             return;
@@ -286,8 +369,11 @@ impl WaylandState {
                     if live.pause_ctrl.is_paused() {
                         return Ok(PostAction::Disable);
                     }
+                    let LiveRunner::Builtin { ref mut asm, .. } = live.runner else {
+                        return Ok(PostAction::Remove);
+                    };
                     let mut reader: &std::fs::File = file;
-                    live.asm.read_available(&mut reader)
+                    asm.read_available(&mut reader)
                 };
                 match step {
                     FrameStep::Pending => Ok(PostAction::Continue),
@@ -314,15 +400,17 @@ impl WaylandState {
         }
         self.live_wp.running = Some(RunningLive {
             key,
-            pipe_token,
-            frame_timer: None,
             resume_timer: None,
-            asm,
-            frame_interval,
-            last_painted: None,
-            stream,
-            transcode,
             pause_ctrl: LivePauseController::default(),
+            runner: LiveRunner::Builtin {
+                pipe_token,
+                frame_timer: None,
+                asm,
+                frame_interval,
+                last_painted: None,
+                stream,
+                transcode,
+            },
         });
         self.evaluate_live_pause();
     }
@@ -336,29 +424,37 @@ impl WaylandState {
             let Some(ref mut live) = self.live_wp.running else {
                 return false;
             };
-            if let Some(ref mut job) = live.transcode
+            let (pw, ph) = live.key.2;
+            let (sw, sh) = live.key.3;
+            let LiveRunner::Builtin {
+                ref mut transcode,
+                ref mut last_painted,
+                frame_interval,
+                ..
+            } = live.runner
+            else {
+                return false;
+            };
+            if let Some(job) = transcode
                 && job.poll_finish().is_some()
             {
-                live.transcode = None;
+                *transcode = None;
             }
-            let elapsed = live
-                .last_painted
-                .map_or(Duration::ZERO, |prev| now.saturating_duration_since(prev));
-            let next_delay = if live.last_painted.is_some() && elapsed < live.frame_interval {
-                live.frame_interval.saturating_sub(elapsed)
+            let elapsed =
+                last_painted.map_or(Duration::ZERO, |prev| now.saturating_duration_since(prev));
+            let next_delay = if last_painted.is_some() && elapsed < frame_interval {
+                frame_interval.saturating_sub(elapsed)
             } else {
-                live.frame_interval
+                frame_interval
             };
-            live.last_painted = Some(now);
-            let (pw, ph) = live.key.1;
-            let (sw, sh) = live.key.2;
+            *last_painted = Some(now);
             (pw, ph, sw, sh, next_delay)
         };
-        if let Some(ref live) = self.live_wp.running {
+        if let Some(ref live) = self.live_wp.running
+            && let LiveRunner::Builtin { ref asm, .. } = live.runner
+        {
             self.wallpaper
-                .paint_live_frame(pw, ph, sw, sh, live.asm.frame(), |id| {
-                    occluded.contains(&id)
-                });
+                .paint_live_frame(pw, ph, sw, sh, asm.frame(), |id| occluded.contains(&id));
         }
         self.cancel_live_frame_timer();
         let Some(handle) = self.loop_handle.clone() else {
@@ -366,11 +462,20 @@ impl WaylandState {
         };
         if let Ok(tok) = handle.insert_source(Timer::from_duration(next_delay), |_, _, st| {
             let pipe_tok = if let Some(ref mut live) = st.live_wp.running {
-                live.frame_timer = None;
-                if live.pause_ctrl.is_paused() {
-                    None
+                if let LiveRunner::Builtin {
+                    ref mut frame_timer,
+                    pipe_token,
+                    ..
+                } = live.runner
+                {
+                    *frame_timer = None;
+                    if live.pause_ctrl.is_paused() {
+                        None
+                    } else {
+                        pipe_token
+                    }
                 } else {
-                    live.pipe_token
+                    None
                 }
             } else {
                 None
@@ -380,8 +485,12 @@ impl WaylandState {
             }
             TimeoutAction::Drop
         }) && let Some(ref mut live) = self.live_wp.running
+            && let LiveRunner::Builtin {
+                ref mut frame_timer,
+                ..
+            } = live.runner
         {
-            live.frame_timer = Some(tok);
+            *frame_timer = Some(tok);
             return true;
         }
         false

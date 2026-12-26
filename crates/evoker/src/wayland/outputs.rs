@@ -188,6 +188,9 @@ impl CompositorHandler for WaylandState {
         if self.on_gallery_surface_frame(surface) {
             return;
         }
+        if self.on_widget_drag_frame(surface) {
+            return;
+        }
         if self.wallpaper.on_surface_frame(surface)
             && self.wallpaper.is_crossfading()
             && !self.wallpaper.tick_crossfade(Instant::now())

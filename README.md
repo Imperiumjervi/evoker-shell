@@ -171,7 +171,7 @@ Release build profile: `opt-level = "s"`, `lto = "fat"`, `strip = "symbols"`, `p
 
 - **Build:** Rust (`edition = "2024"`), `pkg-config`, PAM headers, `libxkbcommon` headers, `libpulse` headers (optional, see below).
 - **Required at runtime:** `niri` and `JetBrains Mono` (automatic fixed cross-distro fallback to `JetBrainsMonoNL`, Nerd Font, or `DejaVu Sans Mono` with zero global fontconfig scanning). `fish` is only needed for `install.fish` and the `niri-shell-switcher` adapter.
-- **Optional (modules hide cleanly if missing):** `pipewire-pulse` / `wpctl` / `pactl`, `brightnessctl`, `networkmanager`, `bluez`, `power-profiles-daemon`, `upower`, `wf-recorder`, `ffmpeg` (live wallpapers & `.mkv` remux), `tar` (`.evoker-rice.tar.gz` bundles), `swayidle`, `btop`.
+- **Optional (modules hide cleanly if missing):** `pipewire-pulse` / `wpctl` / `pactl`, `brightnessctl`, `networkmanager`, `bluez`, `power-profiles-daemon`, `upower`, `wf-recorder`, `mpvpaper` (recommended GPU zero-copy backend for live wallpapers), `ffmpeg` (built-in live wallpaper fallback, video thumbnails & `.mkv` remux), `tar` (`.evoker-rice.tar.gz` bundles), `swayidle`, `btop`.
 
 | Distribution | Status | Build packages |
 | --- | --- | --- |

@@ -455,3 +455,74 @@ fn stage4_settings_ux_helpers_and_layout_presets() {
     assert!(bars_tab::is_bars_row_applicable(&bars, 3)); // rail_width
     assert!(bars_tab::is_bars_row_applicable(&bars, 14)); // rail_compact
 }
+
+#[test]
+fn settings_sidebar_and_scrollable_viewport_never_overlap_footer() {
+    let mut log = Vec::new();
+    let mut text = TextEngine::load_default(&mut log).expect("text engine");
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::default();
+
+    for tab in SettingsTab::ALL {
+        let mut st = SettingsState::new(Config::default());
+        let _ = st.select_tab(tab);
+        let h = tab.preferred_height();
+        let mut pixmap = Pixmap::new(SETTINGS_WIDTH, h).expect("pixmap");
+        let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
+
+        assert!(layout.viewport_bottom > layout.viewport_top);
+        // All 7 tabs live vertically in the left sidebar.
+        let sidebar_tabs: Vec<_> = layout
+            .regions
+            .iter()
+            .filter(|r| matches!(r.target, SettingsHit::Tab(_)))
+            .collect();
+        assert_eq!(sidebar_tabs.len(), SettingsTab::ALL.len());
+        for pair in sidebar_tabs.windows(2) {
+            assert!(pair[1].y > pair[0].y, "sidebar tabs must stack vertically");
+            assert_eq!(pair[0].x, pair[1].x);
+        }
+
+        // Every interactive content row/stepper must be strictly clipped inside the viewport.
+        for r in &layout.regions {
+            if matches!(
+                r.target,
+                SettingsHit::Row(_) | SettingsHit::StepDec(_) | SettingsHit::StepInc(_)
+            ) {
+                assert!(
+                    r.y >= layout.viewport_top,
+                    "{tab:?}: row {:?} leaked above viewport ({} < {})",
+                    r.target,
+                    r.y,
+                    layout.viewport_top
+                );
+                assert!(
+                    r.y + r.h as i32 <= layout.viewport_bottom,
+                    "{tab:?}: row {:?} overlapped footer ({} > {})",
+                    r.target,
+                    r.y + r.h as i32,
+                    layout.viewport_bottom
+                );
+            }
+        }
+    }
+
+    // Moving focus to the last row in `6:EFECTOS` auto-scrolls it cleanly into the viewport.
+    let mut st = SettingsState::new(Config::default());
+    let _ = st.select_tab(SettingsTab::Effects);
+    for _ in 0..SettingsTab::Effects.row_count() {
+        let _ = st.move_down();
+    }
+    let last_idx = SettingsTab::Effects.row_count() - 1;
+    let mut pixmap = Pixmap::new(SETTINGS_WIDTH, 360).expect("compact viewport pixmap");
+    let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
+    assert!(layout.max_scroll > 0);
+    assert!(layout.scroll_y > 0);
+    let last_row = layout
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::Row(last_idx))
+        .expect("last row auto-scrolled into viewport");
+    assert!(last_row.y >= layout.viewport_top);
+    assert!(last_row.y + last_row.h as i32 <= layout.viewport_bottom);
+}

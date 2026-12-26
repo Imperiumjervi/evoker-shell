@@ -14,6 +14,7 @@ use evoker_core::palette::{AccentOverride, Palette, PaletteProfile, PaletteSchem
 
 use crate::modules::wallpaper::extract_palette_from_decoded_with_options;
 use crate::render::image::{cover_resize_bgra, decode_image_bounded};
+use crate::sources::live_wallpaper::{ensure_poster, is_live_wallpaper};
 use crate::sources::thumbs::trim_allocator_heap;
 
 /// Half-width of the pre-scaled full-resolution gallery prefetch window (`selected ± 1`).
@@ -103,6 +104,12 @@ impl GalleryPreviewLru {
     #[must_use]
     pub const fn total_bytes(&self) -> usize {
         self.total_bytes
+    }
+
+    /// Returns `true` when `index` is currently cached.
+    #[must_use]
+    pub fn contains(&self, index: usize) -> bool {
+        self.entries.contains_key(&index)
     }
 
     /// Retrieves `index` and marks it most-recently-used.
@@ -208,8 +215,53 @@ pub fn prefetch_order(len: usize, center: usize, radius: usize, direction: i8) -
     order
 }
 
+/// Event delivered from the background gallery preview worker to the Wayland main thread.
+#[derive(Debug, Clone)]
+pub enum GalleryPreviewEvent {
+    Ready(PreparedWallpaper),
+    Failed { generation: u64, index: usize },
+}
+
+/// Latest-wins pending request slot: pushing a newer selection discards any older
+/// unstarted request and bumps `revision` so in-flight neighbor prefetch yields immediately.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LatestWinsQueue {
+    pub center: usize,
+    pub direction: i8,
+    pub revision: u64,
+    pub center_cached: bool,
+}
+
+impl LatestWinsQueue {
+    #[must_use]
+    pub const fn new(initial_center: usize) -> Self {
+        Self {
+            center: initial_center,
+            direction: 1,
+            revision: 1,
+            center_cached: false,
+        }
+    }
+
+    /// Replaces any pending target with `center`. Returns `true` when the worker must wake up.
+    pub fn push(&mut self, center: usize, center_cached: bool) -> bool {
+        if self.center == center && center_cached {
+            self.center_cached = true;
+            return false;
+        }
+        if center != self.center {
+            self.direction = if center < self.center { -1 } else { 1 };
+        }
+        self.center = center;
+        self.center_cached = center_cached;
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+}
+
 /// Decodes `path` once (with bounded dimension & allocation caps), pre-scales it to every
 /// connected output size, and optionally extracts its dynamic palette off-thread.
+/// Supports both static images and animated/video wallpapers (via cached first-frame poster).
 pub fn prepare_wallpaper_for_outputs(
     generation: u64,
     index: usize,
@@ -220,8 +272,13 @@ pub fn prepare_wallpaper_for_outputs(
     if targets.is_empty() {
         return None;
     }
-    let decoded =
-        decode_image_bounded(path, PREVIEW_DECODE_MAX_DIM, PREVIEW_DECODE_MAX_ALLOC).ok()?;
+    let decoded = if is_live_wallpaper(path) {
+        let poster = ensure_poster(path).ok();
+        let src = poster.as_deref().unwrap_or(path);
+        decode_image_bounded(src, PREVIEW_DECODE_MAX_DIM, PREVIEW_DECODE_MAX_ALLOC).ok()?
+    } else {
+        decode_image_bounded(path, PREVIEW_DECODE_MAX_DIM, PREVIEW_DECODE_MAX_ALLOC).ok()?
+    };
     let palette = auto_palette.and_then(|(scheme, profile, accent)| {
         extract_palette_from_decoded_with_options(&decoded, scheme, profile)
             .ok()
@@ -255,9 +312,7 @@ pub fn prepare_wallpaper_for_outputs(
 }
 
 struct WorkerState {
-    center: usize,
-    direction: i8,
-    revision: u64,
+    queue: LatestWinsQueue,
     cancelled: bool,
 }
 
@@ -283,13 +338,11 @@ impl GalleryPreviewWorker {
         targets: Vec<(u64, u32, u32)>,
         initial_center: usize,
         auto_palette: Option<(PaletteScheme, PaletteProfile, AccentOverride)>,
-        tx: calloop::channel::Sender<PreparedWallpaper>,
+        tx: calloop::channel::Sender<GalleryPreviewEvent>,
     ) -> Self {
         let shared = Arc::new((
             Mutex::new(WorkerState {
-                center: initial_center,
-                direction: 1,
-                revision: 1,
+                queue: LatestWinsQueue::new(initial_center),
                 cancelled: false,
             }),
             Condvar::new(),
@@ -305,12 +358,12 @@ impl GalleryPreviewWorker {
                 let mut processed_rev: u64 = 0;
 
                 loop {
-                    let (center, direction, rev) = {
+                    let (center, direction, rev, center_cached) = {
                         let mut guard = match lock.lock() {
                             Ok(g) => g,
                             Err(poisoned) => poisoned.into_inner(),
                         };
-                        while !guard.cancelled && guard.revision == processed_rev {
+                        while !guard.cancelled && guard.queue.revision == processed_rev {
                             guard = match cvar.wait(guard) {
                                 Ok(g) => g,
                                 Err(poisoned) => poisoned.into_inner(),
@@ -319,10 +372,18 @@ impl GalleryPreviewWorker {
                         if guard.cancelled {
                             break;
                         }
-                        (guard.center, guard.direction, guard.revision)
+                        (
+                            guard.queue.center,
+                            guard.queue.direction,
+                            guard.queue.revision,
+                            guard.queue.center_cached,
+                        )
                     };
 
                     sent.retain(|&idx| idx.abs_diff(center) <= PREFETCH_RADIUS);
+                    if !center_cached {
+                        sent.remove(&center);
+                    }
                     let order = prefetch_order(paths.len(), center, PREFETCH_RADIUS, direction);
                     let mut interrupted = false;
 
@@ -338,7 +399,7 @@ impl GalleryPreviewWorker {
                             if guard.cancelled {
                                 return;
                             }
-                            if guard.revision != rev {
+                            if guard.queue.revision != rev {
                                 interrupted = true;
                                 break;
                             }
@@ -361,11 +422,11 @@ impl GalleryPreviewWorker {
                                 if guard.cancelled {
                                     return;
                                 }
-                                let in_window = idx.abs_diff(guard.center) <= PREFETCH_RADIUS;
-                                (in_window, guard.revision != rev)
+                                let in_window = idx.abs_diff(guard.queue.center) <= PREFETCH_RADIUS;
+                                (in_window, guard.queue.revision != rev)
                             };
                             if keep_sending {
-                                if tx.send(prepared).is_err() {
+                                if tx.send(GalleryPreviewEvent::Ready(prepared)).is_err() {
                                     return;
                                 }
                                 sent.insert(idx);
@@ -375,6 +436,25 @@ impl GalleryPreviewWorker {
                                 break;
                             }
                         } else {
+                            let still_current = {
+                                let guard = match lock.lock() {
+                                    Ok(g) => g,
+                                    Err(poisoned) => poisoned.into_inner(),
+                                };
+                                !guard.cancelled
+                                    && guard.queue.revision == rev
+                                    && guard.queue.center == idx
+                            };
+                            if still_current
+                                && tx
+                                    .send(GalleryPreviewEvent::Failed {
+                                        generation,
+                                        index: idx,
+                                    })
+                                    .is_err()
+                            {
+                                return;
+                            }
                             sent.insert(idx);
                         }
                     }
@@ -393,17 +473,14 @@ impl GalleryPreviewWorker {
         }
     }
 
-    /// Updates gallery focus center, cancelling stale out-of-window work immediately.
-    pub fn set_center(&self, center: usize) {
+    /// Updates gallery focus center using latest-wins coalescing, cancelling stale work immediately.
+    pub fn set_center(&self, center: usize, center_cached: bool) {
         let (lock, cvar) = &*self.shared;
         let mut guard = match lock.lock() {
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        if guard.center != center && !guard.cancelled {
-            guard.direction = if center < guard.center { -1 } else { 1 };
-            guard.center = center;
-            guard.revision = guard.revision.wrapping_add(1);
+        if !guard.cancelled && guard.queue.push(center, center_cached) {
             cvar.notify_one();
         }
     }
@@ -438,11 +515,33 @@ mod tests {
     use image::{ImageFormat, Rgb, RgbImage};
 
     use super::{
-        GalleryPreviewLru, PREFETCH_RADIUS, PreparedOutputBgra, PreparedWallpaper, prefetch_order,
-        prepare_wallpaper_for_outputs,
+        GalleryPreviewLru, LatestWinsQueue, PREFETCH_RADIUS, PreparedOutputBgra, PreparedWallpaper,
+        prefetch_order, prepare_wallpaper_for_outputs,
     };
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn latest_wins_queue_coalesces_stale_requests_and_forces_uncached_center() {
+        let mut q = LatestWinsQueue::new(0);
+        assert_eq!(q.revision, 1);
+
+        // Rapid navigation 0 -> 1 -> 5 -> 3 coalesces to latest target (3, moving left).
+        assert!(q.push(1, false));
+        assert!(q.push(5, false));
+        assert!(q.push(3, false));
+        assert_eq!(q.center, 3);
+        assert_eq!(q.direction, -1);
+        assert_eq!(q.revision, 4);
+
+        // Same center already cached does not trigger redundant decode.
+        assert!(!q.push(3, true));
+        assert_eq!(q.revision, 4);
+
+        // Same center evicted from LRU MUST wake up worker to re-decode.
+        assert!(q.push(3, false));
+        assert_eq!(q.revision, 5);
+    }
 
     #[test]
     fn prefetch_order_prioritizes_center_then_travel_direction() {

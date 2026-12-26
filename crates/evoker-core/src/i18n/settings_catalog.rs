@@ -146,11 +146,15 @@ pub enum SettingsKey {
     BannerProfileApplied = 133,
     BannerProfileSaved = 134,
     HelpEffectsProfiles = 135,
+    EffLiveBackend = 136,
+    LiveBackendAuto = 137,
+    LiveBackendMpvpaper = 138,
+    LiveBackendBuiltin = 139,
 }
 
 impl SettingsKey {
     /// Total number of `SettingsKey` variants.
-    pub const COUNT: usize = 136;
+    pub const COUNT: usize = 140;
 
     /// All `SettingsKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -290,6 +294,10 @@ impl SettingsKey {
         Self::BannerProfileApplied,
         Self::BannerProfileSaved,
         Self::HelpEffectsProfiles,
+        Self::EffLiveBackend,
+        Self::LiveBackendAuto,
+        Self::LiveBackendMpvpaper,
+        Self::LiveBackendBuiltin,
     ];
 }
 

@@ -103,7 +103,7 @@ pub fn ensure_poster(src: &Path) -> io::Result<PathBuf> {
     let seq = POSTER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!(".poster.{}.{seq}.tmp.png", std::process::id()));
     let status = Command::new("ffmpeg")
-        .args(["-v", "error", "-y", "-i"])
+        .args(["-v", "error", "-y", "-threads", "1", "-ss", "0", "-i"])
         .arg(&canonical)
         .args(["-frames:v", "1"])
         .arg(&tmp)
@@ -181,41 +181,63 @@ pub fn resolve_cached_source(src: &Path, width: u32, height: u32, fps: u16) -> O
 #[must_use]
 pub fn ffmpeg_stream_args(src: &Path, width: u32, height: u32, fps: u16) -> Vec<String> {
     let fps = fps.clamp(LIVE_FPS_MIN, LIVE_FPS_MAX);
-    vec![
-        "-v".into(),
-        "error".into(),
-        "-threads".into(),
-        "2".into(),
-        "-stream_loop".into(),
-        "-1".into(),
-        "-i".into(),
+    let vf = format!(
+        "fps={fps},scale={width}:{height}:force_original_aspect_ratio=increase:flags=fast_bilinear,crop={width}:{height}"
+    );
+    [
+        "-v",
+        "error",
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
+        "-probesize",
+        "32768",
+        "-analyzeduration",
+        "0",
+        "-stream_loop",
+        "-1",
+        "-i",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain([
         src.to_string_lossy().into_owned(),
         "-an".into(),
         "-sn".into(),
         "-dn".into(),
         "-vf".into(),
-        format!(
-            "fps={fps},scale={width}:{height}:force_original_aspect_ratio=increase:flags=fast_bilinear,crop={width}:{height}"
-        ),
+        vf,
         "-pix_fmt".into(),
         "bgra".into(),
         "-f".into(),
         "rawvideo".into(),
         "pipe:1".into(),
-    ]
+    ])
+    .collect()
 }
 
 /// Builds `ffmpeg` argv for streaming a pre-transcoded cache clip (already at target size & FPS).
 #[must_use]
 pub fn ffmpeg_cached_stream_args(cached: &Path) -> Vec<String> {
-    vec![
-        "-v".into(),
-        "error".into(),
-        "-threads".into(),
-        "2".into(),
-        "-stream_loop".into(),
-        "-1".into(),
-        "-i".into(),
+    [
+        "-v",
+        "error",
+        "-threads",
+        "1",
+        "-filter_threads",
+        "1",
+        "-probesize",
+        "32768",
+        "-analyzeduration",
+        "0",
+        "-stream_loop",
+        "-1",
+        "-i",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .chain([
         cached.to_string_lossy().into_owned(),
         "-an".into(),
         "-sn".into(),
@@ -225,7 +247,8 @@ pub fn ffmpeg_cached_stream_args(cached: &Path) -> Vec<String> {
         "-f".into(),
         "rawvideo".into(),
         "pipe:1".into(),
-    ]
+    ])
+    .collect()
 }
 
 /// Builds one-time background transcode argv (low-priority `-threads 1` H.264 clip at target FPS/size).
@@ -466,6 +489,7 @@ pub enum FrameStep {
 #[derive(Debug)]
 pub struct FrameAssembler {
     buf: Vec<u8>,
+    frame_bytes: usize,
     filled: usize,
 }
 
@@ -483,11 +507,30 @@ impl FrameAssembler {
         let mut buf = Vec::new();
         buf.try_reserve_exact(len).ok()?;
         buf.resize(len, 0);
-        Some(Self { buf, filled: 0 })
+        Some(Self {
+            buf,
+            frame_bytes: len,
+            filled: 0,
+        })
+    }
+
+    /// Releases the intermediate frame buffer during pause so RSS drops while frozen.
+    pub fn release_buffer(&mut self) {
+        self.buf = Vec::new();
+        self.filled = 0;
     }
 
     /// Reads from `reader` until a frame completes, the pipe would block, or EOF.
     pub fn read_available<R: Read>(&mut self, reader: &mut R) -> FrameStep {
+        if self.buf.len() != self.frame_bytes {
+            let mut buf = Vec::new();
+            if buf.try_reserve_exact(self.frame_bytes).is_err() {
+                return FrameStep::Eof;
+            }
+            buf.resize(self.frame_bytes, 0);
+            self.buf = buf;
+            self.filled = 0;
+        }
         if self.filled >= self.buf.len() {
             self.filled = 0;
         }
@@ -626,173 +669,5 @@ fn set_nonblocking_and_pipe_size(fd: &OwnedFd) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::Cursor;
-
-    use super::*;
-
-    #[test]
-    fn detects_live_extensions_case_insensitively() {
-        for name in [
-            "a.gif", "b.MP4", "c.webm", "d.mkv", "e.Mov", "f.avi", "g.m4v",
-        ] {
-            assert!(is_live_wallpaper(Path::new(name)), "{name}");
-        }
-        for name in ["a.png", "b.jpg", "c.webp", "noext"] {
-            assert!(!is_live_wallpaper(Path::new(name)), "{name}");
-        }
-    }
-
-    #[test]
-    fn compute_stream_size_scales_evenly_and_respects_viewport() {
-        assert_eq!(compute_live_stream_size(1920, 1080, 50, true), (960, 540));
-        assert_eq!(compute_live_stream_size(1920, 1080, 75, true), (1440, 810));
-        assert_eq!(
-            compute_live_stream_size(1920, 1080, 100, true),
-            (1920, 1080)
-        );
-        assert_eq!(
-            compute_live_stream_size(1920, 1080, 50, false),
-            (1920, 1080)
-        );
-    }
-
-    #[test]
-    fn ffmpeg_args_drop_fps_before_fast_scale_cap_threads_and_omit_re() {
-        let args = ffmpeg_stream_args(Path::new("/v/a.mp4"), 1440, 810, 999);
-        assert!(args.windows(2).any(|w| w == ["-threads", "2"]));
-        assert!(args.windows(2).any(|w| w == ["-stream_loop", "-1"]));
-        // `-re` is intentionally omitted so SIGSTOP/SIGCONT never causes catch-up bursts.
-        assert!(!args.contains(&"-re".to_owned()));
-        assert!(args.contains(&"-dn".to_owned()));
-        let vf = args
-            .windows(2)
-            .find(|w| w[0] == "-vf")
-            .map(|w| w[1].as_str())
-            .expect("-vf arg");
-        assert!(vf.starts_with("fps=30,scale=1440:810"));
-        assert!(vf.contains("flags=fast_bilinear"));
-        assert!(vf.ends_with("crop=1440:810"));
-        assert!(args.windows(2).any(|w| w == ["-pix_fmt", "bgra"]));
-        let slow = ffmpeg_stream_args(Path::new("a.gif"), 10, 10, 1);
-        assert!(slow.iter().any(|a| a.starts_with("fps=5,")));
-
-        let cached = ffmpeg_cached_stream_args(Path::new("/cache/a.mp4"));
-        assert!(!cached.contains(&"-vf".to_owned()));
-        assert!(!cached.contains(&"-re".to_owned()));
-        assert!(cached.windows(2).any(|w| w == ["-pix_fmt", "bgra"]));
-    }
-
-    #[test]
-    fn pause_controller_pauses_immediately_and_applies_resume_hysteresis() {
-        let mut ctrl = LivePauseController::default();
-        let t0 = Instant::now();
-        assert_eq!(
-            ctrl.evaluate(LivePauseInputs::default(), t0),
-            LivePauseAction::Keep
-        );
-        assert!(!ctrl.is_paused());
-
-        // Immediate pause on power-saver or occlusion.
-        let occluded = LivePauseInputs {
-            all_outputs_occluded: true,
-            ..LivePauseInputs::default()
-        };
-        assert_eq!(ctrl.evaluate(occluded, t0), LivePauseAction::PauseNow);
-        assert!(ctrl.is_paused());
-        assert_eq!(ctrl.evaluate(occluded, t0), LivePauseAction::Keep);
-
-        // Clearing condition schedules 1.5 s hysteresis instead of resuming immediately.
-        let t1 = t0 + Duration::from_millis(500);
-        assert_eq!(
-            ctrl.evaluate(LivePauseInputs::default(), t1),
-            LivePauseAction::ScheduleResume(LIVE_RESUME_HYSTERESIS)
-        );
-        assert!(ctrl.is_paused());
-
-        // Re-triggering low battery cancels pending resume.
-        let t2 = t1 + Duration::from_millis(800);
-        let low_bat = LivePauseInputs {
-            low_battery: true,
-            ..LivePauseInputs::default()
-        };
-        assert_eq!(ctrl.evaluate(low_bat, t2), LivePauseAction::Keep);
-
-        // Clearing again starts a fresh 1.5 s window and resumes once elapsed.
-        let t3 = t2 + Duration::from_millis(100);
-        assert_eq!(
-            ctrl.evaluate(LivePauseInputs::default(), t3),
-            LivePauseAction::ScheduleResume(LIVE_RESUME_HYSTERESIS)
-        );
-        let t4 = t3 + LIVE_RESUME_HYSTERESIS;
-        assert_eq!(
-            ctrl.evaluate(LivePauseInputs::default(), t4),
-            LivePauseAction::ResumeNow
-        );
-        assert!(!ctrl.is_paused());
-    }
-
-    #[test]
-    fn transcoded_path_depends_on_size_fps_and_mtime() {
-        let dir = Path::new("/c");
-        let a = transcoded_path_for(dir, Path::new("/v/a.mp4"), 10, 0, 1440, 810, 15);
-        assert_eq!(
-            a,
-            transcoded_path_for(dir, Path::new("/v/a.mp4"), 10, 0, 1440, 810, 15)
-        );
-        assert_ne!(
-            a,
-            transcoded_path_for(dir, Path::new("/v/a.mp4"), 10, 0, 1920, 1080, 15)
-        );
-        assert_ne!(
-            a,
-            transcoded_path_for(dir, Path::new("/v/a.mp4"), 10, 0, 1440, 810, 30)
-        );
-    }
-
-    #[test]
-    fn assembler_collects_frames_across_chunks_and_detects_eof() {
-        let mut asm = FrameAssembler::new(2, 2).expect("assembler");
-        let mut data = Cursor::new((0..16u8).collect::<Vec<_>>());
-        assert_eq!(asm.read_available(&mut data), FrameStep::Frame);
-        assert_eq!(asm.frame()[15], 15);
-        assert_eq!(asm.read_available(&mut data), FrameStep::Eof);
-        assert!(FrameAssembler::new(0, 5).is_none());
-    }
-
-    #[test]
-    fn poster_path_is_deterministic_and_mtime_sensitive() {
-        let dir = Path::new("/c");
-        let a = poster_path_for(dir, Path::new("/v/a.mp4"), 10, 0);
-        assert_eq!(a, poster_path_for(dir, Path::new("/v/a.mp4"), 10, 0));
-        assert_ne!(a, poster_path_for(dir, Path::new("/v/a.mp4"), 11, 0));
-    }
-
-    #[test]
-    fn real_ffmpeg_extracts_poster_when_available() {
-        if Command::new("ffmpeg").arg("-version").output().is_err() {
-            return;
-        }
-        let tmp = env::temp_dir().join(format!("evoker-live-test-{}", std::process::id()));
-        let _ = fs::create_dir_all(&tmp);
-        let gif = tmp.join("t.gif");
-        let ok = Command::new("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=size=64x48:rate=5:duration=1",
-            ])
-            .arg(&gif)
-            .status()
-            .is_ok_and(|s| s.success());
-        if ok {
-            let poster = ensure_poster(&gif).expect("poster");
-            assert!(poster.is_file());
-        }
-        let _ = fs::remove_dir_all(&tmp);
-    }
-}
+#[path = "live_wallpaper_tests.rs"]
+mod tests;

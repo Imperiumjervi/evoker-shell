@@ -1,6 +1,6 @@
 //! Flat 12-language static table for `SettingsKey` (part D: Stage 4 UX, accents, pinned apps, contextual help).
 
-pub(super) const SETTINGS_TABLE_D: [[&str; 12]; 32] = [
+pub(super) const SETTINGS_TABLE_D: [[&str; 12]; 36] = [
     // ModPinnedApps
     [
         "Fijadas",
@@ -480,5 +480,65 @@ pub(super) const SETTINGS_TABLE_D: [[&str; 12]; 32] = [
         "API anahtarlarına veya yollara dokunmadan görsel profilleri uygulayın veya kaydedin.",
         "APIキーやパスに触れず外観プロフィール（バー・パレット・[effects]）を適用・保存します。",
         "应用或保存外观配置（状态栏、配色与 [effects]），不改动 API 密钥或本地路径。",
+    ],
+    // EffLiveBackend
+    [
+        "Motor live",
+        "Live backend",
+        "Motor live",
+        "Moteur live",
+        "Live-Backend",
+        "Motore live",
+        "Движок live",
+        "Silnik live",
+        "Live-backend",
+        "Canlı motor",
+        "ライブエンジン",
+        "动态壁纸后端",
+    ],
+    // LiveBackendAuto
+    [
+        "Auto (mpvpaper)",
+        "Auto (mpvpaper)",
+        "Auto (mpvpaper)",
+        "Auto (mpvpaper)",
+        "Auto (mpvpaper)",
+        "Auto (mpvpaper)",
+        "Авто (mpvpaper)",
+        "Auto (mpvpaper)",
+        "Auto (mpvpaper)",
+        "Oto (mpvpaper)",
+        "自動 (mpvpaper)",
+        "自动 (mpvpaper)",
+    ],
+    // LiveBackendMpvpaper
+    [
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+        "mpvpaper (GPU)",
+    ],
+    // LiveBackendBuiltin
+    [
+        "Integrado (ffmpeg)",
+        "Built-in (ffmpeg)",
+        "Integrado (ffmpeg)",
+        "Intégré (ffmpeg)",
+        "Integriert (ffmpeg)",
+        "Integrato (ffmpeg)",
+        "Встроенный (ffmpeg)",
+        "Wbudowany (ffmpeg)",
+        "Ingebouwd (ffmpeg)",
+        "Dahili (ffmpeg)",
+        "内蔵 (ffmpeg)",
+        "内置 (ffmpeg)",
     ],
 ];

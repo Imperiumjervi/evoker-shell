@@ -21,6 +21,9 @@ impl WaylandState {
                     &self.palette,
                     scale,
                 );
+                settings
+                    .state
+                    .sync_scroll_from_layout(settings.layout.scroll_y, settings.layout.max_scroll);
             },
         )
     }

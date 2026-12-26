@@ -210,17 +210,18 @@ pub(super) fn draw_system_tab(
     y = y.saturating_add(row_step).saturating_add(sec_gap);
 
     // Section 1: Dedicated visual windows
-    let _ = draw_text_in_band(
+    let _ = draw_section_header(
         pixmap,
         text_engine,
-        base_ctx.content_x,
+        base_ctx,
         y,
         section_h,
         tr_settings(SettingsKey::SysSecWindows),
-        palette.accent1,
+        palette,
     );
     y = y.saturating_add(sec_step);
 
+    let open_val = format_action_value(tr_settings(SettingsKey::SysBtnOpen));
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -229,7 +230,7 @@ pub(super) fn draw_system_tab(
         1,
         y,
         tr_settings(SettingsKey::SysMonitors),
-        tr_settings(SettingsKey::SysBtnOpen),
+        &open_val,
         sel == 1,
         hov == Some(SettingsHit::Row(1)),
         false,
@@ -242,7 +243,7 @@ pub(super) fn draw_system_tab(
         2,
         y,
         tr_settings(SettingsKey::SysKeybinds),
-        tr_settings(SettingsKey::SysBtnOpen),
+        &open_val,
         sel == 2,
         hov == Some(SettingsHit::Row(2)),
         false,
@@ -250,14 +251,14 @@ pub(super) fn draw_system_tab(
     y = y.saturating_add(row_step).saturating_add(sec_gap);
 
     // Section 2: Mouse & Touchpad
-    let _ = draw_text_in_band(
+    let _ = draw_section_header(
         pixmap,
         text_engine,
-        base_ctx.content_x,
+        base_ctx,
         y,
         section_h,
         tr_settings(SettingsKey::SysSecPointer),
-        palette.accent1,
+        palette,
     );
     y = y.saturating_add(sec_step);
 
@@ -274,6 +275,11 @@ pub(super) fn draw_system_tab(
         sel == 3,
         hov,
     );
+    let profile_val = format_cycle_value(if sys.mouse_accel_flat {
+        tr_settings(SettingsKey::SysMouseProfileFlat)
+    } else {
+        tr_settings(SettingsKey::SysMouseProfileAdaptive)
+    });
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -282,17 +288,18 @@ pub(super) fn draw_system_tab(
         4,
         y,
         tr_settings(SettingsKey::SysMouseProfile),
-        if sys.mouse_accel_flat {
-            tr_settings(SettingsKey::SysMouseProfileFlat)
-        } else {
-            tr_settings(SettingsKey::SysMouseProfileAdaptive)
-        },
+        &profile_val,
         sel == 4,
         hov == Some(SettingsHit::Row(4)),
         false,
     );
     y = y.saturating_add(row_step);
 
+    let scroll_val = format_cycle_value(if sys.mouse_natural_scroll {
+        tr_settings(SettingsKey::SysScrollNatural)
+    } else {
+        tr_settings(SettingsKey::SysScrollNormal)
+    });
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -301,11 +308,7 @@ pub(super) fn draw_system_tab(
         5,
         y,
         tr_settings(SettingsKey::SysMouseScroll),
-        if sys.mouse_natural_scroll {
-            tr_settings(SettingsKey::SysScrollNatural)
-        } else {
-            tr_settings(SettingsKey::SysScrollNormal)
-        },
+        &scroll_val,
         sel == 5,
         hov == Some(SettingsHit::Row(5)),
         false,
@@ -369,14 +372,14 @@ pub(super) fn draw_system_tab(
     y = y.saturating_add(row_step).saturating_add(sec_gap);
 
     // Section 3: Keyboard
-    let _ = draw_text_in_band(
+    let _ = draw_section_header(
         pixmap,
         text_engine,
-        base_ctx.content_x,
+        base_ctx,
         y,
         section_h,
         tr_settings(SettingsKey::SysSecKeyboard),
-        palette.accent1,
+        palette,
     );
     y = y.saturating_add(sec_step);
 

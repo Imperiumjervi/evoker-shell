@@ -88,7 +88,47 @@ impl WidgetsLayoutStore {
     }
 }
 
+/// Output bounds and bar/rail insets used when clamping desktop widgets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WidgetBounds {
+    pub out_w: u32,
+    pub out_h: u32,
+    pub left_inset: i32,
+    pub right_inset: i32,
+    pub top_inset: i32,
+    pub bottom_inset: i32,
+}
+
+/// Clamps a widget's logical `(x, y)` inside the output bounds while respecting
+/// top, bottom, and left/right rail bar insets.
+#[must_use]
+pub fn clamp_widget_pos_in_bounds(
+    x: i32,
+    y: i32,
+    widget_w: u32,
+    widget_h: u32,
+    bounds: WidgetBounds,
+) -> WidgetPosition {
+    let min_x = bounds.left_inset.max(0);
+    let max_x = i32::try_from(bounds.out_w)
+        .unwrap_or(i32::MAX)
+        .saturating_sub(bounds.right_inset.max(0))
+        .saturating_sub(i32::try_from(widget_w).unwrap_or(0))
+        .max(min_x);
+    let min_y = bounds.top_inset.max(0);
+    let max_y = i32::try_from(bounds.out_h)
+        .unwrap_or(i32::MAX)
+        .saturating_sub(bounds.bottom_inset.max(0))
+        .saturating_sub(i32::try_from(widget_h).unwrap_or(0))
+        .max(min_y);
+    WidgetPosition {
+        x: x.clamp(min_x, max_x),
+        y: y.clamp(min_y, max_y),
+    }
+}
+
 /// Clamps a widget's logical `(x, y)` inside the output bounds while respecting top/bottom bar insets.
+#[cfg(test)]
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn clamp_widget_pos(
@@ -101,20 +141,99 @@ pub fn clamp_widget_pos(
     top_inset: i32,
     bottom_inset: i32,
 ) -> WidgetPosition {
-    let min_x = 0;
-    let max_x = i32::try_from(out_w)
-        .unwrap_or(i32::MAX)
-        .saturating_sub(i32::try_from(widget_w).unwrap_or(0))
-        .max(min_x);
-    let min_y = top_inset.max(0);
-    let max_y = i32::try_from(out_h)
-        .unwrap_or(i32::MAX)
-        .saturating_sub(bottom_inset.max(0))
-        .saturating_sub(i32::try_from(widget_h).unwrap_or(0))
-        .max(min_y);
-    WidgetPosition {
-        x: x.clamp(min_x, max_x),
-        y: y.clamp(min_y, max_y),
+    clamp_widget_pos_in_bounds(
+        x,
+        y,
+        widget_w,
+        widget_h,
+        WidgetBounds {
+            out_w,
+            out_h,
+            left_inset: 0,
+            right_inset: 0,
+            top_inset,
+            bottom_inset,
+        },
+    )
+}
+
+/// Safety timeout so a dropped `wl_surface::frame` callback can never wedge dragging.
+const WIDGET_DRAG_FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Stateful drag controller for `zwlr_layer_surface_v1` desktop widgets.
+///
+/// `wl_pointer::motion` delivers surface-local coordinates that only shift once the
+/// compositor latches the previous `set_margin` + `commit`. Gating margin updates on
+/// `wl_surface::frame` prevents positive feedback loops when multiple motion events
+/// arrive before the surface moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WidgetDragState {
+    pub kind: WidgetKind,
+    pub committed_pos: WidgetPosition,
+    pub grab_x: f64,
+    pub grab_y: f64,
+    pub awaiting_frame: bool,
+    pub last_commit_at: Option<std::time::Instant>,
+}
+
+impl WidgetDragState {
+    #[must_use]
+    pub fn begin(kind: WidgetKind, start_pos: WidgetPosition, grab_x: f64, grab_y: f64) -> Self {
+        Self {
+            kind,
+            committed_pos: start_pos,
+            grab_x,
+            grab_y,
+            awaiting_frame: false,
+            last_commit_at: None,
+        }
+    }
+
+    /// Marks the pending `set_margin` commit as latched by the compositor.
+    pub fn on_frame(&mut self) {
+        self.awaiting_frame = false;
+    }
+
+    /// Processes a surface-local `wl_pointer::motion` event.
+    /// Returns `Some(next_pos)` when the widget margin should be updated and committed.
+    pub fn on_motion(
+        &mut self,
+        cur_x: f64,
+        cur_y: f64,
+        widget_w: u32,
+        widget_h: u32,
+        bounds: WidgetBounds,
+        now: std::time::Instant,
+    ) -> Option<WidgetPosition> {
+        if self.awaiting_frame
+            && self
+                .last_commit_at
+                .is_some_and(|t| now.saturating_duration_since(t) < WIDGET_DRAG_FRAME_TIMEOUT)
+        {
+            return None;
+        }
+        self.awaiting_frame = false;
+        #[allow(clippy::cast_possible_truncation)]
+        let dx = (cur_x - self.grab_x).round() as i32;
+        #[allow(clippy::cast_possible_truncation)]
+        let dy = (cur_y - self.grab_y).round() as i32;
+        if dx == 0 && dy == 0 {
+            return None;
+        }
+        let next_pos = clamp_widget_pos_in_bounds(
+            self.committed_pos.x.saturating_add(dx),
+            self.committed_pos.y.saturating_add(dy),
+            widget_w,
+            widget_h,
+            bounds,
+        );
+        if next_pos == self.committed_pos {
+            return None;
+        }
+        self.committed_pos = next_pos;
+        self.awaiting_frame = true;
+        self.last_commit_at = Some(now);
+        Some(next_pos)
     }
 }
 
@@ -268,21 +387,106 @@ mod tests {
     }
 
     #[test]
-    fn incremental_widget_drag_does_not_oscillate() {
-        // Simulate consecutive Wayland motion frames where surface-local pointer resets to grab after margin commit.
-        let mut cur = WidgetPosition { x: 100, y: 100 };
-        for step_dx in [10, 5, 8, -3] {
-            cur = clamp_widget_pos(
-                cur.x.saturating_add(step_dx),
-                cur.y,
-                300,
-                200,
-                1920,
-                1080,
-                28,
-                28,
-            );
+    fn incremental_widget_drag_converges_monotonically_without_bar_invasion() {
+        let bounds = WidgetBounds {
+            out_w: 1920,
+            out_h: 1080,
+            left_inset: 44,
+            right_inset: 0,
+            top_inset: 32,
+            bottom_inset: 32,
+        };
+        let (w, h) = (WIDGET_WIDTH, NOW_PLAYING_HEIGHT);
+        let grab_x = 50.0;
+        let grab_y = 12.0;
+        let mut drag = WidgetDragState::begin(
+            WidgetKind::NowPlaying,
+            WidgetPosition { x: 100, y: 100 },
+            grab_x,
+            grab_y,
+        );
+        let mut surface_pos = drag.committed_pos;
+        let t0 = std::time::Instant::now();
+
+        // Simulate 4 high-rate motion events within the SAME frame (surface has not moved yet).
+        // Only the first must commit; the remaining 3 must NOT accumulate positive feedback.
+        let mut prev_x = surface_pos.x;
+        let mut prev_y = surface_pos.y;
+        for (i, (screen_x, screen_y)) in [
+            (160.0, 122.0),
+            (165.0, 127.0),
+            (170.0, 132.0),
+            (175.0, 137.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let local_x = screen_x - f64::from(surface_pos.x);
+            let local_y = screen_y - f64::from(surface_pos.y);
+            let now = t0 + std::time::Duration::from_millis(i as u64);
+            let res = drag.on_motion(local_x, local_y, w, h, bounds, now);
+            if i == 0 {
+                let next = res.expect("first motion commits");
+                assert_eq!(next, WidgetPosition { x: 110, y: 110 });
+                prev_x = next.x;
+                prev_y = next.y;
+            } else {
+                assert_eq!(res, None, "sub-frame motion {i} must not double-count");
+            }
         }
-        assert_eq!(cur.x, 120);
+
+        // Compositor latches the commit and fires wl_surface::frame.
+        surface_pos = drag.committed_pos;
+        drag.on_frame();
+
+        // Subsequent frames: pointer moves smoothly toward bottom-right, then past the edges.
+        for (step, (screen_x, screen_y)) in [
+            (220.0, 180.0),
+            (400.0, 420.0),
+            (1850.0, 1060.0),
+            (2500.0, 2000.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let local_x = screen_x - f64::from(surface_pos.x);
+            let local_y = screen_y - f64::from(surface_pos.y);
+            let now = t0 + std::time::Duration::from_millis(20 * (step as u64 + 1));
+            if let Some(next) = drag.on_motion(local_x, local_y, w, h, bounds, now) {
+                assert!(
+                    next.x >= prev_x && next.y >= prev_y,
+                    "must converge monotonically"
+                );
+                assert!(next.x >= bounds.left_inset);
+                assert!(next.x + w as i32 <= bounds.out_w as i32 - bounds.right_inset);
+                assert!(next.y >= bounds.top_inset);
+                assert!(next.y + h as i32 <= bounds.out_h as i32 - bounds.bottom_inset);
+                prev_x = next.x;
+                prev_y = next.y;
+                surface_pos = next;
+                drag.on_frame();
+            }
+        }
+        assert_eq!(
+            surface_pos,
+            WidgetPosition {
+                x: 1920 - w as i32,
+                y: 1080 - 32 - h as i32,
+            }
+        );
+
+        // Dragging past left rail and top bar must stay clamped outside both insets.
+        let now = t0 + std::time::Duration::from_millis(200);
+        let next = drag
+            .on_motion(
+                0.0 - f64::from(surface_pos.x),
+                0.0 - f64::from(surface_pos.y),
+                w,
+                h,
+                bounds,
+                now,
+            )
+            .expect("clamp to top-left insets");
+        assert_eq!(next, WidgetPosition { x: 44, y: 32 });
     }
 }

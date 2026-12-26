@@ -234,13 +234,22 @@ impl WaylandState {
             && !preview_targets.is_empty()
             && let Some(ref handle) = self.loop_handle
         {
-            let (tx, rx) = calloop::channel::channel::<PreparedWallpaper>();
+            let (tx, rx) =
+                calloop::channel::channel::<crate::sources::gallery_preview::GalleryPreviewEvent>();
             let spawn_paths = state.paths().to_vec();
             let initial_center = state.selected_index();
             let token = handle
                 .insert_source(rx, |event, _, st| {
-                    if let ChannelEvent::Msg(prepared) = event {
-                        st.handle_gallery_prepared_ready(prepared);
+                    if let ChannelEvent::Msg(ev) = event {
+                        match ev {
+                            crate::sources::gallery_preview::GalleryPreviewEvent::Ready(
+                                prepared,
+                            ) => st.handle_gallery_prepared_ready(prepared),
+                            crate::sources::gallery_preview::GalleryPreviewEvent::Failed {
+                                generation,
+                                index,
+                            } => st.handle_gallery_preview_failed(generation, index),
+                        }
                     }
                 })
                 .ok();
@@ -433,6 +442,42 @@ impl WaylandState {
         }
     }
 
+    fn clear_stale_gallery_preview(&mut self) {
+        if let Some(ref mut g) = self.gallery {
+            g.full_preview_index = None;
+        }
+        if !self.wallpaper.is_preview_active() {
+            return;
+        }
+        let cached_committed = self.wallpaper.current_path().and_then(|cur| {
+            let cur = cur.to_path_buf();
+            self.gallery
+                .as_ref()
+                .and_then(|g| g.preview_cache.find_by_path(&cur))
+        });
+        let needs_timer = self.wallpaper.restore_committed_with_prepared(
+            cached_committed.as_ref().map(|p| p.outputs.as_slice()),
+            false,
+            self.palette.bg,
+            Instant::now(),
+        );
+        if needs_timer {
+            self.schedule_crossfade_timer();
+        } else {
+            self.cancel_crossfade_timer();
+        }
+    }
+
+    fn handle_gallery_preview_failed(&mut self, generation: u64, index: usize) {
+        let matches = self
+            .gallery
+            .as_ref()
+            .is_some_and(|g| g.generation == generation && g.state.selected_index() == index);
+        if matches {
+            self.clear_stale_gallery_preview();
+        }
+    }
+
     fn apply_cached_gallery_preview(&mut self, idx: usize) {
         let Some(path) = self
             .gallery
@@ -482,6 +527,7 @@ impl WaylandState {
             .and_then(|g| g.preview_cache.get(idx))
             .map(|p| p.outputs.clone())
         else {
+            self.clear_stale_gallery_preview();
             return;
         };
 
@@ -503,8 +549,9 @@ impl WaylandState {
     pub(super) fn trigger_gallery_live_preview(&mut self) {
         let Some(idx) = self.gallery.as_mut().map(|g| {
             let sel = g.state.selected_index();
+            let center_cached = g.preview_cache.contains(sel);
             if let Some(ref worker) = g.preview_worker {
-                worker.set_center(sel);
+                worker.set_center(sel, center_cached);
             }
             sel
         }) else {

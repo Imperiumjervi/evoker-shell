@@ -296,42 +296,42 @@ impl WaylandState {
         }
     }
 
-    pub(super) fn widget_output_bounds(&self, output_id: u64) -> (u32, u32, i32, i32) {
+    pub(super) fn widget_output_bounds(&self, output_id: u64) -> WidgetBounds {
         let (out_w, out_h) = self
             .tracker
             .get(output_id)
             .and_then(|o| o.logical_size)
             .unwrap_or((1920, 1080));
-        let top_inset = self.effective_top_bar_inset();
-        let bottom_inset = self.effective_bottom_bar_inset();
-        (out_w, out_h, top_inset, bottom_inset)
+        WidgetBounds {
+            out_w,
+            out_h,
+            left_inset: self.effective_left_bar_inset(),
+            right_inset: self.effective_right_bar_inset(),
+            top_inset: self.effective_top_bar_inset(),
+            bottom_inset: self.effective_bottom_bar_inset(),
+        }
     }
 
     pub(super) fn default_widget_pos(
         &self,
         kind: WidgetKind,
-        out_w: u32,
-        out_h: u32,
-        top_inset: i32,
-        bottom_inset: i32,
+        bounds: WidgetBounds,
     ) -> WidgetPosition {
         let mx = self.config.widgets.margin_x;
         let my = self.config.widgets.margin_y;
         let (w, h) = Self::widget_size(kind);
-        let out_wi = i32::try_from(out_w).unwrap_or(1920);
-        let out_hi = i32::try_from(out_h).unwrap_or(1080);
+        let out_wi = i32::try_from(bounds.out_w).unwrap_or(1920);
+        let out_hi = i32::try_from(bounds.out_h).unwrap_or(1080);
         let wi = i32::try_from(w).unwrap_or(276);
         let hi = i32::try_from(h).unwrap_or(132);
-        let top_y = top_inset.saturating_add(my);
+        let top_y = bounds.top_inset.saturating_add(my);
         let bottom_y = out_hi
-            .saturating_sub(bottom_inset)
+            .saturating_sub(bounds.bottom_inset)
             .saturating_sub(hi)
             .saturating_sub(my);
-        let left_inset = self.effective_left_bar_inset();
-        let right_inset = self.effective_right_bar_inset();
-        let left_x = left_inset.saturating_add(mx);
+        let left_x = bounds.left_inset.saturating_add(mx);
         let right_x = out_wi
-            .saturating_sub(right_inset)
+            .saturating_sub(bounds.right_inset)
             .saturating_sub(wi)
             .saturating_sub(mx);
         let (raw_x, raw_y) = match kind {
@@ -367,16 +367,17 @@ impl WaylandState {
                     .saturating_sub(my),
             ),
         };
-        clamp_widget_pos(raw_x, raw_y, w, h, out_w, out_h, top_inset, bottom_inset)
+        clamp_widget_pos_in_bounds(raw_x, raw_y, w, h, bounds)
     }
 
     pub(super) fn resolved_widget_pos(&self, kind: WidgetKind, output_id: u64) -> WidgetPosition {
-        let (out_w, out_h, top_inset, bottom_inset) = self.widget_output_bounds(output_id);
+        let bounds = self.widget_output_bounds(output_id);
         let (w, h) = Self::widget_size(kind);
-        let raw = self.widgets_layout.get(kind).unwrap_or_else(|| {
-            self.default_widget_pos(kind, out_w, out_h, top_inset, bottom_inset)
-        });
-        clamp_widget_pos(raw.x, raw.y, w, h, out_w, out_h, top_inset, bottom_inset)
+        let raw = self
+            .widgets_layout
+            .get(kind)
+            .unwrap_or_else(|| self.default_widget_pos(kind, bounds));
+        clamp_widget_pos_in_bounds(raw.x, raw.y, w, h, bounds)
     }
 
     pub(super) fn create_widget_surface(
@@ -417,7 +418,7 @@ impl WaylandState {
         layer.set_anchor(Anchor::TOP | Anchor::LEFT);
         layer.set_margin(pos.y, 0, 0, pos.x);
         layer.set_size(size.0, size.1);
-        layer.set_exclusive_zone(0);
+        layer.set_exclusive_zone(-1);
         let kb_mode = if matches!(kind, WidgetKind::Notes | WidgetKind::Ai) {
             KeyboardInteractivity::OnDemand
         } else {
@@ -583,10 +584,7 @@ impl WaylandState {
     }
 
     pub(super) fn hide_widget(&mut self, kind: WidgetKind) {
-        if self
-            .widget_drag
-            .is_some_and(|(drag_kind, _, _, _)| drag_kind == kind)
-        {
+        if self.widget_drag.is_some_and(|drag| drag.kind == kind) {
             self.widget_drag = None;
         }
         match kind {
@@ -655,54 +653,8 @@ impl WaylandState {
         self.cancel_now_playing_timer();
     }
 
-    pub(super) fn begin_widget_drag(&mut self, kind: WidgetKind, grab_x: f64, grab_y: f64) {
-        if let Some(output_id) = self.widget_output_id(kind) {
-            let start_pos = self.resolved_widget_pos(kind, output_id);
-            self.widget_drag = Some((kind, start_pos, grab_x, grab_y));
-        }
-    }
-
-    pub(super) fn handle_widget_drag_motion(
-        &mut self,
-        kind: WidgetKind,
-        cur_x: f64,
-        cur_y: f64,
-    ) -> bool {
-        let Some((drag_kind, _start_pos, grab_x, grab_y)) = self.widget_drag else {
-            return false;
-        };
-        if drag_kind != kind {
-            return false;
-        }
-        #[allow(clippy::cast_possible_truncation)]
-        let dx = (cur_x - grab_x).round() as i32;
-        #[allow(clippy::cast_possible_truncation)]
-        let dy = (cur_y - grab_y).round() as i32;
-        if dx == 0 && dy == 0 {
-            return true;
-        }
-        let Some(output_id) = self.widget_output_id(kind) else {
-            return true;
-        };
-        let cur_pos = self.resolved_widget_pos(kind, output_id);
-        let (out_w, out_h, top_inset, bottom_inset) = self.widget_output_bounds(output_id);
-        let (w, h) = Self::widget_size(kind);
-        let next_pos = clamp_widget_pos(
-            cur_pos.x.saturating_add(dx),
-            cur_pos.y.saturating_add(dy),
-            w,
-            h,
-            out_w,
-            out_h,
-            top_inset,
-            bottom_inset,
-        );
-        if next_pos == cur_pos {
-            return true;
-        }
-        self.widget_drag = Some((kind, next_pos, grab_x, grab_y));
-        self.widgets_layout.set(kind, next_pos);
-        let layer_opt = match kind {
+    fn widget_layer(&self, kind: WidgetKind) -> Option<&LayerSurface> {
+        match kind {
             WidgetKind::Pomodoro => self
                 .pomodoro_widget
                 .as_ref()
@@ -749,10 +701,58 @@ impl WaylandState {
                 .surface
                 .as_ref()
                 .and_then(|s| s.surface.layer.as_ref()),
+        }
+    }
+
+    pub(super) fn begin_widget_drag(&mut self, kind: WidgetKind, grab_x: f64, grab_y: f64) {
+        if let Some(output_id) = self.widget_output_id(kind) {
+            let start_pos = self.resolved_widget_pos(kind, output_id);
+            self.widget_drag = Some(WidgetDragState::begin(kind, start_pos, grab_x, grab_y));
+        }
+    }
+
+    pub(super) fn on_widget_drag_frame(&mut self, surface: &wl_surface::WlSurface) -> bool {
+        let Some(kind) = self.widget_drag.map(|d| d.kind) else {
+            return false;
         };
-        if let Some(layer) = layer_opt {
-            layer.set_margin(next_pos.y, 0, 0, next_pos.x);
-            layer.wl_surface().commit();
+        if self
+            .widget_layer(kind)
+            .is_some_and(|layer| layer.wl_surface() == surface)
+        {
+            if let Some(drag) = self.widget_drag.as_mut() {
+                drag.on_frame();
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn handle_widget_drag_motion(
+        &mut self,
+        kind: WidgetKind,
+        cur_x: f64,
+        cur_y: f64,
+    ) -> bool {
+        if !self.widget_drag.is_some_and(|d| d.kind == kind) {
+            return false;
+        }
+        let Some(output_id) = self.widget_output_id(kind) else {
+            return true;
+        };
+        let bounds = self.widget_output_bounds(output_id);
+        let (w, h) = Self::widget_size(kind);
+        let next_pos = self
+            .widget_drag
+            .as_mut()
+            .and_then(|drag| drag.on_motion(cur_x, cur_y, w, h, bounds, Instant::now()));
+        if let Some(next_pos) = next_pos {
+            self.widgets_layout.set(kind, next_pos);
+            if let Some(layer) = self.widget_layer(kind) {
+                layer.set_margin(next_pos.y, 0, 0, next_pos.x);
+                let wl_surface = layer.wl_surface();
+                wl_surface.frame(&self.qh, FrameCallbackData(wl_surface.clone()));
+                wl_surface.commit();
+            }
         }
         true
     }

@@ -20,8 +20,8 @@ use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;
 
-/// Logical width of `evoker:settings` in pixels.
-pub const SETTINGS_WIDTH: u32 = 680;
+/// Logical width of `evoker:settings` in pixels (left sidebar + scrollable right panel).
+pub const SETTINGS_WIDTH: u32 = 760;
 
 /// Default logical height of `evoker:settings` (runtime resizes per tab via [`SettingsTab::preferred_height`]).
 #[cfg(test)]
@@ -46,7 +46,6 @@ pub const ALL_BAR_MODULES: [BarModule; 11] = [
 ];
 
 const HEADER_H: f32 = 30.0;
-const TAB_BAR_H: f32 = 28.0;
 const ROW_H: f32 = 25.0;
 const ROW_GAP: f32 = 3.0;
 const CHIP_H: f32 = 21.0;
@@ -120,17 +119,17 @@ impl SettingsTab {
         }
     }
 
-    /// Tight content-fitted logical window height for `self` (eliminates empty voids above footer).
+    /// Tight content-fitted logical window height for `self` (always tall enough for the 7-item sidebar).
     #[must_use]
     pub const fn preferred_height(self) -> u32 {
         match self {
-            Self::General => 566,
-            Self::Bars => 572,
-            Self::Widgets => 500,
-            Self::Capture => 264,
-            Self::Idle => 364,
-            Self::Effects => 586,
-            Self::System => 456,
+            Self::General => 540,
+            Self::Bars => 560,
+            Self::Widgets => 520,
+            Self::Capture => 348,
+            Self::Idle => 404,
+            Self::Effects => 560,
+            Self::System => 520,
         }
     }
 
@@ -217,6 +216,9 @@ pub struct SettingsState {
     banner: Option<SettingsBanner>,
     profiles: Vec<String>,
     selected_profile: usize,
+    scroll_y: i32,
+    max_scroll: i32,
+    follow_selected: bool,
 }
 
 impl SettingsState {
@@ -232,6 +234,9 @@ impl SettingsState {
             banner: None,
             profiles: Vec::new(),
             selected_profile: 0,
+            scroll_y: 0,
+            max_scroll: 0,
+            follow_selected: true,
         }
     }
 
@@ -303,6 +308,36 @@ impl SettingsState {
     }
 
     #[must_use]
+    pub const fn scroll_y(&self) -> i32 {
+        self.scroll_y
+    }
+
+    #[must_use]
+    pub const fn follow_selected(&self) -> bool {
+        self.follow_selected
+    }
+
+    /// Scrolls the right-hand panel vertically by `delta_px` (mouse wheel).
+    pub fn scroll_by(&mut self, delta_px: i32) -> bool {
+        let next = self
+            .scroll_y
+            .saturating_add(delta_px)
+            .clamp(0, self.max_scroll.max(0));
+        self.follow_selected = false;
+        if next == self.scroll_y {
+            return false;
+        }
+        self.scroll_y = next;
+        true
+    }
+
+    /// Synchronizes clamped scroll bounds computed during [`draw_settings`].
+    pub fn sync_scroll_from_layout(&mut self, applied_scroll: i32, max_scroll: i32) {
+        self.scroll_y = applied_scroll.max(0);
+        self.max_scroll = max_scroll.max(0);
+    }
+
+    #[must_use]
     pub fn has_unsaved_changes(&self) -> bool {
         self.draft != self.baseline
     }
@@ -338,13 +373,16 @@ impl SettingsState {
         true
     }
 
-    /// Switches to `tab` (exiting any active text edit).
+    /// Switches to `tab` (exiting any active text edit and resetting scroll to top).
     pub fn select_tab(&mut self, tab: SettingsTab) -> SettingsOutcome {
         if self.tab == tab && !self.editing_text {
             return SettingsOutcome::None;
         }
         self.tab = tab;
         self.selected = 0;
+        self.scroll_y = 0;
+        self.max_scroll = 0;
+        self.follow_selected = true;
         self.editing_text = false;
         SettingsOutcome::Redraw
     }
@@ -354,6 +392,7 @@ impl SettingsState {
             return SettingsOutcome::None;
         }
         self.selected -= 1;
+        self.follow_selected = true;
         SettingsOutcome::Redraw
     }
 
@@ -363,6 +402,7 @@ impl SettingsState {
             return SettingsOutcome::None;
         }
         self.selected += 1;
+        self.follow_selected = true;
         SettingsOutcome::Redraw
     }
 
@@ -533,6 +573,7 @@ mod controls;
 mod effects_tab;
 mod render;
 mod system_tab;
+mod viewport;
 mod widgets_tab;
 pub use self::controls::*;
 pub use self::render::*;

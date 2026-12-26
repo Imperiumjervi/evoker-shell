@@ -97,14 +97,14 @@ impl SettingsState {
                 self.draft.night_light.enabled = !self.draft.night_light.enabled;
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::Effects, 12) => {
+            (SettingsTab::Effects, 13) => {
                 if self.selected_profile().is_some() {
                     SettingsOutcome::ApplySelectedProfile
                 } else {
                     SettingsOutcome::None
                 }
             }
-            (SettingsTab::Effects, 13) => SettingsOutcome::SaveCurrentProfile,
+            (SettingsTab::Effects, 14) => SettingsOutcome::SaveCurrentProfile,
             (SettingsTab::Effects, i) => effects_tab::activate_effects_row(
                 &mut self.draft.effects,
                 &mut self.draft.wallpaper,
@@ -279,7 +279,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Effects, 12) => {
+            (SettingsTab::Effects, 13) => {
                 if self.cycle_profile(dir) {
                     self.banner = None;
                 }

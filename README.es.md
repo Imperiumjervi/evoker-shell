@@ -171,7 +171,7 @@ Perfil release: `opt-level = "s"`, `lto = "fat"`, `strip = "symbols"`, `panic = 
 
 - **Compilación:** Rust (`edition = "2024"`), `pkg-config`, cabeceras PAM, cabeceras `libxkbcommon`, cabeceras `libpulse` (opcional, ver abajo).
 - **Obligatorios en ejecución:** `niri` y `JetBrains Mono` (respaldos fijos multi-distro automáticos a `JetBrainsMonoNL`, Nerd Font o `DejaVu Sans Mono` sin escaneo global de fuentes). `fish` solo hace falta para `install.fish` y el adaptador de `niri-shell-switcher`.
-- **Opcionales (el módulo se oculta limpio si faltan):** `pipewire-pulse` / `wpctl` / `pactl`, `brightnessctl`, `networkmanager`, `bluez`, `power-profiles-daemon`, `upower`, `wf-recorder`, `ffmpeg` (live wallpapers y remux `.mkv`), `tar` (paquetes `.evoker-rice.tar.gz`), `swayidle`, `btop`.
+- **Opcionales (el módulo se oculta limpio si faltan):** `pipewire-pulse` / `wpctl` / `pactl`, `brightnessctl`, `networkmanager`, `bluez`, `power-profiles-daemon`, `upower`, `wf-recorder`, `mpvpaper` (backend GPU zero-copy recomendado para live wallpapers), `ffmpeg` (fallback integrado de live wallpapers, miniaturas de video y remux `.mkv`), `tar` (paquetes `.evoker-rice.tar.gz`), `swayidle`, `btop`.
 
 | Distribución | Estado | Paquetes de compilación |
 | --- | --- | --- |
