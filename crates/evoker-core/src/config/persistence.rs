@@ -169,6 +169,20 @@ impl Config {
                 max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
             });
         }
+        for (field, total) in [
+            ("bars.top_zones", self.bars.top_zones.total_len()),
+            ("bars.bottom_zones", self.bars.bottom_zones.total_len()),
+            ("bars.rail_zones", self.bars.rail_zones.total_len()),
+        ] {
+            if total > BAR_MODULES_MAX {
+                return Err(ConfigError::OutOfRange {
+                    field,
+                    value: u64::try_from(total).unwrap_or(u64::MAX),
+                    min: 0,
+                    max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+                });
+            }
+        }
         if self.bars.pinned_apps.len() > BAR_PINNED_APPS_MAX {
             return Err(ConfigError::OutOfRange {
                 field: "bars.pinned_apps",
@@ -563,6 +577,29 @@ fn validate_bar_preset_ranges(preset: &BarStylePreset) -> Result<(), ConfigError
             min: 0,
             max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
         });
+    }
+    for (field, total) in [
+        (
+            "bars.layout_presets.top_zones",
+            preset.top_zones.total_len(),
+        ),
+        (
+            "bars.layout_presets.bottom_zones",
+            preset.bottom_zones.total_len(),
+        ),
+        (
+            "bars.layout_presets.rail_zones",
+            preset.rail_zones.total_len(),
+        ),
+    ] {
+        if total > BAR_MODULES_MAX {
+            return Err(ConfigError::OutOfRange {
+                field,
+                value: u64::try_from(total).unwrap_or(u64::MAX),
+                min: 0,
+                max: u64::try_from(BAR_MODULES_MAX).unwrap_or(u64::MAX),
+            });
+        }
     }
     Ok(())
 }

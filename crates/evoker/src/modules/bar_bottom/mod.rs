@@ -1,14 +1,15 @@
-//! `evoker:bar-bottom`: supports all 10 `BarModule` items (launcher, metrics, volume,
-//! workspaces, apps, clock/weather, battery, tray, power-profile, power/panel) plus CAP/REC/media.
+//! `evoker:bar-bottom`: supports all `BarModule` items freely placed across Left / Center / Right
+//! zones, plus bottom-bar CAP, REC, and Now Playing controls.
 
-use evoker_core::config::{BarModule, BarStyle};
-use evoker_core::theme::{ComponentState, Theme};
+use evoker_core::config::{BarModule, BarStyle, BarZoneConfig};
+use evoker_core::palette::Palette;
+use evoker_core::theme::{ComponentState, SemanticColors, Theme};
 
 use super::bar_common::{AccentEdge, Painter};
 use super::bar_top::cells::{
-    BarCell, FlushStyle, TRAY_CELL_W, accent_button_style, battery_indicator_color,
-    clock_weather_cell, draw_bar_cell_item, interactive_flush_style, measure_group_row_widths,
-    push_group, volume_segments,
+    APP_MIN_W, BarCell, FlushStyle, TRAY_CELL_W, WORKSPACE_MIN_W, accent_button_style,
+    battery_indicator_color, clock_weather_cell, draw_bar_cell_item, interactive_flush_style,
+    measure_group_row_widths, metrics_segments, push_group, volume_segments, workspace_flush_style,
 };
 use super::bar_top::{PANEL_BUTTON_LABEL, PANEL_BUTTON_LABEL_CLASSIC, POWER_BUTTON_LABEL};
 use crate::sources::audio::VOLUME_UNAVAILABLE_LABEL;
@@ -86,6 +87,8 @@ impl BottomLayout {
 #[derive(Default)]
 pub struct BottomView<'a> {
     pub modules: &'a [BarModule],
+    /// Optional explicit Left / Center / Right zone layout; migrates from `modules` when `None`.
+    pub zones: Option<&'a BarZoneConfig>,
     pub style: BarStyle,
     /// `false` when `metrics_mode == Off`.
     pub metrics_enabled: bool,
@@ -137,42 +140,175 @@ pub(super) fn split_media_indicator(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-type BottomRightItem<'a> = (BarCell<'a>, Option<BottomHitTarget>);
+pub(super) type BottomZoneItem<'a> = (BarCell<'a>, Option<BottomHitTarget>);
 
-/// Paints the bottom bar onto `p.pixmap` and returns its clickable regions.
-#[allow(clippy::too_many_lines)]
-pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
-    p.paint_frame();
-    let mut layout = BottomLayout::default();
-    let bar_style = view.style;
-    let use_separators = bar_style == BarStyle::Modern;
-    let edge = p.edge_pad_px();
-    let palette = *p.palette;
-    let theme = Theme::from_palette(palette);
-    let semantic = theme.semantic_colors();
-    let hover_bg = theme.state_colors(ComponentState::Hover).bg;
-    let disabled_fg = theme.state_colors(ComponentState::Disabled).fg;
-    let error_bg = theme.state_colors(ComponentState::Error).bg;
-    let width = p.width();
-    let bar_h = p.pixmap.height();
-    let gap = p.gap_px();
-    let sep_w = if use_separators {
-        p.separator_width().max(gap)
-    } else {
-        gap
-    };
-    let has = |m: BarModule| view.modules.contains(&m);
-
-    // 1) Optional top-bar-origin modules enabled on bottom bar (Clock, Battery, Tray, PowerProfile, Power)
-    //    placed cleanly at the far right in configured order.
-    let mut extra_right: Vec<BottomRightItem<'_>> = Vec::new();
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn build_bottom_zone_items<'a>(
+    p: &Painter<'_>,
+    view: &BottomView<'a>,
+    modules: &[BarModule],
+    palette: &Palette,
+    semantic: SemanticColors,
+    hover_bg: evoker_core::palette::Rgb,
+    disabled_fg: evoker_core::palette::Rgb,
+    use_separators: bool,
+) -> Vec<BottomZoneItem<'a>> {
+    let mut out: Vec<BottomZoneItem<'a>> = Vec::new();
+    let ws_min_w = p.px(WORKSPACE_MIN_W);
+    let app_min_w = p.px(APP_MIN_W);
     let tray_min_w = p.px(TRAY_CELL_W);
-    for module in view.modules {
+    let bar_style = view.style;
+
+    for &module in modules {
         match module {
+            BarModule::Launcher => {
+                let label = match bar_style {
+                    BarStyle::Modern => LAUNCHER_LABEL,
+                    BarStyle::Classic => LAUNCHER_LABEL_CLASSIC,
+                };
+                let target = BottomHitTarget::Launcher;
+                let style = if view.launcher_open {
+                    FlushStyle {
+                        fill: Some(palette.surface),
+                        fg: palette.accent1,
+                        accent: Some((AccentEdge::Top, palette.accent1)),
+                    }
+                } else if view.hovered == Some(target) {
+                    FlushStyle {
+                        fill: Some(hover_bg),
+                        fg: palette.accent1,
+                        accent: Some((AccentEdge::Top, palette.accent1)),
+                    }
+                } else {
+                    FlushStyle {
+                        fill: Some(palette.surface),
+                        fg: palette.fg,
+                        accent: Some((AccentEdge::Top, palette.accent1)),
+                    }
+                };
+                push_group(
+                    &mut out,
+                    vec![(BarCell::Text(label.to_owned(), 0, style), Some(target))],
+                    use_separators,
+                );
+            }
+            BarModule::Workspaces if !view.workspaces.is_empty() => {
+                let group = view
+                    .workspaces
+                    .iter()
+                    .map(|w| {
+                        let target = BottomHitTarget::Workspace(w.id);
+                        let style = workspace_flush_style(
+                            palette,
+                            semantic,
+                            w.focused,
+                            w.active,
+                            w.urgent,
+                            view.hovered == Some(target),
+                        );
+                        (
+                            BarCell::Text(w.label.clone(), ws_min_w, style),
+                            Some(target),
+                        )
+                    })
+                    .collect();
+                push_group(&mut out, group, use_separators);
+            }
+            BarModule::Apps if !view.apps.is_empty() => {
+                let group = view
+                    .apps
+                    .iter()
+                    .map(|a| {
+                        let target = BottomHitTarget::App(a.id);
+                        let hovered = view.hovered == Some(target);
+                        let style = if a.focused || a.urgent || hovered {
+                            interactive_flush_style(
+                                palette,
+                                semantic,
+                                a.focused,
+                                a.urgent,
+                                hovered,
+                                palette.accent1,
+                                AccentEdge::Top,
+                            )
+                        } else {
+                            FlushStyle {
+                                fill: None,
+                                fg: palette.muted,
+                                accent: None,
+                            }
+                        };
+                        let dot_color = if a.urgent {
+                            semantic.danger
+                        } else if a.focused {
+                            palette.accent1
+                        } else {
+                            palette.muted
+                        };
+                        let segs = vec![("■ ".to_owned(), dot_color), (a.label.clone(), style.fg)];
+                        (BarCell::Segments(segs, app_min_w, style), Some(target))
+                    })
+                    .collect();
+                push_group(&mut out, group, use_separators);
+            }
+            BarModule::Metrics if view.metrics_enabled => {
+                if let Some(text) = view.metrics {
+                    let target = BottomHitTarget::Metrics;
+                    let style = interactive_flush_style(
+                        palette,
+                        semantic,
+                        view.metrics_open,
+                        false,
+                        view.hovered == Some(target),
+                        palette.accent1,
+                        AccentEdge::Top,
+                    );
+                    let segs = metrics_segments(text, style.fg, palette)
+                        .into_iter()
+                        .map(|(s, c)| (s.to_owned(), c))
+                        .collect();
+                    push_group(
+                        &mut out,
+                        vec![(BarCell::Segments(segs, 0, style), Some(target))],
+                        use_separators,
+                    );
+                }
+            }
+            BarModule::Volume if !view.volume.is_empty() => {
+                let target = BottomHitTarget::Volume;
+                let mut style = interactive_flush_style(
+                    palette,
+                    semantic,
+                    view.audio_open,
+                    false,
+                    view.hovered == Some(target),
+                    palette.accent1,
+                    AccentEdge::Top,
+                );
+                if !view.audio_open
+                    && view.hovered != Some(target)
+                    && view.volume == VOLUME_UNAVAILABLE_LABEL
+                {
+                    style.fg = disabled_fg;
+                }
+                let segs = if view.volume == VOLUME_UNAVAILABLE_LABEL {
+                    vec![(view.volume.to_owned(), style.fg)]
+                } else {
+                    volume_segments(view.volume, style.fg, palette, semantic)
+                        .into_iter()
+                        .map(|(s, c)| (s.to_owned(), c))
+                        .collect()
+                };
+                push_group(
+                    &mut out,
+                    vec![(BarCell::Segments(segs, 0, style), Some(target))],
+                    use_separators,
+                );
+            }
             BarModule::Clock if !view.clock.is_empty() => {
                 let target = BottomHitTarget::Clock;
                 let style = interactive_flush_style(
-                    &palette,
+                    palette,
                     semantic,
                     view.calendar_open,
                     false,
@@ -180,8 +316,8 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
                     palette.accent1,
                     AccentEdge::Top,
                 );
-                let cell = clock_weather_cell(view.clock, view.weather, style, &palette, semantic);
-                push_group(&mut extra_right, vec![(cell, Some(target))], use_separators);
+                let cell = clock_weather_cell(view.clock, view.weather, style, palette, semantic);
+                push_group(&mut out, vec![(cell, Some(target))], use_separators);
             }
             BarModule::Battery => {
                 if let Some(text) = view.battery {
@@ -192,7 +328,7 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
                     };
                     let dot_color = battery_indicator_color(text, semantic);
                     push_group(
-                        &mut extra_right,
+                        &mut out,
                         vec![(
                             BarCell::Segments(
                                 vec![("• ".to_owned(), dot_color), (text.to_owned(), style.fg)],
@@ -211,7 +347,7 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
                     for (idx, item) in view.tray_items.iter().take(TRAY_MAX_VISIBLE).enumerate() {
                         let target = BottomHitTarget::TrayItem(idx);
                         let style = interactive_flush_style(
-                            &palette,
+                            palette,
                             semantic,
                             view.tray_open_item == Some(item.key.as_str()),
                             item.status.needs_attention(),
@@ -228,7 +364,7 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
                     if view.tray_hidden_count > 0 {
                         let target = BottomHitTarget::TrayOverflow;
                         let style = interactive_flush_style(
-                            &palette,
+                            palette,
                             semantic,
                             view.tray_hidden_open,
                             false,
@@ -241,14 +377,14 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
                             Some(target),
                         ));
                     }
-                    push_group(&mut extra_right, group, use_separators);
+                    push_group(&mut out, group, use_separators);
                 }
             }
             BarModule::PowerProfile => {
                 if let Some(text) = view.power_profile {
                     let target = BottomHitTarget::PowerProfile;
                     let style = interactive_flush_style(
-                        &palette,
+                        palette,
                         semantic,
                         view.power_profile_open,
                         false,
@@ -257,7 +393,7 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
                         AccentEdge::Top,
                     );
                     push_group(
-                        &mut extra_right,
+                        &mut out,
                         vec![(BarCell::Text(text.to_owned(), 0, style), Some(target))],
                         use_separators,
                     );
@@ -293,7 +429,7 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
                         None,
                     ));
                 }
-                push_group(&mut extra_right, badges, use_separators);
+                push_group(&mut out, badges, use_separators);
 
                 let panel_target = BottomHitTarget::QuickPanel;
                 let panel_label = match bar_style {
@@ -301,13 +437,13 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
                     BarStyle::Classic => PANEL_BUTTON_LABEL_CLASSIC,
                 };
                 push_group(
-                    &mut extra_right,
+                    &mut out,
                     vec![(
                         BarCell::Text(
                             panel_label.to_owned(),
                             0,
                             accent_button_style(
-                                &palette,
+                                palette,
                                 view.quick_panel_open,
                                 view.hovered == Some(panel_target),
                                 palette.accent1,
@@ -321,13 +457,13 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
 
                 let target = BottomHitTarget::Power;
                 push_group(
-                    &mut extra_right,
+                    &mut out,
                     vec![(
                         BarCell::Text(
                             POWER_BUTTON_LABEL.to_owned(),
                             0,
                             accent_button_style(
-                                &palette,
+                                palette,
                                 view.power_open,
                                 view.hovered == Some(target),
                                 semantic.danger,
@@ -342,182 +478,194 @@ pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
             _ => {}
         }
     }
+    out
+}
 
-    let mut right_x = width.saturating_sub(edge);
-    let mut right_has_item = false;
-    if !extra_right.is_empty() {
-        let (extra_w, extra_widths) = measure_group_row_widths(p, &extra_right, gap);
-        let start_rx = right_x.saturating_sub(extra_w).max(edge);
-        let mut rx = start_rx;
-        for (i, ((cell, target), &w)) in extra_right.iter().zip(extra_widths.iter()).enumerate() {
-            if rx.saturating_add(w) > width {
-                break;
-            }
-            let drawn_w = draw_bar_cell_item(p, bar_style, rx, cell, &palette);
-            if let Some(target) = *target {
-                layout.regions.push(BottomHitRegion {
-                    x: rx,
-                    y: 0,
-                    w: u32::try_from(drawn_w).unwrap_or(0),
-                    h: bar_h,
-                    target,
-                });
-            }
-            let next_is_sep = extra_right
-                .get(i + 1)
-                .is_some_and(|(c, _)| matches!(c, BarCell::Separator));
-            let pad = if matches!(cell, BarCell::Separator) || next_is_sep {
-                0
-            } else {
-                gap
-            };
-            rx = rx.saturating_add(drawn_w).saturating_add(pad);
+#[allow(clippy::too_many_arguments)]
+fn paint_bottom_zone_row(
+    p: &mut Painter<'_>,
+    bar_style: BarStyle,
+    palette: &Palette,
+    start_x: i32,
+    max_x: i32,
+    gap: i32,
+    bar_h: u32,
+    items: &[BottomZoneItem<'_>],
+    widths: &[i32],
+    layout: &mut BottomLayout,
+) -> i32 {
+    let mut x = start_x;
+    for (i, ((cell, target), &w)) in items.iter().zip(widths.iter()).enumerate() {
+        if matches!(cell, BarCell::Separator)
+            && let Some(&next_w) = widths.get(i + 1)
+            && x.saturating_add(w).saturating_add(next_w) > max_x
+        {
+            break;
         }
-        right_x = start_rx;
-        right_has_item = true;
-    }
-
-    if has(BarModule::Volume) && !view.volume.is_empty() {
-        let (fill, fg, accent) = if view.audio_open {
-            (
-                Some(palette.surface),
-                palette.fg,
-                Some((AccentEdge::Top, palette.accent1)),
-            )
-        } else if view.hovered == Some(BottomHitTarget::Volume) {
-            (Some(hover_bg), palette.fg, None)
-        } else if view.volume == VOLUME_UNAVAILABLE_LABEL {
-            (None, disabled_fg, None)
-        } else {
-            (None, palette.fg, None)
-        };
-        let vol_segs = if view.volume == VOLUME_UNAVAILABLE_LABEL {
-            vec![(view.volume, fg)]
-        } else {
-            volume_segments(view.volume, fg, &palette, semantic)
-        };
-        let w = p.measure_segments(&vol_segs, 0);
-        let vol_sep = if right_has_item { sep_w } else { 0 };
-        let vol_x = right_x.saturating_sub(vol_sep).saturating_sub(w);
-        if w > 0 && vol_x >= edge && vol_x.saturating_add(w).saturating_add(vol_sep) <= right_x {
-            if use_separators && right_has_item {
-                let _ = p.separator(vol_x.saturating_add(w));
-            }
-            let drawn_w = p.draw_bar_cell_segments(
-                bar_style,
-                vol_x,
-                0,
-                &vol_segs,
-                fill,
-                accent,
-                palette.border,
-            );
+        if x.saturating_add(w) > max_x {
+            break;
+        }
+        let drawn_w = draw_bar_cell_item(p, bar_style, x, cell, palette);
+        if let Some(target) = *target {
             layout.regions.push(BottomHitRegion {
-                x: vol_x,
+                x,
                 y: 0,
                 w: u32::try_from(drawn_w).unwrap_or(0),
                 h: bar_h,
-                target: BottomHitTarget::Volume,
+                target,
             });
-            right_x = vol_x;
-            right_has_item = true;
         }
-    }
-
-    let rec_text = if view.rec_label.is_empty() {
-        REC_LABEL
-    } else {
-        view.rec_label
-    };
-    let (rec_fill, rec_fg, rec_accent) = if view.recording {
-        (
-            Some(palette.surface),
-            semantic.danger,
-            Some((AccentEdge::Top, semantic.danger)),
-        )
-    } else if !view.rec_available {
-        (None, disabled_fg, None)
-    } else if view.rec_error {
-        (
-            Some(error_bg),
-            semantic.danger,
-            Some((AccentEdge::Top, semantic.danger)),
-        )
-    } else if view.hovered == Some(BottomHitTarget::Rec) {
-        (Some(hover_bg), palette.fg, None)
-    } else {
-        (None, palette.fg, None)
-    };
-    let rec_dot = if view.rec_available || view.recording || view.rec_error {
-        semantic.danger
-    } else {
-        palette.muted
-    };
-    let rec_segs = [("● ", rec_dot), (rec_text, rec_fg)];
-    let rec_w = p.measure_segments(&rec_segs, 0);
-    let rec_sep = if right_has_item { sep_w } else { 0 };
-    let rec_x = right_x.saturating_sub(rec_sep).saturating_sub(rec_w);
-    if rec_w > 0 && rec_x >= edge && rec_x.saturating_add(rec_w).saturating_add(rec_sep) <= right_x
-    {
-        if use_separators && right_has_item {
-            let _ = p.separator(rec_x.saturating_add(rec_w));
-        }
-        let drawn_w = p.draw_bar_cell_segments(
-            bar_style,
-            rec_x,
-            0,
-            &rec_segs,
-            rec_fill,
-            rec_accent,
-            palette.border,
-        );
-        layout.regions.push(BottomHitRegion {
-            x: rec_x,
-            y: 0,
-            w: u32::try_from(drawn_w).unwrap_or(0),
-            h: bar_h,
-            target: BottomHitTarget::Rec,
-        });
-        right_x = rec_x;
-        right_has_item = true;
-    }
-
-    let cap_w = p.measure(CAP_LABEL, 0);
-    let cap_sep = if right_has_item { sep_w } else { 0 };
-    let cap_x = right_x.saturating_sub(cap_sep).saturating_sub(cap_w);
-    if cap_w > 0 && cap_x >= edge && cap_x.saturating_add(cap_w).saturating_add(cap_sep) <= right_x
-    {
-        let (cap_fill, cap_fg) = if !view.cap_available {
-            (None, disabled_fg)
-        } else if view.hovered == Some(BottomHitTarget::Cap) {
-            (Some(hover_bg), palette.fg)
+        let next_is_sep = items
+            .get(i + 1)
+            .is_some_and(|(c, _)| matches!(c, BarCell::Separator));
+        let pad = if matches!(cell, BarCell::Separator) || next_is_sep {
+            0
         } else {
-            (None, palette.fg)
+            gap
         };
-        if use_separators && right_has_item {
-            let _ = p.separator(cap_x.saturating_add(cap_w));
+        x = x.saturating_add(drawn_w).saturating_add(pad);
+    }
+    x
+}
+
+/// Paints the bottom bar onto `p.pixmap` directly from its Left / Center / Right zones.
+pub fn draw(p: &mut Painter<'_>, view: &BottomView<'_>) -> BottomLayout {
+    p.paint_frame();
+    let mut layout = BottomLayout::default();
+    let bar_style = view.style;
+    let use_separators = bar_style == BarStyle::Modern;
+    let edge = p.edge_pad_px();
+    let palette = *p.palette;
+    let theme = Theme::from_palette(palette);
+    let semantic = theme.semantic_colors();
+    let hover_bg = theme.state_colors(ComponentState::Hover).bg;
+    let disabled_fg = theme.state_colors(ComponentState::Disabled).fg;
+    let error_bg = theme.state_colors(ComponentState::Error).bg;
+    let width = p.width();
+    let bar_h = p.pixmap.height();
+    let gap = p.gap_px();
+
+    let migrated;
+    let zones = match view.zones {
+        Some(z) => z,
+        None => {
+            migrated = BarZoneConfig::from_legacy_bottom(view.modules);
+            &migrated
         }
-        let drawn_w = p.draw_bar_cell(
+    };
+
+    let left = build_bottom_zone_items(
+        p,
+        view,
+        &zones.left,
+        &palette,
+        semantic,
+        hover_bg,
+        disabled_fg,
+        use_separators,
+    );
+    let center = build_bottom_zone_items(
+        p,
+        view,
+        &zones.center,
+        &palette,
+        semantic,
+        hover_bg,
+        disabled_fg,
+        use_separators,
+    );
+    let mut right = left::build_cap_rec_items(
+        view,
+        &palette,
+        semantic,
+        hover_bg,
+        disabled_fg,
+        error_bg,
+        use_separators,
+    );
+    let user_right = build_bottom_zone_items(
+        p,
+        view,
+        &zones.right,
+        &palette,
+        semantic,
+        hover_bg,
+        disabled_fg,
+        use_separators,
+    );
+    push_group(&mut right, user_right, use_separators);
+
+    let (_, left_widths) = measure_group_row_widths(p, &left, gap);
+    let (center_w, center_widths) = measure_group_row_widths(p, &center, gap);
+    let (right_w, right_widths) = measure_group_row_widths(p, &right, gap);
+
+    let right_x = if right.is_empty() {
+        width.saturating_sub(edge)
+    } else {
+        width.saturating_sub(edge).saturating_sub(right_w).max(edge)
+    };
+    let right_bound = if right.is_empty() {
+        width.saturating_sub(edge)
+    } else {
+        right_x.saturating_sub(gap)
+    };
+    let center_x = if center.is_empty() {
+        right_bound
+    } else {
+        let ideal = (width.saturating_sub(center_w)) / 2;
+        ideal.min(right_bound.saturating_sub(center_w)).max(edge)
+    };
+    let left_limit = if !center.is_empty() {
+        center_x.saturating_sub(gap)
+    } else {
+        right_bound
+    };
+
+    let left_end = paint_bottom_zone_row(
+        p,
+        bar_style,
+        &palette,
+        edge,
+        left_limit,
+        gap,
+        bar_h,
+        &left,
+        &left_widths,
+        &mut layout,
+    );
+    let center_end = if !center.is_empty() {
+        paint_bottom_zone_row(
+            p,
             bar_style,
-            cap_x,
-            0,
-            CAP_LABEL,
-            cap_fill,
-            cap_fg,
-            None,
-            palette.border,
+            &palette,
+            center_x,
+            right_bound,
+            gap,
+            bar_h,
+            &center,
+            &center_widths,
+            &mut layout,
+        )
+    } else {
+        left_end
+    };
+    if !right.is_empty() {
+        let _ = paint_bottom_zone_row(
+            p,
+            bar_style,
+            &palette,
+            right_x,
+            width,
+            gap,
+            bar_h,
+            &right,
+            &right_widths,
+            &mut layout,
         );
-        layout.regions.push(BottomHitRegion {
-            x: cap_x,
-            y: 0,
-            w: u32::try_from(drawn_w).unwrap_or(0),
-            h: bar_h,
-            target: BottomHitTarget::Cap,
-        });
-        right_x = cap_x;
     }
 
-    left::draw_left_center_and_media(p, view, &mut layout, right_x);
+    let min_media_x = left_end.max(center_end);
+    left::draw_media_chip(p, view, &mut layout, min_media_x, right_x);
 
     layout
 }

@@ -311,7 +311,7 @@ pub(super) fn draw_system_tab(
         tr_settings(SettingsKey::SysMouseProfile),
         &profile_val,
         sel == 4,
-        hov == Some(SettingsHit::Row(4)),
+        is_row_hovered(hov, 4),
         false,
     );
     y = y.saturating_add(row_step);
@@ -331,7 +331,7 @@ pub(super) fn draw_system_tab(
         tr_settings(SettingsKey::SysMouseScroll),
         &scroll_val,
         sel == 5,
-        hov == Some(SettingsHit::Row(5)),
+        is_row_hovered(hov, 5),
         false,
     );
     draw_key_value_row(
@@ -420,7 +420,7 @@ pub(super) fn draw_system_tab(
         tr_settings(SettingsKey::SysKeyboardLayout),
         &kb_val,
         sel == 10,
-        hov == Some(SettingsHit::Row(10)),
+        is_row_hovered(hov, 10),
         kb_editing,
     );
     y = y.saturating_add(row_step);

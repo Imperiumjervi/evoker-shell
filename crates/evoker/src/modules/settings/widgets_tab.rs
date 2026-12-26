@@ -170,6 +170,7 @@ pub(super) fn draw_widgets_tab(
     );
     y = y.saturating_add(param_step);
 
+    let ai_prov_val = format_cycle_value(draft.ai.provider.as_str());
     draw_key_value_row(
         pixmap,
         text_engine,
@@ -178,9 +179,9 @@ pub(super) fn draw_widgets_tab(
         wbase + 4,
         y,
         tr_settings(SettingsKey::WidgetAiProvider),
-        draft.ai.provider.as_str(),
+        &ai_prov_val,
         sel == wbase + 4,
-        hov == Some(SettingsHit::Row(wbase + 4)),
+        is_row_hovered(hov, wbase + 4),
         false,
     );
     y = y.saturating_add(param_step);

@@ -109,6 +109,7 @@ fn vertical_rail_renders_opaque_and_hit_tests_all_sections() {
     };
     let extras = RailExtras {
         bottom_modules: &bottom_modules,
+        zones: None,
         volume: "VOL 55%",
         metrics_enabled: true,
         metrics: Some("CPU 22% RAM 3.2G"),
@@ -180,5 +181,41 @@ fn vertical_rail_renders_opaque_and_hit_tests_all_sections() {
             .regions
             .iter()
             .any(|r| r.target == TopHitTarget::Launcher)
+    );
+
+    // Explicit rail zones: Clock in Top (`left`), Workspaces in Bottom (`right`).
+    let custom_zones = evoker_core::config::BarZoneConfig {
+        left: vec![BarModule::Clock],
+        center: vec![],
+        right: vec![BarModule::Workspaces],
+    };
+    let custom_layout = draw(
+        &mut pm,
+        &mut text,
+        &palette,
+        ScaleFactor::default(),
+        opts,
+        &view,
+        &RailExtras {
+            zones: Some(&custom_zones),
+            media_active: false,
+            ..extras
+        },
+    );
+    let clock_r = custom_layout
+        .regions
+        .iter()
+        .find(|r| r.target == TopHitTarget::Clock)
+        .expect("clock in rail top");
+    let ws_r = custom_layout
+        .regions
+        .iter()
+        .find(|r| r.target == TopHitTarget::Workspace(1))
+        .expect("workspace in rail bottom");
+    assert!(
+        clock_r.y < ws_r.y,
+        "Clock in rail top ({}) must sit above Workspaces in rail bottom ({})",
+        clock_r.y,
+        ws_r.y
     );
 }

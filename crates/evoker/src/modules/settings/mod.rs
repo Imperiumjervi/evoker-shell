@@ -7,11 +7,11 @@
 
 use crate::render::Pixmap;
 use evoker_core::config::{
-    AnimationsMode, BarLayout, BarModule, BarStyle, Config, FONT_SIZE_MAX, FONT_SIZE_MIN,
-    IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K,
-    NIGHT_LIGHT_TEMP_STEP_K, PaletteMode, RecAudioMode, WIDGET_PING_INTERVAL_MAX_MS,
-    WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX, WIDGET_POMODORO_BREAK_MIN,
-    WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
+    AnimationsMode, BarLayout, BarModule, BarStyle, BarTarget, BarZone, Config, FONT_SIZE_MAX,
+    FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K,
+    NIGHT_LIGHT_TEMP_MIN_K, NIGHT_LIGHT_TEMP_STEP_K, PaletteMode, RecAudioMode,
+    WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,
+    WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
 use evoker_core::i18n::{SettingsKey, TextKey, tr, tr_settings};
 use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
@@ -60,7 +60,6 @@ pub const ALL_BAR_MODULES: [BarModule; 11] = [
 const HEADER_H: f32 = 30.0;
 const ROW_H: f32 = 25.0;
 const ROW_GAP: f32 = 3.0;
-const CHIP_H: f32 = 21.0;
 const SECTION_H: f32 = 17.0;
 const BANNER_H: f32 = 22.0;
 const FOOTER_BTN_H: f32 = 28.0;
@@ -113,9 +112,8 @@ impl SettingsTab {
             // Comportamiento: animations, lock_on_startup, language
             // Apps: terminal, [APPS TEMATIZADAS]
             Self::General => 13,
-            // layout, style, height, rail_width, margin_x, margin_y, module_gap, padding_x, compact_width_pct,
-            // border_width, always_visible, show_border, accent_border, show_date, rail_compact + 22 modules
-            Self::Bars => bars_tab::BARS_FIXED_ROWS + ALL_BAR_MODULES.len() * 2,
+            // layout..rail_compact (15) + bar target selector (1) + 11 module zone/order rows
+            Self::Bars => bars_tab::BARS_ROW_COUNT,
             // 10 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
             // + ai.provider + ai.model + ai.api_key
             Self::Widgets => WidgetKind::ALL.len() + 7,
@@ -186,6 +184,8 @@ pub enum SettingsHit {
     Row(usize),
     StepDec(usize),
     StepInc(usize),
+    OrderPrev(usize),
+    OrderNext(usize),
     SaveApply,
     Discard,
     Close,
@@ -228,6 +228,7 @@ pub struct SettingsState {
     banner: Option<SettingsBanner>,
     profiles: Vec<String>,
     selected_profile: usize,
+    bars_target: BarTarget,
     scroll_y: i32,
     max_scroll: i32,
     follow_selected: bool,
@@ -236,6 +237,7 @@ pub struct SettingsState {
 impl SettingsState {
     #[must_use]
     pub fn new(active: Config) -> Self {
+        let bars_target = active.bars.active_bar_target();
         Self {
             baseline: active.clone(),
             draft: active,
@@ -246,10 +248,16 @@ impl SettingsState {
             banner: None,
             profiles: Vec::new(),
             selected_profile: 0,
+            bars_target,
             scroll_y: 0,
             max_scroll: 0,
             follow_selected: true,
         }
+    }
+
+    #[must_use]
+    pub const fn bars_target(&self) -> BarTarget {
+        self.bars_target
     }
 
     /// Populates the available saved profile slugs shown in `6:EFECTOS`.
@@ -370,6 +378,7 @@ impl SettingsState {
 
     /// Updates baseline + draft after a successful save & reload.
     pub fn mark_saved(&mut self, applied: Config) {
+        self.bars_target = applied.bars.active_bar_target();
         self.baseline = applied.clone();
         self.draft = applied;
         self.editing_text = false;
@@ -562,9 +571,34 @@ impl SettingsState {
                     SettingsOutcome::None
                 }
             }
+            SettingsHit::OrderPrev(idx) => {
+                if idx >= self.tab.row_count() {
+                    return SettingsOutcome::None;
+                }
+                self.selected = idx;
+                self.editing_text = false;
+                if self.reorder_row(idx, -1) {
+                    SettingsOutcome::Redraw
+                } else {
+                    SettingsOutcome::None
+                }
+            }
+            SettingsHit::OrderNext(idx) => {
+                if idx >= self.tab.row_count() {
+                    return SettingsOutcome::None;
+                }
+                self.selected = idx;
+                self.editing_text = false;
+                if self.reorder_row(idx, 1) {
+                    SettingsOutcome::Redraw
+                } else {
+                    SettingsOutcome::None
+                }
+            }
             SettingsHit::SaveApply => self.press_save(),
             SettingsHit::Discard => {
                 self.draft = self.baseline.clone();
+                self.bars_target = self.draft.bars.active_bar_target();
                 self.editing_text = false;
                 self.set_status(tr(TextKey::BannerDiscarded));
                 SettingsOutcome::Redraw
@@ -573,6 +607,24 @@ impl SettingsState {
                 self.editing_text = false;
                 SettingsOutcome::Close
             }
+        }
+    }
+
+    /// Right-click on any `< value >` or stepper row steps backward (`-1`).
+    pub fn right_click(&mut self, hit: SettingsHit) -> SettingsOutcome {
+        let idx = match hit {
+            SettingsHit::Row(i) | SettingsHit::StepDec(i) | SettingsHit::StepInc(i) => i,
+            _ => return SettingsOutcome::None,
+        };
+        if idx >= self.tab.row_count() {
+            return SettingsOutcome::None;
+        }
+        self.selected = idx;
+        self.editing_text = false;
+        if self.step_row(idx, -1) {
+            SettingsOutcome::Redraw
+        } else {
+            SettingsOutcome::None
         }
     }
 }

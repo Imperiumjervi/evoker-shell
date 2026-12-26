@@ -487,6 +487,7 @@ pub struct Config {
 }
 
 mod ai;
+mod bar_zones;
 mod effects;
 mod paths;
 mod persistence;
@@ -499,6 +500,7 @@ mod tests_stage3;
 mod wallpaper;
 
 pub use self::ai::*;
+pub use self::bar_zones::*;
 pub use self::effects::*;
 pub use self::profiles::*;
 pub use self::system::*;

@@ -290,7 +290,7 @@ fn draw_tab_body(
                 tr(TextKey::RowPaletteMode),
                 &pal_mode_val,
                 sel == 1,
-                hov == Some(SettingsHit::Row(1)),
+                is_row_hovered(hov, 1),
                 false,
             );
             y = y.saturating_add(gen_step);
@@ -306,7 +306,7 @@ fn draw_tab_body(
                 tr(TextKey::RowPaletteScheme),
                 &pal_scheme_val,
                 sel == 2,
-                hov == Some(SettingsHit::Row(2)),
+                is_row_hovered(hov, 2),
                 false,
             );
             y = y.saturating_add(gen_step);
@@ -322,7 +322,7 @@ fn draw_tab_body(
                 tr(TextKey::RowPaletteProfile),
                 &pal_profile_val,
                 sel == 3,
-                hov == Some(SettingsHit::Row(3)),
+                is_row_hovered(hov, 3),
                 false,
             );
             y = y.saturating_add(gen_step);
@@ -339,7 +339,7 @@ fn draw_tab_body(
                 tr_settings(SettingsKey::RowAccentOverride),
                 &accent_val,
                 sel == 4,
-                hov == Some(SettingsHit::Row(4)),
+                is_row_hovered(hov, 4),
                 false,
             );
             y = y.saturating_add(gen_step);
@@ -418,7 +418,7 @@ fn draw_tab_body(
                 tr(TextKey::RowAnimations),
                 &anim_val,
                 sel == 8,
-                hov == Some(SettingsHit::Row(8)),
+                is_row_hovered(hov, 8),
                 false,
             );
             y = y.saturating_add(gen_step);
@@ -453,7 +453,7 @@ fn draw_tab_body(
                 tr(TextKey::RowLanguage),
                 &lang_label,
                 sel == 10,
-                hov == Some(SettingsHit::Row(10)),
+                is_row_hovered(hov, 10),
                 false,
             );
             y = y.saturating_add(gen_step).saturating_add(gen_gap);
@@ -508,6 +508,7 @@ fn draw_tab_body(
             palette,
             scale,
             draft,
+            state.bars_target(),
             sel,
             hov,
             y,
@@ -554,7 +555,7 @@ fn draw_tab_body(
                 tr_settings(SettingsKey::CapRecAudio),
                 &rec_audio_val,
                 sel == 1,
-                hov == Some(SettingsHit::Row(1)),
+                is_row_hovered(hov, 1),
                 false,
             );
             y = y.saturating_add(row_step);

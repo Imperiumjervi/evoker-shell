@@ -247,6 +247,17 @@ impl WaylandState {
                         self.apply_settings_outcome(outcome);
                     }
                 }
+                PointerEventKind::Press { button, .. } if button == BTN_RIGHT => {
+                    let outcome = self.settings.as_mut().and_then(|s| {
+                        let (px, py) =
+                            logical_to_physical_point(s.surface.render_scale(), event.position);
+                        let hit: Option<SettingsHit> = s.layout.hit_test(px, py);
+                        hit.map(|h| s.state.right_click(h))
+                    });
+                    if let Some(outcome) = outcome {
+                        self.apply_settings_outcome(outcome);
+                    }
+                }
                 PointerEventKind::Axis { vertical, .. } => {
                     let step = axis_step(vertical.discrete, vertical.absolute);
                     if step != 0

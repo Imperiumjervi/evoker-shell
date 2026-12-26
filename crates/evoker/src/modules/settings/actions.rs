@@ -71,7 +71,9 @@ impl SettingsState {
                 SettingsOutcome::Redraw
             }
             (SettingsTab::General, 12) => SettingsOutcome::OpenThemedApps,
-            (SettingsTab::Bars, i) => bars_tab::activate_bars_row(&mut self.draft.bars, i),
+            (SettingsTab::Bars, i) => {
+                bars_tab::activate_bars_row(&mut self.draft.bars, &mut self.bars_target, i)
+            }
             (SettingsTab::Widgets, i) if i < WidgetKind::ALL.len() => {
                 let kind = WidgetKind::ALL[i];
                 toggle_widget_kind(&mut self.draft.widgets.enabled, kind);
@@ -167,7 +169,8 @@ impl SettingsState {
                 true
             }
             (SettingsTab::Bars, i) => {
-                let (handled, changed) = bars_tab::step_bars_row(&mut self.draft.bars, i, dir);
+                let (handled, changed) =
+                    bars_tab::step_bars_row(&mut self.draft.bars, &mut self.bars_target, i, dir);
                 if changed {
                     self.banner = None;
                 }
@@ -306,5 +309,17 @@ impl SettingsState {
             }
             _ => false,
         }
+    }
+
+    pub(super) fn reorder_row(&mut self, idx: usize, dir: i32) -> bool {
+        if self.tab == SettingsTab::Bars {
+            let moved =
+                bars_tab::reorder_bars_row(&mut self.draft.bars, self.bars_target, idx, dir);
+            if moved {
+                self.banner = None;
+            }
+            return moved;
+        }
+        false
     }
 }

@@ -500,3 +500,59 @@ fn top_bar_renders_optional_pinned_apps_with_hit_regions() {
         );
     }
 }
+
+#[test]
+fn top_bar_renders_arbitrary_user_zones_left_center_right() {
+    let Some(mut text) = engine() else {
+        return;
+    };
+    let palette = Palette::default();
+    let scale = ScaleFactor::default();
+    let (pw, ph) = scale.physical_size(1200, 28);
+    let Ok(mut pm) = new_opaque_pixmap(pw, ph, palette.surface) else {
+        return;
+    };
+    let workspaces = [WorkspaceView {
+        id: 1,
+        label: "1".to_owned(),
+        focused: true,
+        active: true,
+        urgent: false,
+    }];
+    let zones = evoker_core::config::BarZoneConfig {
+        left: vec![BarModule::Clock],
+        center: vec![BarModule::Launcher],
+        right: vec![BarModule::Workspaces],
+    };
+    let view = TopView {
+        zones: Some(&zones),
+        style: BarStyle::Modern,
+        workspaces: &workspaces,
+        clock: "12:34",
+        ..Default::default()
+    };
+    let mut painter = Painter::new(&mut pm, &mut text, &palette, scale);
+    let layout = draw(&mut painter, &view);
+    assert_opaque(&pm);
+    let clock_x = layout
+        .regions
+        .iter()
+        .find(|r| r.target == TopHitTarget::Clock)
+        .expect("clock in left")
+        .x;
+    let launcher_x = layout
+        .regions
+        .iter()
+        .find(|r| r.target == TopHitTarget::Launcher)
+        .expect("launcher in center")
+        .x;
+    let ws_x = layout
+        .regions
+        .iter()
+        .find(|r| r.target == TopHitTarget::Workspace(1))
+        .expect("workspaces in right")
+        .x;
+    assert!(clock_x < launcher_x && launcher_x < ws_x);
+    assert!(clock_x < 100, "clock must be near left edge (x={clock_x})");
+    assert!(ws_x > 900, "workspaces must be near right edge (x={ws_x})");
+}

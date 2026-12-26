@@ -137,8 +137,11 @@ impl WaylandState {
                         );
                         let pinned_labels: Vec<&str> =
                             self.pinned_apps.iter().map(|p| p.label.as_str()).collect();
+                        let top_zones = self.config.bars.effective_top_zones();
+                        let rail_zones = self.config.bars.effective_rail_zones();
                         let top_view = bar_top::TopView {
                             modules: &self.config.bars.top,
+                            zones: Some(&top_zones),
                             style: self.config.bars.style,
                             workspaces: &workspaces,
                             apps: &apps,
@@ -201,6 +204,7 @@ impl WaylandState {
                                 &top_view,
                                 &bar_rail::RailExtras {
                                     bottom_modules: &self.config.bars.bottom,
+                                    zones: Some(&rail_zones),
                                     volume: self.audio.label(),
                                     metrics_enabled: self.config.modules.metrics_mode
                                         != MetricsMode::Off,
@@ -253,10 +257,12 @@ impl WaylandState {
                         );
                         let media_label = self.mpris.bar_label(30);
                         let rec_label = self.capture.rec_bar_label(Instant::now());
+                        let bottom_zones = self.config.bars.effective_bottom_zones();
                         let layout = bar_bottom::draw(
                             &mut painter,
                             &bar_bottom::BottomView {
                                 modules: &self.config.bars.bottom,
+                                zones: Some(&bottom_zones),
                                 style: self.config.bars.style,
                                 metrics_enabled: self.config.modules.metrics_mode
                                     != MetricsMode::Off,

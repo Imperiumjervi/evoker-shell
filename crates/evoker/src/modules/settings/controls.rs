@@ -130,6 +130,21 @@ impl DrawCtx {
     }
 }
 
+/// Returns `true` when any hit target belonging to `row_idx` is hovered.
+#[must_use]
+pub(super) fn is_row_hovered(hov: Option<SettingsHit>, row_idx: usize) -> bool {
+    matches!(
+        hov,
+        Some(
+            SettingsHit::Row(i)
+                | SettingsHit::StepDec(i)
+                | SettingsHit::StepInc(i)
+                | SettingsHit::OrderPrev(i)
+                | SettingsHit::OrderNext(i)
+        ) if i == row_idx
+    )
+}
+
 /// Formats an enum/cycle control value as `< value >`.
 #[must_use]
 pub(super) fn format_cycle_value(value: &str) -> String {
@@ -354,6 +369,31 @@ pub(super) fn draw_key_value_row(
         h: ctx.row_h,
         target: SettingsHit::Row(row_idx),
     });
+
+    // Split `< value >` cycle selectors into real left (`-1`) and right (`+1`) hit regions.
+    if !editing && value.starts_with("< ") && value.ends_with(" >") {
+        let hit_x = val_x.max(label_x).saturating_sub(4).max(ctx.content_x);
+        let row_right = ctx
+            .content_x
+            .saturating_add(i32::try_from(ctx.content_w).unwrap_or(0));
+        let hit_w = u32::try_from(row_right.saturating_sub(hit_x).max(2)).unwrap_or(2);
+        let left_w = (hit_w / 2).max(1);
+        let right_w = hit_w.saturating_sub(left_w).max(1);
+        layout.regions.push(SettingsHitRegion {
+            x: hit_x,
+            y,
+            w: left_w,
+            h: ctx.row_h,
+            target: SettingsHit::StepDec(row_idx),
+        });
+        layout.regions.push(SettingsHitRegion {
+            x: hit_x.saturating_add(i32::try_from(left_w).unwrap_or(1)),
+            y,
+            w: right_w,
+            h: ctx.row_h,
+            target: SettingsHit::StepInc(row_idx),
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -496,68 +536,6 @@ pub(super) fn draw_stepper_row(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn draw_bar_module_grid(
-    pixmap: &mut Pixmap,
-    text_engine: &mut TextEngine,
-    layout: &mut SettingsLayout,
-    ctx: DrawCtx,
-    start_y: i32,
-    row_idx_offset: usize,
-    active_list: &[BarModule],
-    selected: usize,
-    hovered_hit: Option<SettingsHit>,
-    chip_h: u32,
-    gap_i: i32,
-) -> i32 {
-    const COLS: usize = 4;
-    let total_gaps = u32::try_from(gap_i.saturating_mul(3)).unwrap_or(12);
-    let chip_w = ctx.content_w.saturating_sub(total_gaps) / 4;
-    let chip_w_i = i32::try_from(chip_w).unwrap_or(100);
-    let chip_h_i = i32::try_from(chip_h).unwrap_or(24);
-    let mut y = start_y;
-
-    for (i, &module) in ALL_BAR_MODULES.iter().enumerate() {
-        let col = i % COLS;
-        let row = i / COLS;
-        let row_idx = row_idx_offset + i;
-        let cx = ctx
-            .content_x
-            .saturating_add(i32::try_from(col).unwrap_or(0) * (chip_w_i + gap_i));
-        let cy = start_y.saturating_add(i32::try_from(row).unwrap_or(0) * (chip_h_i + gap_i));
-        let enabled = active_list.contains(&module);
-        let mark = if enabled { "[x]" } else { "[ ]" };
-        let label = format!("{mark} {}", bar_module_label(module));
-        let colors = ctx.row_colors(
-            selected == row_idx,
-            hovered_hit == Some(SettingsHit::Row(row_idx)),
-        );
-        fill_rect(pixmap, cx, cy, chip_w, chip_h, colors.bg);
-        stroke_rect_border(pixmap, cx, cy, chip_w, chip_h, ctx.border_px, colors.border);
-        if selected == row_idx {
-            fill_rect(pixmap, cx, cy, ctx.focus_bar_px, chip_h, colors.border);
-        }
-        let tx = cx
-            .saturating_add(i32::try_from(ctx.focus_bar_px).unwrap_or(3))
-            .saturating_add(4);
-        let shown = truncate_for_width(
-            text_engine,
-            &label,
-            chip_w.saturating_sub(ctx.focus_bar_px + 8),
-        );
-        let _ = draw_text_in_band(pixmap, text_engine, tx, cy, chip_h, &shown, colors.fg);
-        layout.regions.push(SettingsHitRegion {
-            x: cx,
-            y: cy,
-            w: chip_w,
-            h: chip_h,
-            target: SettingsHit::Row(row_idx),
-        });
-        y = cy.saturating_add(chip_h_i);
-    }
-    y
-}
-
 pub(super) fn step_u16(value: u16, dir: i32, min: u16, max: u16) -> u16 {
     if dir < 0 {
         value.saturating_sub(1).clamp(min, max)
@@ -641,20 +619,6 @@ pub(super) fn cycle_rec_audio(current: RecAudioMode, dir: i32) -> RecAudioMode {
         (pos + 1) % ALL.len()
     };
     ALL[next]
-}
-
-pub(super) fn toggle_bar_module(list: &mut Vec<BarModule>, module: BarModule) {
-    if let Some(pos) = list.iter().position(|&m| m == module) {
-        list.remove(pos);
-    } else {
-        list.push(module);
-        let ordered: Vec<BarModule> = ALL_BAR_MODULES
-            .iter()
-            .copied()
-            .filter(|m| list.contains(m))
-            .collect();
-        *list = ordered;
-    }
 }
 
 pub(super) fn toggle_widget_kind(list: &mut Vec<WidgetKind>, kind: WidgetKind) {

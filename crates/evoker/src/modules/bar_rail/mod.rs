@@ -1,7 +1,7 @@
 //! Vertical left/right edge bar renderer (`BarLayout::LeftRail` / `BarLayout::RightRail`).
 //!
-//! Reuses [`TopView`], [`TopLayout`], and [`TopHitTarget`] so all pointer hover, click, and
-//! volume-scroll handlers work identically in vertical orientation with zero extra state or timers.
+//! Renders `zones.left` (top), `zones.center` (middle), and `zones.right` (bottom) directly from
+//! [`BarZoneConfig`], reusing [`TopView`], [`TopLayout`], and [`TopHitTarget`] for pointer events.
 
 #[cfg(test)]
 mod tests;
@@ -9,7 +9,7 @@ mod top_stack;
 
 use crate::render::Pixmap;
 use evoker_core::{
-    config::BarModule,
+    config::{BarModule, BarZoneConfig},
     palette::{Palette, Rgb},
     theme::{ComponentState, SemanticColors, Theme, contrast_fg_on},
 };
@@ -59,6 +59,8 @@ impl Default for RailOptions {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RailExtras<'a> {
     pub bottom_modules: &'a [BarModule],
+    /// Optional explicit Top / Center / Bottom zone layout; migrates from `modules` + `bottom_modules` when `None`.
+    pub zones: Option<&'a BarZoneConfig>,
     pub volume: &'a str,
     pub metrics_enabled: bool,
     pub metrics: Option<&'a str>,
@@ -79,8 +81,17 @@ pub(super) struct RailCellStyle {
     pub(super) fg: Rgb,
 }
 
-pub(super) fn has_rail_module(top: &[BarModule], bottom: &[BarModule], m: BarModule) -> bool {
-    top.contains(&m) || bottom.contains(&m)
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RailGeom {
+    pub(super) cell_x: i32,
+    pub(super) cell_w: u32,
+    pub(super) pw: u32,
+    pub(super) ws_h: u32,
+    pub(super) app_h: u32,
+    pub(super) clock_line_h: u32,
+    pub(super) foot_h: u32,
+    pub(super) gap: i32,
+    pub(super) app_max_chars: usize,
 }
 
 pub(super) fn draw_rail_cell(
@@ -239,262 +250,239 @@ pub(super) fn rail_workspace_style(
     }
 }
 
-struct BottomEntry {
-    label: String,
-    style: RailCellStyle,
-    target: Option<TopHitTarget>,
+pub(super) struct FooterEntry {
+    pub(super) label: String,
+    pub(super) style: RailCellStyle,
+    pub(super) target: Option<TopHitTarget>,
 }
 
-fn build_bottom_entries(
+/// Builds vertical footer tiles for one compact status module (`Metrics`, `Volume`, `Battery`,
+/// `PowerProfile`, `Power`) in top-to-bottom display order.
+pub(super) fn build_compact_module_entries(
+    module: BarModule,
     palette: &Palette,
     semantic: SemanticColors,
     hover_bg: Rgb,
     opts: RailOptions,
     view: &TopView<'_>,
     extras: &RailExtras<'_>,
-) -> Vec<BottomEntry> {
+) -> Vec<FooterEntry> {
     let mut entries = Vec::new();
-    let has = |m: BarModule| has_rail_module(view.modules, extras.bottom_modules, m);
     let right_side = opts.right_side;
     let wide = opts.rail_width_logical >= 60;
 
-    if has(BarModule::Power) {
-        let target = TopHitTarget::Power;
-        let hovered = view.hovered == Some(target);
-        entries.push(BottomEntry {
-            label: "OFF".to_owned(),
-            style: RailCellStyle {
-                fill: if view.power_open {
-                    Some(palette.surface)
-                } else if hovered {
-                    Some(hover_bg)
-                } else {
-                    Some(palette.chip_bg)
-                },
-                border: Some(if view.power_open || hovered {
-                    semantic.danger
-                } else {
-                    palette.border
-                }),
-                accent_edge: view.power_open.then_some((right_side, semantic.danger)),
-                fg: if view.power_open || hovered {
-                    semantic.danger
-                } else {
-                    palette.fg
-                },
-            },
-            target: Some(target),
-        });
-
-        let panel_target = TopHitTarget::QuickPanel;
-        let panel_hov = view.hovered == Some(panel_target);
-        entries.push(BottomEntry {
-            label: if wide { "PANEL" } else { "PNL" }.to_owned(),
-            style: RailCellStyle {
-                fill: if view.quick_panel_open {
-                    Some(palette.surface)
-                } else if panel_hov {
-                    Some(hover_bg)
-                } else {
-                    Some(palette.chip_bg)
-                },
-                border: Some(if view.quick_panel_open || panel_hov {
-                    palette.accent1
-                } else {
-                    palette.border
-                }),
-                accent_edge: view
-                    .quick_panel_open
-                    .then_some((right_side, palette.accent1)),
-                fg: if view.quick_panel_open || panel_hov {
-                    palette.accent1
-                } else {
-                    palette.fg
-                },
-            },
-            target: Some(panel_target),
-        });
-
-        if extras.recording {
-            entries.push(BottomEntry {
-                label: "REC".to_owned(),
-                style: RailCellStyle {
-                    fill: Some(palette.surface),
-                    border: Some(semantic.danger),
-                    accent_edge: Some((right_side, semantic.danger)),
-                    fg: semantic.danger,
-                },
-                target: None,
-            });
+    match module {
+        BarModule::Metrics if extras.metrics_enabled => {
+            if let Some(raw) = extras.metrics
+                && let Some(label) = compact_cpu_label(raw, wide)
+            {
+                let target = TopHitTarget::Metrics;
+                let hov = view.hovered == Some(target);
+                entries.push(FooterEntry {
+                    label,
+                    style: RailCellStyle {
+                        fill: if extras.metrics_open {
+                            Some(palette.surface)
+                        } else if hov {
+                            Some(hover_bg)
+                        } else {
+                            None
+                        },
+                        border: None,
+                        accent_edge: extras.metrics_open.then_some((right_side, palette.accent2)),
+                        fg: if extras.metrics_open || hov {
+                            palette.accent2
+                        } else {
+                            palette.muted
+                        },
+                    },
+                    target: Some(target),
+                });
+            }
         }
-        if view.caffeine_active {
-            entries.push(BottomEntry {
-                label: "CAF".to_owned(),
+        BarModule::Volume if !extras.volume.is_empty() => {
+            let target = TopHitTarget::Volume;
+            let hov = view.hovered == Some(target);
+            let (label, muted) = compact_volume_label(extras.volume, wide);
+            entries.push(FooterEntry {
+                label,
                 style: RailCellStyle {
-                    fill: Some(palette.surface),
+                    fill: if extras.audio_open {
+                        Some(palette.surface)
+                    } else if hov {
+                        Some(hover_bg)
+                    } else {
+                        None
+                    },
                     border: None,
-                    accent_edge: Some((right_side, semantic.warn)),
-                    fg: semantic.warn,
+                    accent_edge: if extras.audio_open {
+                        Some((right_side, palette.accent1))
+                    } else if muted {
+                        Some((right_side, semantic.danger))
+                    } else {
+                        None
+                    },
+                    fg: if muted {
+                        semantic.danger
+                    } else if extras.audio_open || hov {
+                        palette.accent1
+                    } else {
+                        palette.fg
+                    },
                 },
-                target: None,
+                target: Some(target),
             });
         }
-        if view.dnd_active {
-            entries.push(BottomEntry {
-                label: "DND".to_owned(),
+        BarModule::Battery => {
+            if let Some(bat) = view.battery {
+                let (label, pct) = compact_battery_label(bat);
+                let accent_color = match pct {
+                    Some(p) if p < 15 => semantic.danger,
+                    Some(p) if p < 30 => semantic.warn,
+                    _ => semantic.ok,
+                };
+                entries.push(FooterEntry {
+                    label,
+                    style: RailCellStyle {
+                        fill: None,
+                        border: None,
+                        accent_edge: Some((right_side, accent_color)),
+                        fg: if matches!(pct, Some(p) if p < 15) {
+                            semantic.danger
+                        } else {
+                            palette.fg
+                        },
+                    },
+                    target: None,
+                });
+            }
+        }
+        BarModule::PowerProfile => {
+            if let Some(prf) = view.power_profile {
+                let target = TopHitTarget::PowerProfile;
+                let hov = view.hovered == Some(target);
+                entries.push(FooterEntry {
+                    label: compact_rail_text(prf, 4),
+                    style: RailCellStyle {
+                        fill: if view.power_profile_open {
+                            Some(palette.surface)
+                        } else if hov {
+                            Some(hover_bg)
+                        } else {
+                            None
+                        },
+                        border: None,
+                        accent_edge: view
+                            .power_profile_open
+                            .then_some((right_side, palette.accent1)),
+                        fg: palette.fg,
+                    },
+                    target: Some(target),
+                });
+            }
+        }
+        BarModule::Power => {
+            if view.dnd_active {
+                entries.push(FooterEntry {
+                    label: "DND".to_owned(),
+                    style: RailCellStyle {
+                        fill: Some(palette.surface),
+                        border: None,
+                        accent_edge: Some((right_side, palette.accent2)),
+                        fg: palette.accent2,
+                    },
+                    target: None,
+                });
+            }
+            if view.caffeine_active {
+                entries.push(FooterEntry {
+                    label: "CAF".to_owned(),
+                    style: RailCellStyle {
+                        fill: Some(palette.surface),
+                        border: None,
+                        accent_edge: Some((right_side, semantic.warn)),
+                        fg: semantic.warn,
+                    },
+                    target: None,
+                });
+            }
+            if extras.recording {
+                entries.push(FooterEntry {
+                    label: "REC".to_owned(),
+                    style: RailCellStyle {
+                        fill: Some(palette.surface),
+                        border: Some(semantic.danger),
+                        accent_edge: Some((right_side, semantic.danger)),
+                        fg: semantic.danger,
+                    },
+                    target: None,
+                });
+            }
+
+            let panel_target = TopHitTarget::QuickPanel;
+            let panel_hov = view.hovered == Some(panel_target);
+            entries.push(FooterEntry {
+                label: if wide { "PANEL" } else { "PNL" }.to_owned(),
                 style: RailCellStyle {
-                    fill: Some(palette.surface),
-                    border: None,
-                    accent_edge: Some((right_side, palette.accent2)),
-                    fg: palette.accent2,
+                    fill: if view.quick_panel_open {
+                        Some(palette.surface)
+                    } else if panel_hov {
+                        Some(hover_bg)
+                    } else {
+                        Some(palette.chip_bg)
+                    },
+                    border: Some(if view.quick_panel_open || panel_hov {
+                        palette.accent1
+                    } else {
+                        palette.border
+                    }),
+                    accent_edge: view
+                        .quick_panel_open
+                        .then_some((right_side, palette.accent1)),
+                    fg: if view.quick_panel_open || panel_hov {
+                        palette.accent1
+                    } else {
+                        palette.fg
+                    },
                 },
-                target: None,
+                target: Some(panel_target),
+            });
+
+            let target = TopHitTarget::Power;
+            let hovered = view.hovered == Some(target);
+            entries.push(FooterEntry {
+                label: "OFF".to_owned(),
+                style: RailCellStyle {
+                    fill: if view.power_open {
+                        Some(palette.surface)
+                    } else if hovered {
+                        Some(hover_bg)
+                    } else {
+                        Some(palette.chip_bg)
+                    },
+                    border: Some(if view.power_open || hovered {
+                        semantic.danger
+                    } else {
+                        palette.border
+                    }),
+                    accent_edge: view.power_open.then_some((right_side, semantic.danger)),
+                    fg: if view.power_open || hovered {
+                        semantic.danger
+                    } else {
+                        palette.fg
+                    },
+                },
+                target: Some(target),
             });
         }
-    }
-
-    if has(BarModule::PowerProfile)
-        && let Some(prf) = view.power_profile
-    {
-        let target = TopHitTarget::PowerProfile;
-        let hov = view.hovered == Some(target);
-        entries.push(BottomEntry {
-            label: compact_rail_text(prf, 4),
-            style: RailCellStyle {
-                fill: if view.power_profile_open {
-                    Some(palette.surface)
-                } else if hov {
-                    Some(hover_bg)
-                } else {
-                    None
-                },
-                border: None,
-                accent_edge: view
-                    .power_profile_open
-                    .then_some((right_side, palette.accent1)),
-                fg: palette.fg,
-            },
-            target: Some(target),
-        });
-    }
-
-    if has(BarModule::Battery)
-        && let Some(bat) = view.battery
-    {
-        let (label, pct) = compact_battery_label(bat);
-        let accent_color = match pct {
-            Some(p) if p < 15 => semantic.danger,
-            Some(p) if p < 30 => semantic.warn,
-            _ => semantic.ok,
-        };
-        entries.push(BottomEntry {
-            label,
-            style: RailCellStyle {
-                fill: None,
-                border: None,
-                accent_edge: Some((right_side, accent_color)),
-                fg: if matches!(pct, Some(p) if p < 15) {
-                    semantic.danger
-                } else {
-                    palette.fg
-                },
-            },
-            target: None,
-        });
-    }
-
-    if has(BarModule::Volume) && !extras.volume.is_empty() {
-        let target = TopHitTarget::Volume;
-        let hov = view.hovered == Some(target);
-        let (label, muted) = compact_volume_label(extras.volume, wide);
-        entries.push(BottomEntry {
-            label,
-            style: RailCellStyle {
-                fill: if extras.audio_open {
-                    Some(palette.surface)
-                } else if hov {
-                    Some(hover_bg)
-                } else {
-                    None
-                },
-                border: None,
-                accent_edge: if extras.audio_open {
-                    Some((right_side, palette.accent1))
-                } else if muted {
-                    Some((right_side, semantic.danger))
-                } else {
-                    None
-                },
-                fg: if muted {
-                    semantic.danger
-                } else if extras.audio_open || hov {
-                    palette.accent1
-                } else {
-                    palette.fg
-                },
-            },
-            target: Some(target),
-        });
-    }
-
-    if has(BarModule::Metrics)
-        && extras.metrics_enabled
-        && let Some(raw) = extras.metrics
-        && let Some(label) = compact_cpu_label(raw, wide)
-    {
-        let target = TopHitTarget::Metrics;
-        let hov = view.hovered == Some(target);
-        entries.push(BottomEntry {
-            label,
-            style: RailCellStyle {
-                fill: if extras.metrics_open {
-                    Some(palette.surface)
-                } else if hov {
-                    Some(hover_bg)
-                } else {
-                    None
-                },
-                border: None,
-                accent_edge: extras.metrics_open.then_some((right_side, palette.accent2)),
-                fg: if extras.metrics_open || hov {
-                    palette.accent2
-                } else {
-                    palette.muted
-                },
-            },
-            target: Some(target),
-        });
-    }
-
-    if extras.media_active {
-        let target = TopHitTarget::Media;
-        let hov = view.hovered == Some(target);
-        entries.push(BottomEntry {
-            label: if extras.media_playing { ">" } else { "||" }.to_owned(),
-            style: RailCellStyle {
-                fill: if extras.media_open {
-                    Some(palette.surface)
-                } else if hov {
-                    Some(hover_bg)
-                } else {
-                    Some(palette.chip_bg)
-                },
-                border: Some(if extras.media_open || extras.media_playing {
-                    palette.accent2
-                } else {
-                    palette.border
-                }),
-                accent_edge: extras.media_open.then_some((right_side, palette.accent2)),
-                fg: palette.accent2,
-            },
-            target: Some(target),
-        });
+        _ => {}
     }
 
     entries
 }
 
-/// Paints the vertical rail (`LeftRail` / `RightRail`) onto `pixmap` and returns its hit regions.
+/// Paints the vertical rail (`LeftRail` / `RightRail`) onto `pixmap` directly from its
+/// Top (`left`), Center (`center`), and Bottom (`right`) module zones.
 #[allow(clippy::too_many_lines)]
 pub fn draw(
     pixmap: &mut Pixmap,
@@ -534,153 +522,86 @@ pub fn draw(
         .max(2);
     let pad_y = scale.snap_px(PAD_Y).max(3);
     let gap = scale.snap_px(opts.item_gap_logical.max(0.0)).max(0);
-    let right_side = opts.right_side;
-    let app_max_chars = usize::from(opts.rail_width_logical.saturating_sub(12) / 7).clamp(3, 10);
-    let cell_w = pw
-        .saturating_sub(u32::try_from(pad_x.saturating_mul(2)).unwrap_or(4))
-        .max(1);
-    let cell_x = pad_x;
-    let ws_h = u32::try_from(scale.snap_px(WS_CELL_H).max(16)).unwrap_or(24);
-    let app_h = u32::try_from(scale.snap_px(APP_CELL_H).max(16)).unwrap_or(22);
-    let clock_line_h = u32::try_from(scale.snap_px(CLOCK_LINE_H).max(12)).unwrap_or(15);
-    let foot_h = u32::try_from(scale.snap_px(FOOTER_CELL_H).max(16)).unwrap_or(21);
     let div_h = scale.snap_px(DIVIDER_SLOT_H).max(5);
     let ph_i = i32::try_from(ph).unwrap_or(0);
+    let geom = RailGeom {
+        cell_x: pad_x,
+        cell_w: pw
+            .saturating_sub(u32::try_from(pad_x.saturating_mul(2)).unwrap_or(4))
+            .max(1),
+        pw,
+        ws_h: u32::try_from(scale.snap_px(WS_CELL_H).max(16)).unwrap_or(24),
+        app_h: u32::try_from(scale.snap_px(APP_CELL_H).max(16)).unwrap_or(22),
+        clock_line_h: u32::try_from(scale.snap_px(CLOCK_LINE_H).max(12)).unwrap_or(15),
+        foot_h: u32::try_from(scale.snap_px(FOOTER_CELL_H).max(16)).unwrap_or(21),
+        gap,
+        app_max_chars: usize::from(opts.rail_width_logical.saturating_sub(12) / 7).clamp(3, 10),
+    };
 
-    let bottom_entries = build_bottom_entries(palette, semantic, hover_bg, opts, view, extras);
-    let mut bottom_cursor = ph_i.saturating_sub(pad_y);
-    let foot_h_i = i32::try_from(foot_h).unwrap_or(21);
-
-    for entry in &bottom_entries {
-        let y = bottom_cursor.saturating_sub(foot_h_i);
-        if y < pad_y {
-            break;
+    let migrated;
+    let zones = match extras.zones {
+        Some(z) => z,
+        None => {
+            migrated = BarZoneConfig::from_legacy_rail(view.modules, extras.bottom_modules);
+            &migrated
         }
-        draw_rail_cell(
-            pixmap,
-            text,
-            scale,
-            (cell_x, y, cell_w, foot_h),
-            &entry.label,
-            entry.style,
-        );
-        if let Some(target) = entry.target {
-            layout.regions.push(TopHitRegion {
-                x: 0,
-                y,
-                w: pw,
-                h: foot_h,
-                target,
-            });
-        }
-        bottom_cursor = y.saturating_sub(gap);
-    }
+    };
 
-    let has = |m: BarModule| has_rail_module(view.modules, extras.bottom_modules, m);
-    if has(BarModule::Clock) && !view.clock.is_empty() {
-        let (hh, mm, raw_date) = split_clock_lines(view.clock);
-        let date = if opts.show_date && !opts.compact {
-            raw_date
-        } else {
-            None
-        };
-        let clock_h_total = clock_line_h
-            .saturating_mul(if mm.is_empty() { 1 } else { 2 })
-            .saturating_add(if date.is_some() { clock_line_h } else { 0 })
-            .saturating_add(if view.weather.is_some() {
-                clock_line_h
-            } else {
-                0
-            });
-        let clock_h_i = i32::try_from(clock_h_total).unwrap_or(30);
-        let clock_y = bottom_cursor
-            .saturating_sub(div_h)
-            .saturating_sub(clock_h_i);
-        if clock_y >= pad_y {
-            draw_horizontal_divider(
-                pixmap,
-                scale,
-                cell_x,
-                bottom_cursor.saturating_sub(div_h),
-                cell_w,
-                div_h,
-                palette.border,
-            );
-            let target = TopHitTarget::Clock;
-            let hov = view.hovered == Some(target);
-            if view.calendar_open {
-                fill_rect(
-                    pixmap,
-                    cell_x,
-                    clock_y,
-                    cell_w,
-                    clock_h_total,
-                    palette.surface,
-                );
-                let bar_w = u32::try_from(scale.snap_px(2.0).max(2)).unwrap_or(2);
-                let ax = if right_side {
-                    cell_x.saturating_add(i32::try_from(cell_w.saturating_sub(bar_w)).unwrap_or(0))
-                } else {
-                    cell_x
-                };
-                fill_rect(pixmap, ax, clock_y, bar_w, clock_h_total, palette.accent1);
-            } else if hov {
-                fill_rect(pixmap, cell_x, clock_y, cell_w, clock_h_total, hover_bg);
-            }
-            let mut cy = clock_y;
-            let cl_i = i32::try_from(clock_line_h).unwrap_or(15);
-            for (line, fg) in [(&hh, palette.fg), (&mm, palette.accent1)] {
-                if !line.is_empty() {
-                    let lw = text.measure_line_width(line);
-                    let tx = cell_x
-                        .saturating_add(i32::try_from(cell_w.saturating_sub(lw) / 2).unwrap_or(0));
-                    let _ = draw_text_in_band(pixmap, text, tx, cy, clock_line_h, line, fg);
-                    cy = cy.saturating_add(cl_i);
-                }
-            }
-            if let Some(ref d) = date {
-                let dshort = compact_rail_text(d, 5);
-                let lw = text.measure_line_width(&dshort);
-                let tx = cell_x
-                    .saturating_add(i32::try_from(cell_w.saturating_sub(lw) / 2).unwrap_or(0));
-                let _ =
-                    draw_text_in_band(pixmap, text, tx, cy, clock_line_h, &dshort, palette.muted);
-                cy = cy.saturating_add(cl_i);
-            }
-            if let Some(w_str) = view.weather {
-                let temp = w_str.split_whitespace().next().unwrap_or(w_str);
-                let lw = text.measure_line_width(temp);
-                let tx = cell_x
-                    .saturating_add(i32::try_from(cell_w.saturating_sub(lw) / 2).unwrap_or(0));
-                let _ = draw_text_in_band(pixmap, text, tx, cy, clock_line_h, temp, semantic.warn);
-            }
-            layout.regions.push(TopHitRegion {
-                x: 0,
-                y: clock_y,
-                w: pw,
-                h: clock_h_total,
-                target,
-            });
-            bottom_cursor = clock_y.saturating_sub(gap);
-        }
-    }
+    let media_h = if extras.media_active {
+        i32::try_from(geom.foot_h).unwrap_or(21).saturating_add(gap)
+    } else {
+        0
+    };
+    let right_h = top_stack::measure_zone_height(
+        &zones.right,
+        palette,
+        semantic,
+        hover_bg,
+        scale,
+        opts,
+        view,
+        extras,
+        geom,
+    )
+    .saturating_add(media_h);
+    let center_h = top_stack::measure_zone_height(
+        &zones.center,
+        palette,
+        semantic,
+        hover_bg,
+        scale,
+        opts,
+        view,
+        extras,
+        geom,
+    );
 
-    if has(BarModule::Tray) && (!view.tray_items.is_empty() || view.tray_hidden_count > 0) {
-        bottom_cursor = top_stack::draw_rail_tray(
-            pixmap,
-            text,
-            palette,
-            semantic,
-            hover_bg,
-            scale,
-            view,
-            &mut layout,
-            (cell_x, pad_y, cell_w, gap, bottom_cursor),
-            opts.rail_width_logical,
-        );
-    }
+    let bottom_start_y = if right_h > 0 {
+        ph_i.saturating_sub(pad_y)
+            .saturating_sub(right_h)
+            .max(pad_y)
+    } else {
+        ph_i.saturating_sub(pad_y)
+    };
+    let center_limit = if right_h > 0 {
+        bottom_start_y.saturating_sub(div_h)
+    } else {
+        ph_i.saturating_sub(pad_y)
+    };
+    let center_start_y = if center_h > 0 {
+        let ideal = (ph_i.saturating_sub(center_h)) / 2;
+        ideal.min(center_limit.saturating_sub(center_h)).max(pad_y)
+    } else {
+        center_limit
+    };
+    let top_limit = if center_h > 0 {
+        center_start_y.saturating_sub(div_h)
+    } else {
+        center_limit
+    };
 
-    top_stack::draw_top_stack(
+    // 1) Top zone (`zones.left`).
+    let top_end = top_stack::draw_zone_stack(
         pixmap,
         text,
         palette,
@@ -690,20 +611,116 @@ pub fn draw(
         opts,
         view,
         extras,
+        geom,
+        &zones.left,
+        pad_y,
+        top_limit,
         &mut layout,
-        (
-            cell_x,
-            pad_y,
-            cell_w,
-            pw,
-            ws_h,
-            app_h,
-            gap,
-            div_h,
-            bottom_cursor,
-        ),
-        app_max_chars,
     );
+
+    // 2) Center zone (`zones.center`).
+    if center_h > 0 {
+        if top_end > pad_y && center_start_y >= top_end.saturating_add(div_h) {
+            draw_horizontal_divider(
+                pixmap,
+                scale,
+                geom.cell_x,
+                center_start_y.saturating_sub(div_h),
+                geom.cell_w,
+                div_h,
+                palette.border,
+            );
+        }
+        let _ = top_stack::draw_zone_stack(
+            pixmap,
+            text,
+            palette,
+            semantic,
+            hover_bg,
+            scale,
+            opts,
+            view,
+            extras,
+            geom,
+            &zones.center,
+            center_start_y,
+            center_limit,
+            &mut layout,
+        );
+    }
+
+    // 3) Bottom zone (`zones.right` + optional Media chip).
+    if right_h > 0 {
+        if bottom_start_y >= pad_y.saturating_add(div_h) {
+            draw_horizontal_divider(
+                pixmap,
+                scale,
+                geom.cell_x,
+                bottom_start_y.saturating_sub(div_h),
+                geom.cell_w,
+                div_h,
+                palette.border,
+            );
+        }
+        let mut by = bottom_start_y;
+        let max_y = ph_i.saturating_sub(pad_y);
+        if extras.media_active {
+            let foot_h_i = i32::try_from(geom.foot_h).unwrap_or(21);
+            if by.saturating_add(foot_h_i) <= max_y {
+                let target = TopHitTarget::Media;
+                let hov = view.hovered == Some(target);
+                draw_rail_cell(
+                    pixmap,
+                    text,
+                    scale,
+                    (geom.cell_x, by, geom.cell_w, geom.foot_h),
+                    if extras.media_playing { ">" } else { "||" },
+                    RailCellStyle {
+                        fill: if extras.media_open {
+                            Some(palette.surface)
+                        } else if hov {
+                            Some(hover_bg)
+                        } else {
+                            Some(palette.chip_bg)
+                        },
+                        border: Some(if extras.media_open || extras.media_playing {
+                            palette.accent2
+                        } else {
+                            palette.border
+                        }),
+                        accent_edge: extras
+                            .media_open
+                            .then_some((opts.right_side, palette.accent2)),
+                        fg: palette.accent2,
+                    },
+                );
+                layout.regions.push(TopHitRegion {
+                    x: 0,
+                    y: by,
+                    w: geom.pw,
+                    h: geom.foot_h,
+                    target,
+                });
+                by = by.saturating_add(foot_h_i).saturating_add(gap);
+            }
+        }
+        let _ = top_stack::draw_zone_stack(
+            pixmap,
+            text,
+            palette,
+            semantic,
+            hover_bg,
+            scale,
+            opts,
+            view,
+            extras,
+            geom,
+            &zones.right,
+            by,
+            max_y,
+            &mut layout,
+        );
+    }
 
     layout
 }

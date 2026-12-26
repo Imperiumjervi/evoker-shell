@@ -227,6 +227,12 @@ pub struct BarStylePreset {
     pub rail_compact: bool,
     pub top: Vec<BarModule>,
     pub bottom: Vec<BarModule>,
+    #[serde(default, skip_serializing_if = "super::BarZoneConfig::is_empty")]
+    pub top_zones: super::BarZoneConfig,
+    #[serde(default, skip_serializing_if = "super::BarZoneConfig::is_empty")]
+    pub bottom_zones: super::BarZoneConfig,
+    #[serde(default, skip_serializing_if = "super::BarZoneConfig::is_empty")]
+    pub rail_zones: super::BarZoneConfig,
 }
 
 impl Default for BarStylePreset {
@@ -266,6 +272,9 @@ impl BarStylePreset {
             rail_compact: false,
             top: base_top,
             bottom: base_bottom,
+            top_zones: super::BarZoneConfig::default(),
+            bottom_zones: super::BarZoneConfig::default(),
+            rail_zones: super::BarZoneConfig::default(),
         };
         match layout {
             // bar-style-4.jpeg: full-width dual edge bars with modern flush separators.
@@ -358,6 +367,15 @@ pub struct BarsConfig {
     pub rail_compact: bool,
     pub top: Vec<BarModule>,
     pub bottom: Vec<BarModule>,
+    /// Explicit Left / Center / Right module zones for the top bar (migrates from `top` if empty).
+    #[serde(default, skip_serializing_if = "super::BarZoneConfig::is_empty")]
+    pub top_zones: super::BarZoneConfig,
+    /// Explicit Left / Center / Right module zones for the bottom bar (migrates from `bottom` if empty).
+    #[serde(default, skip_serializing_if = "super::BarZoneConfig::is_empty")]
+    pub bottom_zones: super::BarZoneConfig,
+    /// Explicit Top / Center / Bottom module zones for vertical rails (`left`/`center`/`right`).
+    #[serde(default, skip_serializing_if = "super::BarZoneConfig::is_empty")]
+    pub rail_zones: super::BarZoneConfig,
     /// Optional list of pinned desktop entry IDs/names rendered by [`BarModule::PinnedApps`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_apps: Vec<String>,
@@ -387,6 +405,9 @@ impl BarsConfig {
             rail_compact: self.rail_compact,
             top: self.top.clone(),
             bottom: self.bottom.clone(),
+            top_zones: self.top_zones.clone(),
+            bottom_zones: self.bottom_zones.clone(),
+            rail_zones: self.rail_zones.clone(),
         }
     }
 
@@ -408,6 +429,76 @@ impl BarsConfig {
         self.rail_compact = preset.rail_compact;
         self.top = preset.top;
         self.bottom = preset.bottom;
+        self.top_zones = preset.top_zones;
+        self.bottom_zones = preset.bottom_zones;
+        self.rail_zones = preset.rail_zones;
+    }
+
+    /// Returns the effective Top bar zone layout (migrating from `self.top` when `top_zones` is empty).
+    #[must_use]
+    pub fn effective_top_zones(&self) -> super::BarZoneConfig {
+        if self.top_zones.is_empty() {
+            super::BarZoneConfig::from_legacy_top(&self.top)
+        } else {
+            self.top_zones.clone()
+        }
+    }
+
+    /// Returns the effective Bottom bar zone layout (migrating from `self.bottom` when `bottom_zones` is empty).
+    #[must_use]
+    pub fn effective_bottom_zones(&self) -> super::BarZoneConfig {
+        if self.bottom_zones.is_empty() {
+            super::BarZoneConfig::from_legacy_bottom(&self.bottom)
+        } else {
+            self.bottom_zones.clone()
+        }
+    }
+
+    /// Returns the effective vertical Rail zone layout (migrating from `top` + `bottom` when `rail_zones` is empty).
+    #[must_use]
+    pub fn effective_rail_zones(&self) -> super::BarZoneConfig {
+        if self.rail_zones.is_empty() {
+            super::BarZoneConfig::from_legacy_rail(&self.top, &self.bottom)
+        } else {
+            self.rail_zones.clone()
+        }
+    }
+
+    /// Returns the effective zones for `target`.
+    #[must_use]
+    pub fn effective_zones(&self, target: super::BarTarget) -> super::BarZoneConfig {
+        match target {
+            super::BarTarget::Top => self.effective_top_zones(),
+            super::BarTarget::Bottom => self.effective_bottom_zones(),
+            super::BarTarget::Rail => self.effective_rail_zones(),
+        }
+    }
+
+    /// Replaces the zones for `target` and keeps legacy `top`/`bottom` flat lists synchronized.
+    pub fn set_zones(&mut self, target: super::BarTarget, zones: super::BarZoneConfig) {
+        match target {
+            super::BarTarget::Top => {
+                self.top = zones.all_modules();
+                self.top_zones = zones;
+            }
+            super::BarTarget::Bottom => {
+                self.bottom = zones.all_modules();
+                self.bottom_zones = zones;
+            }
+            super::BarTarget::Rail => {
+                self.rail_zones = zones;
+            }
+        }
+    }
+
+    /// Returns the primary bar target corresponding to the currently selected [`BarLayout`].
+    #[must_use]
+    pub const fn active_bar_target(&self) -> super::BarTarget {
+        match self.layout {
+            BarLayout::LeftRail | BarLayout::RightRail => super::BarTarget::Rail,
+            BarLayout::BottomOnly => super::BarTarget::Bottom,
+            _ => super::BarTarget::Top,
+        }
     }
 
     /// Switches `self.layout` to `next`, saving the current layout's settings into
@@ -456,6 +547,9 @@ impl Default for BarsConfig {
                 BarModule::Power,
             ],
             bottom: vec![BarModule::Launcher, BarModule::Metrics, BarModule::Volume],
+            top_zones: super::BarZoneConfig::default(),
+            bottom_zones: super::BarZoneConfig::default(),
+            rail_zones: super::BarZoneConfig::default(),
             pinned_apps: Vec::new(),
             layout_presets: BTreeMap::new(),
         }
