@@ -17,16 +17,23 @@ A lightweight, self-contained TUI-inspired Wayland desktop shell for [Niri](http
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-green?style=flat-square)
 ![Release](https://img.shields.io/badge/release-v0.3.0-informational?style=flat-square)
 ![Binary](https://img.shields.io/badge/binary-8.31_MiB_(8.71_MB)-brightgreen?style=flat-square)
+![Idle RSS](https://img.shields.io/badge/idle_RSS-19.0_MiB-brightgreen?style=flat-square)
 
 </div>
 
-https://github.com/user-attachments/assets/5eeb9902-6eff-4f16-b3a7-c0166e4a7118
+<div align="center">
+
+[![Evoker Shell v0.3.0 Demo](assets/preview/v0.3/bar-floating-modern.jpg)](assets/preview/v0.3/demo-v0.3.mp4)
+
+**[▶ Watch v0.3.0 Demo (no audio)](assets/preview/v0.3/demo-v0.3.mp4)**
+
+</div>
 
 ---
 
 ## Highlights
 
-- **Single `~8.7 MB` (`8.3 MiB`) binary, `< 70 MiB` RSS ceiling.** Native BGRA canvas (no `tiny-skia`, no `chrono`, no webview, no Electron, no QML): bars, launcher (`APPS` with Flatpak & `$XDG_DATA_DIRS`, `ASCII`, `CLIP`), wallpaper gallery with filters & live preview, notifications, OSD, tray, quick panel, MPRIS + synced lyrics, calendar & weather, 11 draggable desktop widgets (including multi-provider `AI` and `Lyrics`), Niri monitor & keybind managers, screen recording, and a redesigned 8-tab Settings GUI.
+- **Single `8.71 MB` (`8.31 MiB`) binary, `19.0 MiB` idle RSS (`<= 70 MiB` ceiling).** Native BGRA canvas (no `tiny-skia`, no `chrono`, no webview, no Electron, no QML): bars, launcher (`APPS` with Flatpak & `$XDG_DATA_DIRS`, `ASCII`, `CLIP`), wallpaper gallery with filters & live preview, notifications, OSD, tray, quick panel, MPRIS + synced lyrics, calendar & weather, 11 draggable desktop widgets (including multi-provider `AI` and `Lyrics`), Niri monitor & keybind managers, screen recording, and a redesigned 8-tab Settings GUI.
 - **Modular bars, persistent styles & free zones.** 8 layouts (`edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail`, `custom`), `modern`/`classic` styles with automatic per-layout presets (`bars.layout_presets`), free module placement across zones (`LEFT / CENTER / RIGHT` on horizontal bars or `TOP / CENTER / BOTTOM` on side rails) with live reordering, 11 configurable modules (including `pinned_apps`), opt-in real SHM opacity, and managed Niri blur (`[effects]` -> `niri-effects.kdl`).
 - **Redesigned Settings GUI (`evoker:settings`).** Vertical sidebar `1–8` + scrollable right panel, bidirectional `< value >` cycle selectors (left/right click and keyboard `Left`/`Right`), layout-aware dimming, and fixed bottom contextual help in all 12 languages.
 - **Shareable Profiles / Saved Themes (`8: PROFILES` & `evoker profile`).** Save, apply, update, delete, export (`.toml` or `.evoker-rice.tar.gz` with optional `--with-wallpaper`), and import visual rices directly from `8: PROFILES` or the CLI. Sanitization is enforced by Rust types (`[ai]` `api_key`, `[weather]` coordinates, `[capture]`, `[lyrics]`, `[idle]`, `[system]`, and local paths are never exported and always preserved on apply) with atomic `0600` writes.
@@ -72,6 +79,40 @@ evoker profile delete neon-glass
 - **GUI:** save, apply live, update, export (`~/.config/evoker/exports/<slug>.evoker-rice.tar.gz`), or delete profiles directly from `evoker:settings` -> `8: PROFILES`.
 
 ## Components
+
+### Bar Styles (`v0.3.0`)
+
+<table>
+<tr>
+<td align="center"><img src="assets/preview/v0.3/bar-floating-modern.jpg" width="430"><br><sub><b>Floating bar — Modern</b></sub></td>
+<td align="center"><img src="assets/preview/v0.3/bar-edge-modern.jpg" width="430"><br><sub><b>Edge bar — Modern</b></sub></td>
+</tr>
+<tr>
+<td align="center"><img src="assets/preview/v0.3/bar-left-rail.jpg" width="430"><br><sub><b>Left rail</b></sub></td>
+<td align="center"><img src="assets/preview/v0.3/bar-compact-classic.jpg" width="430"><br><sub><b>Compact bar — Classic</b></sub></td>
+</tr>
+</table>
+
+### Settings v0.3, Free Zones & Profiles
+
+<table>
+<tr>
+<td align="center"><img src="assets/preview/v0.3/settings-sidebar-v03.jpg" width="430"><br><sub><b>Settings GUI — Vertical sidebar (1–8) &amp; bidirectional selectors</b></sub></td>
+<td align="center"><img src="assets/preview/v0.3/settings-bars-zones.jpg" width="430"><br><sub><b>2: BARS — Free zones (LEFT / CENTER / RIGHT) &amp; presets</b></sub></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="assets/preview/v0.3/settings-profiles.jpg" width="430"><br><sub><b>8: PROFILES — Save, apply, export &amp; delete sanitized rices</b></sub></td>
+</tr>
+</table>
+
+### Gallery (Filters & Favorites) & Widgets (`[ MUSIC ]` + `[ LYRICS ]`)
+
+<table>
+<tr>
+<td align="center"><img src="assets/preview/v0.3/gallery-filters-favs.jpg" width="430"><br><sub><b>Wallpaper gallery — Media filters &amp; ★ favorites</b></sub></td>
+<td align="center"><img src="assets/preview/v0.3/widgets-music-lyrics.jpg" width="430"><br><sub><b><code>[ MUSIC ]</code> (48×48 cover) + <code>[ LYRICS ]</code> widgets</b></sub></td>
+</tr>
+</table>
 
 ### Desktop & Overview
 
@@ -149,12 +190,13 @@ Release build profile: `opt-level = "s"`, `lto = "fat"`, `strip = "symbols"`, `p
 
 | Scenario / Metric | Measured value | Notes |
 | --- | --- | --- |
-| Release binary (`target/release/evoker`) | **`8.31 MiB` (`8.71 MB` / `8,710,584 B`)** | Strict `< 10 MB` budget (native BGRA renderer without `tiny-skia`, `zbus/object-manager` removed) |
-| Idle live session (`smaps_rollup` on Intel N100) | **`~31.8 MiB` RSS / `~23.0 MiB` PSS** | `IDLE_STEADY_DELTA = -380 kB`; measured on CachyOS `x86_64` (Intel N100) via `sh scripts/measure-rss.sh` |
-| Peak gallery open (`evoker:gallery` active) | **`~51.1 MiB` RSS / `~40.1 MiB` PSS** | Strict `< 70 MiB` RSS / `< 60 MiB` PSS ceiling (`GalleryPreviewLru` `2` entries / `12 MiB`, `thumbs <= 6 MiB`, worker buffers & `SlotPool` released on close) |
+| Release binary (`target/release/evoker`) | **`8.71 MB` (`8.31 MiB`)** | Strict `< 10 MB` budget (`8,710,584 B`, native BGRA renderer without `tiny-skia`, `zbus/object-manager` removed) |
+| Steady idle (60 s, Intel N100) | **`19.0 MiB` RSS / `11.9 MiB` PSS** | `IDLE_STEADY_DELTA = 0 kB`, `5` voluntary / `0` nonvoluntary context switches; verified via `scripts/measure-rss.sh` (`PASS`) |
+| Peak gallery open (`evoker:gallery` active) | **`38.7 MiB` RSS / `29.9 MiB` PSS** | `GalleryPreviewLru` `2` entries / `12 MiB`, `thumbs <= 6 MiB` |
+| Post-gallery (10 s after close) | **`27.7 MiB` RSS / `20.1 MiB` PSS** | Worker buffers & `SlotPool` released/compacted; verified against strict **`<= 70 MiB` RSS / `<= 60 MiB` PSS** ceiling (`scripts/measure-rss.sh`) |
 | Live wallpaper (`mpvpaper` vs `ffmpeg` 1-thread) | **`0 %` CPU when frozen (`SIGSTOP`)** | `mpvpaper` recommended for zero-copy GPU playback; built-in `ffmpeg` capped to 1 thread (`-threads 1 -filter_threads 1`) with `1.5 s` hysteresis; VAAPI readback measured `+62%` CPU vs SW (`0.709 s` vs `0.473 s` for 60 frames) so VAAPI stays off by default |
 | Music widgets (`[ MUSIC ]` + `[ LYRICS ]`) | **`<= 2 MiB` `CoverArtLru` (`8` entries)** | Square `48×48` aspect-fill cover art + single one-shot `.lrc` timer (`0` idle timers) |
-| CI quality, security & budget gates | **`0` `.rs` files > 800 L · dual `clippy -D warnings`** | `0600` config/state/profiles (CWE-732 / `GHSA-f93p-68gg-g6w5`), deterministic `< 70 MiB` budget tests in CI, and live Niri `sh scripts/measure-rss.sh` verification |
+| CI quality, security & budget gates | **`0` `.rs` files > 800 L · dual `clippy -D warnings`** | `0600` config/state/profiles (CWE-732 / `GHSA-f93p-68gg-g6w5`), deterministic `<= 70 MiB` budget tests in CI, and live Niri `sh scripts/measure-rss.sh` verification (`PASS`) |
 
 <table>
 <tr>
