@@ -2,11 +2,11 @@
 
 <div align="center">
 
-<img src="design/banner-evoker-gh.jpeg" alt="Banner de Evoker Shell" width="100%">
+<img src="assets/branding/banner-evoker-gh.jpeg" alt="Banner de Evoker Shell" width="100%">
 
 <br>
 
-<img src="design/evoker-icon.jpeg" alt="Icono de Evoker Shell" width="96">
+<img src="assets/branding/evoker-icon.jpeg" alt="Icono de Evoker Shell" width="96">
 
 # Evoker Shell
 
