@@ -176,8 +176,10 @@ pub fn set_fastfetch_enabled(
         let cfg = render_fastfetch_for_paths(paths, palette, &overrides);
         write_atomic(&paths.fastfetch_conf(), cfg.as_bytes(), false)
             .map_err(|e| format!("fastfetch config: {e}"))?;
+        write_atomic(&paths.marker_file("fastfetch"), b"1\n", false).map_err(|e| e.to_string())?;
         Ok("Fastfetch activado (evoker-fastfetch)")
     } else {
+        let _ = fs::remove_file(paths.marker_file("fastfetch"));
         let _ = fs::remove_file(paths.fastfetch_bin());
         let _ = fs::remove_file(paths.fastfetch_conf());
         let _ = fs::remove_dir(paths.fastfetch_dir());
@@ -222,22 +224,38 @@ pub fn set_fastfetch_logo_mode(
 pub fn set_nvim_enabled(paths: &ThemedAppsPaths, enabled: bool) -> Result<&'static str, String> {
     let colors = paths.nvim_colors();
     let plugin = paths.nvim_plugin();
+    let modular = paths.nvim_modular_theme().is_file();
     let bak = paths.backup_dir();
     if enabled {
-        backup_once(&colors, &bak, "nvim-colors-evoker.lua").map_err(|e| e.to_string())?;
-        backup_once(&plugin, &bak, "nvim-plugins-evoker.lua").map_err(|e| e.to_string())?;
-        write_atomic(&colors, NVIM_COLORS_LUA.as_bytes(), false).map_err(|e| e.to_string())?;
-        write_atomic(&plugin, NVIM_PLUGIN_LUA.as_bytes(), false).map_err(|e| e.to_string())?;
-        Ok("LazyVim / Neovim activado con respaldo")
-    } else {
-        let r1 = restore_or_remove(&colors, &bak, "nvim-colors-evoker.lua")
-            .map_err(|e| e.to_string())?;
-        let r2 = restore_or_remove(&plugin, &bak, "nvim-plugins-evoker.lua")
-            .map_err(|e| e.to_string())?;
-        if r1 || r2 {
-            Ok("LazyVim / Neovim restaurado desde respaldo")
+        if modular {
+            if !colors.is_file() {
+                write_atomic(&colors, NVIM_COLORS_LUA.as_bytes(), false)
+                    .map_err(|e| e.to_string())?;
+            }
         } else {
-            Ok("LazyVim / Neovim desactivado")
+            backup_once(&colors, &bak, "nvim-colors-evoker.lua").map_err(|e| e.to_string())?;
+            backup_once(&plugin, &bak, "nvim-plugins-evoker.lua").map_err(|e| e.to_string())?;
+            write_atomic(&colors, NVIM_COLORS_LUA.as_bytes(), false).map_err(|e| e.to_string())?;
+            write_atomic(&plugin, NVIM_PLUGIN_LUA.as_bytes(), false).map_err(|e| e.to_string())?;
+        }
+        write_atomic(&paths.marker_file("nvim"), b"1\n", false).map_err(|e| e.to_string())?;
+        signal_proc("-USR1", "nvim");
+        Ok("Neovim tematizado en vivo (SIGUSR1)")
+    } else {
+        let _ = fs::remove_file(paths.marker_file("nvim"));
+        let mut restored = false;
+        if !modular {
+            let r1 = restore_or_remove(&colors, &bak, "nvim-colors-evoker.lua")
+                .map_err(|e| e.to_string())?;
+            let r2 = restore_or_remove(&plugin, &bak, "nvim-plugins-evoker.lua")
+                .map_err(|e| e.to_string())?;
+            restored = r1 || r2;
+        }
+        signal_proc("-USR1", "nvim");
+        if restored {
+            Ok("Neovim restaurado desde respaldo")
+        } else {
+            Ok("Neovim en tema neutral (SIGUSR1)")
         }
     }
 }
@@ -252,8 +270,10 @@ pub fn set_lazygit_enabled(
             .map_err(|e| e.to_string())?;
         let cfg = render_lazygit_config(palette);
         write_atomic(&paths.lazygit_conf(), cfg.as_bytes(), false).map_err(|e| e.to_string())?;
+        write_atomic(&paths.marker_file("lazygit"), b"1\n", false).map_err(|e| e.to_string())?;
         Ok("Lazygit activado (evoker-lazygit)")
     } else {
+        let _ = fs::remove_file(paths.marker_file("lazygit"));
         let _ = fs::remove_file(paths.lazygit_bin());
         let _ = fs::remove_file(paths.lazygit_conf());
         let _ = fs::remove_dir(paths.lazygit_dir());
@@ -272,8 +292,10 @@ pub fn set_yazi_enabled(
         let theme = render_yazi_theme(palette);
         write_atomic(&paths.yazi_theme(), theme.as_bytes(), false).map_err(|e| e.to_string())?;
         sync_yazi_user_links(paths);
+        write_atomic(&paths.marker_file("yazi"), b"1\n", false).map_err(|e| e.to_string())?;
         Ok("Yazi activado (evoker-yazi aislado)")
     } else {
+        let _ = fs::remove_file(paths.marker_file("yazi"));
         let _ = fs::remove_file(paths.yazi_bin());
         let _ = fs::remove_file(paths.yazi_theme());
         cleanup_yazi_user_links(paths);
@@ -440,6 +462,9 @@ pub fn resume_session_apps(paths: &ThemedAppsPaths, palette: &Palette) {
     if snap.browsers_enabled {
         sync_browsers_palette(paths, palette);
     }
+    if snap.nvim_enabled {
+        signal_proc("-USR1", "nvim");
+    }
 }
 
 /// Suspends Evoker's shared/GUI themes on exit or shell switch, restoring all backups cleanly
@@ -450,6 +475,7 @@ pub fn suspend_session_apps(paths: &ThemedAppsPaths) {
     suspend_btop(paths);
     suspend_gtk(paths);
     suspend_desktop_apps(paths);
+    signal_proc("-USR1", "nvim");
 }
 
 /// Convenience wrapper for daemon shutdown using detected XDG paths.

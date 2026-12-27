@@ -1,11 +1,11 @@
-//! CLI subcommand `evoker apps <resume|suspend|sync|status>` for shell-switcher and
-//! standalone session lifecycle of Evoker's isolated opt-in themed apps.
+//! CLI subcommand `evoker apps <resume|suspend|sync|status|set>` for shell-switcher,
+//! live toggling, and standalone session lifecycle of Evoker's isolated opt-in themed apps.
 
 use std::io::Write;
 
 use crate::modules::themed_apps::{
-    THEMED_APPS_TOTAL, ThemedAppsPaths, ThemedAppsSnapshot, load_cached_palette,
-    resume_session_apps, suspend_session_apps, sync_active_optin_apps_at,
+    THEMED_APPS_TOTAL, ThemedAppKind, ThemedAppsPaths, ThemedAppsSnapshot, load_cached_palette,
+    resume_session_apps, set_app_enabled, suspend_session_apps, sync_active_optin_apps_at,
 };
 
 pub const APPS_HELP: &str = "\
@@ -15,14 +15,21 @@ USAGE:
     evoker apps <SUBCOMMAND>
 
 SUBCOMMANDS:
-    resume      Mark Evoker session active and re-apply enabled opt-in app themes
-    suspend     Clear session flag and restore backed-up GUI/terminal configs cleanly
-    sync        Regenerate isolated CLI/TUI themes from cached palette.json
-    status      Print active opt-in apps and session state
+    resume                   Mark Evoker session active and re-apply enabled opt-in app themes
+    suspend                  Clear session flag and restore backed-up GUI/terminal configs cleanly
+    sync                     Regenerate isolated CLI/TUI themes from cached palette.json
+    status                   Print active opt-in apps and session state
+    set <app|all> <on|off>   Toggle one opt-in app (or all) live with backups/restore
 
 OPTIONS:
     -h, --help  Show this help message
 ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppsTarget {
+    One(ThemedAppKind),
+    All,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppsAction {
@@ -30,11 +37,36 @@ pub enum AppsAction {
     Suspend,
     Sync,
     Status,
+    Set(AppsTarget, bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppsArgs {
     pub action: AppsAction,
+}
+
+fn parse_app_target(raw: &str) -> Result<AppsTarget, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "all" => Ok(AppsTarget::All),
+        "fastfetch" => Ok(AppsTarget::One(ThemedAppKind::Fastfetch)),
+        "nvim" | "neovim" | "lazyvim" => Ok(AppsTarget::One(ThemedAppKind::Nvim)),
+        "rmpc" => Ok(AppsTarget::One(ThemedAppKind::Rmpc)),
+        "lazygit" => Ok(AppsTarget::One(ThemedAppKind::Lazygit)),
+        "yazi" => Ok(AppsTarget::One(ThemedAppKind::Yazi)),
+        "btop" => Ok(AppsTarget::One(ThemedAppKind::Btop)),
+        "terminals" | "terminal" | "kitty" | "foot" | "alacritty" | "fish" => {
+            Ok(AppsTarget::One(ThemedAppKind::Terminals))
+        }
+        "gtk" => Ok(AppsTarget::One(ThemedAppKind::Gtk)),
+        "desktop" | "desktop_apps" | "vesktop" | "spicetify" => {
+            Ok(AppsTarget::One(ThemedAppKind::DesktopApps))
+        }
+        "obsidian" => Ok(AppsTarget::One(ThemedAppKind::Obsidian)),
+        "browsers" | "browser" => Ok(AppsTarget::One(ThemedAppKind::Browsers)),
+        other => Err(format!(
+            "unknown app `{other}` for `evoker apps set` (try `evoker apps --help`)"
+        )),
+    }
 }
 
 pub fn parse_apps_args(args: &[&str]) -> Result<AppsArgs, String> {
@@ -51,6 +83,21 @@ pub fn parse_apps_args(args: &[&str]) -> Result<AppsArgs, String> {
         ["status"] => Ok(AppsArgs {
             action: AppsAction::Status,
         }),
+        ["set", target, state] => {
+            let parsed_target = parse_app_target(target)?;
+            let enabled = match state.trim().to_ascii_lowercase().as_str() {
+                "on" | "1" | "true" | "enable" => true,
+                "off" | "0" | "false" | "disable" => false,
+                other => {
+                    return Err(format!(
+                        "invalid state `{other}` for `evoker apps set` (expected `on` or `off`)"
+                    ));
+                }
+            };
+            Ok(AppsArgs {
+                action: AppsAction::Set(parsed_target, enabled),
+            })
+        }
         other => Err(format!(
             "invalid arguments for `evoker apps`: {} (try `evoker apps --help`)",
             other.join(" ")
@@ -77,6 +124,39 @@ pub fn run_apps(args: AppsArgs, stdout: &mut dyn Write, stderr: &mut dyn Write) 
             let palette = load_cached_palette(&paths);
             sync_active_optin_apps_at(&paths, &palette);
             0
+        }
+        AppsAction::Set(target, enabled) => {
+            let palette = load_cached_palette(&paths);
+            match target {
+                AppsTarget::One(app) => match set_app_enabled(&paths, app, enabled, &palette) {
+                    Ok(msg) => {
+                        let _ = writeln!(stdout, "{msg}");
+                        0
+                    }
+                    Err(err) => {
+                        let _ = writeln!(stderr, "evoker apps: {err}");
+                        1
+                    }
+                },
+                AppsTarget::All => {
+                    for app in ThemedAppKind::ALL {
+                        if let Err(err) = set_app_enabled(&paths, app, enabled, &palette) {
+                            let _ = writeln!(stderr, "evoker apps: {err}");
+                            return 1;
+                        }
+                    }
+                    let _ = writeln!(
+                        stdout,
+                        "{}",
+                        if enabled {
+                            "Todas las apps tematizadas activadas"
+                        } else {
+                            "Todas las apps tematizadas desactivadas y restauradas"
+                        }
+                    );
+                    0
+                }
+            }
         }
         AppsAction::Status => {
             let snap = ThemedAppsSnapshot::detect_at(&paths);
@@ -140,6 +220,19 @@ mod tests {
                 action: AppsAction::Status
             }
         );
+        assert_eq!(
+            parse_apps_args(&["set", "nvim", "on"]).expect("set nvim on"),
+            AppsArgs {
+                action: AppsAction::Set(AppsTarget::One(ThemedAppKind::Nvim), true)
+            }
+        );
+        assert_eq!(
+            parse_apps_args(&["set", "all", "off"]).expect("set all off"),
+            AppsArgs {
+                action: AppsAction::Set(AppsTarget::All, false)
+            }
+        );
+        assert!(parse_apps_args(&["set", "unknown", "on"]).is_err());
         assert!(parse_apps_args(&["nope"]).is_err());
     }
 }

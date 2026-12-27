@@ -476,8 +476,10 @@ pub fn set_rmpc_enabled(
         write_atomic(&paths.rmpc_bin(), RMPC_WRAPPER_SH.as_bytes(), true)
             .map_err(|e| e.to_string())?;
         sync_rmpc_files(paths, palette)?;
+        write_atomic(&paths.marker_file("rmpc"), b"1\n", false).map_err(|e| e.to_string())?;
         Ok("rmpc activado (evoker-rmpc · user.json)")
     } else {
+        let _ = fs::remove_file(paths.marker_file("rmpc"));
         let _ = fs::remove_file(paths.rmpc_bin());
         let _ = fs::remove_file(paths.rmpc_theme());
         let _ = fs::remove_file(paths.rmpc_conf());

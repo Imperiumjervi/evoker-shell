@@ -1,13 +1,15 @@
 #!/bin/sh
 # Wrapper opt-in para lazygit: usa el tema TUI dinámico de Evoker únicamente cuando
-# Evoker Shell está activo; fuera de Evoker ejecuta lazygit normal intacto.
+# Evoker Shell está activo Y lazygit está [ON] en [ THEMED APPS ].
 set -eu
 
 EVOKER_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/evoker/lazygit/config.yml"
 EVOKER_RT="${XDG_RUNTIME_DIR:-/tmp}/evoker"
 EVOKER_SOCK="$EVOKER_RT/ipc.sock"
 EVOKER_PID="$EVOKER_RT/pid"
-EVOKER_FLAG="${XDG_STATE_HOME:-$HOME/.local/state}/evoker/theme-active"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/evoker"
+EVOKER_FLAG="$STATE_DIR/theme-active"
+APP_MARKER="$STATE_DIR/apps/lazygit"
 
 evoker_is_active() {
     if [ -f "$EVOKER_PID" ]; then
@@ -29,6 +31,7 @@ for arg in "$@"; do
 done
 
 if [ "$has_cfg_arg" -eq 0 ] \
+    && [ -f "$APP_MARKER" ] \
     && [ -f "$EVOKER_CFG" ] \
     && evoker_is_active; then
     USER_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/lazygit/config.yml"

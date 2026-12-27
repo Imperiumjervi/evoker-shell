@@ -7,6 +7,12 @@ local function evoker_is_active()
   if vim.g.evoker_force == true then
     return true
   end
+  local state_home = vim.env.XDG_STATE_HOME
+  local state_dir = (state_home and state_home ~= "") and (state_home .. "/evoker")
+    or vim.fn.expand("~/.local/state/evoker")
+  if vim.fn.filereadable(state_dir .. "/apps/nvim") ~= 1 then
+    return false
+  end
   local runtime = vim.env.XDG_RUNTIME_DIR or "/tmp"
   local rt_dir = runtime .. "/evoker"
   local sock = rt_dir .. "/ipc.sock"
@@ -22,9 +28,6 @@ local function evoker_is_active()
   if vim.fn.getftype(sock) == "socket" then
     return true
   end
-  local state_home = vim.env.XDG_STATE_HOME
-  local state_dir = (state_home and state_home ~= "") and (state_home .. "/evoker")
-    or vim.fn.expand("~/.local/state/evoker")
   return vim.fn.filereadable(state_dir .. "/theme-active") == 1
 end
 

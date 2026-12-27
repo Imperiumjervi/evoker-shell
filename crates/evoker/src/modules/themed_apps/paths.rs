@@ -166,6 +166,10 @@ impl ThemedAppsPaths {
         self.config_home.join("nvim/lua/plugins/evoker.lua")
     }
     #[must_use]
+    pub fn nvim_modular_theme(&self) -> PathBuf {
+        self.config_home.join("nvim/lua/config/theme.lua")
+    }
+    #[must_use]
     pub fn rmpc_dir(&self) -> PathBuf {
         self.config_home.join("evoker/rmpc")
     }
@@ -345,13 +349,20 @@ impl ThemedAppsSnapshot {
 
     #[must_use]
     pub fn detect_at(p: &ThemedAppsPaths) -> Self {
+        let nvim_legacy = !p.nvim_modular_theme().is_file()
+            && p.nvim_colors().is_file()
+            && p.nvim_plugin().is_file();
         Self {
-            fastfetch_enabled: p.fastfetch_bin().is_file() && p.fastfetch_conf().is_file(),
+            fastfetch_enabled: p.marker_file("fastfetch").is_file()
+                || (p.fastfetch_bin().is_file() && p.fastfetch_conf().is_file()),
             fastfetch_logo: read_fastfetch_logo_mode(p),
-            nvim_enabled: p.nvim_colors().is_file() && p.nvim_plugin().is_file(),
-            rmpc_enabled: p.rmpc_bin().is_file() && p.rmpc_conf().is_file(),
-            lazygit_enabled: p.lazygit_bin().is_file() && p.lazygit_conf().is_file(),
-            yazi_enabled: p.yazi_bin().is_file() && p.yazi_theme().is_file(),
+            nvim_enabled: p.marker_file("nvim").is_file() || nvim_legacy,
+            rmpc_enabled: p.marker_file("rmpc").is_file()
+                || (p.rmpc_bin().is_file() && p.rmpc_conf().is_file()),
+            lazygit_enabled: p.marker_file("lazygit").is_file()
+                || (p.lazygit_bin().is_file() && p.lazygit_conf().is_file()),
+            yazi_enabled: p.marker_file("yazi").is_file()
+                || (p.yazi_bin().is_file() && p.yazi_theme().is_file()),
             btop_enabled: p.marker_file("btop").is_file() || p.btop_theme().is_file(),
             terminals_enabled: p.marker_file("terminals").is_file(),
             gtk_enabled: p.marker_file("gtk").is_file(),

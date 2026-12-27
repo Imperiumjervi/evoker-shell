@@ -507,3 +507,31 @@ fn renderer_emits_clickable_regions_for_all_tiles_and_footer() {
         Some(ThemedAppsHit::Tile(0))
     );
 }
+
+#[test]
+fn modular_nvim_toggles_marker_without_overwriting_user_config() {
+    let root = temp_test_dir("modular-nvim");
+    let paths = ThemedAppsPaths::from_root(&root);
+    let palette = light_test_palette();
+
+    fs::create_dir_all(paths.nvim_modular_theme().parent().expect("p")).expect("mkdir");
+    fs::write(paths.nvim_modular_theme(), "-- modular theme.lua\n").expect("write theme");
+    fs::create_dir_all(paths.nvim_colors().parent().expect("p")).expect("mkdir colors");
+    fs::write(paths.nvim_colors(), "-- custom modular evoker.lua\n").expect("write colors");
+
+    set_app_enabled(&paths, ThemedAppKind::Nvim, true, &palette).expect("enable nvim");
+    assert!(paths.marker_file("nvim").is_file());
+    assert!(!paths.nvim_plugin().exists());
+    assert_eq!(
+        fs::read_to_string(paths.nvim_colors()).expect("read colors"),
+        "-- custom modular evoker.lua\n"
+    );
+    assert!(ThemedAppsSnapshot::detect_at(&paths).nvim_enabled);
+
+    set_app_enabled(&paths, ThemedAppKind::Nvim, false, &palette).expect("disable nvim");
+    assert!(!paths.marker_file("nvim").exists());
+    assert!(paths.nvim_colors().is_file());
+    assert!(!ThemedAppsSnapshot::detect_at(&paths).nvim_enabled);
+
+    let _ = fs::remove_dir_all(&root);
+}

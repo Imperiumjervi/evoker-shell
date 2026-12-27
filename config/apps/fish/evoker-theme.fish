@@ -9,6 +9,11 @@ function _evoker_is_active
     end
     set -l pid_file "$rt_dir/pid"
     set -l sock "$rt_dir/ipc.sock"
+    set -l state_base "$HOME/.local/state"
+    if set -q XDG_STATE_HOME; and test -n "$XDG_STATE_HOME"
+        set state_base "$XDG_STATE_HOME"
+    end
+    test -f "$state_base/evoker/apps/terminals"; or return 1
     if test -f "$pid_file"
         set -l pid (string trim < "$pid_file" 2>/dev/null)
         if string match -qr '^[1-9][0-9]*$' -- "$pid"; and test -r "/proc/$pid/cmdline"; and test -S "$sock"
@@ -18,10 +23,6 @@ function _evoker_is_active
     end
     if test -S "$sock"
         return 0
-    end
-    set -l state_base "$HOME/.local/state"
-    if set -q XDG_STATE_HOME; and test -n "$XDG_STATE_HOME"
-        set state_base "$XDG_STATE_HOME"
     end
     test -f "$state_base/evoker/theme-active"
 end

@@ -1,14 +1,15 @@
 #!/bin/sh
 # Wrapper opt-in para yazi: usa el tema TUI aislado de Evoker únicamente cuando Evoker
-# está activo, heredando yazi.toml/keymap.toml/init.lua/plugins del usuario sin tocar
-# ~/.config/yazi/theme.toml.
+# está activo Y yazi está [ON] en [ THEMED APPS ], sin tocar ~/.config/yazi/theme.toml.
 set -eu
 
 EVOKER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/evoker/yazi"
 EVOKER_RT="${XDG_RUNTIME_DIR:-/tmp}/evoker"
 EVOKER_SOCK="$EVOKER_RT/ipc.sock"
 EVOKER_PID="$EVOKER_RT/pid"
-EVOKER_FLAG="${XDG_STATE_HOME:-$HOME/.local/state}/evoker/theme-active"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/evoker"
+EVOKER_FLAG="$STATE_DIR/theme-active"
+APP_MARKER="$STATE_DIR/apps/yazi"
 
 evoker_is_active() {
     if [ -f "$EVOKER_PID" ]; then
@@ -20,6 +21,7 @@ evoker_is_active() {
 }
 
 if [ -z "${YAZI_CONFIG_HOME:-}" ] \
+    && [ -f "$APP_MARKER" ] \
     && [ -f "$EVOKER_DIR/theme.toml" ] \
     && evoker_is_active; then
     YAZI_CONFIG_HOME="$EVOKER_DIR" exec yazi "$@"
