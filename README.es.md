@@ -1,306 +1,283 @@
-[English](README.md) | **Español**
+<p align="center">
+  <img src="assets/branding/hero-evoker-bw.png" alt="Evoker Shell — Shell de escritorio TUI nativo en Rust para Wayland y Niri" width="100%">
+</p>
 
-<div align="center">
+<h1 align="center">Evoker Shell</h1>
 
-<img src="assets/branding/banner-evoker-gh.jpeg" alt="Banner de Evoker Shell" width="100%">
+<p align="center">
+  <strong>Shell de escritorio Wayland nativo en Rust para <a href="https://github.com/YaLTeR/niri">Niri</a> — estética TUI nítida, paletas adaptativas WCAG AA y ~19 MiB en reposo.</strong>
+</p>
 
-<br>
+<p align="center">
+  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/release-v0.3.0-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.3.0"></a>
+  <img src="https://img.shields.io/badge/binario-8.31%20MiB%20(8.71%20MB)-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="Binario 8.31 MiB">
+  <img src="https://img.shields.io/badge/RSS%20reposo-19.0%20MiB-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="RSS reposo 19.0 MiB">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-GPL--3.0--only-8A8A8A?style=flat-square&labelColor=0A0A0A" alt="Licencia GPL-3.0-only"></a>
+</p>
 
-<img src="assets/branding/evoker-icon.jpeg" alt="Icono de Evoker Shell" width="96">
+<p align="center">
+  <a href="README.md">English</a> · <strong>Español</strong> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.0">Descargar v0.3.0</a> · <a href="config/config.example.toml">Referencia de configuración</a>
+</p>
 
-# Evoker Shell
-
-Shell de escritorio Wayland ligera, autocontenida y de estética TUI para [Niri](https://github.com/YaLTeR/niri), escrita en Rust puro.
-
-![Rust](https://img.shields.io/badge/Rust-2024_edition-orange?style=flat-square)
-![Wayland / Niri](https://img.shields.io/badge/Wayland-Niri-blue?style=flat-square)
-![Licencia: GPL-3.0](https://img.shields.io/badge/Licencia-GPL--3.0-green?style=flat-square)
-![Release](https://img.shields.io/badge/release-v0.3.0-informational?style=flat-square)
-![Binario](https://img.shields.io/badge/binario-8.31_MiB_(8.71_MB)-brightgreen?style=flat-square)
-![RSS en reposo](https://img.shields.io/badge/RSS_reposo-19.0_MiB-brightgreen?style=flat-square)
-
-</div>
-
-<div align="center">
-
-https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
-
-</div>
+<p align="center">
+  https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
+</p>
 
 ---
 
-## Lo principal
+## Aspectos destacados
 
-- **Un solo binario de `8.71 MB` (`8.31 MiB`), `19.0 MiB` RSS en reposo (techo `<= 70 MiB`).** Canvas BGRA nativo (sin `tiny-skia`, sin `chrono`, sin webview, sin Electron ni QML): barras, lanzador (`APPS` con Flatpak y `$XDG_DATA_DIRS`, `ASCII`, `CLIP`), galería con filtros y vista previa en vivo, notificaciones, OSD, bandeja, panel rápido, MPRIS y letras sincronizadas, calendario y clima, 11 widgets arrastrables (incluyendo `AI` multiproveedor y `Lyrics`), gestores de monitores y atajos de Niri, grabación de pantalla y panel de ajustes GUI rediseñado de 8 pestañas.
-- **Barras modulares, estilos persistentes y zonas libres.** 8 layouts (`edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail`, `custom`), estilos `modern`/`classic` con presets guardados automáticamente por layout (`bars.layout_presets`), colocación libre de módulos en zonas (`LEFT / CENTER / RIGHT` en barras horizontales o `TOP / CENTER / BOTTOM` en rails laterales) con reordenamiento en vivo, 11 módulos configurables (incluyendo `pinned_apps`), opacidad real SHM opt-in y blur gestionado en Niri (`[effects]` -> `niri-effects.kdl`).
-- **Panel de Ajustes rediseñado (`evoker:settings`).** Sidebar vertical `1–8` + panel derecho scrolleable, selectores bidireccionales `< valor >` (clic izquierdo/derecho y teclado `Izquierda`/`Derecha`), atenuación según layout activo y línea fija de ayuda contextual en 12 idiomas.
-- **Perfiles / Temas guardados (`8: PROFILES` y `evoker profile`).** Guarda, aplica, actualiza, elimina, exporta (`.toml` o `.evoker-rice.tar.gz` con `--with-wallpaper` opcional) e importa rices visuales directamente desde `8: PROFILES` o la CLI. Sanitización garantizada por tipo en Rust (`[ai]` `api_key`, coordenadas de `[weather]`, `[capture]`, `[lyrics]`, `[idle]`, `[system]` y rutas personales nunca se exportan y siempre se preservan al aplicar) con escritura atómica `0600`.
-- **Galería y live wallpapers inteligentes.** Filtros por tipo (`ALL / IMAGES / GIFS / LIVE / ★ FAV`, atajos `Tab` / `1–5`), favoritos persistidos (`F` / `[ ★ ]`), vista previa en vivo *latest-wins* con preview provisional instantáneo desde miniatura, pausa por oclusión por monitor en Niri (`never` / `maximized_or_fullscreen` / `any_window`), congelado del último fotograma (`SIGSTOP`/`SIGCONT`) en `power-saver`, batería baja (`<= 20%`), DPMS/bloqueo o inactividad (`ext-idle-notify-v1`) con histéresis de `1.5 s`, más backend GPU zero-copy opcional `mpvpaper` (`wallpaper.live_backend`) junto al fallback `ffmpeg` de 1 hilo.
-- **Widgets, música y endurecimiento de seguridad.** Drag fluido vía `zwp_relative_pointer_v1` (subpíxel `f64`, acotado a los 4 bordes de barras/rails), portada cuadrada `48×48` (`aspect-fill`) en `[ MUSIC ]` (`CoverArtLru` `8` entradas / `2 MiB`) + mini widget `[ LYRICS ]`, perfil `PaletteProfile::Neon` + acento WCAG AA (`palette.accent`) + `accent_border` unificado, permisos `0600` en `config.toml`/`state.toml`/perfiles (CWE-732 / `GHSA-f93p-68gg-g6w5`), `evoker update` endurecido, `i18n` completo en 12 idiomas, bloqueo nativo `ext-session-lock-v1` + PAM y 11 temas aislados opt-in en Rust puro (sin tocar `foot/inir-colors.ini` ni iNiR/Noctalia).
+- **Shell de escritorio core 100 % en Rust (sin QML, sin Electron, sin webviews):** todo el shell Wayland renderiza directamente sobre memoria compartida BGRA en un único binario de `8.31 MiB` (`8.71 MB`). *(Nota: el tema opcional de inicio de sesión SDDM en `scripts/install-sddm.sh` se implementa por separado con QtQuick fuera del shell de escritorio.)*
+- **8 layouts de barra y zonas libres de módulos:** alterna entre `edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail` y `custom` en estilos `classic` o `modern`, ubicando cualquiera de los 10 módulos en `left` / `center` / `right` (o `top` / `center` / `bottom` en barras laterales), con presets guardados automáticamente por layout.
+- **Paletas adaptativas WCAG AA y perfiles visuales (`Rice Profiles`):** extrae paletas oscuras, claras, vívidas, amplias, neón o monocromas desde tu fondo de pantalla con contraste garantizado. Guarda, aplica y comparte configuraciones desde `8: PROFILES` o `evoker profile` (`.toml` / `.evoker-rice.tar.gz`) sin exportar nunca claves API ni rutas personales.
+- **Suite de escritorio completa en un solo daemon:** galería interactiva de fondos (`ALL / IMAGES / GIFS / LIVE / ★ FAV`), lanzador de apps/ASCII/portapapeles, Quick Panel (Wi-Fi, Bluetooth, DND, Caffeine, Night Light, perfiles de energía), OSD, calendario + clima, reproductor MPRIS + letras sincronizadas `.lrc`, pantalla de bloqueo PAM, capturas/grabación, gestores de monitores/atajos y 11 widgets arrastrables de escritorio.
+- **12 idiomas integrados:** detección automática del idioma del sistema en `es`, `en`, `pt`, `fr`, `de`, `it`, `ru`, `pl`, `nl`, `tr`, `ja` y `zh`.
+- **11 integraciones de temas opt-in reversibles:** sincroniza la paleta viva con Fastfetch, Neovim/LazyVim, rmpc, Lazygit, Yazi, btop, Foot/Kitty/Alacritty, GTK 3/4, Vesktop/Spicetify, Obsidian y navegadores Gecko/Chromium/Brave — todas desactivadas por defecto y con respaldo automático de una sola vez.
 
-## Inicio rápido (compilar desde `main`)
+---
 
-```sh
-git clone https://github.com/Imperiumjervi/evoker-shell
-cd evoker-shell
-cargo build --release -p evoker
-sh scripts/install.sh --skip-build
-```
+## Galería visual
 
-O con Fish (incluye adaptador para `niri-shell-switcher`):
-
-```fish
-git clone https://github.com/Imperiumjervi/evoker-shell
-cd evoker-shell
-cargo build --release -p evoker
-./scripts/install.fish --skip-build
-```
-
-Luego añade los atajos desde [`config/niri-binds.example.kdl`](config/niri-binds.example.kdl). Revisa antes los [Requisitos](#instalación).
-
-## Perfiles / Temas guardados (Rices)
-
-Evoker separa la **estética visual** (tipografía, animaciones, paleta/acento/snapshot, barras y presets, `[effects]` opacidad/blur, widgets habilitados) de los **datos privados del equipo** (`[ai]` API keys, coordenadas de `[weather]`, rutas locales, `[idle]`, `[system]`).
-
-```fish
-evoker profile list
-evoker profile save neon-glass --author "tu" --desc "Barra flotante neón + blur"
-evoker profile apply neon-glass
-evoker profile export neon-glass ./neon-glass.evoker-rice.tar.gz --with-wallpaper
-evoker profile import ./neon-glass.evoker-rice.tar.gz --apply
-evoker profile delete neon-glass
-```
-
-- **Cero fuga de secretos:** `RiceProfile` no puede serializar `api_key` ni secciones privadas; nunca se empaqueta `config.toml` crudo.
-- **Importación endurecida:** valida slugs (`[a-zA-Z0-9_-]`), cota de tamaño (`256 KiB` TOML / `32 MiB` archivo), `tar --no-same-owner --no-same-permissions`, y bloquea symlinks, archivos especiales y path traversal antes de instalar (`0600`).
-- **Aplicación segura:** crea respaldo privado `0600` en `~/.config/evoker/backups/`, valida con `Config::validate()`, guarda `config.toml` atómicamente (`0600`), sincroniza `niri-effects.kdl` y recarga el daemon en vivo.
-- **Interfaz GUI:** guarda, aplica en vivo, actualiza, exporta (`~/.config/evoker/exports/<slug>.evoker-rice.tar.gz`) o elimina perfiles directamente desde `evoker:settings` -> `8: PROFILES`.
-
-## Componentes
-
-### Estilos de barra (`v0.3.0`)
+### Layouts y estilos de barra (Monocromo)
 
 <table>
-<tr>
-<td align="center"><img src="assets/preview/v0.3/bar-floating-modern.jpg" width="430"><br><sub><b>Barra flotante — Modern</b></sub></td>
-<td align="center"><img src="assets/preview/v0.3/bar-edge-modern.jpg" width="430"><br><sub><b>Barra edge — Modern</b></sub></td>
-</tr>
-<tr>
-<td align="center"><img src="assets/preview/v0.3/bar-left-rail.jpg" width="430"><br><sub><b>Rail lateral izquierdo</b></sub></td>
-<td align="center"><img src="assets/preview/v0.3/bar-compact-classic.jpg" width="430"><br><sub><b>Barra compacta — Classic</b></sub></td>
-</tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/bar-floating.jpg" alt="Barra floating modern">
+      <p align="center"><sub><strong>Floating · Modern</strong></sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/bar-edge.jpg" alt="Barra edge modern">
+      <p align="center"><sub><strong>Edge · Modern</strong></sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/bar-left-rail.jpg" alt="Barra lateral izquierda">
+      <p align="center"><sub><strong>Left Rail · Vertical compacto</strong></sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/bar-compact.jpg" alt="Barra compacta clásica">
+      <p align="center"><sub><strong>Compact · Classic con celdas</strong></sub></p>
+    </td>
+  </tr>
 </table>
 
-### Ajustes v0.3, Zonas libres y Perfiles
+### Ajustes v0.3, zonas libres y perfiles
 
 <table>
-<tr>
-<td align="center"><img src="assets/preview/v0.3/settings-sidebar-v03.jpg" width="430"><br><sub><b>Panel de Ajustes — Sidebar vertical (1–8) y selectores bidireccionales</b></sub></td>
-<td align="center"><img src="assets/preview/v0.3/settings-bars-zones.jpg" width="430"><br><sub><b>2: BARS — Zonas libres (LEFT / CENTER / RIGHT) y presets</b></sub></td>
-</tr>
-<tr>
-<td colspan="2" align="center"><img src="assets/preview/v0.3/settings-profiles.jpg" width="430"><br><sub><b>8: PROFILES — Guardar, aplicar, exportar y eliminar rices sanitizados</b></sub></td>
-</tr>
+  <tr>
+    <td width="33.3%">
+      <img src="assets/preview/v0.3/bw/settings-1-general.jpg" alt="Ajustes 1: GENERAL">
+      <p align="center"><sub><strong>1: GENERAL</strong> (Barra lateral 1–8)</sub></p>
+    </td>
+    <td width="33.3%">
+      <img src="assets/preview/v0.3/bw/settings-2-bars.jpg" alt="Ajustes 2: BARS">
+      <p align="center"><sub><strong>2: BARS</strong> (Zonas libres y presets)</sub></p>
+    </td>
+    <td width="33.3%">
+      <img src="assets/preview/v0.3/bw/settings-8-profiles.jpg" alt="Ajustes 8: PROFILES">
+      <p align="center"><sub><strong>8: PROFILES</strong> (Guardar / Exportar / Aplicar)</sub></p>
+    </td>
+  </tr>
 </table>
 
-### Galería (filtros + favoritos) y Widgets (`[ MUSIC ]` + `[ LYRICS ]`)
+### Galería de fondos y widgets de escritorio
 
 <table>
-<tr>
-<td align="center"><img src="assets/preview/v0.3/gallery-filters-favs.jpg" width="430"><br><sub><b>Galería de wallpapers — Filtros por tipo y ★ favoritos</b></sub></td>
-<td align="center"><img src="assets/preview/v0.3/widgets-music-lyrics.jpg" width="430"><br><sub><b>Widgets <code>[ MUSIC ]</code> (carátula 48×48) + <code>[ LYRICS ]</code></b></sub></td>
-</tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/gallery-filters.jpg" alt="Galería con filtros y favoritos">
+      <p align="center"><sub><strong>Galería de fondos</strong> (<code>ALL / IMAGES / GIFS / LIVE / ★ FAV</code>)</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/widgets-music-lyrics.jpg" alt="Widgets de música y letras">
+      <p align="center"><sub><strong>Widgets de escritorio</strong> (<code>[ MUSIC ]</code> 48×48 + <code>[ LYRICS ]</code> sincronizadas)</sub></p>
+    </td>
+  </tr>
 </table>
 
-### Escritorio y Vista General
+### Lanzador, menú de energía y consumo real
 
 <table>
-<tr>
-<td align="center"><img src="assets/preview/desktop/desktop-preview.png" width="280"><br><sub><b>Escritorio completo (modo oscuro)</b></sub></td>
-<td align="center"><img src="assets/preview/desktop/preview-light-mode.png" width="280"><br><sub><b>Modo claro adaptativo</b></sub></td>
-<td align="center"><img src="assets/preview/desktop/overview-wallpaper.png" width="280"><br><sub><b>Overview de Niri y fondo</b></sub></td>
-</tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/launcher-apps.jpg" alt="Lanzador pestaña APPS">
+      <p align="center"><sub><strong>Lanzador · APPS</strong></sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/launcher-clip.jpg" alt="Lanzador pestaña ASCII">
+      <p align="center"><sub><strong>Lanzador · ASCII / CLIP</strong></sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/power-menu.jpg" alt="Menú de energía y sesión">
+      <p align="center"><sub><strong>Menú de energía y sesión</strong></sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/bw/metrics-btop-v03.jpg" alt="btop mostrando memoria en reposo de evoker">
+      <p align="center"><sub><strong>Consumo en vivo (<code>btop</code>)</strong> — reposo limpio tras inicio (<code>23M</code> junto a Niri)</sub></p>
+    </td>
+  </tr>
 </table>
 
-### Lanzador, Galería, Ajustes y Energía
+### Paletas adaptativas (extracción automática de color)
 
 <table>
-<tr>
-<td align="center"><img src="assets/preview/components/launcher-apps.png" width="280"><br><sub><b>Lanzador — APPS</b></sub></td>
-<td align="center"><img src="assets/preview/components/launcher-ascii.png" width="280"><br><sub><b>Lanzador — Emoticones ASCII</b></sub></td>
-<td align="center"><img src="assets/preview/components/launcher-clipboard.png" width="280"><br><sub><b>Lanzador — Portapapeles</b></sub></td>
-</tr>
-<tr>
-<td align="center"><img src="assets/preview/components/wallpaper-gallery.png" width="280"><br><sub><b>Galería (filtros, ★ favoritos y vista previa en vivo)</b></sub></td>
-<td align="center"><img src="assets/preview/components/settings-gui.png" width="280"><br><sub><b>Panel de ajustes GUI (8 pestañas, sidebar 1–8, 12 idiomas)</b></sub></td>
-<td align="center"><img src="assets/preview/components/power-menu.png" width="280"><br><sub><b>Menú de energía y sesión</b></sub></td>
-</tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/palettes/palette-1.jpg" alt="Paleta adaptada azul eléctrico">
+      <p align="center"><sub><strong>Azul eléctrico · Oscuro vívido</strong></sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/palettes/palette-2.jpg" alt="Paleta adaptada rojo carmesí">
+      <p align="center"><sub><strong>Rojo carmesí · Oscuro vívido</strong></sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/palettes/palette-3.jpg" alt="Paleta adaptada cian esmeralda">
+      <p align="center"><sub><strong>Cian y esmeralda · Oscuro vívido</strong></sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/palettes/palette-4.jpg" alt="Paleta adaptada ámbar modo claro">
+      <p align="center"><sub><strong>Ámbar cálido · Modo claro</strong></sub></p>
+    </td>
+  </tr>
 </table>
 
-### Popups, Notificaciones y OSD
+---
 
-<table>
-<tr>
-<td align="center"><img src="assets/preview/components/quick-panel.png" width="280"><br><sub><b>Panel rápido</b></sub></td>
-<td align="center"><img src="assets/preview/components/calendar-weather.png" width="280"><br><sub><b>Calendario y clima</b></sub></td>
-<td align="center"><img src="assets/preview/components/now-playing-popup.png" width="280"><br><sub><b>Reproducción actual (MPRIS)</b></sub></td>
-</tr>
-<tr>
-<td align="center"><img src="assets/preview/components/audio-brightness-popup.png" width="280"><br><sub><b>Control de audio y brillo</b></sub></td>
-<td align="center"><img src="assets/preview/components/power-profiles-popup.png" width="280"><br><sub><b>Perfiles de energía</b></sub></td>
-<td align="center"><img src="assets/preview/components/notifications.png" width="280"><br><sub><b>Notificaciones TUI</b></sub></td>
-</tr>
-<tr>
-<td align="center"><img src="assets/preview/components/osd-volume.png" width="280"><br><sub><b>OSD — Volumen</b></sub></td>
-<td align="center"><img src="assets/preview/components/osd-brightness.png" width="280"><br><sub><b>OSD — Brillo</b></sub></td>
-<td align="center"><img src="assets/preview/components/osd-power-profile.png" width="280"><br><sub><b>OSD — Perfil de energía</b></sub></td>
-</tr>
-</table>
+## Ingeniería y rendimiento
 
-### Widgets TUI de Escritorio
+- **Hardware y entorno exacto medido:**
+  - **SO / Kernel:** `CachyOS` (`Linux 7.4.0-6-cachyos`)
+  - **CPU:** `Intel(R) N100` (4 núcleos)
+  - **Compositor / Monitor:** `niri 26.04 (v26.04-modified)` · 1 salida `eDP-1` (`1366×768@60.004Hz`, escala `1.0`)
+  - **Compilador:** `rustc 1.101.0` (`opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`)
+  - **Módulos activos durante [`scripts/measure-rss.sh`](scripts/measure-rss.sh):** sesión Niri anidada con barras por defecto `edge` + `classic` (`workspaces`, `apps`, `clock`, `battery`, `tray`, `power_profile`, `power`, `launcher`, `metrics`, `volume`), `metrics_mode = "off"`, `widgets.enabled = []`, opacidad 100 % (sin blur).
 
-<table>
-<tr>
-<td align="center"><img src="assets/preview/widgets/widget-pomodoro.png" width="320"><br><sub><b>Pomodoro</b></sub></td>
-<td align="center"><img src="assets/preview/widgets/widget-notes.png" width="320"><br><sub><b>Notas / Tareas</b></sub></td>
-</tr>
-<tr>
-<td align="center"><img src="assets/preview/widgets/widget-ping.png" width="320"><br><sub><b>Ping / Latencia</b></sub></td>
-<td align="center"><img src="assets/preview/widgets/widget-now-playing.png" width="320"><br><sub><b>Widget <code>[ MUSIC ]</code> (carátula 48×48) + <code>[ LYRICS ]</code></b></sub></td>
-</tr>
-</table>
+| Métrica | Resultado medido (`Intel N100`) | Cómo reproducirlo |
+|---|---|---|
+| **Tamaño del binario release** | **`8.31 MiB`** (`8.71 MB` / `8,710,584 B`) | `cargo build --release -p evoker` |
+| **Reposo 60 s (`evoker daemon`)** | **`19.0 MiB` RSS / `11.9 MiB` PSS** (`0 kB` delta estable, `5` vol / `0` invol ctx switches) | `sh scripts/measure-rss.sh` |
+| **Pico en galería (preview + thumbs)** | **`38.7 MiB` RSS / `29.9 MiB` PSS** | `sh scripts/measure-rss.sh` |
+| **Post-galería (10 s tras cerrar)** | **`27.7 MiB` RSS / `20.1 MiB` PSS** | `sh scripts/measure-rss.sh` |
 
-<sub>11 widgets arrastrables (`pomodoro`, `notes`, `ping`, `now_playing`, `lyrics`, `clock`, `system`, `weather`, `calendar`, `clipboard`, `ai`), ajustados dentro de las barras y persistentes entre reinicios.</sub>
+> **CI vs. hardware real:** el CI de GitHub Actions verifica presupuestos internos mediante tests unitarios deterministas y valida la sintaxis de [`scripts/measure-rss.sh`](scripts/measure-rss.sh) con `sh -n` y `shellcheck`. Las cifras de RSS/PSS reales anteriores se miden en hardware real dentro de una sesión Niri activa.
 
-### Temas Opcionales y Aislados para Apps
+### Live Wallpapers: reproducción activa vs. pausa inteligente
 
-<table>
-<tr>
-<td align="center"><img src="assets/preview/themes/theme-kitty-fish.png" width="280"><br><sub><b>Terminal Kitty y prompt Fish</b></sub></td>
-<td align="center"><img src="assets/preview/themes/theme-spicetify.png" width="280"><br><sub><b>Spicetify (EvokerTUI)</b></sub></td>
-<td align="center"><img src="assets/preview/themes/theme-vesktop.png" width="280"><br><sub><b>Vesktop (CSS dinámico)</b></sub></td>
-</tr>
-</table>
+- **Reproducción activa (muestra real de 10 s en `Intel N100`, `assets/preview/v0.3/demo-v0.3.mp4` `1366×768` H.264, `live_fps = 15`, `live_scale_pct = 75`, `live_backend = "builtin"`):**
+  - Daemon `evoker`: **`1.1 %` CPU**, **`70.9 MiB` RSS** (incluye el ring SHM doble activo).
+  - Proceso hijo `ffmpeg` (decodificación a 1 hilo): **`18.1–24.7 %` CPU** (media **`21.3 %`**), **`107.9–110.4 MiB` RSS**.
+  - Backend opcional `mpvpaper`: preferido automáticamente si `mpvpaper` está en `PATH` (`live_backend = "auto"`), delegando la reproducción a un **proceso aparte fuera del RSS de `evoker`**. *(No instalado en el equipo de pruebas, por lo que no se publican cifras de `mpvpaper`.)*
+- **Comportamiento pausado (`SIGSTOP`):** congela el proceso hijo a **`0 %` CPU** cuando una ventana cubre el monitor (`live_pause_mode = "maximized_or_fullscreen"` o `"any_window"`), se bloquea la sesión, se apaga la pantalla (DPMS), hay `60 s` de inactividad o la batería baja a `<= 20 %`.
 
-## Uso de recursos y benchmarks
-
-Perfil release: `opt-level = "s"`, `lto = "fat"`, `strip = "symbols"`, `panic = "abort"`.
-
-| Escenario / Métrica | Valor medido | Notas |
-| --- | --- | --- |
-| Binario release (`target/release/evoker`) | **`8.71 MB` (`8.31 MiB`)** | Techo estricto `< 10 MB` (`8,710,584 B`, renderer BGRA nativo sin `tiny-skia`, sin `zbus/object-manager`) |
-| Reposo estable (60 s, Intel N100) | **`19.0 MiB` RSS / `11.9 MiB` PSS** | `IDLE_STEADY_DELTA = 0 kB`, `5` context switches voluntarios / `0` no voluntarios; verificado con `scripts/measure-rss.sh` (`PASS`) |
-| Pico galería abierta (`evoker:gallery` activa) | **`38.7 MiB` RSS / `29.9 MiB` PSS** | `GalleryPreviewLru` `2` entradas / `12 MiB`, `thumbs <= 6 MiB` |
-| Post-galería (10 s tras cerrar) | **`27.7 MiB` RSS / `20.1 MiB` PSS** | Buffers de workers y `SlotPool` liberados/compactados; verificado bajo el techo estricto **`<= 70 MiB` RSS / `<= 60 MiB` PSS** (`scripts/measure-rss.sh`) |
-| Live wallpaper (`mpvpaper` vs `ffmpeg` 1 hilo) | **`0 %` CPU congelado (`SIGSTOP`)** | `mpvpaper` recomendado por reproducción GPU zero-copy; `ffmpeg` integrado limitado a 1 hilo (`-threads 1 -filter_threads 1`) con histéresis de `1.5 s`; VAAPI readback midió `+62%` CPU frente a SW (`0.709 s` vs `0.473 s` en 60 frames), por lo que permanece desactivado por defecto |
-| Widgets musicales (`[ MUSIC ]` + `[ LYRICS ]`) | **`<= 2 MiB` `CoverArtLru` (`8` entradas)** | Carátula cuadrada `48×48` (`aspect-fill`) + temporizador único one-shot `.lrc` (`0` timers ociosos) |
-| Gates CI de calidad, seguridad y presupuesto | **`0` archivos `.rs` > 800 L · doble `clippy -D warnings`** | Permisos `0600` en config/estado/perfiles (CWE-732 / `GHSA-f93p-68gg-g6w5`), aserciones deterministas `<= 70 MiB` en CI y verificación real en Niri vía `sh scripts/measure-rss.sh` (`PASS`) |
-
-<table>
-<tr>
-<td align="center"><img src="assets/preview/metrics/btop-footprint.png" width="430"><br><sub><b>Consumo en vivo de `evoker` en `btop`</b></sub></td>
-<td align="center"><img src="assets/preview/metrics/post-reboot-metrics.png" width="430"><br><sub><b>Métricas limpias tras reinicio</b></sub></td>
-</tr>
-</table>
+---
 
 ## Instalación
 
-<details>
-<summary><b>Requisitos y paquetes por distribución</b></summary>
+### 1. Release estable (`v0.3.0` — Recomendado)
 
-- **Compilación:** Rust (`edition = "2024"`), `pkg-config`, cabeceras PAM, cabeceras `libxkbcommon`, cabeceras `libpulse` (opcional, ver abajo).
-- **Obligatorios en ejecución:** `niri` y `JetBrains Mono` (respaldos fijos multi-distro automáticos a `JetBrainsMonoNL`, Nerd Font o `DejaVu Sans Mono` sin escaneo global de fuentes). `fish` solo hace falta para `install.fish` y el adaptador de `niri-shell-switcher`.
-- **Opcionales (el módulo se oculta limpio si faltan):** `pipewire-pulse` / `wpctl` / `pactl`, `brightnessctl`, `networkmanager`, `bluez`, `power-profiles-daemon`, `upower`, `wf-recorder`, `mpvpaper` (backend GPU zero-copy recomendado para live wallpapers), `ffmpeg` (fallback integrado de live wallpapers, miniaturas de video y remux `.mkv`), `tar` (paquetes `.evoker-rice.tar.gz`), `swayidle`, `btop`.
+Descarga el binario precompilado y verifica su firma SHA-256 (`fish`):
 
-| Distribución | Estado | Paquetes de compilación |
-| --- | --- | --- |
-| Arch Linux / CachyOS | Verificada | `rust pkgconf pam libpulse libxkbcommon ttf-jetbrains-mono` |
-| Gentoo | Compatible (POSIX `sh`) | `dev-lang/rust sys-libs/pam media-libs/libpulse x11-libs/libxkbcommon virtual/pkgconfig media-fonts/jetbrains-mono` |
-| Fedora 41+ | Compatible | `rust cargo pkgconf-pkg-config pam-devel pulseaudio-libs-devel libxkbcommon-devel jetbrains-mono-fonts` |
-| Debian / Ubuntu 24.04+ | Compatible | `rustc cargo pkg-config libpam0g-dev libpulse-dev libxkbcommon-dev fonts-jetbrains-mono` |
-| openSUSE Tumbleweed | Compatible | `rust cargo pkgconf pam-devel libpulse-devel libxkbcommon-devel jetbrains-mono-fonts` |
-
-Sin PulseAudio: `cargo build --release -p evoker --no-default-features`.
-
-</details>
-
-### Instalador POSIX (sin depender de `fish`)
-
-Funciona en Arch/CachyOS, Gentoo, Fedora, Debian/Ubuntu y Void. A nivel de usuario, sin `sudo`.
-
-```sh
-sh scripts/install.sh                     # compila, pregunta por temas opcionales e instala en ~/.local/bin/evoker
-sh scripts/install.sh --skip-build        # instala un target/release/evoker ya compilado
-sh scripts/install.sh --prefix DIR        # prefijo personalizado
-sh scripts/install.sh --with-app-themes   # instala temas aislados sin pregunta interactiva
-sh scripts/install.sh --no-app-themes     # omite los hooks de tematización
-sh scripts/install.sh --with-sddm         # instala además el tema SDDM de Evoker (pide sudo)
-sh scripts/install.sh --uninstall         # restaura temas respaldados, borra binario y hooks, conserva config.toml
+```fish
+set -l tag v0.3.0
+set -l base "https://github.com/Imperiumjervi/evoker-shell/releases/download/$tag"
+mkdir -p /tmp/evoker-install; and cd /tmp/evoker-install
+curl -fsSLO "$base/evoker-$tag-linux-x86_64.tar.gz"
+curl -fsSLO "$base/SHA256SUMS.txt"
+sha256sum -c --ignore-missing SHA256SUMS.txt
+tar -xzf "evoker-$tag-linux-x86_64.tar.gz"
+install -Dm755 evoker "$HOME/.local/bin/evoker"
+evoker --version
 ```
 
-### Tema SDDM (pantalla de inicio sincronizada con la paleta de Evoker)
+### 2. Compilar desde código fuente
 
-Tema TUI 100 % opaco ([`sddm/evoker/`](sddm/README.md)) adaptado directamente de la pantalla de bloqueo de Evoker (`QtQuick` puro, compatible con SDDM Qt6/Qt5). Al instalarlo crea `/usr/share/sddm/themes/evoker/theme.conf.user` con permisos del usuario para que cada cambio de wallpaper actualice los colores de SDDM automáticamente sin `sudo`.
+> **Nota:** usa el tag `v0.3.0` para la release estable exacta; `main` incluye cambios de desarrollo posteriores a la release.
 
-<p align="center"><img src="sddm/evoker/preview.png" alt="Evoker SDDM" width="520"></p>
-
-```sh
-sh scripts/install-sddm.sh                  # instala el tema, lo activa en /etc/sddm.conf.d/10-evoker.conf y sincroniza paleta
-sh scripts/install-sddm.sh --enable-service # instala y además habilita sddm.service como gestor de inicio (systemd)
-sh scripts/install-sddm.sh --preview        # vista previa interactiva (sddm-greeter-qt6 o qml6) con tu paleta actual
-sh scripts/install-sddm.sh --sync-only      # sincroniza manualmente la paleta activa (sin sudo)
-sh scripts/install-sddm.sh --test           # ejecuta pruebas automatizadas QtTest en modo offscreen
-sh scripts/install-sddm.sh --uninstall      # elimina /etc/sddm.conf.d/10-evoker.conf y /usr/share/sddm/themes/evoker
+```fish
+git clone https://github.com/Imperiumjervi/evoker-shell.git
+cd evoker-shell
+git checkout v0.3.0   # omite esta línea para compilar main en desarrollo
+sh scripts/install.sh --install-deps --setup-niri
 ```
 
-### Instalador en Fish
-
-`./scripts/install.fish [--skip-build] [--no-switcher] [--with-app-themes | --no-app-themes]` y `./scripts/uninstall.fish [--purge-config] [--dry-run]` (guiado por manifiesto; también instala el adaptador de `niri-shell-switcher` si lo detecta).
-
-**Configuración:** `~/.config/evoker/config.toml` (`0600`, [plantilla](config/config.example.toml)), `~/.config/evoker/profiles/*.toml` (`0600`) y `~/.config/evoker/swayidle.conf` ([plantilla](config/swayidle-evoker.example)).
-
-## CLI / IPC
-
-Controla el daemon activo con `evoker ctl <comando>`, gestiona rices con `evoker profile <subcomando>`, o usa los asistentes de mantenimiento (`evoker restart`, `evoker update`, `evoker fixer`). Los atajos de ejemplo están en [`config/niri-binds.example.kdl`](config/niri-binds.example.kdl).
-
-<details>
-<summary><b>Referencia completa de comandos</b></summary>
-
-| Comando | Descripción |
-| --- | --- |
-| `evoker --version` / `-V` | Imprime la versión del binario |
-| `evoker profile list\|save\|apply\|export\|import\|delete` | Gestiona, empaqueta (`.evoker-rice.tar.gz`) e importa perfiles visuales seguros |
-| `evoker restart [--force]` / `update [--check]` / `fixer [--json]` | Reinicio limpio, actualizador verificado de GitHub Releases y diagnóstico |
-| `evoker ctl status \| ping \| reload \| quit` | Estado JSON del daemon, ping, recarga de config y cierre limpio |
-| `evoker ctl launcher toggle [apps\|ascii\|clip]` | Alterna el lanzador en una pestaña (`launcher close` para cerrar) |
-| `evoker ctl gallery toggle` | Alterna la galería de wallpapers (vista previa en vivo + caché LRU) |
-| `evoker ctl wallpaper set <ruta>` | Aplica wallpaper estático o animado y recalcula la paleta adaptativa |
-| `evoker ctl palette [auto\|dark\|light\|toggle\|refresh]` | Cambia el esquema claro/oscuro/auto o recalcula la paleta |
-| `evoker ctl bar toggle [top\|bottom]` | Alterna barra superior, inferior o ambas |
-| `evoker ctl settings toggle` | Alterna el panel de ajustes GUI de 8 pestañas (`1–8`) |
-| `evoker ctl widget toggle <tipo>` | Alterna cualquiera de los 11 widgets (`pomodoro`, `notes`, `ping`, `now_playing`, `lyrics`, `clock`, `system`, `weather`, `calendar`, `clipboard`, `ai`) |
-| `evoker ctl quick toggle` | Alterna el Panel Rápido (`dnd`, `caffeine`, `wifi`, `bluetooth` aceptan `on\|off\|toggle\|status`) |
-| `evoker ctl calendar toggle` / `weather refresh` | Alterna calendario/clima o fuerza actualización del clima |
-| `evoker ctl media [toggle\|play-pause\|next\|prev]` | Alterna Now Playing o controla MPRIS (`lyrics toggle` para letras) |
-| `evoker ctl audio toggle` / `metrics toggle` | Alterna popup de Audio/Brillo o de Métricas |
-| `evoker ctl power toggle` / `power-profile toggle` | Alterna menú de Energía o rota el perfil de energía |
-| `evoker ctl cap [ui\|screen\|window]` | Toma captura de pantalla vía Niri |
-| `evoker ctl rec [toggle\|start\|stop\|status]` | Controla grabación de pantalla con `wf-recorder` |
-| `evoker ctl lock` | Bloquea la sesión con `ext-session-lock-v1` + PAM nativo |
-
-</details>
-
-## Licencia
-
-GPL-3.0-only. Consulta [`LICENSE`](LICENSE).
+Para desinstalar limpiamente a nivel de usuario:
+- Primero desactiva las apps tematizadas activas desde `evoker ctl apps` → **`DISABLE ALL`** para restaurar todos los respaldos.
+- Luego ejecuta `fish scripts/uninstall.fish` (añade `--purge-config` para borrar también `~/.config/evoker/`) o `sh scripts/uninstall.sh`.
 
 ---
 
-## Créditos y derechos de autor
+## Compatibilidad, temas de apps y privacidad
 
-- **Wallpapers.** Las capturas y el video de demostración muestran wallpapers de terceros, algunos procedentes de Wallhaven y Moe Walls e instalados mediante [iNiR-Walls](https://github.com/snowarch/iNiR-Walls). Evoker Shell no incluye ni redistribuye ningún wallpaper. Todo el arte pertenece a sus respectivos autores; si eres autor y deseas retirar alguna imagen de las vistas previas, abre un issue.
-- **Música.** El video de demostración incluye *"Luminestorm"* de **まんぼう二等兵** ([OpenTracks](https://opentracks.com/bgm/detail/24170), BGM libre de derechos).
-- **Tipografía.** [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL OFL 1.1), no incluida en el binario.
-- **Nombre.** "Evoker" es una referencia a *Persona 3*. Proyecto independiente hecho por fans, sin afiliación ni respaldo de Atlus o SEGA.
-- **Seguridad.** Gracias a [@amdelulu](https://github.com/amdelulu) por reportar responsablemente `GHSA-f93p-68gg-g6w5` (CWE-732, permisos `0600` en `config.toml` / estado / perfiles).
-- **Construido con** [Niri](https://github.com/YaLTeR/niri), `smithay-client-toolkit`, `cosmic-text`, `calloop` y `zbus`.
+<details>
+<summary><strong>Compatibilidad y requisitos (Distros, Rust MSRV, PAM, protocolos Wayland y dependencias)</strong></summary>
+
+- **Distribuciones:**
+  - **Probado en hardware real:** Arch Linux / CachyOS (`pacman`).
+  - **Soportado por `scripts/install.sh --install-deps`:** Arch/CachyOS (`pacman`), Gentoo (`emerge`), Fedora (`dnf`), Debian/Ubuntu (`apt-get`) y **Void Linux** (`xbps-install`).
+- **Rust MSRV:** `1.85.0` (requerido por `edition = "2024"`).
+- **Dependencias de compilación:** `pkg-config`/`pkgconf`, cabeceras de `libpam`, `libwayland` y `libxkbcommon`, y cabeceras de `libpulse` (opcional si se compila con `--no-default-features`).
+- **Requisitos de ejecución:** compositor `niri` (`NIRI_SOCKET`), `libpam` (`/etc/pam.d/evoker` o fallback automático a `/etc/pam.d/login`), D-Bus (sesión y sistema) y una fuente monoespaciada (`JetBrains Mono` recomendada).
+- **Protocolos Wayland consumidos:**
+  - *Obligatorios:* `wl_compositor`, `wl_shm`, `wl_output`, `wl_seat`, `wl_data_device_manager`, `zwlr_layer_shell_v1`.
+  - *Opcionales (degradan limpiamente):* `ext_session_lock_manager_v1` (bloqueo PAM), `zwlr_gamma_control_manager_v1` (Night Light nativo), `wp_fractional_scale_manager_v1` + `wp_viewporter`, `ext_data_control_manager_v1` / `zwlr_data_control_manager_v1` (historial de portapapeles), `zwp_relative_pointer_manager_v1` (arrastre suave de widgets), `ext_idle_notifier_v1` (pausa de live wallpapers tras 60 s de inactividad).
+- **Dependencias opcionales y degradación:**
+  - `pipewire-pulse` / `libpulse`: control de volumen (`VOL --` si falta).
+  - `brightnessctl`: ajuste de brillo (la lectura sysfs funciona sin él; se oculta si no hay hardware backlight).
+  - `mpvpaper`: backend GPU opcional para live wallpapers (fallback automático a `ffmpeg`).
+  - `ffmpeg`: live wallpapers integrados, posters y remux `.mp4` (wallpapers estáticos intactos).
+  - `wf-recorder` + `pactl`: grabación de pantalla y captura de audio del sistema.
+  - `swayidle`: temporizadores de bloqueo/DPMS/suspensión (el bloqueo manual `evoker ctl lock` sigue funcionando).
+  - `power-profiles-daemon`: selector de perfiles de energía (`PWR`/`BAL`/`PRF`).
+  - `tar` / `sha256sum`: exportación/importación `.evoker-rice.tar.gz` y `evoker update`.
+
+</details>
+
+<details>
+<summary><strong>11 integraciones de temas opt-in (Rust puro, respaldos reversibles)</strong></summary>
+
+Gestionadas desde `evoker ctl apps` (todas desactivadas por defecto). Los respaldos de una sola vez se guardan en `~/.local/state/evoker/backups/apps/`. **Antes de desinstalar Evoker, pulsa `DISABLE ALL` en `evoker ctl apps` para restaurar cada configuración modificada.**
+
+| # | App | Archivos gestionados | Comportamiento al restaurar |
+|---|---|---|---|
+| 1 | **Fastfetch** | `~/.config/evoker/fastfetch/{config.jsonc,user.json}`, `~/.local/bin/evoker-fastfetch` | Elimina wrapper y `config.jsonc` (conserva `user.json`) |
+| 2 | **Neovim / LazyVim** | `~/.config/nvim/colors/evoker.lua`, `~/.config/nvim/lua/plugins/evoker.lua` | Restaura respaldo o elimina archivos generados |
+| 3 | **rmpc** | `~/.config/evoker/rmpc/{config.ron,themes/evoker.ron}`, `~/.local/bin/evoker-rmpc` | Elimina archivos aislados y wrapper |
+| 4 | **Lazygit** | `~/.config/evoker/lazygit/config.yml`, `~/.local/bin/evoker-lazygit` | Elimina configuración aislada y wrapper |
+| 5 | **Yazi** | `~/.config/evoker/yazi/theme.toml`, `~/.local/bin/evoker-yazi` | Elimina tema aislado y wrapper |
+| 6 | **btop** | `~/.config/btop/themes/evoker.theme`, parchea `btop.conf` + recarga `USR2` | Restaura `btop.conf`, borra tema y envía `USR2` |
+| 7 | **Terminales** | `foot/evoker-colors.ini`, `kitty/current-theme.conf` (+ `USR1`), `alacritty/colors.toml` (solo si existe la carpeta) | Restaura respaldos o elimina archivos generados |
+| 8 | **GTK 3 y 4** | `~/.config/gtk-3.0/gtk.css`, `~/.config/gtk-4.0/gtk.css` | Restaura respaldos `gtk3.css` / `gtk4.css` o elimina |
+| 9 | **Vesktop / Spicetify** | `vesktop/themes/evoker-dynamic.theme.css`, parchea `vesktop/settings/settings.json`; `spicetify/Themes/EvokerTUI/{color.ini,user.css}` | Restaura `vesktop-settings.json` y elimina temas |
+| 10 | **Obsidian** | `~/.config/evoker/obsidian/evoker-theme.css` + `<vault>/.obsidian/snippets/evoker-theme.css` + `enabledCssSnippets` | Elimina snippet y lo retira de `appearance.json` |
+| 11 | **Navegadores** | Gecko (`userChrome.css`, `userContent.css`, bloque marcado en `user.js`) y Chromium/Brave Manifest V3 (`~/.config/evoker/browser-theme/manifest.json` + `gtk.css` Flatpak) | Retira CSS/marcadores y restaura respaldos GTK Flatpak |
+
+</details>
+
+<details>
+<summary><strong>Privacidad y accesos de red (HTTPS estricto, cero telemetría)</strong></summary>
+
+Evoker envía **cero telemetría** y usa exclusivamente peticiones **HTTPS estrictas** (`ureq` + `rustls`, rechazando `http://`). Cada acceso de red ocurre solo bajo demanda:
+
+| Módulo | Endpoint | Datos enviados | Cómo desactivarlo en `config.toml` |
+|---|---|---|---|
+| **Widget AI** (`ai`) | OpenAI (`api.openai.com`), Gemini (`generativelanguage.googleapis.com`), Anthropic (`api.anthropic.com`) o `[ai].base_url` `https://` | `system_prompt`, hasta 8 turnos recientes, modelo, `max_tokens` y clave API (`[ai].api_key` → `EVOKER_AI_API_KEY` → `OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`) | No incluir `"ai"` en `[widgets].enabled` (default `[]`) |
+| **Clima** | `https://api.open-meteo.com/v1/forecast` | Solo `latitude` y `longitude` (4 decimales); 0 peticiones si `(0.0, 0.0)` | `[weather].enabled = false` |
+| **Letras** | `https://lrclib.net/api/get` y `/api/search` | Metadatos MPRIS limpiados (`artist_name`, `track_name`, `album_name`, `duration`) solo si no hay `.lrc` local ni caché | `[lyrics].lrclib = false` o `[lyrics].enabled = false` |
+| **Carátulas MPRIS** | URL `https://` en `mpris:artUrl` | GET HTTPS estándar a la carátula remota (archivos `file://` nunca salen a red) | Solo aplica si un reproductor emite URLs `https://` |
+| **Widget Ping** (`ping`) | ICMP echo a `[widgets].ping_host` (default `1.1.1.1`) | Paquetes ICMP echo mientras el widget está visible | No incluir `"ping"` en `[widgets].enabled` (default `[]`) |
+| **Actualizador** | GitHub Releases API + `SHA256SUMS.txt` | GET HTTPS estándar **solo** al ejecutar `evoker update` manualmente | Nunca corre en segundo plano |
+| **Búsqueda web (Launcher)** | `https://duckduckgo.com/?q=<consulta>` | Abre la URL en el navegador por defecto solo al buscar explícitamente | No usar búsqueda web |
+
+</details>
+
+---
+
+## Licencia
+
+Distribuido bajo la licencia [GNU General Public License v3.0 only (`GPL-3.0-only`)](LICENSE).

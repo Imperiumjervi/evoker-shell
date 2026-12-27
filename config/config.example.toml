@@ -19,6 +19,8 @@ current = ""                    # opcional; si vacio usa ultimo state.toml o 1a 
 live_enabled = true             # false = pausa fondos animados en su poster (0% CPU)
 live_fps = 15                   # u16, 5..30: fps de wallpapers animados (.gif .mp4 .webm .mkv .mov)
 live_scale_pct = 75             # u8, 50..100: calidad renderizada (50% eco / 75% equilibrado / 100% nativo en GPU)
+live_pause_mode = "maximized_or_fullscreen" # "never" | "maximized_or_fullscreen" | "any_window"
+live_backend = "auto"           # "auto" (prefiere mpvpaper si esta en PATH) | "mpvpaper" | "builtin" (ffmpeg)
 
 [palette]
 mode = "auto"                   # "auto" (WCAG AA sobre miniatura) | "fixed"
@@ -82,8 +84,10 @@ rec_remux_mp4 = false           # remux automatico .mkv -> .mp4 (ffmpeg -c copy 
 metrics_interval_ms = 1000      # solo con el popup abierto, rango 500..5000
 
 [widgets]
-# Widgets TUI de escritorio (Layer::Bottom, debajo de las ventanas de Niri)
-enabled = []                    # ["pomodoro", "notes", "ping", "now_playing", "clock", "system", "weather", "calendar", "clipboard"]
+# Widgets TUI de escritorio (Layer::Bottom, debajo de las ventanas de Niri).
+# Default: [] (todos desactivados). Los 11 widgets disponibles:
+# ["pomodoro", "notes", "ping", "now_playing", "lyrics", "clock", "system", "weather", "calendar", "clipboard", "ai"]
+enabled = []
 pomodoro_work_mins = 25         # rango 1..180
 pomodoro_break_mins = 5         # rango 1..60
 ping_host = "1.1.1.1"           # host o IP a sondear (solo activo mientras el widget es visible)
