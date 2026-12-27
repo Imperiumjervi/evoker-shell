@@ -328,6 +328,8 @@ Evoker sends **zero telemetry** and uses strict **HTTPS-only** requests (`ureq` 
   - **LTAR** — author of the Evoker SDDM TUI login theme (`sddm/evoker/`).
   - **[@amdelulu](https://github.com/amdelulu)** — responsible disclosure of `GHSA-f93p-68gg-g6w5` (CWE-732, atomic `0600` permissions for `config.toml`, state, and profiles).
 - **Wallpapers & Artwork in Previews:** Wallpapers and album covers shown in screenshots and demo videos are **not bundled or redistributed** with Evoker Shell. Preview wallpapers were obtained from [`snowarch/iNiR-Walls`](https://github.com/snowarch/iNiR-Walls) (originally sourced from **Wallhaven** and **MoeWalls**). All artwork belongs to its respective authors and will be credited or removed from previews upon request.
+- **Font:** JetBrains Mono (SIL OFL 1.1), not bundled.
+- **Name:** "Evoker" is a reference to *Persona 3*. Independent fan project, not affiliated with or endorsed by Atlus or SEGA.
 
 ---
 

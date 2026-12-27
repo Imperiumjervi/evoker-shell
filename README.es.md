@@ -328,6 +328,8 @@ Evoker envía **cero telemetría** y usa exclusivamente peticiones **HTTPS estri
   - **LTAR** — autor del tema SDDM TUI de Evoker (`sddm/evoker/`).
   - **[@amdelulu](https://github.com/amdelulu)** — divulgación responsable de `GHSA-f93p-68gg-g6w5` (CWE-732, permisos atómicos `0600` en `config.toml`, estado y perfiles).
 - **Wallpapers y arte en capturas/demos:** Los fondos de pantalla y carátulas visibles en las capturas y videos **no se distribuyen** con Evoker Shell. Los wallpapers utilizados en las vistas previas fueron obtenidos de [`snowarch/iNiR-Walls`](https://github.com/snowarch/iNiR-Walls) (recopilados originalmente desde **Wallhaven** y **MoeWalls**). Todo el arte pertenece a sus respectivos autores y será acreditado o retirado de las vistas previas a petición.
+- **Tipografía:** JetBrains Mono (SIL OFL 1.1), no incluida en el binario.
+- **Nombre:** «Evoker» es una referencia a *Persona 3*. Proyecto independiente de fans, sin afiliación ni respaldo de Atlus o SEGA.
 
 ---
 
