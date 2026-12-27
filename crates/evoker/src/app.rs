@@ -236,9 +236,11 @@ pub fn run(stderr: &mut dyn io::Write) -> Result<(), AppError> {
         })
         .map_err(loop_err)?;
 
-    // Orderly teardown: remove `ipc.sock` + `pid`, destroy all output surfaces/timers/pools, flush.
+    // Orderly teardown: remove `ipc.sock` + `pid`, destroy all output surfaces/timers/pools,
+    // and restore any backed-up shared/GUI app configs so no Evoker theme leaks after exit.
     ipc_guard.shutdown(&handle);
     state.shutdown();
+    crate::modules::themed_apps::suspend_session_apps_default();
     drop(ipc_guard);
     drop(state);
     drop(event_loop);

@@ -9,26 +9,24 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/release-v0.3.0-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.3.0"></a>
+  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/release-v0.3.1-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.3.1"></a>
   <img src="https://img.shields.io/badge/binary-8.31%20MiB%20(8.71%20MB)-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="Binary 8.31 MiB">
   <img src="https://img.shields.io/badge/idle%20RSS-19.0%20MiB-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="Idle RSS 19.0 MiB">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-8A8A8A?style=flat-square&labelColor=0A0A0A" alt="License GPL-3.0-only"></a>
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.es.md">Español</a> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.0">Download v0.3.0</a> · <a href="config/config.example.toml">Config Reference</a>
+  <strong>English</strong> · <a href="README.es.md">Español</a> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1">Download v0.3.1</a> · <a href="config/config.example.toml">Config Reference</a>
 </p>
 
-<p align="center">
-  https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
-</p>
+https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
 
 ---
 
 ## Highlights
 
 - **Pure Rust core desktop shell (no QML, no Electron, no webviews):** the entire Wayland shell renders directly to BGRA shared-memory surfaces in a single `8.31 MiB` (`8.71 MB`) binary. *(Note: the optional SDDM login screen theme in `scripts/install-sddm.sh` is a separate QtQuick theme outside the desktop shell.)*
-- **8 Bar Layouts & Free Module Zones:** switch between `edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail`, and `custom` in `classic` or `modern` styles, placing any of the 10 bar modules freely across `left` / `center` / `right` (or `top` / `center` / `bottom` on side rails), with per-layout presets saved automatically.
+- **8 Bar Layouts & Free Module Zones:** switch between `edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail`, and `custom` in `classic` or `modern` styles, placing any of the 11 bar modules freely across `left` / `center` / `right` (or `top` / `center` / `bottom` on side rails), with per-layout presets saved automatically.
 - **Adaptive WCAG AA Palettes & Rice Profiles:** extracts dark, light, vivid, wide, neon, or monochrome palettes from your wallpaper with guaranteed contrast. Save, switch, and share visual setups from `8: PROFILES` or `evoker profile` (`.toml` / `.evoker-rice.tar.gz`) without ever exporting API keys or personal paths.
 - **Complete Desktop Suite in One Daemon:** interactive wallpaper gallery (`ALL / IMAGES / GIFS / LIVE / ★ FAV`), app/ASCII/clipboard launcher, Quick Panel (Wi-Fi, Bluetooth, DND, Caffeine, Night Light, Power Profiles), OSD popups, calendar + weather, MPRIS media + synced `.lrc` lyrics, PAM lockscreen, screen capture/recording, monitor & keybind managers, and 11 draggable desktop widgets.
 - **12 Built-in Languages:** automatic locale detection across `en`, `es`, `pt`, `fr`, `de`, `it`, `ru`, `pl`, `nl`, `tr`, `ja`, and `zh`.
@@ -147,6 +145,51 @@
   </tr>
 </table>
 
+### Opt-in App Themes & SDDM
+
+Every app integration is toggled live from **`[ THEMED APPS ]`** (`evoker ctl apps`) and follows a strict **multi-shell isolation rule**: an app uses Evoker's theme **only while Evoker Shell is running AND its toggle is `[ON]`**. CLI/TUI themes live in isolated Evoker paths (`~/.config/evoker/`, `~/.local/state/evoker/themes/`), while shared GUI/terminal configs keep one-time backups in `~/.local/state/evoker/backups/apps/` and automatically restore on exit or shell switch (`evoker apps suspend` / `resume`)—preserving 100 % of your `iNiR` or other shell setup whenever Evoker is off.
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/themed-apps-modal.jpg" alt="Evoker THEMED APPS modal">
+      <p align="center"><sub><strong><code>[ THEMED APPS ]</code> Modal</strong> — live <code>[ON]</code>/<code>[OFF]</code> toggles &amp; reversible backups</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/sddm-evoker.jpg" alt="Evoker SDDM TUI login theme by LTAR">
+      <p align="center"><sub><strong>SDDM TUI Theme</strong> (<code>scripts/install-sddm.sh</code>) — authored by <strong>LTAR</strong></sub></p>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="assets/preview/v0.3/apps/rmpc-custom.jpg" alt="rmpc double-border layout with album art, synced lyrics, 7 tabs, and Braille cava" width="100%">
+  <br><sub><strong><code>rmpc</code> Custom TUI</strong> — double-border layout (cover art, metadata, synced lyrics, 7 tabs, dotted progress bar, Braille <code>cava</code>), fully editable via <code>~/.config/evoker/rmpc/user.json</code> (<code>layout</code>, <code>borders</code>, <code>progress</code>, <code>cava</code>, <code>selection</code>)</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/kitty-fastfetch-btop.jpg" alt="Kitty with non-destructive Fastfetch and btop">
+      <p align="center"><sub><strong>Terminal Suite · Kitty, Fastfetch &amp; btop</strong> — non-destructive internal Fastfetch colors + sharp <code>r = 0</code> btop</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/nvim-yazi.jpg" alt="Neovim evoker edition and isolated Yazi">
+      <p align="center"><sub><strong>Terminal Suite · Neovim &amp; Yazi</strong> — live <code>SIGUSR1</code> theme switching + isolated Yazi preserving user keymaps</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/vesktop-themed.jpg" alt="Vesktop Discord with Evoker TUI theme">
+      <p align="center"><sub><strong>Desktop Apps · Vesktop (Discord)</strong> — lightweight zero-blur TUI CSS with automatic restore</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/spicetify-themed.jpg" alt="Spotify Spicetify with EvokerTUI theme">
+      <p align="center"><sub><strong>Desktop Apps · Spicetify (Spotify)</strong> — <code>EvokerTUI</code> synced with <code>palette.json</code> &amp; auto-restored on shell switch</sub></p>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## Engineering & Performance
@@ -179,12 +222,12 @@
 
 ## Installation
 
-### 1. Stable Release (`v0.3.0` — Recommended)
+### 1. Stable Release (`v0.3.1` — Recommended)
 
 Download the prebuilt archive and verify its SHA-256 checksum (`fish`):
 
 ```fish
-set -l tag v0.3.0
+set -l tag v0.3.1
 set -l base "https://github.com/Imperiumjervi/evoker-shell/releases/download/$tag"
 mkdir -p /tmp/evoker-install; and cd /tmp/evoker-install
 curl -fsSLO "$base/evoker-$tag-linux-x86_64.tar.gz"
@@ -197,12 +240,12 @@ evoker --version
 
 ### 2. Build from Source
 
-> **Note:** checkout tag `v0.3.0` for the exact stable release; `main` contains post-release development changes.
+> **Note:** checkout tag `v0.3.1` for the exact stable release; `main` contains post-release development changes.
 
 ```fish
 git clone https://github.com/Imperiumjervi/evoker-shell.git
 cd evoker-shell
-git checkout v0.3.0   # omit this line to build bleeding-edge main
+git checkout v0.3.1   # omit this line to build bleeding-edge main
 sh scripts/install.sh --install-deps --setup-niri
 ```
 
@@ -245,15 +288,15 @@ Managed from `evoker ctl apps` (all disabled by default). One-time backups are s
 
 | # | App | Files Managed | Restore Behavior |
 |---|---|---|---|
-| 1 | **Fastfetch** | `~/.config/evoker/fastfetch/{config.jsonc,user.json}`, `~/.local/bin/evoker-fastfetch` | Removes wrapper & `config.jsonc` (preserves `user.json`) |
-| 2 | **Neovim / LazyVim** | `~/.config/nvim/colors/evoker.lua`, `~/.config/nvim/lua/plugins/evoker.lua` | Restores backup or removes generated files |
-| 3 | **rmpc** | `~/.config/evoker/rmpc/{config.ron,themes/evoker.ron}`, `~/.local/bin/evoker-rmpc` | Removes isolated files & wrapper |
-| 4 | **Lazygit** | `~/.config/evoker/lazygit/config.yml`, `~/.local/bin/evoker-lazygit` | Removes isolated config & wrapper |
-| 5 | **Yazi** | `~/.config/evoker/yazi/theme.toml`, `~/.local/bin/evoker-yazi` | Removes isolated theme & wrapper |
+| 1 | **Fastfetch** | `~/.config/evoker/fastfetch/{config.jsonc,user.json}`, `~/.local/bin/evoker-fastfetch` (non-destructively adapts colors of existing `~/.config/fastfetch/config.jsonc`) | Removes marker, wrapper & `config.jsonc` (preserves `user.json` and global config) |
+| 2 | **Neovim / LazyVim** | `~/.local/state/evoker/apps/nvim` + `SIGUSR1` live reload (preserves modular `lua/config/theme.lua`; installs `colors/evoker.lua` + `lua/plugins/evoker.lua` with backup otherwise) | Removes marker, sends `SIGUSR1` (reverts live to `neutral`), restores backup if applicable |
+| 3 | **rmpc** | `~/.config/evoker/rmpc/{config.ron,user.json,themes/evoker.ron}`, `~/.local/bin/evoker-rmpc` | Removes marker, isolated config/theme & wrapper (preserves `user.json`) |
+| 4 | **Lazygit** | `~/.config/evoker/lazygit/config.yml`, `~/.local/bin/evoker-lazygit` | Removes marker, isolated config & wrapper |
+| 5 | **Yazi** | `~/.config/evoker/yazi/theme.toml` (+ symlinks to user `yazi.toml`/`keymap.toml`/`init.lua`/`plugins`), `~/.local/bin/evoker-yazi` | Removes marker, symlinks, isolated theme & wrapper (never touches `~/.config/yazi/theme.toml`) |
 | 6 | **btop** | `~/.config/btop/themes/evoker.theme`, patches `btop.conf` + `USR2` reload | Restores `btop.conf` backup, deletes theme, sends `USR2` |
-| 7 | **Terminals** | `foot/evoker-colors.ini`, `kitty/current-theme.conf` (+ `USR1`), `alacritty/colors.toml` (only if parent dir exists) | Restores backups or removes generated files |
-| 8 | **GTK 3 & 4** | `~/.config/gtk-3.0/gtk.css`, `~/.config/gtk-4.0/gtk.css` | Restores `gtk3.css` / `gtk4.css` backups or removes |
-| 9 | **Vesktop / Spicetify** | `vesktop/themes/evoker-dynamic.theme.css`, patches `vesktop/settings/settings.json`; `spicetify/Themes/EvokerTUI/{color.ini,user.css}` | Restores `vesktop-settings.json` backup and removes theme files |
+| 7 | **Terminals & Fish** | Isolated themes in `~/.local/state/evoker/themes/{terminals,fish}/`, `evoker-kitty`, `evoker-theme.fish`, plus live backed-up `foot`/`kitty`/`alacritty` | Auto-restores backups on `suspend` or `[OFF]` + `USR1` reload |
+| 8 | **GTK 3 & 4** | `~/.config/gtk-3.0/gtk.css`, `~/.config/gtk-4.0/gtk.css` | Auto-restores `gtk3.css` / `gtk4.css` backups on `suspend` or `[OFF]` |
+| 9 | **Vesktop / Spicetify** | `vesktop/themes/evoker-dynamic.theme.css`, `vesktop/settings/settings.json`; `spicetify/Themes/EvokerTUI/{color.ini,user.css}` + `spicetify-prev.txt` | Auto-restores Vesktop & Spicetify backups on `suspend` or `[OFF]` |
 | 10 | **Obsidian** | `~/.config/evoker/obsidian/evoker-theme.css` + `<vault>/.obsidian/snippets/evoker-theme.css` + `enabledCssSnippets` | Removes snippet and unregisters from `appearance.json` |
 | 11 | **Browsers** | Gecko (`userChrome.css`, `userContent.css`, `user.js` marked block) & Chromium/Brave Manifest V3 (`~/.config/evoker/browser-theme/manifest.json` + Flatpak `gtk.css`) | Removes CSS/markers and restores Flatpak GTK backups |
 
@@ -275,6 +318,16 @@ Evoker sends **zero telemetry** and uses strict **HTTPS-only** requests (`ureq` 
 | **Launcher Web Search** | `https://duckduckgo.com/?q=<query>` | Opens query in your default browser only on explicit web search | Do not trigger web search |
 
 </details>
+
+---
+
+## Credits & Media Notice
+
+- **Inspiration & Ecosystem:** Thanks to [`snowarch/iNiR`](https://github.com/snowarch/iNiR) and [`snowarch/inir-hub`](https://github.com/snowarch/inir-hub) for workflow and aesthetic inspiration and for serving as the reference design for the customizable `rmpc` component. Multi-shell switching is supported via the included `niri-shell-switcher` adapter ([`config/niri-shell-switcher-evoker.fish`](config/niri-shell-switcher-evoker.fish)).
+- **Contributions & Security:**
+  - **LTAR** — author of the Evoker SDDM TUI login theme (`sddm/evoker/`).
+  - **[@amdelulu](https://github.com/amdelulu)** — responsible disclosure of `GHSA-f93p-68gg-g6w5` (CWE-732, atomic `0600` permissions for `config.toml`, state, and profiles).
+- **Wallpapers & Artwork in Previews:** Wallpapers and album covers shown in screenshots and demo videos are **not bundled or redistributed** with Evoker Shell. Preview wallpapers were obtained from [`snowarch/iNiR-Walls`](https://github.com/snowarch/iNiR-Walls) (originally sourced from **Wallhaven** and **MoeWalls**). All artwork belongs to its respective authors and will be credited or removed from previews upon request.
 
 ---
 

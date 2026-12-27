@@ -1,10 +1,17 @@
-//! Unit tests for `evoker:apps` (`Apps tematizadas`) 2-column state machine, renderer, and backend.
+//! Unit tests for `evoker:apps` (`Apps tematizadas`) state machine, renderer, customizable
+//! `rmpc` generator, non-destructive `fastfetch`, and strict multi-shell isolation/suspend-resume.
 
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use evoker_core::palette::{Palette, Rgb};
 
+use super::fastfetch::{adapt_user_fastfetch_config, strip_jsonc};
+use super::rmpc::{
+    RmpcBorders, RmpcCavaColor, RmpcCavaShape, RmpcCavaSymbols, RmpcDirsStyle, RmpcLayout,
+    RmpcOptions, RmpcProgressStyle, RmpcSelectionStyle, render_rmpc_config,
+    render_rmpc_theme_with_options,
+};
 use super::*;
 use crate::render::new_opaque_pixmap;
 
@@ -18,6 +25,19 @@ fn temp_test_dir(tag: &str) -> std::path::PathBuf {
     ));
     fs::create_dir_all(&dir).expect("create temp dir");
     dir
+}
+
+fn light_test_palette() -> Palette {
+    Palette {
+        bg: Rgb::new(0xF2, 0xE7, 0xEC),
+        surface: Rgb::new(0xE8, 0xD4, 0xDE),
+        chip_bg: Rgb::new(0xE1, 0xC3, 0xD1),
+        border: Rgb::new(0xB8, 0x95, 0xA5),
+        fg: Rgb::new(0x1E, 0x17, 0x20),
+        muted: Rgb::new(0x66, 0x55, 0x64),
+        accent1: Rgb::new(0xF4, 0xD0, 0x3F),
+        accent2: Rgb::new(0x2E, 0x86, 0xAB),
+    }
 }
 
 #[test]
@@ -54,19 +74,263 @@ fn state_machine_navigates_two_columns_and_toggles() {
 }
 
 #[test]
+fn rmpc_replicates_inir_hub_double_border_layout_and_options() {
+    let root = temp_test_dir("rmpc-inir");
+    let paths = ThemedAppsPaths::from_root(&root);
+    let palette = light_test_palette();
+
+    let default_theme = rmpc::render_rmpc_theme(&palette);
+    assert!(default_theme.contains("border_symbols: Double"));
+    assert!(default_theme.contains("Pane(AlbumArt)"));
+    assert!(default_theme.contains("Component(\"title\")"));
+    assert!(default_theme.contains("Component(\"artist_and_album\")"));
+    assert!(default_theme.contains("QueueTimeTotal()"));
+    assert!(default_theme.contains("Pane(Lyrics)"));
+    assert!(default_theme.contains("Pane(ProgressBar)"));
+    assert!(default_theme.contains("Property(Status(Bitrate))"));
+    assert!(default_theme.contains("RepeatV2("));
+    assert!(default_theme.contains("RandomV2("));
+    assert!(default_theme.contains("ConsumeV2("));
+    assert!(default_theme.contains("SingleV2("));
+    assert!(default_theme.contains(r#"symbols: ["·", "·", "●", "·", "·"]"#));
+    assert!(default_theme.contains("bar_symbols: ['⡀', '⣀', '⣄', '⣤', '⣦', '⣶', '⣷', '⣿']"));
+    assert!(default_theme.contains("Pane(Tabs)"));
+    assert!(default_theme.contains("Pane(TabContent)"));
+    assert!(default_theme.contains("Pane(Cava)"));
+    assert!(default_theme.contains("current_item_style: (fg: \"#11161D\", bg: \"#F4D03F\""));
+
+    let cfg = render_rmpc_config(&paths, &RmpcOptions::default());
+    for tab in [
+        "Queue",
+        "Directories",
+        "Artists",
+        "Album Artists",
+        "Albums",
+        "Playlists",
+        "Search",
+    ] {
+        assert!(
+            cfg.contains(&format!("name: \"{tab}\"")),
+            "missing tab {tab}"
+        );
+    }
+    assert!(cfg.contains("Pane(QueueHeader())"));
+    assert!(cfg.contains("bottom_left: \"╠\""));
+    assert!(cfg.contains("method: Fifo"));
+    assert!(!cfg.contains("/home/jeffer"));
+    assert!(!cfg.contains("/run/user/1000"));
+
+    // Verify inir-hub option aliases & custom layout/style choices
+    let custom_json: serde_json::Value = serde_json::json!({
+        "layout": "wide",
+        "borders": "thick",
+        "progress": "pacman",
+        "cava": "densemirror",
+        "color": "gradient",
+        "symbols": "shades",
+        "dirs": "columns",
+        "selection": "soft"
+    });
+    let opts = RmpcOptions::from_map(custom_json.as_object().expect("obj"));
+    assert_eq!(opts.layout, RmpcLayout::Wide);
+    assert_eq!(opts.borders, RmpcBorders::Thick);
+    assert_eq!(opts.progress, RmpcProgressStyle::Pacman);
+    assert_eq!(opts.cava_shape, RmpcCavaShape::DenseMirror);
+    assert_eq!(opts.cava_color, RmpcCavaColor::Gradient);
+    assert_eq!(opts.cava_symbols, RmpcCavaSymbols::Shades);
+    assert_eq!(opts.dirs, RmpcDirsStyle::Columns);
+    assert_eq!(opts.selection, RmpcSelectionStyle::Soft);
+
+    let custom_theme = render_rmpc_theme_with_options(&palette, &opts);
+    assert!(custom_theme.contains("border_symbols: Thick"));
+    assert!(custom_theme.contains(r#"symbols: [" ", " ", "ᗧ", "·", "ᗣ"]"#));
+    assert!(custom_theme.contains("bar_spacing: 0"));
+    assert!(custom_theme.contains("bar_color: Gradient({"));
+    assert!(custom_theme.contains("current_item_style: (fg: \"#F4D03F\", bg: \"#E8D4DE\""));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn fastfetch_preserves_user_jsonc_layout_and_adapts_only_colors() {
+    let user_jsonc = r#"// User custom config with comments and inline ANSI colors
+{
+  "logo": {
+    "type": "kitty-direct",
+    "source": "~/.config/fastfetch/custom/art.png",
+    "width": 34,
+    "height": 22,
+  },
+  "display": {
+    "separator": " : ",
+    "color": {
+      "title": "38;2;190;233;255",
+      "separator": "38;2;255;255;255",
+    }
+  },
+  "modules": [
+    "title",
+    {"type": "custom", "format": "{#38;2;255;30;50}◔ {#1;38;2;230;245;255}SYSTEM{#}"},
+    {"type": "os", "key": "{#38;2;90;170;230}├─ {#38;2;255;30;50}◔ {#38;2;0;212;255}os      "},
+    "break",
+    {"type": "memory", "key": "{#38;2;90;170;230}└─ {#38;2;255;30;50}◔ {#38;2;0;212;255}memory  "},
+  ]
+}
+"#;
+    assert!(strip_jsonc(user_jsonc).contains("\"kitty-direct\""));
+
+    let palette = Palette {
+        bg: Rgb::new(0x11, 0x16, 0x1D),
+        surface: Rgb::new(0x17, 0x1F, 0x29),
+        chip_bg: Rgb::new(0x0A, 0x0E, 0x14),
+        border: Rgb::new(0x2C, 0x3B, 0x4B),
+        fg: Rgb::new(0xE6, 0xED, 0xF3),
+        muted: Rgb::new(0x7D, 0x93, 0xA8),
+        accent1: Rgb::new(0x5F, 0xC3, 0xD9),
+        accent2: Rgb::new(0x5C, 0xC9, 0xA7),
+    };
+    let adapted_raw =
+        adapt_user_fastfetch_config(user_jsonc, &palette, &serde_json::Map::new()).expect("adapt");
+    let parsed: serde_json::Value = serde_json::from_str(&adapted_raw).expect("valid json");
+
+    // Logo structure & image source remain intact
+    assert_eq!(parsed["logo"]["type"], "kitty-direct");
+    assert_eq!(
+        parsed["logo"]["source"],
+        "~/.config/fastfetch/custom/art.png"
+    );
+    assert_eq!(parsed["logo"]["width"], 34);
+    assert!(parsed["logo"].get("color").is_none());
+
+    // Display separator preserved, colors adapted
+    assert_eq!(parsed["display"]["separator"], " : ");
+    assert_eq!(parsed["display"]["color"]["keys"], "38;2;95;195;217");
+    assert_eq!(parsed["display"]["color"]["title"], "38;2;92;201;167");
+    assert_eq!(parsed["display"]["color"]["separator"], "38;2;125;147;168");
+
+    // Module count, structure, and icons preserved; only RGB codes remapped
+    let mods = parsed["modules"].as_array().expect("modules array");
+    assert_eq!(mods.len(), 5);
+    assert_eq!(mods[3], "break");
+    let hdr = mods[1]["format"].as_str().expect("header");
+    assert!(hdr.contains("◔ "));
+    assert!(hdr.contains("SYSTEM{#}"));
+    assert!(hdr.contains("38;2;92;201;167")); // accent2 on icon
+    assert!(hdr.contains("1;38;2;230;237;243")); // bold fg on title
+
+    let os_key = mods[2]["key"].as_str().expect("os key");
+    assert!(os_key.contains("├─ "));
+    assert!(os_key.contains("38;2;125;147;168")); // muted on box-drawing
+    assert!(os_key.contains("38;2;95;195;217")); // accent1 on label
+}
+
+#[test]
+fn session_suspend_restores_gui_and_terminals_and_resume_reapplies() {
+    let root = temp_test_dir("session-isolation");
+    let paths = ThemedAppsPaths::from_root(&root);
+    let palette = light_test_palette();
+
+    // Pre-existing configs belonging to another shell (e.g. iNiR)
+    fs::create_dir_all(paths.kitty_theme().parent().expect("p")).expect("mkdir");
+    fs::write(paths.kitty_theme(), "background #101010\n").expect("write kitty");
+    fs::create_dir_all(paths.gtk3_css().parent().expect("p")).expect("mkdir");
+    fs::write(paths.gtk3_css(), "/* inir gtk3 */\n").expect("write gtk3");
+    fs::create_dir_all(paths.vesktop_settings().parent().expect("p")).expect("mkdir");
+    fs::write(
+        paths.vesktop_settings(),
+        "{\"enabledThemes\":[\"inir-theme.css\"]}\n",
+    )
+    .expect("write vesktop");
+    fs::create_dir_all(paths.spicetify_conf().parent().expect("p")).expect("mkdir");
+    fs::write(
+        paths.spicetify_conf(),
+        "[Setting]\ncurrent_theme = Sleek\ncolor_scheme = Dracula\n",
+    )
+    .expect("write spicetify");
+    fs::create_dir_all(paths.config_home.join("yazi")).expect("mkdir yazi");
+    fs::write(paths.config_home.join("yazi/yazi.toml"), "[mgr]\n").expect("write yazi.toml");
+    fs::write(
+        paths.config_home.join("yazi/theme.toml"),
+        "[flavor]\ndark = \"ii-auto\"\n",
+    )
+    .expect("write yazi theme");
+
+    // Enable terminals, gtk, desktop_apps, yazi
+    for app in [
+        ThemedAppKind::Terminals,
+        ThemedAppKind::Gtk,
+        ThemedAppKind::DesktopApps,
+        ThemedAppKind::Yazi,
+    ] {
+        set_app_enabled(&paths, app, true, &palette).expect("enable");
+    }
+    assert!(paths.isolated_kitty_theme().is_file());
+    assert!(paths.isolated_fish_palette().is_file());
+    assert!(paths.kitty_bin().is_file());
+    assert!(paths.fish_theme().is_file());
+    assert!(paths.yazi_dir().join("yazi.toml").exists());
+    // Global yazi theme untouched!
+    assert!(
+        fs::read_to_string(paths.config_home.join("yazi/theme.toml"))
+            .expect("yazi global")
+            .contains("ii-auto")
+    );
+    // Spicetify backup recorded
+    assert_eq!(
+        fs::read_to_string(paths.backup_dir().join("spicetify-prev.txt")).expect("sp bak"),
+        "Sleek\nDracula\n"
+    );
+
+    // Suspend session (simulates switching away from Evoker to iNiR)
+    suspend_session_apps(&paths);
+    assert!(!paths.theme_active_flag().exists());
+    assert_eq!(
+        fs::read_to_string(paths.kitty_theme()).expect("kitty restored"),
+        "background #101010\n"
+    );
+    assert_eq!(
+        fs::read_to_string(paths.gtk3_css()).expect("gtk3 restored"),
+        "/* inir gtk3 */\n"
+    );
+    assert!(
+        fs::read_to_string(paths.vesktop_settings())
+            .expect("vesktop restored")
+            .contains("inir-theme.css")
+    );
+    assert!(!paths.vesktop_theme().exists());
+    // Opt-in markers MUST survive suspend so resume re-activates them!
+    assert!(paths.marker_file("terminals").is_file());
+    assert!(paths.marker_file("gtk").is_file());
+    assert!(paths.marker_file("desktop_apps").is_file());
+
+    // Resume session (simulates switching back to Evoker)
+    resume_session_apps(&paths, &palette);
+    assert!(paths.theme_active_flag().is_file());
+    assert!(
+        fs::read_to_string(paths.kitty_theme())
+            .expect("kitty reapplied")
+            .contains("#F2E7EC")
+    );
+    assert!(
+        fs::read_to_string(paths.gtk3_css())
+            .expect("gtk3 reapplied")
+            .contains("Evoker Shell TUI palette")
+    );
+    assert!(
+        fs::read_to_string(paths.vesktop_settings())
+            .expect("vesktop reapplied")
+            .contains("evoker-dynamic.theme.css")
+    );
+    assert!(paths.vesktop_theme().is_file());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn backend_enables_customizes_and_restores_all_apps() {
     let root = temp_test_dir("all-apps");
     let paths = ThemedAppsPaths::from_root(&root);
-    let palette = Palette {
-        bg: Rgb::new(0xF2, 0xE7, 0xEC),
-        surface: Rgb::new(0xE8, 0xD4, 0xDE),
-        chip_bg: Rgb::new(0xE1, 0xC3, 0xD1),
-        border: Rgb::new(0xB8, 0x95, 0xA5),
-        fg: Rgb::new(0x1E, 0x17, 0x20),
-        muted: Rgb::new(0x66, 0x55, 0x64),
-        accent1: Rgb::new(0xF4, 0xD0, 0x3F),
-        accent2: Rgb::new(0x2E, 0x86, 0xAB),
-    };
+    let palette = light_test_palette();
 
     // Pre-existing configs to verify backup + restore
     fs::create_dir_all(paths.nvim_colors().parent().expect("parent")).expect("mkdir");
@@ -124,6 +388,7 @@ fn backend_enables_customizes_and_restores_all_apps() {
             .expect("rmpc")
             .contains("current_item_style: (fg: \"#11161D\", bg: \"#F4D03F\"")
     );
+    assert!(paths.rmpc_user_overrides().is_file());
     assert!(
         fs::read_to_string(paths.lazygit_conf())
             .expect("lazygit")
@@ -215,6 +480,7 @@ fn backend_enables_customizes_and_restores_all_apps() {
             .contains("orig.css")
     );
     assert!(paths.fastfetch_user_overrides().is_file());
+    assert!(paths.rmpc_user_overrides().is_file());
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -233,11 +499,39 @@ fn renderer_emits_clickable_regions_for_all_tiles_and_footer() {
     state.set_status("Lazygit activado");
 
     let layout = draw_themed_apps(&mut pixmap, &mut engine, &state, &palette, scale);
-    // 10 tiles + 3 footer buttons
+    // 12 tiles + 3 footer buttons
     assert_eq!(layout.regions.len(), THEMED_APPS_TILE_COUNT + 3);
     let first = layout.regions[0];
     assert_eq!(
         layout.hit_test(first.x + 10, first.y + 10),
         Some(ThemedAppsHit::Tile(0))
     );
+}
+
+#[test]
+fn modular_nvim_toggles_marker_without_overwriting_user_config() {
+    let root = temp_test_dir("modular-nvim");
+    let paths = ThemedAppsPaths::from_root(&root);
+    let palette = light_test_palette();
+
+    fs::create_dir_all(paths.nvim_modular_theme().parent().expect("p")).expect("mkdir");
+    fs::write(paths.nvim_modular_theme(), "-- modular theme.lua\n").expect("write theme");
+    fs::create_dir_all(paths.nvim_colors().parent().expect("p")).expect("mkdir colors");
+    fs::write(paths.nvim_colors(), "-- custom modular evoker.lua\n").expect("write colors");
+
+    set_app_enabled(&paths, ThemedAppKind::Nvim, true, &palette).expect("enable nvim");
+    assert!(paths.marker_file("nvim").is_file());
+    assert!(!paths.nvim_plugin().exists());
+    assert_eq!(
+        fs::read_to_string(paths.nvim_colors()).expect("read colors"),
+        "-- custom modular evoker.lua\n"
+    );
+    assert!(ThemedAppsSnapshot::detect_at(&paths).nvim_enabled);
+
+    set_app_enabled(&paths, ThemedAppKind::Nvim, false, &palette).expect("disable nvim");
+    assert!(!paths.marker_file("nvim").exists());
+    assert!(paths.nvim_colors().is_file());
+    assert!(!ThemedAppsSnapshot::detect_at(&paths).nvim_enabled);
+
+    let _ = fs::remove_dir_all(&root);
 }

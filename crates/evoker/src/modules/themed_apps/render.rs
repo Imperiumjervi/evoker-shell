@@ -144,14 +144,14 @@ pub fn draw_themed_apps(
         TileSpec {
             idx: 2,
             title: tr(TextKey::AppsTileNvim),
-            subtitle: "colors + lualine · palette.json",
+            subtitle: "colors + SIGUSR1 · palette.json",
             badge: on_off(snap.nvim_enabled),
             active: snap.nvim_enabled,
         },
         TileSpec {
             idx: 3,
             title: tr(TextKey::AppsTileRmpc),
-            subtitle: "evoker-rmpc · themes/evoker.ron",
+            subtitle: "evoker-rmpc · user.json",
             badge: on_off(snap.rmpc_enabled),
             active: snap.rmpc_enabled,
         },
@@ -179,7 +179,7 @@ pub fn draw_themed_apps(
         TileSpec {
             idx: 7,
             title: tr(TextKey::AppsTileTerminals),
-            subtitle: "Foot, Kitty, Alacritty",
+            subtitle: "Foot, Kitty, Alacritty + Fish",
             badge: on_off(snap.terminals_enabled),
             active: snap.terminals_enabled,
         },

@@ -32,6 +32,7 @@ COMMANDS:
     update      Check or install verified GitHub Releases updates
     fixer       Run diagnostics for logs, socket, config, fonts, D-Bus, and PAM
     profile     Manage shareable visual profiles / saved themes (rices)
+    apps        Manage isolated opt-in app themes session (resume/suspend/sync/status)
 
 OPTIONS:
     -h, --help     Show this help message
@@ -99,6 +100,7 @@ enum Command {
     Update(cli::UpdateArgs),
     Fixer(cli::FixerArgs),
     Profile(cli::ProfileArgs),
+    Apps(cli::AppsArgs),
     MainHelp,
     DaemonHelp,
     CtlHelp,
@@ -106,6 +108,7 @@ enum Command {
     UpdateHelp,
     FixerHelp,
     ProfileHelp,
+    AppsHelp,
     Version,
 }
 
@@ -127,11 +130,13 @@ where
         ["update", "--help"] | ["update", "-h"] => Ok(Command::UpdateHelp),
         ["fixer", "--help"] | ["fixer", "-h"] => Ok(Command::FixerHelp),
         ["profile", "--help"] | ["profile", "-h"] | ["profile"] => Ok(Command::ProfileHelp),
+        ["apps", "--help"] | ["apps", "-h"] | ["apps"] => Ok(Command::AppsHelp),
         ["ctl", rest @ ..] => ipc_client::parse_ctl_subcommand(rest).map(Command::Ctl),
         ["restart", rest @ ..] => cli::parse_restart_args(rest).map(Command::Restart),
         ["update", rest @ ..] => cli::parse_update_args(rest).map(Command::Update),
         ["fixer", rest @ ..] => cli::parse_fixer_args(rest).map(Command::Fixer),
         ["profile", rest @ ..] => cli::parse_profile_args(rest).map(Command::Profile),
+        ["apps", rest @ ..] => cli::parse_apps_args(rest).map(Command::Apps),
         other => Err(format!(
             "invalid arguments: {} (try `evoker --help`)",
             other.join(" ")
@@ -331,6 +336,10 @@ fn main() -> ExitCode {
             let _ = write!(stdout, "{}", cli::PROFILE_HELP);
             ExitCode::from(0)
         }
+        Ok(Command::AppsHelp) => {
+            let _ = write!(stdout, "{}", cli::APPS_HELP);
+            ExitCode::from(0)
+        }
         Ok(Command::Version) => {
             let _ = writeln!(
                 stdout,
@@ -351,6 +360,9 @@ fn main() -> ExitCode {
         }
         Ok(Command::Profile(args)) => {
             ExitCode::from(cli::profile::run_profile(args, &mut stdout, &mut stderr))
+        }
+        Ok(Command::Apps(args)) => {
+            ExitCode::from(cli::apps::run_apps(args, &mut stdout, &mut stderr))
         }
         Ok(Command::Ctl(request)) => {
             let xdg_runtime = env::var_os("XDG_RUNTIME_DIR")

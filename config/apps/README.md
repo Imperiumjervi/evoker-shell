@@ -1,40 +1,42 @@
-# Apps tematizadas de Evoker Shell (opt-in)
+# Apps tematizadas de Evoker Shell (opt-in y aislamiento multi-shell)
 
-Integraciones 100 % opcionales y reversibles ligadas a `~/.cache/evoker/palette.json` que **nunca sobrescriben tu configuración global** sin respaldo y se activan **solo cuando Evoker Shell está activo**:
+Integraciones 100 % opcionales y reversibles ligadas a `~/.cache/evoker/palette.json` que **nunca rompen otra shell (`iNiR`, Noctalia, etc.)** cuando Evoker está apagado:
 
-1. **`rmpc`** (`~/.config/evoker/rmpc/`):
-   - Tema dinámico `themes/evoker.ron` regenerado en cada cambio de wallpaper/paleta por `render-themes.py`.
-   - Wrapper `evoker-rmpc` que usa `~/.config/evoker/rmpc/config.ron` únicamente con Evoker activo.
-2. **`lazy.nvim` / LazyVim** (`~/.config/nvim/colors/evoker.lua` + `~/.config/nvim/lua/plugins/evoker.lua`):
-   - Colorscheme dinámico (oscuro y claro) ligado directamente a `~/.cache/evoker/palette.json`.
-   - Watcher nativo `vim.uv.new_fs_event` (0 polling) para recargar colores y `lualine` al vuelo.
-   - Se activa únicamente cuando Evoker está corriendo (o forzando `vim.g.evoker_force = true`).
-3. **`fastfetch`** (`~/.config/evoker/fastfetch/`):
-   - Usa **solo el logo automático de tu distribución** (`logo_type: "auto"`), coloreado con `accent1`/`accent2` de tu paleta viva.
-   - **Customizable sin perder el tema:** edita `~/.config/evoker/fastfetch/user.json` (`logo_type`, `logo_source`, `separator`, `key_width`, `padding`, `modules`) y `render-themes.py` respeta tus ajustes en cada recarga.
-   - Wrapper `evoker-fastfetch` activo únicamente cuando Evoker está corriendo; fuera de Evoker ejecuta tu `fastfetch` normal intacto.
+- **CLI / TUI aislados (`rmpc`, `fastfetch`, `yazi`, `lazygit`, `nvim`, `fish`, `evoker-kitty`)**:
+  - Sus temas viven exclusivamente bajo `~/.config/evoker/` y `~/.local/state/evoker/themes/`.
+  - Todos los wrappers verifican el socket/PID vivo de Evoker (`$XDG_RUNTIME_DIR/evoker/ipc.sock` + `pid`) o la bandera de sesión `$XDG_STATE_HOME/evoker/theme-active`. Si Evoker NO está en ejecución, delegan directamente al binario normal respetando el tema activo de tu otra shell.
+- **GUI y configuraciones compartidas (`vesktop`, `spicetify`, `GTK 3/4`, `btop`, `kitty`/`foot`/`alacritty`)**:
+  - Guardan respaldos de una sola vez en `~/.local/state/evoker/backups/apps/`.
+  - `evoker apps suspend` (invocado automáticamente al salir de Evoker y en `config/niri-shell-switcher-evoker.fish`) restaura todos los respaldos conservando tus marcadores opt-in.
+  - `evoker apps resume` (invocado automáticamente al volver a iniciar Evoker) reaplica únicamente las apps que dejaste activadas.
 
-## Uso desde la interfaz de Evoker (ventana dedicada)
+## Detalle por app
 
-Abre **Ajustes → `1:GENERAL` → `Apps tematizadas`** o el menú rápido **`PANEL` → `Apps tematizadas`** (también `:apps` en el launcher o `evoker ctl apps`). En la ventana **`[ APPS TEMATIZADAS ]`** puedes activar o desactivar con 1 clic (con respaldo automático y sincronización viva con `palette.json`):
+1. **`rmpc`** (`~/.config/evoker/rmpc/` + `~/.local/bin/evoker-rmpc`):
+   - Replica el layout TUI de `inir-hub` con bordes dobles por defecto: columna izquierda (`AlbumArt`, metadatos + total de cola, `Lyrics`) y columna derecha (`ProgressBar` punteada con tiempo/bitrate/`[R z c 1]`, barra de 7 pestañas `Queue`/`Directories`/`Artists`/`Album Artists`/`Albums`/`Playlists`/`Search`, tabla con selección resaltada y scroll, y visualizador `cava` en Braille).
+   - 100 % personalizable en `~/.config/evoker/rmpc/user.json` (`layout`, `borders`, `progress`, `cava_shape`, `cava_color`, `cava_symbols`, `dirs`, `selection`, `mpd_address`, `lyrics_dir`, `cava_fifo`), sin rutas ni colores fijos.
+2. **`fastfetch`** (`~/.config/evoker/fastfetch/` + `~/.local/bin/evoker-fastfetch`):
+   - **No destructivo:** si ya tienes `~/.config/fastfetch/config.jsonc`, conserva tu estructura, logo, módulos e íconos intactos y adapta únicamente los colores internos desde `palette.json` en el archivo aislado de Evoker.
+   - Si no existe `config.jsonc` global (o defines `"preserve_user_config": false` en `user.json`), genera el perfil minimalista con logo automático de tu distribución.
+3. **`yazi`** (`~/.config/evoker/yazi/` + `~/.local/bin/evoker-yazi`):
+   - Tema ligero en `~/.config/evoker/yazi/theme.toml` con enlaces simbólicos a tu `yazi.toml`, `keymap.toml`, `init.lua` y `plugins` del usuario, sin tocar jamás `~/.config/yazi/theme.toml`.
+4. **`lazy.nvim` / LazyVim** (`~/.config/nvim/colors/evoker.lua` + `~/.config/nvim/lua/plugins/evoker.lua`):
+   - Colorscheme dinámico + `lualine` + watcher `vim.uv.new_fs_event` activo únicamente cuando Evoker está corriendo.
+5. **`fish` & terminales (`kitty`/`foot`/`alacritty`)**:
+   - Tema `fish` aislado en `~/.config/evoker/fish/evoker-theme.fish` (`set -g` solamente, nunca `set -U`), leyendo `~/.local/state/evoker/themes/fish/palette.fish` y `terminals/sequences.txt`.
+   - Wrapper aislado `evoker-kitty` que inyecta `~/.local/state/evoker/themes/terminals/kitty.conf` únicamente con Evoker activo.
+6. **`Vesktop` & `Spicetify` + `GTK 3/4`**:
+   - CSS limpio y ligero sin selectores universales `*` ni `backdrop-filter` pesados (óptimo para Intel N100), con respaldo y restauración automática al cambiar de shell.
 
-- **`Fastfetch`** (solo logo de distro, editable en `user.json`) + selector rápido **`AUTO` / `SMALL`**
-- **`LazyVim / Neovim`** (`colors/evoker.lua` + `lualine` + watcher `vim.uv.new_fs_event`)
-- **`rmpc`** (cliente MPD TUI aislado · `evoker-rmpc`)
-- **`Lazygit`** (Git TUI aislado · `evoker-lazygit`)
-- **`Yazi`** (gestor de archivos TUI aislado · `evoker-yazi`)
-- **`btop`** (monitor TUI cuadrado · `evoker.theme`)
-- **`Terminales`** (`Foot`, `Kitty` y `Alacritty`)
-- **`GTK 3 & 4`** (`gtk.css` TUI cuadrado)
-- **`Vesktop / Spicetify`** (Discord y Spotify TUI)
+## Comandos de sesión CLI
 
-## Instalación / desinstalación por CLI
-
-```sh
-sh scripts/install-apps.sh --all         # instala las 3 apps (opt-in)
-sh scripts/install-apps.sh --fastfetch   # solo fastfetch
-sh scripts/install-apps.sh --nvim        # solo lazy.nvim / Neovim
-sh scripts/install-apps.sh --rmpc        # solo rmpc
-sh scripts/install-apps.sh --status      # ver estado actual
-sh scripts/install-apps.sh --uninstall   # revertir limpiamente y restaurar respaldos
+```fish
+evoker apps status   # ver apps habilitadas y estado de sesión
+evoker apps resume   # activar bandera y reaplicar apps habilitadas
+evoker apps suspend  # restaurar respaldos al salir o cambiar de shell
+evoker apps sync     # regenerar temas aislados desde palette.json
 ```
+
+## Uso desde la interfaz de Evoker
+
+Abre **Ajustes → `1:GENERAL` → `Apps tematizadas`** o `:apps` en el launcher (`evoker ctl apps`).
