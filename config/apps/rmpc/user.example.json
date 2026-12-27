@@ -1,0 +1,16 @@
+{
+  "layout": "full",
+  "borders": "double",
+  "progress": "dotted",
+  "cava_shape": "mirror",
+  "cava_color": "layers",
+  "cava_symbols": "braille",
+  "dirs": "tree",
+  "selection": "filled",
+  "mpd_address": "auto",
+  "lyrics_dir": "auto",
+  "cava_fifo": "auto",
+  "cava_framerate": 60,
+  "cava_sample_rate": 44100,
+  "cava_channels": 2
+}
