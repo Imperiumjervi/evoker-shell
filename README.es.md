@@ -9,26 +9,24 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/release-v0.3.0-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.3.0"></a>
+  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/release-v0.3.1-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.3.1"></a>
   <img src="https://img.shields.io/badge/binario-8.31%20MiB%20(8.71%20MB)-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="Binario 8.31 MiB">
   <img src="https://img.shields.io/badge/RSS%20reposo-19.0%20MiB-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="RSS reposo 19.0 MiB">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-GPL--3.0--only-8A8A8A?style=flat-square&labelColor=0A0A0A" alt="Licencia GPL-3.0-only"></a>
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>Español</strong> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.0">Descargar v0.3.0</a> · <a href="config/config.example.toml">Referencia de configuración</a>
+  <a href="README.md">English</a> · <strong>Español</strong> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1">Descargar v0.3.1</a> · <a href="config/config.example.toml">Referencia de configuración</a>
 </p>
 
-<p align="center">
-  https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
-</p>
+https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
 
 ---
 
 ## Aspectos destacados
 
 - **Shell de escritorio core 100 % en Rust (sin QML, sin Electron, sin webviews):** todo el shell Wayland renderiza directamente sobre memoria compartida BGRA en un único binario de `8.31 MiB` (`8.71 MB`). *(Nota: el tema opcional de inicio de sesión SDDM en `scripts/install-sddm.sh` se implementa por separado con QtQuick fuera del shell de escritorio.)*
-- **8 layouts de barra y zonas libres de módulos:** alterna entre `edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail` y `custom` en estilos `classic` o `modern`, ubicando cualquiera de los 10 módulos en `left` / `center` / `right` (o `top` / `center` / `bottom` en barras laterales), con presets guardados automáticamente por layout.
+- **8 layouts de barra y zonas libres de módulos:** alterna entre `edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail` y `custom` en estilos `classic` o `modern`, ubicando cualquiera de los 11 módulos en `left` / `center` / `right` (o `top` / `center` / `bottom` en barras laterales), con presets guardados automáticamente por layout.
 - **Paletas adaptativas WCAG AA y perfiles visuales (`Rice Profiles`):** extrae paletas oscuras, claras, vívidas, amplias, neón o monocromas desde tu fondo de pantalla con contraste garantizado. Guarda, aplica y comparte configuraciones desde `8: PROFILES` o `evoker profile` (`.toml` / `.evoker-rice.tar.gz`) sin exportar nunca claves API ni rutas personales.
 - **Suite de escritorio completa en un solo daemon:** galería interactiva de fondos (`ALL / IMAGES / GIFS / LIVE / ★ FAV`), lanzador de apps/ASCII/portapapeles, Quick Panel (Wi-Fi, Bluetooth, DND, Caffeine, Night Light, perfiles de energía), OSD, calendario + clima, reproductor MPRIS + letras sincronizadas `.lrc`, pantalla de bloqueo PAM, capturas/grabación, gestores de monitores/atajos y 11 widgets arrastrables de escritorio.
 - **12 idiomas integrados:** detección automática del idioma del sistema en `es`, `en`, `pt`, `fr`, `de`, `it`, `ru`, `pl`, `nl`, `tr`, `ja` y `zh`.
@@ -224,12 +222,12 @@ Cada integración se activa y desactiva en vivo desde **`[ THEMED APPS ]`** (`ev
 
 ## Instalación
 
-### 1. Release estable (`v0.3.0` — Recomendado)
+### 1. Release estable (`v0.3.1` — Recomendado)
 
 Descarga el binario precompilado y verifica su firma SHA-256 (`fish`):
 
 ```fish
-set -l tag v0.3.0
+set -l tag v0.3.1
 set -l base "https://github.com/Imperiumjervi/evoker-shell/releases/download/$tag"
 mkdir -p /tmp/evoker-install; and cd /tmp/evoker-install
 curl -fsSLO "$base/evoker-$tag-linux-x86_64.tar.gz"
@@ -242,12 +240,12 @@ evoker --version
 
 ### 2. Compilar desde código fuente
 
-> **Nota:** usa el tag `v0.3.0` para la release estable exacta; `main` incluye cambios de desarrollo posteriores a la release.
+> **Nota:** usa el tag `v0.3.1` para la release estable exacta; `main` incluye cambios de desarrollo posteriores a la release.
 
 ```fish
 git clone https://github.com/Imperiumjervi/evoker-shell.git
 cd evoker-shell
-git checkout v0.3.0   # omite esta línea para compilar main en desarrollo
+git checkout v0.3.1   # omite esta línea para compilar main en desarrollo
 sh scripts/install.sh --install-deps --setup-niri
 ```
 
@@ -320,6 +318,16 @@ Evoker envía **cero telemetría** y usa exclusivamente peticiones **HTTPS estri
 | **Búsqueda web (Launcher)** | `https://duckduckgo.com/?q=<consulta>` | Abre la URL en el navegador por defecto solo al buscar explícitamente | No usar búsqueda web |
 
 </details>
+
+---
+
+## Créditos y Aviso de Medios
+
+- **Inspiración y ecosistema:** Agradecimiento a [`snowarch/iNiR`](https://github.com/snowarch/iNiR) y [`snowarch/inir-hub`](https://github.com/snowarch/inir-hub) por la inspiración de flujo/estética y como referencia para el diseño configurable del componente `rmpc`. La convivencia multi-shell se integra mediante el adaptador incluido para `niri-shell-switcher` ([`config/niri-shell-switcher-evoker.fish`](config/niri-shell-switcher-evoker.fish)).
+- **Contribuciones y seguridad:**
+  - **LTAR** — autor del tema SDDM TUI de Evoker (`sddm/evoker/`).
+  - **[@amdelulu](https://github.com/amdelulu)** — divulgación responsable de `GHSA-f93p-68gg-g6w5` (CWE-732, permisos atómicos `0600` en `config.toml`, estado y perfiles).
+- **Wallpapers y arte en capturas/demos:** Los fondos de pantalla y carátulas visibles en las capturas y videos **no se distribuyen** con Evoker Shell. Los wallpapers utilizados en las vistas previas fueron obtenidos de [`snowarch/iNiR-Walls`](https://github.com/snowarch/iNiR-Walls) (recopilados originalmente desde **Wallhaven** y **MoeWalls**). Todo el arte pertenece a sus respectivos autores y será acreditado o retirado de las vistas previas a petición.
 
 ---
 

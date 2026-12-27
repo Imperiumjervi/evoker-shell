@@ -9,26 +9,24 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.0"><img src="https://img.shields.io/badge/release-v0.3.0-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.3.0"></a>
+  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/release-v0.3.1-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.3.1"></a>
   <img src="https://img.shields.io/badge/binary-8.31%20MiB%20(8.71%20MB)-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="Binary 8.31 MiB">
   <img src="https://img.shields.io/badge/idle%20RSS-19.0%20MiB-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="Idle RSS 19.0 MiB">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-8A8A8A?style=flat-square&labelColor=0A0A0A" alt="License GPL-3.0-only"></a>
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.es.md">Español</a> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.0">Download v0.3.0</a> · <a href="config/config.example.toml">Config Reference</a>
+  <strong>English</strong> · <a href="README.es.md">Español</a> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1">Download v0.3.1</a> · <a href="config/config.example.toml">Config Reference</a>
 </p>
 
-<p align="center">
-  https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
-</p>
+https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
 
 ---
 
 ## Highlights
 
 - **Pure Rust core desktop shell (no QML, no Electron, no webviews):** the entire Wayland shell renders directly to BGRA shared-memory surfaces in a single `8.31 MiB` (`8.71 MB`) binary. *(Note: the optional SDDM login screen theme in `scripts/install-sddm.sh` is a separate QtQuick theme outside the desktop shell.)*
-- **8 Bar Layouts & Free Module Zones:** switch between `edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail`, and `custom` in `classic` or `modern` styles, placing any of the 10 bar modules freely across `left` / `center` / `right` (or `top` / `center` / `bottom` on side rails), with per-layout presets saved automatically.
+- **8 Bar Layouts & Free Module Zones:** switch between `edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail`, and `custom` in `classic` or `modern` styles, placing any of the 11 bar modules freely across `left` / `center` / `right` (or `top` / `center` / `bottom` on side rails), with per-layout presets saved automatically.
 - **Adaptive WCAG AA Palettes & Rice Profiles:** extracts dark, light, vivid, wide, neon, or monochrome palettes from your wallpaper with guaranteed contrast. Save, switch, and share visual setups from `8: PROFILES` or `evoker profile` (`.toml` / `.evoker-rice.tar.gz`) without ever exporting API keys or personal paths.
 - **Complete Desktop Suite in One Daemon:** interactive wallpaper gallery (`ALL / IMAGES / GIFS / LIVE / ★ FAV`), app/ASCII/clipboard launcher, Quick Panel (Wi-Fi, Bluetooth, DND, Caffeine, Night Light, Power Profiles), OSD popups, calendar + weather, MPRIS media + synced `.lrc` lyrics, PAM lockscreen, screen capture/recording, monitor & keybind managers, and 11 draggable desktop widgets.
 - **12 Built-in Languages:** automatic locale detection across `en`, `es`, `pt`, `fr`, `de`, `it`, `ru`, `pl`, `nl`, `tr`, `ja`, and `zh`.
@@ -224,12 +222,12 @@ Every app integration is toggled live from **`[ THEMED APPS ]`** (`evoker ctl ap
 
 ## Installation
 
-### 1. Stable Release (`v0.3.0` — Recommended)
+### 1. Stable Release (`v0.3.1` — Recommended)
 
 Download the prebuilt archive and verify its SHA-256 checksum (`fish`):
 
 ```fish
-set -l tag v0.3.0
+set -l tag v0.3.1
 set -l base "https://github.com/Imperiumjervi/evoker-shell/releases/download/$tag"
 mkdir -p /tmp/evoker-install; and cd /tmp/evoker-install
 curl -fsSLO "$base/evoker-$tag-linux-x86_64.tar.gz"
@@ -242,12 +240,12 @@ evoker --version
 
 ### 2. Build from Source
 
-> **Note:** checkout tag `v0.3.0` for the exact stable release; `main` contains post-release development changes.
+> **Note:** checkout tag `v0.3.1` for the exact stable release; `main` contains post-release development changes.
 
 ```fish
 git clone https://github.com/Imperiumjervi/evoker-shell.git
 cd evoker-shell
-git checkout v0.3.0   # omit this line to build bleeding-edge main
+git checkout v0.3.1   # omit this line to build bleeding-edge main
 sh scripts/install.sh --install-deps --setup-niri
 ```
 
@@ -320,6 +318,16 @@ Evoker sends **zero telemetry** and uses strict **HTTPS-only** requests (`ureq` 
 | **Launcher Web Search** | `https://duckduckgo.com/?q=<query>` | Opens query in your default browser only on explicit web search | Do not trigger web search |
 
 </details>
+
+---
+
+## Credits & Media Notice
+
+- **Inspiration & Ecosystem:** Thanks to [`snowarch/iNiR`](https://github.com/snowarch/iNiR) and [`snowarch/inir-hub`](https://github.com/snowarch/inir-hub) for workflow and aesthetic inspiration and for serving as the reference design for the customizable `rmpc` component. Multi-shell switching is supported via the included `niri-shell-switcher` adapter ([`config/niri-shell-switcher-evoker.fish`](config/niri-shell-switcher-evoker.fish)).
+- **Contributions & Security:**
+  - **LTAR** — author of the Evoker SDDM TUI login theme (`sddm/evoker/`).
+  - **[@amdelulu](https://github.com/amdelulu)** — responsible disclosure of `GHSA-f93p-68gg-g6w5` (CWE-732, atomic `0600` permissions for `config.toml`, state, and profiles).
+- **Wallpapers & Artwork in Previews:** Wallpapers and album covers shown in screenshots and demo videos are **not bundled or redistributed** with Evoker Shell. Preview wallpapers were obtained from [`snowarch/iNiR-Walls`](https://github.com/snowarch/iNiR-Walls) (originally sourced from **Wallhaven** and **MoeWalls**). All artwork belongs to its respective authors and will be credited or removed from previews upon request.
 
 ---
 
