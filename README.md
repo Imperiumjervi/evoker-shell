@@ -147,6 +147,51 @@
   </tr>
 </table>
 
+### Opt-in App Themes & SDDM
+
+Every app integration is toggled live from **`[ THEMED APPS ]`** (`evoker ctl apps`) and follows a strict **multi-shell isolation rule**: an app uses Evoker's theme **only while Evoker Shell is running AND its toggle is `[ON]`**. CLI/TUI themes live in isolated Evoker paths (`~/.config/evoker/`, `~/.local/state/evoker/themes/`), while shared GUI/terminal configs keep one-time backups in `~/.local/state/evoker/backups/apps/` and automatically restore on exit or shell switch (`evoker apps suspend` / `resume`)—preserving 100 % of your `iNiR` or other shell setup whenever Evoker is off.
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/themed-apps-modal.jpg" alt="Evoker THEMED APPS modal">
+      <p align="center"><sub><strong><code>[ THEMED APPS ]</code> Modal</strong> — live <code>[ON]</code>/<code>[OFF]</code> toggles &amp; reversible backups</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/sddm-evoker.jpg" alt="Evoker SDDM TUI login theme by LTAR">
+      <p align="center"><sub><strong>SDDM TUI Theme</strong> (<code>scripts/install-sddm.sh</code>) — authored by <strong>LTAR</strong></sub></p>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="assets/preview/v0.3/apps/rmpc-custom.jpg" alt="rmpc double-border layout with album art, synced lyrics, 7 tabs, and Braille cava" width="100%">
+  <br><sub><strong><code>rmpc</code> Custom TUI</strong> — double-border layout (cover art, metadata, synced lyrics, 7 tabs, dotted progress bar, Braille <code>cava</code>), fully editable via <code>~/.config/evoker/rmpc/user.json</code> (<code>layout</code>, <code>borders</code>, <code>progress</code>, <code>cava</code>, <code>selection</code>)</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/kitty-fastfetch-btop.jpg" alt="Kitty with non-destructive Fastfetch and btop">
+      <p align="center"><sub><strong>Terminal Suite · Kitty, Fastfetch &amp; btop</strong> — non-destructive internal Fastfetch colors + sharp <code>r = 0</code> btop</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/nvim-yazi.jpg" alt="Neovim evoker edition and isolated Yazi">
+      <p align="center"><sub><strong>Terminal Suite · Neovim &amp; Yazi</strong> — live <code>SIGUSR1</code> theme switching + isolated Yazi preserving user keymaps</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/vesktop-themed.jpg" alt="Vesktop Discord with Evoker TUI theme">
+      <p align="center"><sub><strong>Desktop Apps · Vesktop (Discord)</strong> — lightweight zero-blur TUI CSS with automatic restore</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/spicetify-themed.jpg" alt="Spotify Spicetify with EvokerTUI theme">
+      <p align="center"><sub><strong>Desktop Apps · Spicetify (Spotify)</strong> — <code>EvokerTUI</code> synced with <code>palette.json</code> &amp; auto-restored on shell switch</sub></p>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## Engineering & Performance
@@ -245,15 +290,15 @@ Managed from `evoker ctl apps` (all disabled by default). One-time backups are s
 
 | # | App | Files Managed | Restore Behavior |
 |---|---|---|---|
-| 1 | **Fastfetch** | `~/.config/evoker/fastfetch/{config.jsonc,user.json}`, `~/.local/bin/evoker-fastfetch` | Removes wrapper & `config.jsonc` (preserves `user.json`) |
-| 2 | **Neovim / LazyVim** | `~/.config/nvim/colors/evoker.lua`, `~/.config/nvim/lua/plugins/evoker.lua` | Restores backup or removes generated files |
-| 3 | **rmpc** | `~/.config/evoker/rmpc/{config.ron,themes/evoker.ron}`, `~/.local/bin/evoker-rmpc` | Removes isolated files & wrapper |
-| 4 | **Lazygit** | `~/.config/evoker/lazygit/config.yml`, `~/.local/bin/evoker-lazygit` | Removes isolated config & wrapper |
-| 5 | **Yazi** | `~/.config/evoker/yazi/theme.toml`, `~/.local/bin/evoker-yazi` | Removes isolated theme & wrapper |
+| 1 | **Fastfetch** | `~/.config/evoker/fastfetch/{config.jsonc,user.json}`, `~/.local/bin/evoker-fastfetch` (non-destructively adapts colors of existing `~/.config/fastfetch/config.jsonc`) | Removes marker, wrapper & `config.jsonc` (preserves `user.json` and global config) |
+| 2 | **Neovim / LazyVim** | `~/.local/state/evoker/apps/nvim` + `SIGUSR1` live reload (preserves modular `lua/config/theme.lua`; installs `colors/evoker.lua` + `lua/plugins/evoker.lua` with backup otherwise) | Removes marker, sends `SIGUSR1` (reverts live to `neutral`), restores backup if applicable |
+| 3 | **rmpc** | `~/.config/evoker/rmpc/{config.ron,user.json,themes/evoker.ron}`, `~/.local/bin/evoker-rmpc` | Removes marker, isolated config/theme & wrapper (preserves `user.json`) |
+| 4 | **Lazygit** | `~/.config/evoker/lazygit/config.yml`, `~/.local/bin/evoker-lazygit` | Removes marker, isolated config & wrapper |
+| 5 | **Yazi** | `~/.config/evoker/yazi/theme.toml` (+ symlinks to user `yazi.toml`/`keymap.toml`/`init.lua`/`plugins`), `~/.local/bin/evoker-yazi` | Removes marker, symlinks, isolated theme & wrapper (never touches `~/.config/yazi/theme.toml`) |
 | 6 | **btop** | `~/.config/btop/themes/evoker.theme`, patches `btop.conf` + `USR2` reload | Restores `btop.conf` backup, deletes theme, sends `USR2` |
-| 7 | **Terminals** | `foot/evoker-colors.ini`, `kitty/current-theme.conf` (+ `USR1`), `alacritty/colors.toml` (only if parent dir exists) | Restores backups or removes generated files |
-| 8 | **GTK 3 & 4** | `~/.config/gtk-3.0/gtk.css`, `~/.config/gtk-4.0/gtk.css` | Restores `gtk3.css` / `gtk4.css` backups or removes |
-| 9 | **Vesktop / Spicetify** | `vesktop/themes/evoker-dynamic.theme.css`, patches `vesktop/settings/settings.json`; `spicetify/Themes/EvokerTUI/{color.ini,user.css}` | Restores `vesktop-settings.json` backup and removes theme files |
+| 7 | **Terminals & Fish** | Isolated themes in `~/.local/state/evoker/themes/{terminals,fish}/`, `evoker-kitty`, `evoker-theme.fish`, plus live backed-up `foot`/`kitty`/`alacritty` | Auto-restores backups on `suspend` or `[OFF]` + `USR1` reload |
+| 8 | **GTK 3 & 4** | `~/.config/gtk-3.0/gtk.css`, `~/.config/gtk-4.0/gtk.css` | Auto-restores `gtk3.css` / `gtk4.css` backups on `suspend` or `[OFF]` |
+| 9 | **Vesktop / Spicetify** | `vesktop/themes/evoker-dynamic.theme.css`, `vesktop/settings/settings.json`; `spicetify/Themes/EvokerTUI/{color.ini,user.css}` + `spicetify-prev.txt` | Auto-restores Vesktop & Spicetify backups on `suspend` or `[OFF]` |
 | 10 | **Obsidian** | `~/.config/evoker/obsidian/evoker-theme.css` + `<vault>/.obsidian/snippets/evoker-theme.css` + `enabledCssSnippets` | Removes snippet and unregisters from `appearance.json` |
 | 11 | **Browsers** | Gecko (`userChrome.css`, `userContent.css`, `user.js` marked block) & Chromium/Brave Manifest V3 (`~/.config/evoker/browser-theme/manifest.json` + Flatpak `gtk.css`) | Removes CSS/markers and restores Flatpak GTK backups |
 

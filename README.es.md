@@ -147,6 +147,51 @@
   </tr>
 </table>
 
+### Temas de apps opt-in y SDDM
+
+Cada integración se activa y desactiva en vivo desde **`[ THEMED APPS ]`** (`evoker ctl apps`) bajo una regla estricta de **aislamiento multi-shell**: una app aplica el tema de Evoker **únicamente mientras Evoker Shell está en ejecución Y su toggle está en `[ON]`**. Los temas CLI/TUI viven aislados en rutas propias (`~/.config/evoker/`, `~/.local/state/evoker/themes/`), mientras que las apps GUI y terminales guardan respaldos de una sola vez en `~/.local/state/evoker/backups/apps/` y se restauran automáticamente al cerrar Evoker o cambiar de shell (`evoker apps suspend` / `resume`), respetando al 100 % los temas de `iNiR` u otra shell cuando Evoker está apagado.
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/themed-apps-modal.jpg" alt="Panel THEMED APPS de Evoker">
+      <p align="center"><sub><strong>Panel <code>[ THEMED APPS ]</code></strong> — toggles <code>[ON]</code>/<code>[OFF]</code> en vivo con respaldos reversibles</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/sddm-evoker.jpg" alt="Tema SDDM TUI de Evoker por LTAR">
+      <p align="center"><sub><strong>Tema SDDM TUI</strong> (<code>scripts/install-sddm.sh</code>) — autoría de <strong>LTAR</strong></sub></p>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="assets/preview/v0.3/apps/rmpc-custom.jpg" alt="rmpc con bordes dobles, portada, letras sincronizadas, 7 pestañas y cava Braille" width="100%">
+  <br><sub><strong><code>rmpc</code> personalizado</strong> — layout con bordes dobles (portada, metadatos, letras sincronizadas, 7 pestañas, barra punteada y <code>cava</code> en Braille), editable desde <code>~/.config/evoker/rmpc/user.json</code> (<code>layout</code>, <code>borders</code>, <code>progress</code>, <code>cava</code>, <code>selection</code>)</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/kitty-fastfetch-btop.jpg" alt="Kitty con Fastfetch no destructivo y btop">
+      <p align="center"><sub><strong>Suite de terminal · Kitty, Fastfetch y btop</strong> — colores internos no destructivos en Fastfetch + btop <code>r = 0</code></sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/nvim-yazi.jpg" alt="Neovim evoker edition y Yazi aislado">
+      <p align="center"><sub><strong>Suite de terminal · Neovim y Yazi</strong> — cambio en vivo vía <code>SIGUSR1</code> + Yazi aislado conservando tu config</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/vesktop-themed.jpg" alt="Vesktop Discord con tema TUI de Evoker">
+      <p align="center"><sub><strong>Apps de escritorio · Vesktop (Discord)</strong> — CSS TUI ligero sin blur y con restauración automática</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.3/apps/spicetify-themed.jpg" alt="Spotify Spicetify con tema EvokerTUI">
+      <p align="center"><sub><strong>Apps de escritorio · Spicetify (Spotify)</strong> — <code>EvokerTUI</code> ligado a <code>palette.json</code> y reversible al cambiar de shell</sub></p>
+    </td>
+  </tr>
+</table>
+
 ---
 
 ## Ingeniería y rendimiento
@@ -245,15 +290,15 @@ Gestionadas desde `evoker ctl apps` (todas desactivadas por defecto). Los respal
 
 | # | App | Archivos gestionados | Comportamiento al restaurar |
 |---|---|---|---|
-| 1 | **Fastfetch** | `~/.config/evoker/fastfetch/{config.jsonc,user.json}`, `~/.local/bin/evoker-fastfetch` | Elimina wrapper y `config.jsonc` (conserva `user.json`) |
-| 2 | **Neovim / LazyVim** | `~/.config/nvim/colors/evoker.lua`, `~/.config/nvim/lua/plugins/evoker.lua` | Restaura respaldo o elimina archivos generados |
-| 3 | **rmpc** | `~/.config/evoker/rmpc/{config.ron,themes/evoker.ron}`, `~/.local/bin/evoker-rmpc` | Elimina archivos aislados y wrapper |
-| 4 | **Lazygit** | `~/.config/evoker/lazygit/config.yml`, `~/.local/bin/evoker-lazygit` | Elimina configuración aislada y wrapper |
-| 5 | **Yazi** | `~/.config/evoker/yazi/theme.toml`, `~/.local/bin/evoker-yazi` | Elimina tema aislado y wrapper |
+| 1 | **Fastfetch** | `~/.config/evoker/fastfetch/{config.jsonc,user.json}`, `~/.local/bin/evoker-fastfetch` (adapta de forma no destructiva solo los colores de tu `~/.config/fastfetch/config.jsonc`) | Elimina marcador, wrapper y `config.jsonc` (conserva `user.json` y tu config global) |
+| 2 | **Neovim / LazyVim** | `~/.local/state/evoker/apps/nvim` + recarga viva `SIGUSR1` (respeta `lua/config/theme.lua` modular; en LazyVim respalda e instala `colors/evoker.lua` + `lua/plugins/evoker.lua`) | Elimina marcador, envía `SIGUSR1` (vuelve a `neutral` en vivo) y restaura respaldo si aplica |
+| 3 | **rmpc** | `~/.config/evoker/rmpc/{config.ron,user.json,themes/evoker.ron}`, `~/.local/bin/evoker-rmpc` | Elimina marcador, config/tema aislados y wrapper (conserva `user.json`) |
+| 4 | **Lazygit** | `~/.config/evoker/lazygit/config.yml`, `~/.local/bin/evoker-lazygit` | Elimina marcador, configuración aislada y wrapper |
+| 5 | **Yazi** | `~/.config/evoker/yazi/theme.toml` (+ enlaces a tu `yazi.toml`/`keymap.toml`/`init.lua`/`plugins`), `~/.local/bin/evoker-yazi` | Elimina marcador, enlaces, tema aislado y wrapper (nunca toca `~/.config/yazi/theme.toml`) |
 | 6 | **btop** | `~/.config/btop/themes/evoker.theme`, parchea `btop.conf` + recarga `USR2` | Restaura `btop.conf`, borra tema y envía `USR2` |
-| 7 | **Terminales** | `foot/evoker-colors.ini`, `kitty/current-theme.conf` (+ `USR1`), `alacritty/colors.toml` (solo si existe la carpeta) | Restaura respaldos o elimina archivos generados |
-| 8 | **GTK 3 y 4** | `~/.config/gtk-3.0/gtk.css`, `~/.config/gtk-4.0/gtk.css` | Restaura respaldos `gtk3.css` / `gtk4.css` o elimina |
-| 9 | **Vesktop / Spicetify** | `vesktop/themes/evoker-dynamic.theme.css`, parchea `vesktop/settings/settings.json`; `spicetify/Themes/EvokerTUI/{color.ini,user.css}` | Restaura `vesktop-settings.json` y elimina temas |
+| 7 | **Terminales y Fish** | Temas aislados en `~/.local/state/evoker/themes/{terminals,fish}/`, `evoker-kitty`, `evoker-theme.fish`, más `foot`/`kitty`/`alacritty` con respaldo | Restaura respaldos automáticamente en `suspend` o `[OFF]` + recarga `USR1` |
+| 8 | **GTK 3 y 4** | `~/.config/gtk-3.0/gtk.css`, `~/.config/gtk-4.0/gtk.css` | Restaura respaldos `gtk3.css` / `gtk4.css` automáticamente en `suspend` o `[OFF]` |
+| 9 | **Vesktop / Spicetify** | `vesktop/themes/evoker-dynamic.theme.css`, `vesktop/settings/settings.json`; `spicetify/Themes/EvokerTUI/{color.ini,user.css}` + `spicetify-prev.txt` | Restaura respaldos de Vesktop y Spicetify automáticamente en `suspend` o `[OFF]` |
 | 10 | **Obsidian** | `~/.config/evoker/obsidian/evoker-theme.css` + `<vault>/.obsidian/snippets/evoker-theme.css` + `enabledCssSnippets` | Elimina snippet y lo retira de `appearance.json` |
 | 11 | **Navegadores** | Gecko (`userChrome.css`, `userContent.css`, bloque marcado en `user.js`) y Chromium/Brave Manifest V3 (`~/.config/evoker/browser-theme/manifest.json` + `gtk.css` Flatpak) | Retira CSS/marcadores y restaura respaldos GTK Flatpak |
 
