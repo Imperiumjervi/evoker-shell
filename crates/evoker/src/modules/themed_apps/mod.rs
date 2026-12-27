@@ -15,15 +15,21 @@ use crate::wayland::output::ScaleFactor;
 pub mod backend;
 mod browsers;
 mod desktop;
+pub mod fastfetch;
 mod generators;
 mod obsidian;
+mod paths;
 mod render;
+pub mod rmpc;
+mod rmpc_layouts;
 #[cfg(test)]
 mod tests;
 
 pub use backend::{
     FastfetchLogoMode, THEMED_APPS_TOTAL, ThemedAppKind, ThemedAppsPaths, ThemedAppsSnapshot,
-    set_app_enabled, set_fastfetch_logo_mode, sync_active_optin_apps,
+    load_cached_palette, resume_session_apps, set_app_enabled, set_fastfetch_logo_mode,
+    suspend_session_apps, suspend_session_apps_default, sync_active_optin_apps,
+    sync_active_optin_apps_at,
 };
 pub use render::draw_themed_apps;
 

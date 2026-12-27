@@ -173,7 +173,10 @@ if test $dry_run -eq 0; and test -n "$rt_dir"
     end
 end
 
-# 0. Si se instalaron hooks de tematizacion de apps, restaurar temas previos antes de borrar
+# 0. Restaurar temas de aplicaciones respaldados por Evoker antes de borrar
+if test $dry_run -eq 0; and test -x "$HOME/.local/bin/evoker"
+    "$HOME/.local/bin/evoker" apps suspend >/dev/null 2>&1; or true
+end
 if test $dry_run -eq 0; and test -f "$cfg_dir/hooks/render-themes.py"; and command -q python3
     echo "Restaurando temas de aplicaciones respaldados por Evoker..."
     python3 "$cfg_dir/hooks/render-themes.py" --disable >/dev/null 2>&1; or true

@@ -11,7 +11,8 @@ HOME = pathlib.Path.home()
 CONFIG_HOME = pathlib.Path(os.environ.get("XDG_CONFIG_HOME") or (HOME / ".config"))
 CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or (HOME / ".cache")) / "evoker"
 STATE_DIR = pathlib.Path(os.environ.get("XDG_STATE_HOME") or (HOME / ".local/state")) / "evoker"
-BACKUP_DIR = STATE_DIR / "backups"
+BACKUP_DIR = STATE_DIR / "backups/apps"
+THEMES_DIR = STATE_DIR / "themes"
 ACTIVE_FLAG = STATE_DIR / "theme-active"
 
 VESKTOP_THEMES = HOME / ".config/vesktop/themes"
@@ -32,9 +33,11 @@ SDDM_THEME_CONF_USER = pathlib.Path("/usr/share/sddm/themes/evoker/theme.conf.us
 SDDM_CACHE_CONF = CACHE_DIR / "sddm-theme.conf"
 RMPC_EVOKER_DIR = CONFIG_HOME / "evoker/rmpc"
 RMPC_EVOKER_THEME = RMPC_EVOKER_DIR / "themes/evoker.ron"
+RMPC_USER_OVERRIDES = RMPC_EVOKER_DIR / "user.json"
 FASTFETCH_EVOKER_DIR = CONFIG_HOME / "evoker/fastfetch"
 FASTFETCH_EVOKER_CONF = FASTFETCH_EVOKER_DIR / "config.jsonc"
 FASTFETCH_USER_OVERRIDES = FASTFETCH_EVOKER_DIR / "user.json"
+FASTFETCH_USER_GLOBAL = CONFIG_HOME / "fastfetch/config.jsonc"
 
 Q = chr(34)
 NL = chr(10)
@@ -281,10 +284,37 @@ def notify_evoker_rmpc(theme_path):
                 stderr=subprocess.DEVNULL,
             )
 
+def load_rmpc_overrides():
+    if not RMPC_USER_OVERRIDES.is_file():
+        return {}
+    try:
+        data = json.loads(RMPC_USER_OVERRIDES.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
 def write_rmpc_theme(pal):
     bg, surf, chip, brd, fg, muted, acc1, acc2 = unpack_pal(pal)
     on_acc1 = contrast_on_hex(acc1)
     err_col = "#B42318" if is_light_hex(bg) else "#E06C75"
+    ov = load_rmpc_overrides()
+    borders_map = {"double": "Double", "plain": "Plain", "rounded": "Rounded", "thick": "Thick"}
+    bord = borders_map.get(str(ov.get("borders", "double")).strip().lower(), "Double")
+    prog_map = {
+        "dotted": '["·", "·", "●", "·", "·"]',
+        "pacman": '[" ", " ", "ᗧ", "·", "ᗣ"]',
+        "dots": '["●", "●", "●", "○", "○"]',
+        "line": '["━", "━", "●", "─", "─"]',
+        "rounded": '["", "█", "█", "░", ""]',
+        "plain": '["█", "█", "█", " ", "█"]',
+    }
+    prog_syms = prog_map.get(str(ov.get("progress", "dotted")).strip().lower(), prog_map["dotted"])
+    sel_mode = str(ov.get("selection", "filled")).strip().lower()
+    curr_item = (
+        f'(fg: "{acc1}", bg: "{surf}", modifiers: "Bold")'
+        if sel_mode == "soft"
+        else f'(fg: "{on_acc1}", bg: "{acc1}", modifiers: "Bold")'
+    )
     RMPC_EVOKER_THEME.parent.mkdir(parents=True, exist_ok=True)
     sq = chr(39)
     bars = ", ".join(f"{sq}{c}{sq}" for c in ["⡀", "⣀", "⣄", "⣤", "⣦", "⣶", "⣷", "⣿"])
@@ -301,7 +331,7 @@ def write_rmpc_theme(pal):
     preview_label_style: (fg: "{acc2}"),
     preview_metadata_group_style: (fg: "{acc2}", modifiers: "Bold"),
     highlighted_item_style: (fg: "{acc1}", modifiers: "Bold"),
-    current_item_style: (fg: "{on_acc1}", bg: "{acc1}", modifiers: "Bold"),
+    current_item_style: {curr_item},
     borders_style: (fg: "{brd}"),
     highlight_border_style: (fg: "{acc1}"),
     level_styles: (
@@ -312,7 +342,7 @@ def write_rmpc_theme(pal):
         trace: (fg: "{muted}", bg: "{bg}"),
     ),
     progress_bar: (
-        symbols: ["─", "─", "█", "─", "─"],
+        symbols: {prog_syms},
         track_style: (fg: "{brd}"),
         elapsed_style: (fg: "{acc1}"),
         thumb_style: (fg: "{acc1}"),
@@ -326,7 +356,7 @@ def write_rmpc_theme(pal):
     ),
     tab_bar: (
         active_style: (fg: "{on_acc1}", bg: "{acc1}", modifiers: "Bold"),
-        inactive_style: (fg: "{muted}"),
+        inactive_style: (fg: "{fg}"),
     ),
     browser_column_widths: [18, 32, 50],
     symbols: (
@@ -354,8 +384,8 @@ def write_rmpc_theme(pal):
                 pane: Split(
                     direction: Vertical,
                     panes: [
-                        (size: "16", borders: "ALL", border_symbols: Plain, pane: Pane(AlbumArt)),
-                        (size: "5", borders: "ALL", border_symbols: Plain, pane: Split(
+                        (size: "16", borders: "ALL", border_symbols: {bord}, pane: Pane(AlbumArt)),
+                        (size: "5", borders: "ALL", border_symbols: {bord}, pane: Split(
                             direction: Vertical,
                             panes: [
                                 (size: "1", pane: Component("title")),
@@ -363,7 +393,7 @@ def write_rmpc_theme(pal):
                                 (size: "1", pane: Pane(Property(content: [(kind: Property(Status(QueueLength()))), (kind: Text(" songs / ")), (kind: Property(Status(QueueTimeTotal()))), (kind: Text(" total"))], align: Center))),
                             ],
                         )),
-                        (size: "100%", borders: "ALL", border_symbols: Plain, pane: Pane(Lyrics)),
+                        (size: "100%", borders: "ALL", border_symbols: {bord}, pane: Pane(Lyrics)),
                     ],
                 ),
             ),
@@ -372,10 +402,10 @@ def write_rmpc_theme(pal):
                 pane: Split(
                     direction: Vertical,
                     panes: [
-                        (size: "3", borders: "ALL", border_symbols: Plain, border_title: [(kind: Text(" ")), (kind: Property(Status(Elapsed))), (kind: Text(" / ")), (kind: Property(Status(Duration))), (kind: Group([(kind: Text(" (")), (kind: Property(Status(Bitrate))), (kind: Text(" kbps)"))])), (kind: Text(" [")), (kind: Property(Status(RepeatV2(on_label: "R", off_label: "R", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"))))), (kind: Text(" ")), (kind: Property(Status(RandomV2(on_label: "z", off_label: "z", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"))))), (kind: Text(" ")), (kind: Property(Status(ConsumeV2(on_label: "c", off_label: "c", oneshot_label: "c", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"), oneshot_style: (fg: "{acc2}", modifiers: "Bold"))))), (kind: Text(" ")), (kind: Property(Status(SingleV2(on_label: "1", off_label: "1", oneshot_label: "1", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"), oneshot_style: (fg: "{acc2}", modifiers: "Bold"))))), (kind: Text("] "))], border_title_alignment: Left, pane: Pane(ProgressBar)),
+                        (size: "3", borders: "ALL", border_symbols: {bord}, border_title: [(kind: Text(" ")), (kind: Property(Status(Elapsed))), (kind: Text(" / ")), (kind: Property(Status(Duration))), (kind: Group([(kind: Text(" (")), (kind: Property(Status(Bitrate))), (kind: Text(" kbps)"))])), (kind: Text(" [")), (kind: Property(Status(RepeatV2(on_label: "R", off_label: "R", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"))))), (kind: Text(" ")), (kind: Property(Status(RandomV2(on_label: "z", off_label: "z", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"))))), (kind: Text(" ")), (kind: Property(Status(ConsumeV2(on_label: "c", off_label: "c", oneshot_label: "c", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"), oneshot_style: (fg: "{acc2}", modifiers: "Bold"))))), (kind: Text(" ")), (kind: Property(Status(SingleV2(on_label: "1", off_label: "1", oneshot_label: "1", on_style: (fg: "{acc1}", modifiers: "Bold"), off_style: (fg: "{brd}", modifiers: "Dim"), oneshot_style: (fg: "{acc2}", modifiers: "Bold"))))), (kind: Text("] "))], border_title_alignment: Left, pane: Pane(ProgressBar)),
                         (size: "1", pane: Pane(Tabs)),
                         (size: "100%", pane: Pane(TabContent)),
-                        (size: "6", borders: "ALL", border_symbols: Plain, pane: Pane(Cava)),
+                        (size: "6", borders: "ALL", border_symbols: {bord}, pane: Pane(Cava)),
                     ],
                 ),
             ),
@@ -517,11 +547,112 @@ def render_fastfetch_config(pal, overrides=None):
     }
     return json.dumps(cfg, indent=2, ensure_ascii=False) + NL
 
+def _hex_to_sgr(hex_col):
+    c = hex_col.lstrip("#")
+    return f"38;2;{int(c[0:2], 16)};{int(c[2:4], 16)};{int(c[4:6], 16)}"
+
+def _strip_jsonc(raw):
+    out, i, n, in_str, esc = [], 0, len(raw), False, False
+    while i < n:
+        ch = raw[i]
+        if in_str:
+            out.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and raw[i + 1] == "/":
+            i += 2
+            while i < n and raw[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and raw[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (raw[i] == "*" and raw[i + 1] == "/"):
+                i += 1
+            i = min(i + 2, n)
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+def _adapt_user_fastfetch(pal, overrides):
+    if overrides.get("preserve_user_config") is False or not FASTFETCH_USER_GLOBAL.is_file():
+        return None
+    try:
+        data = json.loads(_strip_jsonc(FASTFETCH_USER_GLOBAL.read_text(encoding="utf-8")))
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    bg, surf, chip, brd, fg, muted, acc1, acc2 = unpack_pal(pal)
+    fg_s, acc1_s, acc2_s, muted_s = _hex_to_sgr(fg), _hex_to_sgr(acc1), _hex_to_sgr(acc2), _hex_to_sgr(muted)
+    disp = data.setdefault("display", {})
+    if isinstance(disp, dict):
+        col = disp.setdefault("color", {})
+        if isinstance(col, dict):
+            col["keys"] = acc1_s
+            col["title"] = acc2_s
+            col["separator"] = muted_s
+    logo = data.get("logo")
+    if isinstance(logo, dict):
+        ltype = str(logo.get("type", "")).strip().lower()
+        if ltype not in {"kitty", "kitty-direct", "kitty-icat", "sixel", "iterm", "chafa", "raw", "file-raw", "data-raw"}:
+            lcol = logo.setdefault("color", {})
+            if isinstance(lcol, dict):
+                lcol["1"] = acc1
+                lcol["2"] = acc2
+    cmap = {}
+    def _remap(txt):
+        res, rest = [], txt
+        while "{#" in rest:
+            idx = rest.index("{#")
+            res.append(rest[:idx])
+            after = rest[idx + 2:]
+            if "}" not in after:
+                res.append(rest[idx:])
+                return "".join(res)
+            end = after.index("}")
+            tok, trail = after[:end], after[end + 1:]
+            if tok == "":
+                res.append("{#}")
+            elif tok.startswith("1;38;2;"):
+                res.append("{#1;" + fg_s + "}")
+            elif tok.startswith("38;2;"):
+                if tok not in cmap:
+                    first = trail.lstrip()[:1]
+                    if first in "├└│─╭╰╮╯┌┐┘┬┴┼":
+                        cmap[tok] = muted_s
+                    elif first and not first.isalnum() and not first.isascii():
+                        cmap[tok] = acc2_s
+                    else:
+                        cmap[tok] = acc1_s
+                res.append("{#" + cmap[tok] + "}")
+            else:
+                res.append("{#" + tok + "}")
+            rest = trail
+        res.append(rest)
+        return "".join(res)
+    if isinstance(data.get("modules"), list):
+        for item in data["modules"]:
+            if isinstance(item, dict):
+                for field in ("key", "format"):
+                    if isinstance(item.get(field), str) and "{#" in item[field]:
+                        item[field] = _remap(item[field])
+    return json.dumps(data, indent=2, ensure_ascii=False) + NL
+
 def write_fastfetch_config(pal, force=False):
     if not force and not FASTFETCH_EVOKER_DIR.is_dir():
         return
     overrides = load_fastfetch_overrides()
-    content = render_fastfetch_config(pal, overrides)
+    content = _adapt_user_fastfetch(pal, overrides) or render_fastfetch_config(pal, overrides)
     write_text_atomic(FASTFETCH_EVOKER_CONF, content)
 
 def write_standalone_themes(pal):

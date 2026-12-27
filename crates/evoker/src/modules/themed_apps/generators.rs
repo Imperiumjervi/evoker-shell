@@ -1,25 +1,10 @@
 //! Pure-Rust theme/config generators for Evoker opt-in themed apps.
 //!
-//! Covers `fastfetch`, `rmpc`, `lazygit`, `yazi`, `btop`, terminals (`foot`, `kitty`,
-//! `alacritty`), `GTK 3/4`, and `Vesktop / Spicetify`, with automatic dark/light WCAG contrast.
+//! Covers `lazygit`, `yazi`, `btop`, `fish`, terminals (`foot`, `kitty`, `alacritty`),
+//! `GTK 3/4`, and `Vesktop / Spicetify`, with automatic dark/light WCAG contrast and
+//! lightweight CSS rules tuned for modest hardware (Intel N100).
 
 use evoker_core::palette::{Palette, Rgb};
-use serde_json::{Map, Value, json};
-
-const FASTFETCH_DEFAULT_MODULES: &[&str] = &[
-    "title",
-    "separator",
-    "os",
-    "host",
-    "kernel",
-    "uptime",
-    "packages",
-    "shell",
-    "wm",
-    "terminal",
-    "cpu",
-    "memory",
-];
 
 #[must_use]
 pub fn hex(c: Rgb) -> String {
@@ -36,11 +21,11 @@ pub fn contrast_on(c: Rgb) -> &'static str {
     if is_light(c) { "#11161D" } else { "#F4F7FA" }
 }
 
-fn err_hex(bg: Rgb) -> &'static str {
+pub(super) fn err_hex(bg: Rgb) -> &'static str {
     if is_light(bg) { "#B42318" } else { "#E06C75" }
 }
 
-fn warn_hex(bg: Rgb) -> &'static str {
+pub(super) fn warn_hex(bg: Rgb) -> &'static str {
     if is_light(bg) { "#9A6700" } else { "#E5C07B" }
 }
 
@@ -72,220 +57,44 @@ fn ansi_table(p: &Palette) -> [String; 16] {
     ]
 }
 
-fn fastfetch_key_label(name: &str) -> Option<&'static str> {
-    match name {
-        "os" => Some("OS"),
-        "host" => Some("HOST"),
-        "kernel" => Some("KER"),
-        "uptime" => Some("UP"),
-        "packages" => Some("PKG"),
-        "shell" => Some("SH"),
-        "wm" => Some("WM"),
-        "de" => Some("DE"),
-        "terminal" => Some("TERM"),
-        "cpu" => Some("CPU"),
-        "gpu" => Some("GPU"),
-        "memory" => Some("MEM"),
-        "disk" => Some("DISK"),
-        "battery" => Some("BAT"),
-        "localip" => Some("IP"),
-        _ => None,
-    }
-}
-
-fn build_fastfetch_module(item: &Value, acc1: &str, acc2: &str, muted: &str) -> Option<Value> {
-    if item.is_object() {
-        return Some(item.clone());
-    }
-    let raw = item.as_str()?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let name = raw.to_ascii_lowercase();
-    match name.as_str() {
-        "title" => Some(json!({
-            "type": "title",
-            "color": { "user": acc1, "at": muted, "host": acc2 }
-        })),
-        "separator" => Some(json!({ "type": "separator", "string": "─" })),
-        "colors" => Some(json!({ "type": "colors", "symbol": "square" })),
-        other => fastfetch_key_label(other)
-            .map(|k| json!({ "type": other, "key": k }))
-            .or_else(|| Some(Value::String(other.to_owned()))),
-    }
-}
-
-/// Renders `~/.config/evoker/fastfetch/config.jsonc` from active palette + `user.json`.
+/// Renders `~/.local/state/evoker/themes/fish/palette.fish` (`set -g` only, zero universal leaks).
 #[must_use]
-pub fn render_fastfetch_config(palette: &Palette, overrides: &Map<String, Value>) -> String {
-    let acc1 = hex(palette.accent1);
-    let acc2 = hex(palette.accent2);
-    let muted = hex(palette.muted);
-
-    let logo_type = overrides
-        .get("logo_type")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("auto");
-
-    let pad_obj = overrides.get("padding").and_then(Value::as_object);
-    let pad_top = pad_obj
-        .and_then(|p| p.get("top"))
-        .and_then(Value::as_i64)
-        .unwrap_or(1);
-    let pad_left = pad_obj
-        .and_then(|p| p.get("left"))
-        .and_then(Value::as_i64)
-        .unwrap_or(2);
-    let pad_right = pad_obj
-        .and_then(|p| p.get("right"))
-        .and_then(Value::as_i64)
-        .unwrap_or(3);
-
-    let mut logo_color = Map::new();
-    logo_color.insert("1".to_owned(), Value::String(acc1.clone()));
-    logo_color.insert("2".to_owned(), Value::String(acc2.clone()));
-    if let Some(custom) = overrides.get("logo_color").and_then(Value::as_object) {
-        for (k, v) in custom {
-            if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                logo_color.insert(k.clone(), Value::String(s.to_owned()));
-            }
-        }
-    }
-
-    let mut logo = Map::new();
-    logo.insert("type".to_owned(), Value::String(logo_type.to_owned()));
-    logo.insert("color".to_owned(), Value::Object(logo_color));
-    logo.insert(
-        "padding".to_owned(),
-        json!({ "top": pad_top, "left": pad_left, "right": pad_right }),
-    );
-    if let Some(src) = overrides
-        .get("logo_source")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        logo.insert("source".to_owned(), Value::String(src.to_owned()));
-    }
-
-    let separator = overrides
-        .get("separator")
-        .and_then(Value::as_str)
-        .unwrap_or("  ");
-    let key_width = overrides
-        .get("key_width")
-        .and_then(Value::as_u64)
-        .unwrap_or(8);
-
-    let mut display_colors = Map::new();
-    display_colors.insert("keys".to_owned(), Value::String(acc1.clone()));
-    display_colors.insert("title".to_owned(), Value::String(acc2.clone()));
-    display_colors.insert("separator".to_owned(), Value::String(muted.clone()));
-    if let Some(out_col) = overrides
-        .get("output_color")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        display_colors.insert("output".to_owned(), Value::String(out_col.to_owned()));
-    }
-
-    let raw_modules: Vec<Value> = overrides
-        .get("modules")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .cloned()
-        .unwrap_or_else(|| {
-            FASTFETCH_DEFAULT_MODULES
-                .iter()
-                .map(|m| Value::String((*m).to_owned()))
-                .collect()
-        });
-    let modules: Vec<Value> = raw_modules
-        .iter()
-        .filter_map(|item| build_fastfetch_module(item, &acc1, &acc2, &muted))
-        .collect();
-
-    let cfg = json!({
-        "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
-        "logo": Value::Object(logo),
-        "display": {
-            "separator": separator,
-            "color": Value::Object(display_colors),
-            "key": { "width": key_width }
-        },
-        "modules": modules
-    });
-    let mut text = serde_json::to_string_pretty(&cfg).unwrap_or_else(|_| "{}".to_owned());
-    text.push('\n');
-    text
-}
-
-/// Renders `~/.config/evoker/rmpc/themes/evoker.ron` with light/dark WCAG contrast.
-#[must_use]
-pub fn render_rmpc_theme(p: &Palette) -> String {
-    let (bg, surf, brd, fg, muted, acc1, acc2) = (
+pub fn render_fish_palette(p: &Palette) -> String {
+    format!(
+        "# Auto-generado por Evoker Shell (aislado, solo set -g)\n\
+set -g EVOKER_BG {}\n\
+set -g EVOKER_SURFACE {}\n\
+set -g EVOKER_CHIP_BG {}\n\
+set -g EVOKER_BORDER {}\n\
+set -g EVOKER_FG {}\n\
+set -g EVOKER_MUTED {}\n\
+set -g EVOKER_ACCENT1 {}\n\
+set -g EVOKER_ACCENT2 {}\n",
         hex(p.bg),
         hex(p.surface),
+        hex(p.chip_bg),
         hex(p.border),
         hex(p.fg),
         hex(p.muted),
         hex(p.accent1),
         hex(p.accent2),
-    );
-    let on_acc1 = contrast_on(p.accent1);
-    let err = err_hex(p.bg);
-    format!(
-        r#"#![enable(implicit_some)]
-#![enable(unwrap_newtypes)]
-#![enable(unwrap_variant_newtypes)]
-(
-    background_color: "{bg}",
-    text_color: "{fg}",
-    header_background_color: "{bg}",
-    modal_background_color: "{surf}",
-    modal_backdrop: true,
-    preview_label_style: (fg: "{acc2}"),
-    preview_metadata_group_style: (fg: "{acc2}", modifiers: "Bold"),
-    highlighted_item_style: (fg: "{acc1}", modifiers: "Bold"),
-    current_item_style: (fg: "{on_acc1}", bg: "{acc1}", modifiers: "Bold"),
-    borders_style: (fg: "{brd}"),
-    highlight_border_style: (fg: "{acc1}"),
-    level_styles: (
-        info: (fg: "{acc1}", bg: "{bg}"),
-        warn: (fg: "{acc2}", bg: "{bg}"),
-        error: (fg: "{err}", bg: "{bg}"),
-        debug: (fg: "{muted}", bg: "{bg}"),
-        trace: (fg: "{muted}", bg: "{bg}"),
-    ),
-    progress_bar: (
-        symbols: ["─", "─", "█", "─", "─"],
-        track_style: (fg: "{brd}"),
-        elapsed_style: (fg: "{acc1}"),
-        thumb_style: (fg: "{acc1}"),
-        use_track_when_empty: true,
-    ),
-    scrollbar: (
-        symbols: ["│", "█", "▲", "▼"],
-        track_style: (fg: "{brd}"),
-        ends_style: (fg: "{brd}"),
-        thumb_style: (fg: "{acc1}"),
-    ),
-    tab_bar: (
-        active_style: (fg: "{on_acc1}", bg: "{acc1}", modifiers: "Bold"),
-        inactive_style: (fg: "{muted}"),
-    ),
-    browser_column_widths: [18, 32, 50],
-    cava: (
-        bg_color: "{bg}",
-        orientation: Horizontal,
-        bar_color: Rows(["{muted}", "{acc1}", "{acc2}"]),
-    ),
-)
-"#
     )
+}
+
+/// Renders OSC 10/11/12/4 escape sequences for live terminals while Evoker is active.
+#[must_use]
+pub fn render_terminal_sequences(p: &Palette) -> String {
+    let a = ansi_table(p);
+    let mut out = format!(
+        "\x1b]10;{}\x1b\\\x1b]11;{}\x1b\\\x1b]12;{}\x1b\\",
+        hex(p.fg),
+        hex(p.bg),
+        hex(p.accent1),
+    );
+    for (idx, col) in a.iter().enumerate() {
+        out.push_str(&format!("\x1b]4;{idx};{col}\x1b\\"));
+    }
+    out
 }
 
 /// Renders `~/.config/evoker/lazygit/config.yml` (sharp TUI border + live palette).
@@ -336,7 +145,7 @@ gui:
     )
 }
 
-/// Renders `~/.config/evoker/yazi/theme.toml` (sharp TUI file manager theme).
+/// Renders `~/.config/evoker/yazi/theme.toml` (clean, lightweight TUI file manager theme).
 #[must_use]
 pub fn render_yazi_theme(p: &Palette) -> String {
     let (bg, surf, chip, brd, fg, muted, acc1, acc2) = (
@@ -350,9 +159,11 @@ pub fn render_yazi_theme(p: &Palette) -> String {
         hex(p.accent2),
     );
     let on_acc1 = contrast_on(p.accent1);
+    let on_acc2 = contrast_on(p.accent2);
     let err = err_hex(p.bg);
+    let warn = warn_hex(p.bg);
     format!(
-        r#"# Auto-generado por Evoker Shell (opt-in · evoker-yazi)
+        r#"# Auto-generado por Evoker Shell (aislado · evoker-yazi)
 [mgr]
 cwd = {{ fg = "{acc1}", bold = true }}
 hovered = {{ fg = "{on_acc1}", bg = "{acc1}", bold = true }}
@@ -361,16 +172,37 @@ find_keyword = {{ fg = "{acc2}", bold = true }}
 find_position = {{ fg = "{muted}", bg = "{chip}" }}
 marker_copied = {{ fg = "{acc2}", bg = "{acc2}" }}
 marker_cut = {{ fg = "{err}", bg = "{err}" }}
+marker_marked = {{ fg = "{warn}", bg = "{warn}" }}
 marker_selected = {{ fg = "{acc1}", bg = "{acc1}" }}
-tab_active = {{ fg = "{on_acc1}", bg = "{acc1}", bold = true }}
-tab_inactive = {{ fg = "{muted}", bg = "{surf}" }}
+count_copied = {{ fg = "{on_acc2}", bg = "{acc2}" }}
+count_cut = {{ fg = "{bg}", bg = "{err}" }}
+count_selected = {{ fg = "{on_acc1}", bg = "{acc1}" }}
 border_symbol = "│"
 border_style = {{ fg = "{brd}" }}
+
+[tabs]
+active = {{ fg = "{on_acc1}", bg = "{acc1}", bold = true }}
+inactive = {{ fg = "{muted}", bg = "{surf}" }}
+sep_inner = {{ open = "", close = "" }}
+sep_outer = {{ open = "", close = "" }}
+
+[mode]
+normal_main = {{ fg = "{on_acc1}", bg = "{acc1}", bold = true }}
+normal_alt = {{ fg = "{fg}", bg = "{surf}" }}
+select_main = {{ fg = "{on_acc2}", bg = "{acc2}", bold = true }}
+select_alt = {{ fg = "{fg}", bg = "{surf}" }}
+unset_main = {{ fg = "{bg}", bg = "{warn}", bold = true }}
+unset_alt = {{ fg = "{fg}", bg = "{surf}" }}
 
 [status]
 overall = {{ fg = "{fg}", bg = "{bg}" }}
 sep_left = {{ open = "", close = "" }}
 sep_right = {{ open = "", close = "" }}
+perm_type = {{ fg = "{acc1}" }}
+perm_read = {{ fg = "{acc2}" }}
+perm_write = {{ fg = "{warn}" }}
+perm_exec = {{ fg = "{err}" }}
+perm_sep = {{ fg = "{muted}" }}
 progress_label = {{ fg = "{fg}", bold = true }}
 progress_normal = {{ fg = "{acc1}", bg = "{surf}" }}
 progress_error = {{ fg = "{err}", bg = "{surf}" }}
@@ -381,12 +213,36 @@ title = {{ fg = "{acc1}", bold = true }}
 value = {{ fg = "{fg}" }}
 selected = {{ reversed = true }}
 
+[confirm]
+border = {{ fg = "{acc1}" }}
+title = {{ fg = "{acc1}", bold = true }}
+body = {{ fg = "{fg}" }}
+btn_yes = {{ fg = "{on_acc1}", bg = "{acc1}", bold = true }}
+btn_no = {{ fg = "{muted}", bg = "{surf}" }}
+
+[pick]
+border = {{ fg = "{acc1}" }}
+active = {{ fg = "{on_acc1}", bg = "{acc1}", bold = true }}
+inactive = {{ fg = "{fg}" }}
+
 [which]
 mask = {{ bg = "{chip}" }}
 cand = {{ fg = "{acc1}" }}
 rest = {{ fg = "{muted}" }}
 desc = {{ fg = "{fg}" }}
 separator_style = {{ fg = "{brd}" }}
+
+[notify]
+title_info = {{ fg = "{acc1}" }}
+title_warn = {{ fg = "{warn}" }}
+title_error = {{ fg = "{err}" }}
+
+[help]
+on = {{ fg = "{acc1}" }}
+run = {{ fg = "{acc2}" }}
+desc = {{ fg = "{fg}" }}
+hovered = {{ fg = "{on_acc1}", bg = "{acc1}", bold = true }}
+footer = {{ fg = "{muted}", bg = "{surf}" }}
 "#
     )
 }
@@ -571,6 +427,7 @@ window, headerbar, button, entry, popover, menu, notebook, frame, .card, .view {
     )
 }
 
+/// Lightweight Vesktop/Discord CSS (scoped tokens + targeted radii, zero backdrop blur for N100).
 #[must_use]
 pub fn render_vesktop_css(p: &Palette) -> String {
     let (bg, surf, chip, brd, fg, muted, acc1, acc2) = (
@@ -583,11 +440,13 @@ pub fn render_vesktop_css(p: &Palette) -> String {
         hex(p.accent1),
         hex(p.accent2),
     );
+    let on_acc1 = contrast_on(p.accent1);
+    let err = err_hex(p.bg);
     format!(
         r#"/**
  * @name Evoker Dynamic TUI
- * @description Tema TUI cuadrado sincronizado con Evoker Shell
- * @version 1.0.0
+ * @description Tema TUI ligero y cuadrado sincronizado con Evoker Shell
+ * @version 1.1.0
  */
 :root, .theme-dark, .theme-light {{
   --evoker-bg: {bg};
@@ -598,6 +457,7 @@ pub fn render_vesktop_css(p: &Palette) -> String {
   --evoker-muted: {muted};
   --evoker-accent1: {acc1};
   --evoker-accent2: {acc2};
+  --evoker-on-accent: {on_acc1};
   --bg-base-primary: var(--evoker-bg);
   --bg-base-secondary: var(--evoker-surface);
   --bg-base-tertiary: var(--evoker-chip);
@@ -606,19 +466,34 @@ pub fn render_vesktop_css(p: &Palette) -> String {
   --background-secondary-alt: var(--evoker-chip);
   --background-tertiary: var(--evoker-chip);
   --background-floating: var(--evoker-surface);
+  --background-modifier-accent: var(--evoker-border);
   --channeltextarea-background: var(--evoker-chip);
   --text-normal: var(--evoker-fg);
   --text-muted: var(--evoker-muted);
   --header-primary: var(--evoker-fg);
   --header-secondary: var(--evoker-muted);
+  --interactive-normal: var(--evoker-muted);
+  --interactive-hover: var(--evoker-fg);
   --interactive-active: var(--evoker-accent1);
   --brand-experiment: var(--evoker-accent1);
+  --brand-experiment-500: var(--evoker-accent1);
+  --brand-experiment-560: var(--evoker-accent2);
   --status-positive: var(--evoker-accent2);
+  --status-danger: {err};
   --font-primary: "JetBrains Mono", monospace;
   --font-display: "JetBrains Mono", monospace;
-  --radius-xs: 0px; --radius-sm: 0px; --radius-md: 0px; --radius-lg: 0px; --radius-xl: 0px;
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
 }}
-* {{ border-radius: 0px !important; }}
+button, input, textarea, [role="dialog"], [role="menu"], [class*="panel_"], [class*="card_"], [class*="modal_"] {{
+  border-radius: 0px !important;
+}}
+[class*="sidebar_"], [class*="chat_"], [class*="members_"], [class*="panels_"], [class*="modal_"] {{
+  border-color: var(--evoker-border) !important;
+}}
 "#
     )
 }
@@ -642,7 +517,18 @@ pub fn render_spicetify_color_ini(p: &Palette) -> String {
     )
 }
 
+/// Lightweight Spicetify CSS (no universal `*` selector, crisp 1px TUI layout for Intel N100).
 #[must_use]
 pub fn render_spicetify_user_css() -> &'static str {
-    "* { border-radius: 0px !important; }\nbody, button, input { font-family: \"JetBrains Mono\", monospace !important; }\n.Root__nav-bar, .Root__main-view, .Root__now-playing-bar, .Root__right-sidebar { border: 1px solid var(--spice-tab-active) !important; }\n"
+    concat!(
+        ":root { --border-radius: 0px; }\n",
+        "body, button, input { font-family: \"JetBrains Mono\", monospace !important; }\n",
+        ".Root__nav-bar, .Root__main-view, .Root__now-playing-bar, .Root__right-sidebar {\n",
+        "  border: 1px solid var(--spice-tab-active) !important;\n",
+        "  border-radius: 0px !important;\n",
+        "}\n",
+        "button, input, .main-card-card, .main-contextMenu-menu, .x-searchInput-searchInputInput {\n",
+        "  border-radius: 0px !important;\n",
+        "}\n",
+    )
 }

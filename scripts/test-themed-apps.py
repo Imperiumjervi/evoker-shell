@@ -113,10 +113,12 @@ def main() -> None:
         assert len(ff_cfg_custom["modules"]) == 4
         assert ff_cfg_custom["modules"][3] == {"type": "battery", "key": "PWR"}
 
-        # 4. Verificar rmpc theme: contraste oscuro (#11161D) sobre accent1 claro (#F4D03F)
+        # 4. Verificar rmpc theme: contraste oscuro (#11161D) sobre accent1 claro (#F4D03F) + bordes dobles
         rmpc_theme = (home / ".config/evoker/rmpc/themes/evoker.ron").read_text(encoding="utf-8")
         assert 'current_item_style: (fg: "#11161D", bg: "#F4D03F", modifiers: "Bold")' in rmpc_theme
         assert 'active_style: (fg: "#11161D", bg: "#F4D03F", modifiers: "Bold")' in rmpc_theme
+        assert 'border_symbols: Double' in rmpc_theme
+        assert 'bar_symbols: [\'⡀\', \'⣀\', \'⣄\', \'⣤\', \'⣦\', \'⣶\', \'⣷\', \'⣿\']' in rmpc_theme
 
         # 5. Verificar wrappers activos SOLO cuando Evoker está activo
         out_inactive_ff = run([str(prefix / "bin/evoker-fastfetch"), "--logo-type", "small"], env)

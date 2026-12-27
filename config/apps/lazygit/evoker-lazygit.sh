@@ -4,8 +4,19 @@
 set -eu
 
 EVOKER_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/evoker/lazygit/config.yml"
-EVOKER_SOCK="${XDG_RUNTIME_DIR:-/tmp}/evoker/ipc.sock"
+EVOKER_RT="${XDG_RUNTIME_DIR:-/tmp}/evoker"
+EVOKER_SOCK="$EVOKER_RT/ipc.sock"
+EVOKER_PID="$EVOKER_RT/pid"
 EVOKER_FLAG="${XDG_STATE_HOME:-$HOME/.local/state}/evoker/theme-active"
+
+evoker_is_active() {
+    if [ -f "$EVOKER_PID" ]; then
+        pid=$(tr -d '[:space:]' < "$EVOKER_PID" 2>/dev/null || true)
+        [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] && [ -S "$EVOKER_SOCK" ]
+        return $?
+    fi
+    [ -S "$EVOKER_SOCK" ] || [ -f "$EVOKER_FLAG" ]
+}
 
 has_cfg_arg=0
 for arg in "$@"; do
@@ -19,7 +30,7 @@ done
 
 if [ "$has_cfg_arg" -eq 0 ] \
     && [ -f "$EVOKER_CFG" ] \
-    && { [ -S "$EVOKER_SOCK" ] || [ -f "$EVOKER_FLAG" ]; }; then
+    && evoker_is_active; then
     USER_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/lazygit/config.yml"
     if [ -f "$USER_CFG" ]; then
         exec lazygit --use-config-file="$USER_CFG,$EVOKER_CFG" "$@"

@@ -1,12 +1,22 @@
 #!/bin/sh
-# Wrapper opt-in para fastfetch: usa la configuración TUI de Evoker (solo logo de distro
-# con colores vivos de palette.json) únicamente cuando Evoker Shell está activo.
-# Fuera de Evoker delega directo a fastfetch sin tocar ~/.config/fastfetch/.
+# Wrapper opt-in para fastfetch: usa la configuración aislada de Evoker (capa de colores
+# no destructiva sobre tu config.jsonc) únicamente cuando Evoker Shell está activo.
 set -eu
 
 EVOKER_CFG="${XDG_CONFIG_HOME:-$HOME/.config}/evoker/fastfetch/config.jsonc"
-EVOKER_SOCK="${XDG_RUNTIME_DIR:-/tmp}/evoker/ipc.sock"
+EVOKER_RT="${XDG_RUNTIME_DIR:-/tmp}/evoker"
+EVOKER_SOCK="$EVOKER_RT/ipc.sock"
+EVOKER_PID="$EVOKER_RT/pid"
 EVOKER_FLAG="${XDG_STATE_HOME:-$HOME/.local/state}/evoker/theme-active"
+
+evoker_is_active() {
+    if [ -f "$EVOKER_PID" ]; then
+        pid=$(tr -d '[:space:]' < "$EVOKER_PID" 2>/dev/null || true)
+        [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] && [ -S "$EVOKER_SOCK" ]
+        return $?
+    fi
+    [ -S "$EVOKER_SOCK" ] || [ -f "$EVOKER_FLAG" ]
+}
 
 has_config_arg=0
 for arg in "$@"; do
@@ -20,7 +30,7 @@ done
 
 if [ "$has_config_arg" -eq 0 ] \
     && [ -f "$EVOKER_CFG" ] \
-    && { [ -S "$EVOKER_SOCK" ] || [ -f "$EVOKER_FLAG" ]; }; then
+    && evoker_is_active; then
     exec fastfetch -c "$EVOKER_CFG" "$@"
 fi
 

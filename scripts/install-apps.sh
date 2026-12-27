@@ -145,6 +145,10 @@ sync_hook_notice() {
 install_rmpc() {
     echo "==> Instalando rmpc (opt-in aislado)..."
     mkdir -p "$RMPC_DIR/themes" "$BIN_DIR"
+    if [ ! -f "$RMPC_DIR/user.json" ] && [ -f "$APPS_SRC/rmpc/user.example.json" ]; then
+        install -m 644 "$APPS_SRC/rmpc/user.example.json" "$RMPC_DIR/user.json"
+        echo "  creado archivo editable: $RMPC_DIR/user.json"
+    fi
     if [ ! -f "$RMPC_DIR/config.ron" ]; then
         install -m 644 "$APPS_SRC/rmpc/config.ron" "$RMPC_DIR/config.ron"
     else

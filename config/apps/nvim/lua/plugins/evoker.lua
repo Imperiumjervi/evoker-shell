@@ -8,7 +8,18 @@ local function evoker_is_active()
     return true
   end
   local runtime = vim.env.XDG_RUNTIME_DIR or "/tmp"
-  if vim.fn.getftype(runtime .. "/evoker/ipc.sock") == "socket" then
+  local rt_dir = runtime .. "/evoker"
+  local sock = rt_dir .. "/ipc.sock"
+  local pid_path = rt_dir .. "/pid"
+  if vim.fn.filereadable(pid_path) == 1 then
+    local ok, lines = pcall(vim.fn.readfile, pid_path)
+    local pid = (ok and lines and lines[1] or ""):gsub("%s+", "")
+    if pid:match("^%d+$") and vim.fn.filereadable("/proc/" .. pid .. "/cmdline") == 1 then
+      return vim.fn.getftype(sock) == "socket"
+    end
+    return false
+  end
+  if vim.fn.getftype(sock) == "socket" then
     return true
   end
   local state_home = vim.env.XDG_STATE_HOME
@@ -107,7 +118,7 @@ local function start_evoker_watcher()
       120,
       0,
       vim.schedule_wrap(function()
-        if vim.g.colors_name == "evoker" then
+        if evoker_is_active() and vim.g.colors_name == "evoker" then
           pcall(vim.cmd, "colorscheme evoker")
           local ok_ll, lualine = pcall(require, "lualine")
           if ok_ll then

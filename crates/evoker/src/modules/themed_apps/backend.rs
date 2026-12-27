@@ -1,28 +1,35 @@
 //! Pure-Rust opt-in backend for Evoker themed apps (`fastfetch`, `lazy.nvim`, `rmpc`,
-//! `lazygit`, `yazi`, `btop`, terminals, `GTK 3/4`, and `Vesktop / Spicetify`).
+//! `lazygit`, `yazi`, `btop`, terminals + `fish`, `GTK 3/4`, `Vesktop / Spicetify`,
+//! `Obsidian`, and browsers).
 //!
-//! Zero extra dependencies, zero background threads/timers, atomic writes, and automatic
-//! one-time backups so every single toggle is 100 % reversible.
+//! Zero extra dependencies, zero background threads/timers, atomic writes, strict multi-shell
+//! containment, and automatic session suspend/resume backups in `~/.local/state/evoker/backups/apps/`.
 
-use std::env;
 use std::fs::{self, File};
 use std::io::{self, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use evoker_core::palette::Palette;
-use serde_json::{Map, Value};
+use evoker_core::palette::{Palette, Rgb};
+use serde_json::Value;
 
 use super::browsers::{set_browsers_enabled, sync_browsers_palette};
 use super::desktop::{
-    set_btop_enabled, set_desktop_apps_enabled, set_gtk_enabled, set_terminals_enabled, signal_proc,
+    apply_btop_live, apply_desktop_apps_live, apply_gtk_live, apply_terminals_live,
+    set_btop_enabled, set_desktop_apps_enabled, set_gtk_enabled, set_terminals_enabled,
+    signal_proc, suspend_btop, suspend_desktop_apps, suspend_gtk, suspend_terminals,
+    write_isolated_terminal_themes,
 };
-use super::generators::{
-    render_btop_theme, render_fastfetch_config, render_lazygit_config, render_rmpc_theme,
-    render_yazi_theme,
-};
+use super::fastfetch::render_fastfetch_for_paths;
+use super::generators::{render_btop_theme, render_lazygit_config, render_yazi_theme};
 use super::obsidian::{set_obsidian_enabled, sync_obsidian_palette};
+use super::paths::read_fastfetch_overrides;
+use super::rmpc::{set_rmpc_enabled, sync_rmpc_files};
+
+pub use super::paths::{
+    FastfetchLogoMode, THEMED_APPS_TOTAL, ThemedAppKind, ThemedAppsPaths, ThemedAppsSnapshot,
+};
 
 const FASTFETCH_WRAPPER_SH: &str =
     include_str!("../../../../../config/apps/fastfetch/evoker-fastfetch.sh");
@@ -31,348 +38,11 @@ const FASTFETCH_USER_EXAMPLE: &str =
 const NVIM_COLORS_LUA: &str = include_str!("../../../../../config/apps/nvim/colors/evoker.lua");
 const NVIM_PLUGIN_LUA: &str =
     include_str!("../../../../../config/apps/nvim/lua/plugins/evoker.lua");
-const RMPC_CONFIG_RON: &str = include_str!("../../../../../config/apps/rmpc/config.ron");
-const RMPC_WRAPPER_SH: &str = include_str!("../../../../../config/apps/rmpc/evoker-rmpc.sh");
 const LAZYGIT_WRAPPER_SH: &str =
     include_str!("../../../../../config/apps/lazygit/evoker-lazygit.sh");
 const YAZI_WRAPPER_SH: &str = include_str!("../../../../../config/apps/yazi/evoker-yazi.sh");
 
-/// Total number of toggleable opt-in apps managed by Evoker.
-pub const THEMED_APPS_TOTAL: usize = 11;
-
-/// Identifies one of the 11 opt-in themed apps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ThemedAppKind {
-    Fastfetch,
-    Nvim,
-    Rmpc,
-    Lazygit,
-    Yazi,
-    Btop,
-    Terminals,
-    Gtk,
-    DesktopApps,
-    Obsidian,
-    Browsers,
-}
-
-impl ThemedAppKind {
-    pub const ALL: [Self; THEMED_APPS_TOTAL] = [
-        Self::Fastfetch,
-        Self::Nvim,
-        Self::Rmpc,
-        Self::Lazygit,
-        Self::Yazi,
-        Self::Btop,
-        Self::Terminals,
-        Self::Gtk,
-        Self::DesktopApps,
-        Self::Obsidian,
-        Self::Browsers,
-    ];
-}
-
-/// Distro logo presentation mode stored in `~/.config/evoker/fastfetch/user.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FastfetchLogoMode {
-    #[default]
-    Auto,
-    Small,
-}
-
-impl FastfetchLogoMode {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Small => "small",
-        }
-    }
-
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "AUTO",
-            Self::Small => "SMALL",
-        }
-    }
-
-    #[must_use]
-    pub const fn toggle(self) -> Self {
-        match self {
-            Self::Auto => Self::Small,
-            Self::Small => Self::Auto,
-        }
-    }
-
-    #[must_use]
-    pub fn from_str_lossy(raw: &str) -> Self {
-        if raw.trim().eq_ignore_ascii_case("small") {
-            Self::Small
-        } else {
-            Self::Auto
-        }
-    }
-}
-
-/// Resolved filesystem paths for Evoker opt-in themed apps.
-#[derive(Debug, Clone)]
-pub struct ThemedAppsPaths {
-    pub home_dir: PathBuf,
-    pub config_home: PathBuf,
-    pub state_home: PathBuf,
-    pub bin_dir: PathBuf,
-}
-
-impl ThemedAppsPaths {
-    #[must_use]
-    pub fn detect() -> Option<Self> {
-        let home = env::var_os("HOME").map(PathBuf::from)?;
-        let config_home = env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| home.join(".config"), PathBuf::from);
-        let state_home = env::var_os("XDG_STATE_HOME")
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| home.join(".local/state"), PathBuf::from);
-        let bin_dir = env::var_os("PREFIX")
-            .filter(|v| !v.is_empty())
-            .map_or_else(|| home.join(".local/bin"), |p| PathBuf::from(p).join("bin"));
-        Some(Self {
-            home_dir: home,
-            config_home,
-            state_home,
-            bin_dir,
-        })
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub fn from_root(root: &Path) -> Self {
-        Self {
-            home_dir: root.to_path_buf(),
-            config_home: root.join(".config"),
-            state_home: root.join(".local/state"),
-            bin_dir: root.join(".local/bin"),
-        }
-    }
-
-    #[must_use]
-    pub fn fastfetch_dir(&self) -> PathBuf {
-        self.config_home.join("evoker/fastfetch")
-    }
-    #[must_use]
-    pub fn fastfetch_conf(&self) -> PathBuf {
-        self.fastfetch_dir().join("config.jsonc")
-    }
-    #[must_use]
-    pub fn fastfetch_user_overrides(&self) -> PathBuf {
-        self.fastfetch_dir().join("user.json")
-    }
-    #[must_use]
-    pub fn fastfetch_bin(&self) -> PathBuf {
-        self.bin_dir.join("evoker-fastfetch")
-    }
-    #[must_use]
-    pub fn nvim_colors(&self) -> PathBuf {
-        self.config_home.join("nvim/colors/evoker.lua")
-    }
-    #[must_use]
-    pub fn nvim_plugin(&self) -> PathBuf {
-        self.config_home.join("nvim/lua/plugins/evoker.lua")
-    }
-    #[must_use]
-    pub fn rmpc_dir(&self) -> PathBuf {
-        self.config_home.join("evoker/rmpc")
-    }
-    #[must_use]
-    pub fn rmpc_conf(&self) -> PathBuf {
-        self.rmpc_dir().join("config.ron")
-    }
-    #[must_use]
-    pub fn rmpc_theme(&self) -> PathBuf {
-        self.rmpc_dir().join("themes/evoker.ron")
-    }
-    #[must_use]
-    pub fn rmpc_bin(&self) -> PathBuf {
-        self.bin_dir.join("evoker-rmpc")
-    }
-    #[must_use]
-    pub fn lazygit_dir(&self) -> PathBuf {
-        self.config_home.join("evoker/lazygit")
-    }
-    #[must_use]
-    pub fn lazygit_conf(&self) -> PathBuf {
-        self.lazygit_dir().join("config.yml")
-    }
-    #[must_use]
-    pub fn lazygit_bin(&self) -> PathBuf {
-        self.bin_dir.join("evoker-lazygit")
-    }
-    #[must_use]
-    pub fn yazi_dir(&self) -> PathBuf {
-        self.config_home.join("evoker/yazi")
-    }
-    #[must_use]
-    pub fn yazi_theme(&self) -> PathBuf {
-        self.yazi_dir().join("theme.toml")
-    }
-    #[must_use]
-    pub fn yazi_bin(&self) -> PathBuf {
-        self.bin_dir.join("evoker-yazi")
-    }
-    #[must_use]
-    pub fn btop_conf(&self) -> PathBuf {
-        self.config_home.join("btop/btop.conf")
-    }
-    #[must_use]
-    pub fn btop_theme(&self) -> PathBuf {
-        self.config_home.join("btop/themes/evoker.theme")
-    }
-    #[must_use]
-    pub fn foot_colors(&self) -> PathBuf {
-        self.config_home.join("foot/evoker-colors.ini")
-    }
-    #[must_use]
-    pub fn kitty_theme(&self) -> PathBuf {
-        self.config_home.join("kitty/current-theme.conf")
-    }
-    #[must_use]
-    pub fn alacritty_colors(&self) -> PathBuf {
-        self.config_home.join("alacritty/colors.toml")
-    }
-    #[must_use]
-    pub fn gtk3_css(&self) -> PathBuf {
-        self.config_home.join("gtk-3.0/gtk.css")
-    }
-    #[must_use]
-    pub fn gtk4_css(&self) -> PathBuf {
-        self.config_home.join("gtk-4.0/gtk.css")
-    }
-    #[must_use]
-    pub fn vesktop_theme(&self) -> PathBuf {
-        self.config_home
-            .join("vesktop/themes/evoker-dynamic.theme.css")
-    }
-    #[must_use]
-    pub fn vesktop_settings(&self) -> PathBuf {
-        self.config_home.join("vesktop/settings/settings.json")
-    }
-    #[must_use]
-    pub fn spicetify_dir(&self) -> PathBuf {
-        self.config_home.join("spicetify/Themes/EvokerTUI")
-    }
-    #[must_use]
-    pub fn obsidian_dir(&self) -> PathBuf {
-        self.config_home.join("evoker/obsidian")
-    }
-    #[must_use]
-    pub fn obsidian_master_css(&self) -> PathBuf {
-        self.obsidian_dir().join("evoker-theme.css")
-    }
-    #[must_use]
-    pub fn browser_theme_dir(&self) -> PathBuf {
-        self.config_home.join("evoker/browser-theme")
-    }
-    #[must_use]
-    pub fn browser_theme_manifest(&self) -> PathBuf {
-        self.browser_theme_dir().join("manifest.json")
-    }
-    #[must_use]
-    pub fn backup_dir(&self) -> PathBuf {
-        self.state_home.join("evoker/backups/apps")
-    }
-    #[must_use]
-    pub fn marker_file(&self, name: &str) -> PathBuf {
-        self.state_home.join("evoker/apps").join(name)
-    }
-}
-
-/// Live activation snapshot for all 11 opt-in themed apps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ThemedAppsSnapshot {
-    pub fastfetch_enabled: bool,
-    pub fastfetch_logo: FastfetchLogoMode,
-    pub nvim_enabled: bool,
-    pub rmpc_enabled: bool,
-    pub lazygit_enabled: bool,
-    pub yazi_enabled: bool,
-    pub btop_enabled: bool,
-    pub terminals_enabled: bool,
-    pub gtk_enabled: bool,
-    pub desktop_apps_enabled: bool,
-    pub obsidian_enabled: bool,
-    pub browsers_enabled: bool,
-}
-
-impl ThemedAppsSnapshot {
-    #[must_use]
-    pub fn detect() -> Self {
-        ThemedAppsPaths::detect().map_or_else(Self::default, |p| Self::detect_at(&p))
-    }
-
-    #[must_use]
-    pub fn detect_at(p: &ThemedAppsPaths) -> Self {
-        let fastfetch_enabled = p.fastfetch_bin().is_file() && p.fastfetch_conf().is_file();
-        let fastfetch_logo = read_fastfetch_logo_mode(p);
-        let nvim_enabled = p.nvim_colors().is_file() && p.nvim_plugin().is_file();
-        let rmpc_enabled = p.rmpc_bin().is_file() && p.rmpc_conf().is_file();
-        let lazygit_enabled = p.lazygit_bin().is_file() && p.lazygit_conf().is_file();
-        let yazi_enabled = p.yazi_bin().is_file() && p.yazi_theme().is_file();
-        let btop_enabled = p.marker_file("btop").is_file() || p.btop_theme().is_file();
-        let terminals_enabled = p.marker_file("terminals").is_file();
-        let gtk_enabled = p.marker_file("gtk").is_file();
-        let desktop_apps_enabled = p.marker_file("desktop_apps").is_file();
-        let obsidian_enabled = p.marker_file("obsidian").is_file();
-        let browsers_enabled = p.marker_file("browsers").is_file();
-        Self {
-            fastfetch_enabled,
-            fastfetch_logo,
-            nvim_enabled,
-            rmpc_enabled,
-            lazygit_enabled,
-            yazi_enabled,
-            btop_enabled,
-            terminals_enabled,
-            gtk_enabled,
-            desktop_apps_enabled,
-            obsidian_enabled,
-            browsers_enabled,
-        }
-    }
-
-    #[must_use]
-    pub const fn is_enabled(self, app: ThemedAppKind) -> bool {
-        match app {
-            ThemedAppKind::Fastfetch => self.fastfetch_enabled,
-            ThemedAppKind::Nvim => self.nvim_enabled,
-            ThemedAppKind::Rmpc => self.rmpc_enabled,
-            ThemedAppKind::Lazygit => self.lazygit_enabled,
-            ThemedAppKind::Yazi => self.yazi_enabled,
-            ThemedAppKind::Btop => self.btop_enabled,
-            ThemedAppKind::Terminals => self.terminals_enabled,
-            ThemedAppKind::Gtk => self.gtk_enabled,
-            ThemedAppKind::DesktopApps => self.desktop_apps_enabled,
-            ThemedAppKind::Obsidian => self.obsidian_enabled,
-            ThemedAppKind::Browsers => self.browsers_enabled,
-        }
-    }
-
-    /// Number of active opt-in apps (`0..=11`).
-    #[must_use]
-    pub const fn active_count(self) -> usize {
-        (self.fastfetch_enabled as usize)
-            + (self.nvim_enabled as usize)
-            + (self.rmpc_enabled as usize)
-            + (self.lazygit_enabled as usize)
-            + (self.yazi_enabled as usize)
-            + (self.btop_enabled as usize)
-            + (self.terminals_enabled as usize)
-            + (self.gtk_enabled as usize)
-            + (self.desktop_apps_enabled as usize)
-            + (self.obsidian_enabled as usize)
-            + (self.browsers_enabled as usize)
-    }
-}
+const YAZI_USER_LINK_NAMES: &[&str] = &["yazi.toml", "keymap.toml", "init.lua", "plugins"];
 
 pub(super) fn write_atomic(path: &Path, bytes: &[u8], executable: bool) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -441,19 +111,27 @@ pub(super) fn restore_or_remove(dst: &Path, backup_dir: &Path, name: &str) -> io
     Ok(false)
 }
 
-fn read_fastfetch_overrides(paths: &ThemedAppsPaths) -> Map<String, Value> {
-    fs::read_to_string(paths.fastfetch_user_overrides())
-        .ok()
-        .and_then(|txt| serde_json::from_str::<Value>(&txt).ok())
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
+fn sync_yazi_user_links(paths: &ThemedAppsPaths) {
+    let user_yazi = paths.config_home.join("yazi");
+    let evoker_yazi = paths.yazi_dir();
+    let _ = fs::create_dir_all(&evoker_yazi);
+    for name in YAZI_USER_LINK_NAMES {
+        let src = user_yazi.join(name);
+        let dst = evoker_yazi.join(name);
+        if src.exists() && fs::symlink_metadata(&dst).is_err() {
+            let _ = symlink(&src, &dst);
+        }
+    }
 }
 
-fn read_fastfetch_logo_mode(paths: &ThemedAppsPaths) -> FastfetchLogoMode {
-    read_fastfetch_overrides(paths)
-        .get("logo_type")
-        .and_then(Value::as_str)
-        .map_or(FastfetchLogoMode::Auto, FastfetchLogoMode::from_str_lossy)
+fn cleanup_yazi_user_links(paths: &ThemedAppsPaths) {
+    let evoker_yazi = paths.yazi_dir();
+    for name in YAZI_USER_LINK_NAMES {
+        let dst = evoker_yazi.join(name);
+        if fs::symlink_metadata(&dst).is_ok_and(|m| m.file_type().is_symlink()) {
+            let _ = fs::remove_file(&dst);
+        }
+    }
 }
 
 pub fn set_app_enabled(
@@ -495,7 +173,7 @@ pub fn set_fastfetch_enabled(
         )
         .map_err(|e| format!("evoker-fastfetch: {e}"))?;
         let overrides = read_fastfetch_overrides(paths);
-        let cfg = render_fastfetch_config(palette, &overrides);
+        let cfg = render_fastfetch_for_paths(paths, palette, &overrides);
         write_atomic(&paths.fastfetch_conf(), cfg.as_bytes(), false)
             .map_err(|e| format!("fastfetch config: {e}"))?;
         Ok("Fastfetch activado (evoker-fastfetch)")
@@ -531,7 +209,7 @@ pub fn set_fastfetch_logo_mode(
     write_atomic(&user_path, text.as_bytes(), false)
         .map_err(|e| format!("fastfetch user.json: {e}"))?;
     if paths.fastfetch_conf().is_file() || paths.fastfetch_bin().is_file() {
-        let cfg = render_fastfetch_config(palette, &map);
+        let cfg = render_fastfetch_for_paths(paths, palette, &map);
         write_atomic(&paths.fastfetch_conf(), cfg.as_bytes(), false)
             .map_err(|e| format!("fastfetch config: {e}"))?;
     }
@@ -564,31 +242,6 @@ pub fn set_nvim_enabled(paths: &ThemedAppsPaths, enabled: bool) -> Result<&'stat
     }
 }
 
-pub fn set_rmpc_enabled(
-    paths: &ThemedAppsPaths,
-    enabled: bool,
-    palette: &Palette,
-) -> Result<&'static str, String> {
-    if enabled {
-        let cfg = paths.rmpc_conf();
-        if !cfg.is_file() {
-            write_atomic(&cfg, RMPC_CONFIG_RON.as_bytes(), false).map_err(|e| e.to_string())?;
-        }
-        write_atomic(&paths.rmpc_bin(), RMPC_WRAPPER_SH.as_bytes(), true)
-            .map_err(|e| e.to_string())?;
-        let theme = render_rmpc_theme(palette);
-        write_atomic(&paths.rmpc_theme(), theme.as_bytes(), false).map_err(|e| e.to_string())?;
-        Ok("rmpc activado (evoker-rmpc)")
-    } else {
-        let _ = fs::remove_file(paths.rmpc_bin());
-        let _ = fs::remove_file(paths.rmpc_theme());
-        let _ = fs::remove_file(paths.rmpc_conf());
-        let _ = fs::remove_dir(paths.rmpc_dir().join("themes"));
-        let _ = fs::remove_dir(paths.rmpc_dir());
-        Ok("rmpc desactivado")
-    }
-}
-
 pub fn set_lazygit_enabled(
     paths: &ThemedAppsPaths,
     enabled: bool,
@@ -618,12 +271,118 @@ pub fn set_yazi_enabled(
             .map_err(|e| e.to_string())?;
         let theme = render_yazi_theme(palette);
         write_atomic(&paths.yazi_theme(), theme.as_bytes(), false).map_err(|e| e.to_string())?;
-        Ok("Yazi activado (evoker-yazi)")
+        sync_yazi_user_links(paths);
+        Ok("Yazi activado (evoker-yazi aislado)")
     } else {
         let _ = fs::remove_file(paths.yazi_bin());
         let _ = fs::remove_file(paths.yazi_theme());
+        cleanup_yazi_user_links(paths);
         let _ = fs::remove_dir(paths.yazi_dir());
         Ok("Yazi desactivado")
+    }
+}
+
+fn parse_hex_rgb(raw: &str) -> Option<Rgb> {
+    let clean = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    if clean.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&clean[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&clean[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&clean[4..6], 16).ok()?;
+    Some(Rgb::new(r, g, b))
+}
+
+/// Loads `~/.cache/evoker/palette.json` (falling back cleanly to `Palette::default()`).
+#[must_use]
+pub fn load_cached_palette(paths: &ThemedAppsPaths) -> Palette {
+    let mut pal = Palette::default();
+    let Ok(raw) = fs::read_to_string(paths.palette_json()) else {
+        return pal;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return pal;
+    };
+    let Some(obj) = val.as_object() else {
+        return pal;
+    };
+    let get = |k: &str| obj.get(k).and_then(Value::as_str).and_then(parse_hex_rgb);
+    if let Some(c) = get("bg") {
+        pal.bg = c;
+    }
+    if let Some(c) = get("surface") {
+        pal.surface = c;
+    }
+    if let Some(c) = get("chip_bg") {
+        pal.chip_bg = c;
+    }
+    if let Some(c) = get("border") {
+        pal.border = c;
+    }
+    if let Some(c) = get("fg") {
+        pal.fg = c;
+    }
+    if let Some(c) = get("muted") {
+        pal.muted = c;
+    }
+    if let Some(c) = get("accent1") {
+        pal.accent1 = c;
+    }
+    if let Some(c) = get("accent2") {
+        pal.accent2 = c;
+    }
+    pal
+}
+
+/// Refreshes isolated CLI/TUI theme files and all currently active opt-in apps at `paths`.
+pub fn sync_active_optin_apps_at(paths: &ThemedAppsPaths, palette: &Palette) {
+    let _ = write_isolated_terminal_themes(paths, palette);
+    let snap = ThemedAppsSnapshot::detect_at(paths);
+    if snap.fastfetch_enabled {
+        let overrides = read_fastfetch_overrides(paths);
+        let cfg = render_fastfetch_for_paths(paths, palette, &overrides);
+        let _ = write_atomic(&paths.fastfetch_conf(), cfg.as_bytes(), false);
+    }
+    if snap.rmpc_enabled {
+        let _ = sync_rmpc_files(paths, palette);
+    }
+    if snap.lazygit_enabled {
+        let _ = write_atomic(
+            &paths.lazygit_conf(),
+            render_lazygit_config(palette).as_bytes(),
+            false,
+        );
+    }
+    if snap.yazi_enabled {
+        let _ = write_atomic(
+            &paths.yazi_theme(),
+            render_yazi_theme(palette).as_bytes(),
+            false,
+        );
+        sync_yazi_user_links(paths);
+    }
+    if snap.btop_enabled && paths.btop_theme().is_file() {
+        let _ = write_atomic(
+            &paths.btop_theme(),
+            render_btop_theme(palette).as_bytes(),
+            false,
+        );
+        signal_proc("-USR2", "btop");
+    }
+    if snap.terminals_enabled {
+        let _ = apply_terminals_live(paths, palette);
+    }
+    if snap.gtk_enabled {
+        let _ = apply_gtk_live(paths, palette);
+    }
+    if snap.desktop_apps_enabled {
+        let _ = apply_desktop_apps_live(paths, palette);
+    }
+    if snap.obsidian_enabled {
+        sync_obsidian_palette(paths, palette);
+    }
+    if snap.browsers_enabled {
+        sync_browsers_palette(paths, palette);
     }
 }
 
@@ -632,54 +391,70 @@ pub fn sync_active_optin_apps(palette: &Palette) {
     let Some(p) = ThemedAppsPaths::detect() else {
         return;
     };
-    let snap = ThemedAppsSnapshot::detect_at(&p);
+    sync_active_optin_apps_at(&p, palette);
+}
+
+/// Activates the Evoker session flag and re-applies all opt-in apps enabled by the user.
+pub fn resume_session_apps(paths: &ThemedAppsPaths, palette: &Palette) {
+    let _ = write_atomic(&paths.theme_active_flag(), b"1\n", false);
+    let _ = write_isolated_terminal_themes(paths, palette);
+    let snap = ThemedAppsSnapshot::detect_at(paths);
     if snap.fastfetch_enabled {
-        let overrides = read_fastfetch_overrides(&p);
-        let cfg = render_fastfetch_config(palette, &overrides);
-        let _ = write_atomic(&p.fastfetch_conf(), cfg.as_bytes(), false);
+        let overrides = read_fastfetch_overrides(paths);
+        let cfg = render_fastfetch_for_paths(paths, palette, &overrides);
+        let _ = write_atomic(&paths.fastfetch_conf(), cfg.as_bytes(), false);
     }
     if snap.rmpc_enabled {
-        let _ = write_atomic(
-            &p.rmpc_theme(),
-            render_rmpc_theme(palette).as_bytes(),
-            false,
-        );
+        let _ = sync_rmpc_files(paths, palette);
     }
     if snap.lazygit_enabled {
         let _ = write_atomic(
-            &p.lazygit_conf(),
+            &paths.lazygit_conf(),
             render_lazygit_config(palette).as_bytes(),
             false,
         );
     }
     if snap.yazi_enabled {
         let _ = write_atomic(
-            &p.yazi_theme(),
+            &paths.yazi_theme(),
             render_yazi_theme(palette).as_bytes(),
             false,
         );
+        sync_yazi_user_links(paths);
     }
-    if snap.btop_enabled && p.btop_theme().is_file() {
-        let _ = write_atomic(
-            &p.btop_theme(),
-            render_btop_theme(palette).as_bytes(),
-            false,
-        );
-        signal_proc("-USR2", "btop");
+    if snap.btop_enabled {
+        let _ = apply_btop_live(paths, palette);
     }
     if snap.terminals_enabled {
-        let _ = set_terminals_enabled(&p, true, palette);
+        let _ = apply_terminals_live(paths, palette);
     }
     if snap.gtk_enabled {
-        let _ = set_gtk_enabled(&p, true, palette);
+        let _ = apply_gtk_live(paths, palette);
     }
     if snap.desktop_apps_enabled {
-        let _ = set_desktop_apps_enabled(&p, true, palette);
+        let _ = apply_desktop_apps_live(paths, palette);
     }
     if snap.obsidian_enabled {
-        sync_obsidian_palette(&p, palette);
+        sync_obsidian_palette(paths, palette);
     }
     if snap.browsers_enabled {
-        sync_browsers_palette(&p, palette);
+        sync_browsers_palette(paths, palette);
+    }
+}
+
+/// Suspends Evoker's shared/GUI themes on exit or shell switch, restoring all backups cleanly
+/// while preserving the user's opt-in markers so re-entering Evoker re-activates them.
+pub fn suspend_session_apps(paths: &ThemedAppsPaths) {
+    let _ = fs::remove_file(paths.theme_active_flag());
+    suspend_terminals(paths);
+    suspend_btop(paths);
+    suspend_gtk(paths);
+    suspend_desktop_apps(paths);
+}
+
+/// Convenience wrapper for daemon shutdown using detected XDG paths.
+pub fn suspend_session_apps_default() {
+    if let Some(paths) = ThemedAppsPaths::detect() {
+        suspend_session_apps(&paths);
     }
 }

@@ -1,11 +1,13 @@
-//! Maintenance CLI subcommands: `evoker restart`, `evoker update`, `evoker fixer`, and `evoker profile`.
+//! Maintenance CLI subcommands: `evoker restart`, `evoker update`, `evoker fixer`, `evoker profile`, and `evoker apps`.
 
+pub mod apps;
 pub mod fixer;
 mod fixer_checks;
 pub mod profile;
 pub mod restart;
 pub mod update;
 
+pub use self::apps::{APPS_HELP, AppsArgs, parse_apps_args};
 pub use self::profile::{PROFILE_HELP, ProfileArgs, parse_profile_args};
 
 use std::env;
