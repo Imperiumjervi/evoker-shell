@@ -285,3 +285,90 @@ fn bar_top_islands_mode_renders_transparent_gaps_and_exact_hit_regions() {
         0
     );
 }
+
+#[test]
+fn edge_mode_reflects_tui_frame_style_dashed_vs_none_and_rail_inner_edge() {
+    let palette = Palette::default_fixed();
+    let w: u32 = 160;
+    let h: u32 = 28;
+    let is_border = |px: PremultipliedColorU8| {
+        px.red() == palette.border.r
+            && px.green() == palette.border.g
+            && px.blue() == palette.border.b
+    };
+
+    // Horizontal top bar (`AccentEdge::Bottom`) with `Dashed`: bottom row has both dashes & gaps.
+    let mut dashed_pm = Pixmap::new(w, h).expect("dashed pixmap");
+    paint_bar_surface_chrome(
+        &mut dashed_pm,
+        &palette,
+        BarAppearanceMode::Edge,
+        TuiFrameStyle::Dashed,
+        AccentEdge::Bottom,
+        true,
+        false,
+        1,
+    );
+    let bottom_row =
+        &dashed_pm.pixels()[((h - 1) as usize) * (w as usize)..(h as usize) * (w as usize)];
+    let dashed_painted = bottom_row.iter().copied().filter(|&p| is_border(p)).count();
+    assert!(
+        dashed_painted > 0 && dashed_painted < w as usize,
+        "Dashed edge border must paint alternating dashes and gaps (got {dashed_painted}/{w})"
+    );
+
+    // Horizontal top bar (`AccentEdge::Bottom`) with `None`: zero border pixels on bottom row.
+    let mut none_pm = Pixmap::new(w, h).expect("none pixmap");
+    paint_bar_surface_chrome(
+        &mut none_pm,
+        &palette,
+        BarAppearanceMode::Edge,
+        TuiFrameStyle::None,
+        AccentEdge::Bottom,
+        true,
+        false,
+        1,
+    );
+    let none_bottom =
+        &none_pm.pixels()[((h - 1) as usize) * (w as usize)..(h as usize) * (w as usize)];
+    assert_eq!(
+        none_bottom
+            .iter()
+            .copied()
+            .filter(|&p| is_border(p))
+            .count(),
+        0,
+        "None edge border must paint zero border pixels"
+    );
+
+    // Double edge border draws two distinct horizontal rows.
+    let mut double_pm = Pixmap::new(w, h).expect("double pixmap");
+    paint_bar_surface_chrome(
+        &mut double_pm,
+        &palette,
+        BarAppearanceMode::Edge,
+        TuiFrameStyle::Double,
+        AccentEdge::Bottom,
+        true,
+        false,
+        1,
+    );
+    let outer_row = double_pm.pixels()[((h - 1) as usize) * (w as usize) + 10];
+    let inner_row = double_pm.pixels()[((h - 3) as usize) * (w as usize) + 10];
+    assert!(is_border(outer_row) && is_border(inner_row));
+
+    // Vertical left-rail inner edge (`BarInnerEdge::Right`) with `Dashed` paints alternating pixels.
+    let mut rail_pm = Pixmap::new(48, 120).expect("rail pixmap");
+    fill_rect(&mut rail_pm, 0, 0, 48, 120, palette.bg);
+    draw_tui_edge_line(
+        &mut rail_pm,
+        BarInnerEdge::Right,
+        TuiFrameStyle::Dashed,
+        1,
+        palette.border,
+    );
+    let right_col_painted = (0..120usize)
+        .filter(|&y| is_border(rail_pm.pixels()[y * 48 + 47]))
+        .count();
+    assert!(right_col_painted > 0 && right_col_painted < 120);
+}

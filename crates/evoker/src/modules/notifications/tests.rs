@@ -191,3 +191,62 @@ fn logical_size_and_body_wrapping_are_bounded_and_clean() {
     assert_eq!(lines.len(), 2);
     assert!(lines[1].ends_with('…'));
 }
+
+#[test]
+fn close_button_sits_below_secondary_title_band_without_overlap() {
+    use evoker_core::config::TuiConfig;
+
+    use super::draw_notifications;
+    use crate::render::{Pixmap, TextEngine};
+    use crate::wayland::output::ScaleFactor;
+
+    let mut log = Vec::new();
+    let Ok(mut engine) = TextEngine::load_default(&mut log) else {
+        return;
+    };
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::from_integer(1);
+    let tui = TuiConfig::default();
+
+    let mut incoming = sample_notif(
+        7,
+        NotificationUrgency::Critical,
+        vec![("open", "Abrir"), ("dismiss", "Cerrar")],
+    );
+    incoming.app_name = "Brave".to_owned();
+    incoming.summary = "Nueva alerta urgente con texto largo para probar recorte".to_owned();
+
+    let mut stack = NotificationStack::new();
+    stack.push_or_replace(incoming, Instant::now());
+    let (w, h) = stack.logical_size();
+    let mut pixmap = Pixmap::new(w, h).expect("alloc notif pixmap");
+
+    let layout = draw_notifications(&mut pixmap, &mut engine, &stack, &palette, scale, &tui);
+    let title_band_h = i32::try_from(engine.shape_line("Ag").height_px.max(12) + 2).unwrap_or(16);
+
+    let (close_rect, close_id) = layout
+        .closes
+        .iter()
+        .copied()
+        .find(|(_, id)| *id == 7)
+        .expect("close_rect recorded");
+    assert_eq!(close_id, 7);
+    assert!(
+        close_rect.y > title_band_h,
+        "close_rect.y ({}) must sit strictly below top title band ({title_band_h}) so [ × ] never overlaps secondary title",
+        close_rect.y
+    );
+    assert_eq!(
+        layout.hit_test(close_rect.x + 2, close_rect.y + 2),
+        Some(NotificationHitTarget::Close { id: 7 })
+    );
+
+    // Action buttons must remain inside the card height without clipping.
+    assert_eq!(layout.actions.len(), 2);
+    for &(act_rect, _, _) in &layout.actions {
+        assert!(
+            act_rect.y + i32::try_from(act_rect.h).unwrap_or(0) <= i32::try_from(h).unwrap_or(0),
+            "action button bottom must fit within card height {h}"
+        );
+    }
+}

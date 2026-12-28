@@ -15,6 +15,7 @@ use evoker_core::{
 };
 
 use crate::modules::bar_top::{TopHitRegion, TopHitTarget, TopLayout, TopView};
+use crate::modules::bar_tui::{BarInnerEdge, draw_tui_edge_line};
 use crate::render::tui_chrome::{TuiRect, draw_tui_frame};
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;
@@ -527,7 +528,12 @@ pub fn draw(
                 bcol,
             );
         } else {
-            stroke_rect_border(pixmap, 0, 0, pw, ph, bw, bcol);
+            let inner_edge = if opts.right_side {
+                BarInnerEdge::Left
+            } else {
+                BarInnerEdge::Right
+            };
+            draw_tui_edge_line(pixmap, inner_edge, opts.frame_style, bw, bcol);
         }
     }
 

@@ -127,9 +127,113 @@ pub fn clear_transparent(pixmap: &mut Pixmap) {
     pixmap.pixels_mut().fill(PremultipliedColorU8::default());
 }
 
+/// Which inner edge of an `Edge`-mode bar receives the styled TUI divider line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarInnerEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// Draws a single styled TUI divider along `edge` of `pixmap` for `BarAppearanceMode::Edge`.
+pub fn draw_tui_edge_line(
+    pixmap: &mut Pixmap,
+    edge: BarInnerEdge,
+    style: TuiFrameStyle,
+    stroke_px: u32,
+    color: Rgb,
+) {
+    let (pw, ph) = (pixmap.width(), pixmap.height());
+    if pw == 0 || ph == 0 || matches!(style, TuiFrameStyle::None) {
+        return;
+    }
+    let w = stroke_px.clamp(1, 6);
+    let horizontal = matches!(edge, BarInnerEdge::Top | BarInnerEdge::Bottom);
+    let (span, depth) = if horizontal { (pw, ph) } else { (ph, pw) };
+
+    let draw_seg = |pm: &mut Pixmap, along: u32, len: u32, inset: u32, thick: u32| {
+        if len == 0 || thick == 0 || inset >= depth {
+            return;
+        }
+        let clamped_thick = thick.min(depth.saturating_sub(inset));
+        let clamped_len = len.min(span.saturating_sub(along));
+        let along_i = i32::try_from(along).unwrap_or(0);
+        let pos = match edge {
+            BarInnerEdge::Top | BarInnerEdge::Left => i32::try_from(inset).unwrap_or(0),
+            BarInnerEdge::Bottom | BarInnerEdge::Right => {
+                i32::try_from(depth.saturating_sub(inset).saturating_sub(clamped_thick))
+                    .unwrap_or(0)
+            }
+        };
+        if horizontal {
+            fill_rect(pm, along_i, pos, clamped_len, clamped_thick, color);
+        } else {
+            fill_rect(pm, pos, along_i, clamped_thick, clamped_len, color);
+        }
+    };
+
+    match style {
+        TuiFrameStyle::None => {}
+        TuiFrameStyle::Thin | TuiFrameStyle::Rounded => draw_seg(pixmap, 0, span, 0, w),
+        TuiFrameStyle::Thick => {
+            let heavy = w.saturating_mul(2).max(2).min(depth);
+            draw_seg(pixmap, 0, span, 0, heavy);
+        }
+        TuiFrameStyle::Block => {
+            let block_w = w.saturating_mul(3).clamp(3, 6).min(depth);
+            draw_seg(pixmap, 0, span, 0, block_w);
+        }
+        TuiFrameStyle::Double => {
+            draw_seg(pixmap, 0, span, 0, w);
+            let gap = w.saturating_add(w / 2).max(1);
+            let inset = w.saturating_add(gap);
+            if depth > inset {
+                draw_seg(pixmap, 0, span, inset, w);
+            }
+        }
+        TuiFrameStyle::Dashed => {
+            let dash = w.saturating_mul(4).max(4);
+            let gap = w.saturating_mul(3).max(3);
+            let step = dash.saturating_add(gap);
+            let mut offset = 0;
+            while offset < span {
+                draw_seg(pixmap, offset, dash.min(span - offset), 0, w);
+                offset = offset.saturating_add(step);
+            }
+        }
+        TuiFrameStyle::Ascii => {
+            let arm = w.saturating_mul(2).clamp(2, 4);
+            let cross = arm.saturating_mul(2).saturating_add(w);
+            if span < cross.saturating_mul(2) || depth < cross {
+                draw_seg(pixmap, 0, span, 0, w);
+                return;
+            }
+            for end_along in [0, span.saturating_sub(cross)] {
+                draw_seg(pixmap, end_along, cross, arm, w);
+                draw_seg(pixmap, end_along.saturating_add(arm), w, 0, cross);
+            }
+            let step = if horizontal {
+                w.saturating_mul(7).max(6)
+            } else {
+                w.saturating_mul(10).max(8)
+            };
+            let dash = step
+                .saturating_sub(w.saturating_mul(2).max(2))
+                .max(if horizontal { 2 } else { 3 });
+            let mut offset = cross.saturating_add(2);
+            let end = span.saturating_sub(cross.saturating_add(2));
+            while offset < end {
+                draw_seg(pixmap, offset, dash.min(end - offset), arm, w);
+                offset = offset.saturating_add(step);
+            }
+        }
+    }
+}
+
 /// Paints the bar background according to [`BarAppearanceMode`] and `[tui].frame_style`.
 ///
-/// - `Edge`: opaque `palette.bg` + single inner divider line along `inner_edge`.
+/// - `Edge`: opaque `palette.bg` + styled inner divider line along `inner_edge`.
 /// - `Floating`: opaque `palette.bg` + `draw_tui_frame()` around the bar perimeter.
 /// - `Islands`: transparent (`alpha = 0`) canvas; each module island paints its own opaque frame.
 #[allow(clippy::too_many_arguments)]
@@ -168,19 +272,12 @@ pub fn paint_bar_surface_chrome(
         }
         BarAppearanceMode::Edge => {
             fill_rect(pixmap, 0, 0, w, h, palette.bg);
-            if show_border && !matches!(frame_style, TuiFrameStyle::None) {
-                let line_h = match frame_style {
-                    TuiFrameStyle::Thick | TuiFrameStyle::Block => {
-                        border_px.saturating_mul(2).max(2)
-                    }
-                    _ => border_px.max(1),
-                }
-                .min(h);
-                let y = match inner_edge {
-                    AccentEdge::Top => 0,
-                    AccentEdge::Bottom => i32::try_from(h.saturating_sub(line_h)).unwrap_or(0),
+            if show_border {
+                let edge = match inner_edge {
+                    AccentEdge::Top => BarInnerEdge::Top,
+                    AccentEdge::Bottom => BarInnerEdge::Bottom,
                 };
-                fill_rect(pixmap, 0, y, w, line_h, bcol);
+                draw_tui_edge_line(pixmap, edge, frame_style, border_px, bcol);
             }
         }
     }

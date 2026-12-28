@@ -97,13 +97,16 @@ pub(super) fn draw_toast_card(
         style.border
     };
 
-    let secondary_app = (!item.app_name.trim().is_empty()).then_some(item.app_name.trim());
-    let _ = paint_tui_panel(
+    let secondary_app_owned = {
+        let trimmed = item.app_name.trim();
+        (!trimmed.is_empty()).then(|| truncate_chars(trimmed, APP_TAG_MAX_CHARS))
+    };
+    let content_top = paint_tui_panel(
         pixmap,
         text_engine,
         TuiRect::new(0, card_y, card_w, card_h),
         style_kind.header_label(),
-        secondary_app,
+        secondary_app_owned.as_deref(),
         tui,
         border_px,
         TuiTitleColors {
@@ -124,23 +127,18 @@ pub(super) fn draw_toast_card(
         item.id,
     ));
 
-    // 3 px vertical accent strip along the inner left edge (static alert bar for URGENT).
+    // 3 px vertical accent strip along the inner left edge below the TUI title band.
     let accent_w = u32::try_from(scale.snap_px(f32::from(LIST_FOCUS_BAR_PX)).max(1)).unwrap_or(3);
-    let inner_h = card_h.saturating_sub(border_px.saturating_mul(2));
-    if inner_h > 0 {
+    let card_bottom =
+        card_y.saturating_add(i32::try_from(card_h.saturating_sub(border_px)).unwrap_or(0));
+    let accent_h = u32::try_from(card_bottom.saturating_sub(content_top).max(0)).unwrap_or(0);
+    if accent_h > 0 {
         let bx = i32::try_from(border_px).unwrap_or(1);
-        fill_rect(
-            pixmap,
-            bx,
-            card_y.saturating_add(bx),
-            accent_w,
-            inner_h,
-            style.accent,
-        );
+        fill_rect(pixmap, bx, content_top, accent_w, accent_h, style.accent);
     }
 
     let pad_x = scale.snap_px(10.0).max(2);
-    let pad_y = scale.snap_px(7.0).max(2);
+    let top_gap = scale.snap_px(4.0).max(2);
     let left_x = i32::try_from(border_px.saturating_add(accent_w))
         .unwrap_or(4)
         .saturating_add(pad_x);
@@ -151,11 +149,9 @@ pub(super) fn draw_toast_card(
         return;
     }
 
-    // Row 1: Header badge (`NOTIF · NORMAL|ACCIÓN|URGENT`) + optional app name + `[×]` close button.
-    let header_y = card_y
-        .saturating_add(i32::try_from(border_px).unwrap_or(1))
-        .saturating_add(pad_y);
-    let header_h = u32::try_from(scale.snap_px(18.0).max(10)).unwrap_or(18);
+    // Row 1: Summary line (left) + `[×]` close button (top-right inside body, clear of title band).
+    let summary_y = content_top.saturating_add(top_gap);
+    let summary_h = u32::try_from(scale.snap_px(18.0).max(10)).unwrap_or(18);
 
     let close_label = "×";
     let close_pad_x = scale.snap_px(5.0).max(2);
@@ -163,7 +159,7 @@ pub(super) fn draw_toast_card(
     let close_w = close_shaped
         .width_px
         .saturating_add(u32::try_from(close_pad_x.saturating_mul(2)).unwrap_or(6))
-        .max(header_h);
+        .max(summary_h);
     let close_x = right_limit
         .saturating_sub(i32::try_from(close_w).unwrap_or(18))
         .max(left_x);
@@ -176,13 +172,13 @@ pub(super) fn draw_toast_card(
     } else {
         (palette.chip_bg, palette.border, palette.muted)
     };
-    fill_rect(pixmap, close_x, header_y, close_w, header_h, close_bg);
+    fill_rect(pixmap, close_x, summary_y, close_w, summary_h, close_bg);
     stroke_rect_border(
         pixmap,
         close_x,
-        header_y,
+        summary_y,
         close_w,
-        header_h,
+        summary_h,
         border_px,
         close_border,
     );
@@ -193,57 +189,50 @@ pub(super) fn draw_toast_card(
         pixmap,
         text_engine,
         close_text_x,
-        header_y,
-        header_h,
+        summary_y,
+        summary_h,
         close_label,
         close_fg,
     );
     layout.closes.push((
         HitRect {
             x: close_x,
-            y: header_y,
+            y: summary_y,
             w: close_w,
-            h: header_h,
+            h: summary_h,
         },
         item.id,
     ));
 
-    let header_text = if item.app_name.is_empty() {
-        style_kind.header_label().to_owned()
-    } else {
-        format!(
-            "{} · {}",
-            style_kind.header_label(),
-            truncate_chars(&item.app_name, APP_TAG_MAX_CHARS)
-        )
-    };
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        left_x,
-        header_y,
-        header_h,
-        &header_text,
-        style.header_fg,
-    );
+    let summary_gap = scale.snap_px(6.0).max(2);
+    let summary_max_w = u32::try_from(
+        close_x
+            .saturating_sub(left_x)
+            .saturating_sub(summary_gap)
+            .max(0),
+    )
+    .unwrap_or(0);
+    let mut summary_text = truncate_chars(&item.summary, SUMMARY_MAX_CHARS);
+    while summary_max_w > 0 && text_engine.measure_line_width(&summary_text) > summary_max_w {
+        let chars = summary_text.chars().count();
+        if chars <= 2 {
+            break;
+        }
+        summary_text = truncate_chars(&item.summary, chars - 1);
+    }
+    if summary_max_w > 0 {
+        let _ = draw_text_in_band(
+            pixmap,
+            text_engine,
+            left_x,
+            summary_y,
+            summary_h,
+            &summary_text,
+            style.summary_fg,
+        );
+    }
 
-    // Row 2: Summary line (truncated cleanly).
     let row_gap = scale.snap_px(4.0).max(1);
-    let summary_y = header_y
-        .saturating_add(i32::try_from(header_h).unwrap_or(18))
-        .saturating_add(row_gap);
-    let summary_h = u32::try_from(scale.snap_px(18.0).max(10)).unwrap_or(18);
-    let summary_text = truncate_chars(&item.summary, SUMMARY_MAX_CHARS);
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        left_x,
-        summary_y,
-        summary_h,
-        &summary_text,
-        style.summary_fg,
-    );
-
     let mut next_y = summary_y.saturating_add(i32::try_from(summary_h).unwrap_or(18));
 
     // Row 3: Optional body lines (up to 2 lines).
