@@ -32,6 +32,21 @@ https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
 - **12 idiomas integrados:** detección automática del idioma del sistema en `es`, `en`, `pt`, `fr`, `de`, `it`, `ru`, `pl`, `nl`, `tr`, `ja` y `zh`.
 - **11 integraciones de temas opt-in reversibles:** sincroniza la paleta viva con Fastfetch, Neovim/LazyVim, rmpc, Lazygit, Yazi, btop, Foot/Kitty/Alacritty, GTK 3/4, Vesktop/Spicetify, Obsidian y navegadores Gecko/Chromium/Brave — todas desactivadas por defecto y con respaldo automático de una sola vez.
 
+### Novedades en `main` (posteriores a `v0.3.1`, sin publicar)
+
+> Estas funciones ya están fusionadas en `main` y **no** forman parte de los binarios de `v0.3.1`; compila desde `main` para probarlas. Settings ahora tiene 9 pestañas (`1–9`; las capturas de abajo muestran el diseño de 8 pestañas de `v0.3`).
+
+- **Chrome TUI unificado (`[tui]`):** 8 estilos de marco, 5 de título, separación entre paneles, mini-previews en vivo en `6: EFFECTS` y controles TUI de barra (modo de apariencia, separadores, medidores, estilo de workspaces y visibilidad `on_hover` con histéresis) aplicados a Settings, popups, widgets, overlays y apps tematizadas.
+- **Greeter TUI nativo (activo por defecto):** greeter fullscreen Pac-Man / Snake / minimal (`[greeter].enabled = true`), IPC con `evoker ctl greeter` y vista previa en `6: EFFECTS`.
+- **Micrófono y privacidad:** volumen/mute del micrófono y selectores de entrada/salida en el popup de audio y `7: SYSTEM`, más chips de privacidad `MIC` / `CAM` en las barras.
+- **Historial de notificaciones:** historial en memoria (50 entradas) en un popup TUI anclado, con copia, descarte, `[CLEAR ALL]` y `evoker ctl notifications history`. Los popups ahora se anclan bajo el módulo de barra que los abrió.
+- **Calculadora del launcher:** escribe `= <expr>` en el launcher para evaluar y copiar el resultado.
+- **Módulos custom de barra:** `[[bars.custom_modules]]` por script (hasta 16, con intervalo de sondeo configurable).
+- **Modo gaming:** `evoker ctl gaming [on|off|toggle|status]` — DND, widgets ocultos, live wallpaper en pausa y perfil de energía `performance` (cada uno configurable en `[gaming]`).
+- **Visualizador `cava` (opt-in):** visualizador Unicode de audio, también disponible dentro de la barra; `cava` solo corre mientras hay reproducción.
+- **Agente Polkit TUI (opt-in):** `evoker polkit-agent` / `[system].polkit_agent = true`, diálogo de autenticación TUI nativo.
+- **`9: EXTRAS`:** gestiona componentes opcionales (`rmpc` + `on_song_change`, SDDM, Spotify/Spicetify, fastfetch, lazy.nvim, bundle Apps TUI) desde Settings.
+
 ---
 
 ## Galería visual
@@ -67,7 +82,7 @@ https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
   <tr>
     <td width="33.3%">
       <img src="assets/preview/v0.3/bw/settings-1-general.jpg" alt="Ajustes 1: GENERAL">
-      <p align="center"><sub><strong>1: GENERAL</strong> (Barra lateral 1–8)</sub></p>
+      <p align="center"><sub><strong>1: GENERAL</strong> (Barra lateral: pestañas 1–8 en v0.3, 1–9 en main)</sub></p>
     </td>
     <td width="33.3%">
       <img src="assets/preview/v0.3/bw/settings-2-bars.jpg" alt="Ajustes 2: BARS">

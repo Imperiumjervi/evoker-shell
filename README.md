@@ -32,6 +32,21 @@ https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
 - **12 Built-in Languages:** automatic locale detection across `en`, `es`, `pt`, `fr`, `de`, `it`, `ru`, `pl`, `nl`, `tr`, `ja`, and `zh`.
 - **11 Reversible Opt-in App Themes:** sync Evoker's live palette with Fastfetch, Neovim/LazyVim, rmpc, Lazygit, Yazi, btop, Foot/Kitty/Alacritty, GTK 3/4, Vesktop/Spicetify, Obsidian, and Gecko/Chromium/Brave browsers—all off by default with automatic one-time backups.
 
+### New on `main` (post-`v0.3.1`, unreleased)
+
+> These features are merged on `main` and are **not** part of the `v0.3.1` release binaries; build from `main` to try them. Settings now has 9 tabs (`1–9`, the screenshots below show the 8-tab `v0.3` layout).
+
+- **Unified TUI chrome (`[tui]`):** 8 frame styles, 5 title styles, panel gap, live mini-previews in `6: EFFECTS`, and TUI bar controls (appearance mode, separators, meters, workspace style, `on_hover` visibility with hysteresis) applied across Settings, popups, widgets, overlays, and themed apps.
+- **Native TUI Greeter (on by default):** fullscreen Pac-Man / Snake / minimal greeter (`[greeter].enabled = true`), IPC via `evoker ctl greeter`, previewable from `6: EFFECTS`.
+- **Microphone & privacy:** mic volume/mute and input/output selectors in the audio popup and `7: SYSTEM`, plus `MIC` / `CAM` privacy chips in the bars.
+- **Notification history:** in-memory history (50 entries) in an anchored TUI popup, with copy, dismiss, `[CLEAR ALL]`, and `evoker ctl notifications history`. Popups are now anchored under the bar module that opened them.
+- **Launcher calculator:** type `= <expr>` in the launcher to evaluate and copy the result.
+- **Custom bar modules:** script-driven `[[bars.custom_modules]]` (up to 16, polled at a configurable interval).
+- **Gaming mode:** `evoker ctl gaming [on|off|toggle|status]` — DND, hidden widgets, paused live wallpaper, and `performance` power profile (each configurable in `[gaming]`).
+- **`cava` visualizer (opt-in):** lazy Unicode audio visualizer, also available inside the bar; `cava` runs only while audio is playing.
+- **Polkit TUI agent (opt-in):** `evoker polkit-agent` / `[system].polkit_agent = true`, a native TUI authentication dialog.
+- **`9: EXTRAS`:** manage optional components (`rmpc` + `on_song_change`, SDDM, Spotify/Spicetify, fastfetch, lazy.nvim, Apps TUI bundle) from Settings.
+
 ---
 
 ## Visual Showcase
@@ -67,7 +82,7 @@ https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
   <tr>
     <td width="33.3%">
       <img src="assets/preview/v0.3/bw/settings-1-general.jpg" alt="Settings 1: GENERAL">
-      <p align="center"><sub><strong>1: GENERAL</strong> (Sidebar 1–8)</sub></p>
+      <p align="center"><sub><strong>1: GENERAL</strong> (Sidebar: tabs 1–8 in v0.3, 1–9 on main)</sub></p>
     </td>
     <td width="33.3%">
       <img src="assets/preview/v0.3/bw/settings-2-bars.jpg" alt="Settings 2: BARS">
