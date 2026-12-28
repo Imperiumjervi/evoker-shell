@@ -77,6 +77,7 @@ impl WaylandState {
                             Some("6") => s.state.select_tab(SettingsTab::Effects),
                             Some("7") => s.state.select_tab(SettingsTab::System),
                             Some("8") => s.state.select_tab(SettingsTab::Profiles),
+                            Some("9") => s.state.select_tab(SettingsTab::Extras),
                             _ => SettingsOutcome::None,
                         },
                         _ => SettingsOutcome::None,

@@ -239,7 +239,7 @@ mod tests {
             SettingsOutcome::Redraw
         );
         assert_eq!(st.tab().prev(), SettingsTab::System);
-        assert_eq!(st.tab().next(), SettingsTab::General);
+        assert_eq!(st.tab().next(), SettingsTab::Extras);
 
         // Row 0: type profile name slug.
         assert_eq!(st.click(SettingsHit::Row(0)), SettingsOutcome::Redraw);

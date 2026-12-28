@@ -152,7 +152,7 @@ impl CellColors {
 /// Draw context over a physical-resolution opaque pixmap.
 pub struct Painter<'a> {
     pub pixmap: &'a mut Pixmap,
-    text: &'a mut TextEngine,
+    pub(crate) text: &'a mut TextEngine,
     pub palette: &'a Palette,
     scale: ScaleFactor,
     cell_gap_logical: f32,

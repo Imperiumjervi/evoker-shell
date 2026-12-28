@@ -243,89 +243,6 @@ impl WaylandState {
         self.mark_all_bars_dirty();
     }
 
-    /// Terminates any running `cava` process cleanly and clears visualizer bars (`0 %` idle CPU).
-    pub(super) fn stop_visualizer(&mut self) {
-        if let (Some(handle), Some(token)) = (&self.loop_handle, self.cava_token.take()) {
-            handle.remove(token);
-        }
-        if let Some(mut cava) = self.cava_handle.take() {
-            cava.shutdown();
-        }
-        self.cava_key = None;
-        if !self.cava_levels.is_empty() {
-            self.cava_levels.clear();
-            if let Some(ref mut w) = self.now_playing_widget {
-                w.surface.redraw.mark_dirty();
-            }
-            if let Some(ref mut p) = self.media_popup {
-                p.surface.redraw.mark_dirty();
-            }
-        }
-    }
-
-    /// Reconciles the lazy `cava` process against visibility, MPRIS playback, Gaming, and occlusion.
-    pub(super) fn sync_visualizer(&mut self) {
-        let mpris_playing = self
-            .mpris
-            .active_player()
-            .is_some_and(|p| p.status == PlaybackStatus::Playing);
-        let (_, all_occluded) = self.occluded_live_outputs();
-        let compositor_paused = self.session_lock.is_some()
-            || self.system_locked
-            || self.wl_outputs.is_empty()
-            || (self.media_popup.is_none() && all_occluded);
-        let inputs = VisualizerInputs {
-            enabled: self.config.media.visualizer_enabled,
-            widget_or_popup_visible: self.now_playing_widget.is_some()
-                || self.media_popup.is_some(),
-            mpris_playing,
-            gaming_active: self.gaming.is_active(),
-            compositor_paused,
-        };
-        if !should_run_visualizer(inputs) {
-            self.stop_visualizer();
-            return;
-        }
-        let key = (
-            self.config.media.visualizer_bars,
-            self.config.media.visualizer_fps,
-        );
-        if self.cava_handle.is_some() && self.cava_key == Some(key) {
-            return;
-        }
-        self.stop_visualizer();
-        let Some(loop_handle) = self.loop_handle.clone() else {
-            return;
-        };
-        let Some((rx, cava)) = CavaHandle::spawn(key.0, key.1) else {
-            return;
-        };
-        match loop_handle.insert_source(rx, |event, (), state| match event {
-            ChannelEvent::Msg(levels) => {
-                state.cava_levels = levels;
-                if let Some(ref mut w) = state.now_playing_widget {
-                    w.surface.redraw.mark_dirty();
-                }
-                if let Some(ref mut p) = state.media_popup {
-                    p.surface.redraw.mark_dirty();
-                }
-            }
-            ChannelEvent::Closed => {
-                state.stop_visualizer();
-            }
-        }) {
-            Ok(token) => {
-                self.cava_token = Some(token);
-                self.cava_handle = Some(cava);
-                self.cava_key = Some(key);
-            }
-            Err(_) => {
-                let mut cava = cava;
-                cava.shutdown();
-            }
-        }
-    }
-
     pub(super) fn sync_media_progress_timer(&mut self) {
         if let Some(ref mut popup) = self.media_popup
             && let Some(token) = popup.progress_timer.take()
@@ -601,6 +518,12 @@ impl WaylandState {
                     popup.surface.redraw.mark_dirty();
                 }
                 self.sync_lyrics_timer();
+                let already_inflight = self.pending_http.values().any(|k| {
+                    matches!(k, PendingHttpKind::LyricsLrcLib { track_key: tk, .. } if tk == &track_key)
+                });
+                if already_inflight {
+                    return;
+                }
                 let id = self.next_http_request_id();
                 self.pending_http.insert(
                     id,
@@ -744,8 +667,19 @@ impl WaylandState {
             }
         }
 
-        if self.lyrics_popup.is_some() {
-            if change.track_changed {
+        let active_track_key = self.mpris.active_player().map(|p| p.metadata.track_key());
+        let is_playing = self
+            .mpris
+            .active_player()
+            .is_some_and(|p| p.status == PlaybackStatus::Playing);
+
+        if let Some(ref popup) = self.lyrics_popup {
+            let needs_refresh = change.track_changed
+                || popup.track_key != active_track_key
+                || (change.status_changed
+                    && is_playing
+                    && matches!(popup.status, LyricsStatus::Idle | LyricsStatus::NotFound));
+            if needs_refresh {
                 self.refresh_lyrics_popup_for_active_track();
             } else if change.seeked || change.position_resynced || change.status_changed {
                 if let Some(ref mut popup) = self.lyrics_popup {
@@ -755,7 +689,15 @@ impl WaylandState {
             }
         }
         if self.lyrics_widget.surface.is_some() {
-            if change.track_changed {
+            let needs_refresh = change.track_changed
+                || self.lyrics_widget.track_key != active_track_key
+                || (change.status_changed
+                    && is_playing
+                    && matches!(
+                        self.lyrics_widget.status,
+                        LyricsStatus::Idle | LyricsStatus::NotFound
+                    ));
+            if needs_refresh {
                 self.refresh_lyrics_widget_for_active_track();
             } else if change.seeked || change.position_resynced || change.status_changed {
                 if let Some(ref mut w) = self.lyrics_widget.surface {

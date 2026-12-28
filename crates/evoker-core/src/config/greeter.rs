@@ -217,7 +217,7 @@ impl GreeterDensity {
     }
 }
 
-/// `[greeter]` configuration section (opt-in, 100 % backwards-compatible).
+/// `[greeter]` configuration section (enabled by default, 100 % backwards-compatible).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GreeterConfig {
@@ -235,7 +235,7 @@ pub struct GreeterConfig {
 impl Default for GreeterConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             style: GreeterStyle::default(),
             frame_style: GreeterFrameStyle::default(),
             title_style: GreeterTitleStyle::default(),

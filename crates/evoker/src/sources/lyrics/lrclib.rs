@@ -121,8 +121,8 @@ pub fn parse_lrclib_response(bytes: &[u8]) -> Result<Option<LyricsDocument>, Lyr
     Ok(None)
 }
 
-/// Normalizes noisy browser/YouTube/Spotify metadata (`"Artist - Song ft @Guest (Official Video)"`)
-/// into a clean `(artist, title)` pair suitable for LRCLIB exact and fuzzy search queries.
+/// Normalizes noisy browser/YouTube/Spotify/MPD metadata (`"01 - Artist - Song.flac (Official Video)"`)
+/// into a clean `(artist, title)` pair suitable for local `.lrc` lookup and LRCLIB queries.
 #[must_use]
 pub fn clean_track_query(raw_artist: &str, raw_title: &str) -> (String, String) {
     let mut artist = raw_artist.trim().to_owned();
@@ -133,7 +133,8 @@ pub fn clean_track_query(raw_artist: &str, raw_title: &str) -> (String, String) 
     }
     artist = artist.trim_start_matches('@').trim().to_owned();
 
-    let mut title = raw_title.trim().to_owned();
+    let mut title = strip_audio_extension(raw_title.trim()).to_owned();
+    title = strip_leading_track_number(&title).to_owned();
     if let Some((before_pipe, _)) = title.split_once(" | ") {
         title = before_pipe.trim().to_owned();
     }
@@ -178,6 +179,51 @@ pub fn clean_track_query(raw_artist: &str, raw_title: &str) -> (String, String) 
 
     title = title.trim_matches([' ', '-', '–', '—']).to_owned();
     (artist, title)
+}
+
+fn strip_audio_extension(input: &str) -> &str {
+    const EXTS: [&str; 9] = [
+        ".flac", ".mp3", ".opus", ".ogg", ".m4a", ".wav", ".aac", ".wma", ".alac",
+    ];
+    let lower = input.to_ascii_lowercase();
+    for ext in EXTS {
+        if lower.ends_with(ext) && input.len() > ext.len() {
+            return input[..input.len() - ext.len()].trim();
+        }
+    }
+    input
+}
+
+fn strip_leading_track_number(input: &str) -> &str {
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() && i < 3 {
+        i += 1;
+    }
+    if i == 0 || i >= bytes.len() {
+        return input;
+    }
+    let rest = &input[i..];
+    for sep in [". ", " - ", " – ", " — ", "_"] {
+        if let Some(after) = rest.strip_prefix(sep) {
+            let trimmed = after.trim();
+            if !trimmed.is_empty() {
+                return trimmed;
+            }
+        }
+    }
+    input
+}
+
+fn primary_artist(artist: &str) -> &str {
+    for sep in [", ", "; ", " / "] {
+        if let Some((first, _)) = artist.split_once(sep)
+            && !first.trim().is_empty()
+        {
+            return first.trim();
+        }
+    }
+    artist.trim()
 }
 
 fn strip_bracketed_noise(input: &str, open: char, close: char) -> String {
@@ -240,10 +286,11 @@ pub fn build_lrclib_search_url(meta: &TrackMetadata) -> Option<String> {
     if clean_title.is_empty() {
         return None;
     }
-    let combined = if clean_artist.is_empty() {
+    let lead_artist = primary_artist(&clean_artist);
+    let combined = if lead_artist.is_empty() {
         clean_title
     } else {
-        format!("{clean_artist} {clean_title}")
+        format!("{lead_artist} {clean_title}")
     };
     Some(format!(
         "{LRCLIB_SEARCH_ENDPOINT}?q={}",

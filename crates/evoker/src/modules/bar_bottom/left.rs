@@ -152,5 +152,48 @@ pub(super) fn draw_media_chip(
             h: bar_h,
             target: BottomHitTarget::Media,
         });
+        if let Some(levels) = view.visualizer
+            && !levels.is_empty()
+        {
+            let compact = crate::sources::cava::downsample_levels(
+                levels,
+                crate::sources::cava::BAR_VISUALIZER_BARS,
+            );
+            let gw = i32::try_from(p.text.measure_line_width("█"))
+                .unwrap_or(6)
+                .max(4);
+            let viz_w = i32::try_from(compact.len())
+                .unwrap_or(6)
+                .saturating_mul(gw)
+                .saturating_add(p.px(4.0).max(2));
+            let viz_x = x.saturating_sub(gap).saturating_sub(viz_w);
+            if viz_x >= min_x.saturating_add(gap) {
+                let border = p.border_inset_px();
+                let inner_y = if bar_h > border.saturating_mul(2) {
+                    border
+                } else {
+                    0
+                };
+                let inner_h = bar_h.saturating_sub(inner_y.saturating_mul(2)).max(6);
+                crate::modules::media_popup::draw_visualizer_strip(
+                    p.pixmap,
+                    p.text,
+                    viz_x,
+                    i32::try_from(inner_y).unwrap_or(0).saturating_add(1),
+                    u32::try_from(viz_w).unwrap_or(0),
+                    inner_h.saturating_sub(2).max(6),
+                    &compact,
+                    &palette,
+                    p.scale(),
+                );
+                layout.regions.push(BottomHitRegion {
+                    x: viz_x,
+                    y: 0,
+                    w: u32::try_from(viz_w).unwrap_or(0),
+                    h: bar_h,
+                    target: BottomHitTarget::Media,
+                });
+            }
+        }
     }
 }

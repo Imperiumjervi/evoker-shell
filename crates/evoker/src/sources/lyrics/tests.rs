@@ -164,3 +164,125 @@ fn cleans_youtube_titles_and_selects_best_lrclib_search_match() {
     );
     assert!(matches!(st, LyricsStatus::Synced { lines, .. } if lines[0].text == "B"));
 }
+
+#[test]
+fn resolves_mpd_rmpc_local_lrc_normalizes_filenames_and_triggers_on_track_change() {
+    use std::time::Instant;
+
+    use super::{LyricsResolution, clean_track_query, resolve_lyrics};
+    use crate::sources::mpris::{
+        MprisEvent, MprisPropertiesPatch, MprisState, PartialCapabilities, PlaybackStatus,
+        PlayerCapabilities, PlayerSnapshot, TrackMetadata,
+    };
+
+    // 1. Normalization strips track numbers & audio extensions from MPD filenames.
+    assert_eq!(
+        clean_track_query("Daft Punk, Pharrell", "01 - Instant Crush.flac"),
+        ("Daft Punk, Pharrell".to_owned(), "Instant Crush".to_owned())
+    );
+    assert_eq!(
+        clean_track_query("", "03. Nujabes - Feather.mp3"),
+        ("Nujabes".to_owned(), "Feather".to_owned())
+    );
+
+    // 2. Local `.lrc` resolution via MPD relative path AND `~/.local/share/rmpc/lyrics`.
+    let fake_home = temp_dir("rmpc-home");
+    let music_dir = fake_home.join("Music/Nujabes/Modal Soul");
+    let rmpc_lyrics = fake_home.join(".local/share/rmpc/lyrics");
+    fs::create_dir_all(&music_dir).expect("create music dir");
+    fs::create_dir_all(&rmpc_lyrics).expect("create rmpc lyrics dir");
+    fs::write(
+        music_dir.join("01 - Feather.lrc"),
+        "[00:05.00]Drifting away like a feather in air\n",
+    )
+    .expect("write music lrc");
+    fs::write(
+        rmpc_lyrics.join("Daft Punk - Instant Crush.lrc"),
+        "[00:10.00]I didn't want to be the one to forget\n",
+    )
+    .expect("write rmpc lrc");
+
+    let mpd_rel_meta = TrackMetadata {
+        track_id: Some("/org/mpd/1".to_owned()),
+        title: "Feather".to_owned(),
+        artist: "Nujabes".to_owned(),
+        album: "Modal Soul".to_owned(),
+        art_url: None,
+        url: Some("Nujabes/Modal Soul/01 - Feather.flac".to_owned()),
+        length_us: Some(175_000_000),
+    };
+    let res1 = resolve_lyrics(
+        &mpd_rel_meta,
+        true,
+        &["~/Music".to_owned()],
+        Some(&fake_home),
+        false,
+        None,
+    );
+    assert!(matches!(
+        res1,
+        LyricsResolution::Ready(LyricsStatus::Synced {
+            source: LyricsSource::Local,
+            ref lines,
+        }) if lines[0].text.contains("feather")
+    ));
+
+    // 3. Track change in `MprisState` for `mpd-mpris` sets `track_changed == true` and resolves next `.lrc`.
+    let now = Instant::now();
+    let mut mpris = MprisState::new(vec!["mpd".to_owned()]);
+    let bus = "org.mpris.MediaPlayer2.mpd".to_owned();
+    let _ = mpris.apply_event(
+        MprisEvent::PlayerUpsert(Box::new(PlayerSnapshot {
+            bus_name: bus.clone(),
+            identity: "Music Player Daemon".to_owned(),
+            status: PlaybackStatus::Playing,
+            metadata: mpd_rel_meta,
+            capabilities: PlayerCapabilities::default(),
+            position_us: 0,
+            position_anchor: now,
+            rate: 1.0,
+            last_active_seq: 1,
+        })),
+        now,
+    );
+    let next_meta = TrackMetadata {
+        track_id: Some("/org/mpd/2".to_owned()),
+        title: "05 - Instant Crush.flac".to_owned(),
+        artist: "Daft Punk".to_owned(),
+        album: "RAM".to_owned(),
+        art_url: None,
+        url: None,
+        length_us: Some(337_000_000),
+    };
+    let change = mpris.apply_event(
+        MprisEvent::PropertiesChanged {
+            bus_name: bus,
+            patch: Box::new(MprisPropertiesPatch {
+                status: Some(PlaybackStatus::Playing),
+                metadata: Some(next_meta.clone()),
+                capabilities: PartialCapabilities::default(),
+                position_us: None,
+                rate: None,
+            }),
+        },
+        now,
+    );
+    assert!(change.track_changed);
+    let res2 = resolve_lyrics(
+        &next_meta,
+        true,
+        &[rmpc_lyrics.to_string_lossy().into_owned()],
+        Some(&fake_home),
+        false,
+        None,
+    );
+    assert!(matches!(
+        res2,
+        LyricsResolution::Ready(LyricsStatus::Synced {
+            source: LyricsSource::Local,
+            ref lines,
+        }) if lines[0].text.contains("forget")
+    ));
+
+    let _ = fs::remove_dir_all(&fake_home);
+}

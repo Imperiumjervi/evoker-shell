@@ -17,6 +17,7 @@ use evoker_core::i18n::{SettingsKey, TextKey, tr, tr_settings};
 use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, StateColors, Theme};
 
+use crate::extras::{ExtraId, ExtraOp, ExtraSnapshotItem};
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;
 
@@ -68,7 +69,7 @@ const GAP: f32 = 6.0;
 const STEP_BTN_W: f32 = 24.0;
 const TEXT_MAX_CHARS: usize = 256;
 
-/// The 8 top-level tabs of `Ajustes de Evoker Shell`.
+/// The 9 top-level tabs of `Ajustes de Evoker Shell`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
@@ -79,10 +80,11 @@ pub enum SettingsTab {
     Effects,
     System,
     Profiles,
+    Extras,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Bars,
         Self::Widgets,
@@ -91,6 +93,7 @@ impl SettingsTab {
         Self::Effects,
         Self::System,
         Self::Profiles,
+        Self::Extras,
     ];
 
     #[must_use]
@@ -104,52 +107,42 @@ impl SettingsTab {
             Self::Effects => tr(TextKey::TabEffects),
             Self::System => tr(TextKey::TabSystem),
             Self::Profiles => tr(TextKey::TabProfiles),
+            Self::Extras => tr(TextKey::TabExtras),
         }
     }
 
     #[must_use]
     pub const fn row_count(self) -> usize {
         match self {
-            // Apariencia: wallpaper.dir, palette.mode, palette.scheme, palette.profile, palette.accent,
-            //   [REFRESCAR PALETA], font_primary, font_size
-            // Comportamiento: animations, lock_on_startup, language
-            // Apps: terminal, [APPS TEMATIZADAS]
             Self::General => 13,
-            // layout..rail_compact (15) + bar target selector (1) + 11 module zone/order rows
             Self::Bars => bars_tab::BARS_ROW_COUNT,
-            // widgets.enabled toggles + pomodoro + ping + ai + audio visualizer (cava)
-            Self::Widgets => WidgetKind::ALL.len() + 10,
-            // rec_dir, rec_audio, rec_remux_mp4
+            Self::Widgets => WidgetKind::ALL.len() + 11,
             Self::Capture => 3,
             Self::Idle => idle_tab::IDLE_ROW_COUNT,
-            // bars/popups/widgets opacity, preserve_text, compositor_blur, xray, noise, saturation, live wp
             Self::Effects => effects_tab::EFFECTS_ROW_COUNT,
-            // Niri monitors, mouse/touchpad, keyboard XKB/repeat, and shortcuts
             Self::System => system_tab::SYSTEM_ROW_COUNT,
-            // Base rows (name, save current, include wallpaper); dynamic list appended by state
             Self::Profiles => profiles_tab::PROFILES_FIXED_ROWS,
+            Self::Extras => extras_tab::EXTRAS_ROW_COUNT,
         }
     }
 
-    /// Tight content-fitted logical window height for `self` (always tall enough for the 8-item sidebar).
+    /// Tight content-fitted logical window height for `self`.
     #[must_use]
     pub const fn preferred_height(self) -> u32 {
         match self {
-            Self::General => 540,
+            Self::General | Self::Profiles | Self::Extras => 540,
             Self::Bars => 572,
-            Self::Widgets => 520,
-            Self::Capture => 372,
-            Self::Idle => 520,
+            Self::Widgets | Self::Idle => 520,
+            Self::Capture => 404,
             Self::Effects => 532,
             Self::System => 528,
-            Self::Profiles => 540,
         }
     }
 
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::General => Self::Profiles,
+            Self::General => Self::Extras,
             Self::Bars => Self::General,
             Self::Widgets => Self::Bars,
             Self::Capture => Self::Widgets,
@@ -157,6 +150,7 @@ impl SettingsTab {
             Self::Effects => Self::Idle,
             Self::System => Self::Effects,
             Self::Profiles => Self::System,
+            Self::Extras => Self::Profiles,
         }
     }
 
@@ -170,7 +164,8 @@ impl SettingsTab {
             Self::Idle => Self::Effects,
             Self::Effects => Self::System,
             Self::System => Self::Profiles,
-            Self::Profiles => Self::General,
+            Self::Profiles => Self::Extras,
+            Self::Extras => Self::General,
         }
     }
 }
@@ -196,6 +191,9 @@ pub enum SettingsHit {
     BarAppearance(BarAppearanceMode),
     BarSeparator(BarSeparatorStyle),
     ProfileAction(ProfileAction),
+    ExtraInstall(ExtraId),
+    ExtraReinstall(ExtraId),
+    ExtraRemove(ExtraId),
     SaveApply,
     Discard,
     Close,
@@ -227,29 +225,8 @@ pub enum SettingsOutcome {
     DeleteSelectedProfile,
     AudioAction(SettingsAudioAction),
     ToggleGamingMode,
+    RunExtraOp(ExtraOp),
     Close,
-}
-
-/// Live audio control actions dispatched from `7: SYSTEM`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsAudioAction {
-    AdjustOutput(i8),
-    ToggleOutputMute,
-    CycleOutput(i32),
-    AdjustMic(i8),
-    ToggleMicMute,
-    CycleInput(i32),
-}
-
-/// Read-only live audio snapshot displayed in `7: SYSTEM`.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct SettingsAudioSnapshot {
-    pub output_percent: Option<u8>,
-    pub output_muted: bool,
-    pub mic_percent: Option<u8>,
-    pub mic_muted: bool,
-    pub output_device: String,
-    pub input_device: String,
 }
 
 /// Pure state machine of `evoker:settings`.
@@ -269,6 +246,8 @@ pub struct SettingsState {
     bars_target: BarTarget,
     audio: SettingsAudioSnapshot,
     gaming_active: bool,
+    extras: Vec<ExtraSnapshotItem>,
+    extras_busy: bool,
     scroll_y: i32,
     max_scroll: i32,
     follow_selected: bool,
@@ -293,6 +272,8 @@ impl SettingsState {
             bars_target,
             audio: SettingsAudioSnapshot::default(),
             gaming_active: false,
+            extras: Vec::new(),
+            extras_busy: false,
             scroll_y: 0,
             max_scroll: 0,
             follow_selected: true,
@@ -302,19 +283,6 @@ impl SettingsState {
     #[must_use]
     pub const fn bars_target(&self) -> BarTarget {
         self.bars_target
-    }
-
-    #[must_use]
-    pub fn audio_snapshot(&self) -> &SettingsAudioSnapshot {
-        &self.audio
-    }
-
-    pub fn set_audio_snapshot(&mut self, snap: SettingsAudioSnapshot) -> bool {
-        if self.audio == snap {
-            return false;
-        }
-        self.audio = snap;
-        true
     }
 
     #[must_use]
@@ -739,6 +707,27 @@ impl SettingsState {
                     ProfileAction::Delete => SettingsOutcome::DeleteSelectedProfile,
                 }
             }
+            SettingsHit::ExtraInstall(id) => {
+                if self.extras_busy {
+                    SettingsOutcome::None
+                } else {
+                    SettingsOutcome::RunExtraOp(ExtraOp::Install(id))
+                }
+            }
+            SettingsHit::ExtraReinstall(id) => {
+                if self.extras_busy {
+                    SettingsOutcome::None
+                } else {
+                    SettingsOutcome::RunExtraOp(ExtraOp::Reinstall(id))
+                }
+            }
+            SettingsHit::ExtraRemove(id) => {
+                if self.extras_busy {
+                    SettingsOutcome::None
+                } else {
+                    SettingsOutcome::RunExtraOp(ExtraOp::Remove(id))
+                }
+            }
             SettingsHit::SaveApply => self.press_save(),
             SettingsHit::Discard => {
                 self.draft = self.baseline.clone();
@@ -780,6 +769,7 @@ use self::bars_tab::draw_bars_tab;
 
 mod controls;
 mod effects_tab;
+mod extras_tab;
 mod idle_tab;
 mod profiles_tab;
 mod render;
@@ -790,6 +780,7 @@ mod widgets_tab;
 pub use self::controls::*;
 pub use self::profiles_tab::ProfileAction;
 pub use self::render::*;
+pub use self::system_tab::{SettingsAudioAction, SettingsAudioSnapshot};
 
 #[cfg(test)]
 mod tests;

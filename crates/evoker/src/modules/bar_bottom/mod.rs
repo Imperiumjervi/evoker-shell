@@ -142,6 +142,8 @@ pub struct BottomView<'a> {
     pub cam_chip: Option<&'a str>,
     /// `true` while Gaming Mode is active (shows discrete clickable `GAME` chip when top bar hidden).
     pub gaming_active: bool,
+    /// Optional compact audio visualizer levels (`0..=7`) when active on bottom bar.
+    pub visualizer: Option<&'a [u8]>,
     /// Active custom modules targeting bottom bar slots.
     pub custom_left: &'a [CustomBarChip<'a>],
     pub custom_center: &'a [CustomBarChip<'a>],

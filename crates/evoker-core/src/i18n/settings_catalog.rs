@@ -6,6 +6,7 @@ use super::settings_data_b::SETTINGS_TABLE_B;
 use super::settings_data_c::SETTINGS_TABLE_C;
 use super::settings_data_d::SETTINGS_TABLE_D;
 use super::settings_data_e::SETTINGS_TABLE_E;
+use super::settings_data_f::SETTINGS_TABLE_F;
 
 /// Typed translation keys for Settings tabs 2..7, enum labels, and live-preview banners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,11 +207,28 @@ pub enum SettingsKey {
     MediaVisualizerBars = 192,
     MediaVisualizerFps = 193,
     SysPolkitAgent = 194,
+    MediaVisualizerInBar = 195,
+    ExtrasSecTitle = 196,
+    ExtrasStatusInstalled = 197,
+    ExtrasStatusNotInstalled = 198,
+    ExtrasStatusMissingDep = 199,
+    ExtrasBtnInstall = 200,
+    ExtrasBtnReinstall = 201,
+    ExtrasBtnRemove = 202,
+    ExtrasRmpcOnSongChange = 203,
+    ExtrasDescRmpc = 204,
+    ExtrasDescSddm = 205,
+    ExtrasDescSpicetify = 206,
+    ExtrasDescFastfetch = 207,
+    ExtrasDescNeovim = 208,
+    ExtrasDescDesktopApps = 209,
+    ExtrasWorking = 210,
+    ExtrasHelp = 211,
 }
 
 impl SettingsKey {
     /// Total number of `SettingsKey` variants.
-    pub const COUNT: usize = 195;
+    pub const COUNT: usize = 212;
 
     /// All `SettingsKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -409,6 +427,23 @@ impl SettingsKey {
         Self::MediaVisualizerBars,
         Self::MediaVisualizerFps,
         Self::SysPolkitAgent,
+        Self::MediaVisualizerInBar,
+        Self::ExtrasSecTitle,
+        Self::ExtrasStatusInstalled,
+        Self::ExtrasStatusNotInstalled,
+        Self::ExtrasStatusMissingDep,
+        Self::ExtrasBtnInstall,
+        Self::ExtrasBtnReinstall,
+        Self::ExtrasBtnRemove,
+        Self::ExtrasRmpcOnSongChange,
+        Self::ExtrasDescRmpc,
+        Self::ExtrasDescSddm,
+        Self::ExtrasDescSpicetify,
+        Self::ExtrasDescFastfetch,
+        Self::ExtrasDescNeovim,
+        Self::ExtrasDescDesktopApps,
+        Self::ExtrasWorking,
+        Self::ExtrasHelp,
     ];
 }
 
@@ -418,6 +453,7 @@ const _: () = assert!(
         + SETTINGS_TABLE_C.len()
         + SETTINGS_TABLE_D.len()
         + SETTINGS_TABLE_E.len()
+        + SETTINGS_TABLE_F.len()
         == SettingsKey::COUNT
 );
 
@@ -436,6 +472,7 @@ pub const fn tr_settings_for(lang: ResolvedLang, key: SettingsKey) -> &'static s
     let b = SETTINGS_TABLE_B.len();
     let c = SETTINGS_TABLE_C.len();
     let d = SETTINGS_TABLE_D.len();
+    let e = SETTINGS_TABLE_E.len();
     if idx < a {
         SETTINGS_TABLE_A[idx][lang_idx]
     } else if idx < a + b {
@@ -444,7 +481,9 @@ pub const fn tr_settings_for(lang: ResolvedLang, key: SettingsKey) -> &'static s
         SETTINGS_TABLE_C[idx - a - b][lang_idx]
     } else if idx < a + b + c + d {
         SETTINGS_TABLE_D[idx - a - b - c][lang_idx]
-    } else {
+    } else if idx < a + b + c + d + e {
         SETTINGS_TABLE_E[idx - a - b - c - d][lang_idx]
+    } else {
+        SETTINGS_TABLE_F[idx - a - b - c - d - e][lang_idx]
     }
 }

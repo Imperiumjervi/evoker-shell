@@ -295,3 +295,52 @@ fn visualizer_and_polkit_keys_localize_cleanly_in_en_es_pt() {
     );
     assert_eq!(tr_for(ResolvedLang::Pt, TextKey::PolkitPassword), "Senha");
 }
+
+#[test]
+fn extras_bar_visualizer_i18n_and_greeter_default_enabled() {
+    assert_eq!(tr_for(ResolvedLang::En, TextKey::TabExtras), "9: EXTRAS");
+    assert_eq!(tr_for(ResolvedLang::Es, TextKey::TabExtras), "9: EXTRAS");
+    assert_eq!(tr_for(ResolvedLang::Pt, TextKey::TabExtras), "9: EXTRAS");
+
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::MediaVisualizerInBar),
+        "Bar visualizer"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Es, SettingsKey::MediaVisualizerInBar),
+        "Visualizador en barra"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Pt, SettingsKey::MediaVisualizerInBar),
+        "Visualizador na barra"
+    );
+
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::ExtrasBtnInstall),
+        "[INSTALL]"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Es, SettingsKey::ExtrasBtnInstall),
+        "[INSTALAR]"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Pt, SettingsKey::ExtrasBtnInstall),
+        "[INSTALAR]"
+    );
+
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::ExtrasStatusInstalled),
+        "[INSTALLED]"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Es, SettingsKey::ExtrasStatusInstalled),
+        "[INSTALADO]"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Pt, SettingsKey::ExtrasStatusInstalled),
+        "[INSTALADO]"
+    );
+
+    // Greeter is enabled by default (not an optional extra).
+    assert!(crate::config::Config::default().greeter.enabled);
+}

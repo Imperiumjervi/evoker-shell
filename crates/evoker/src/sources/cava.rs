@@ -20,6 +20,9 @@ use evoker_core::config::{
 
 use crate::cli::find_executable;
 
+/// Compact bar visualizer block count (fits cleanly in `77%` compact bars on `1366x768`).
+pub const BAR_VISUALIZER_BARS: usize = 6;
+
 /// Eight vertical Unicode block characters mapping `cava` ASCII levels `0..=7`.
 pub const VISUALIZER_BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
@@ -27,6 +30,8 @@ pub const VISUALIZER_BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '�
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VisualizerInputs {
     pub enabled: bool,
+    pub visualizer_in_bar: bool,
+    pub bar_has_media_visible: bool,
     pub widget_or_popup_visible: bool,
     pub mpris_playing: bool,
     pub gaming_active: bool,
@@ -36,11 +41,31 @@ pub struct VisualizerInputs {
 /// Pure activation gate guaranteeing `0 %` CPU whenever any precondition is unmet.
 #[must_use]
 pub const fn should_run_visualizer(inputs: VisualizerInputs) -> bool {
+    let surface_visible = inputs.widget_or_popup_visible
+        || (inputs.visualizer_in_bar && inputs.bar_has_media_visible);
     inputs.enabled
-        && inputs.widget_or_popup_visible
+        && surface_visible
         && inputs.mpris_playing
         && !inputs.gaming_active
         && !inputs.compositor_paused
+}
+
+/// Groups/downsamples raw `cava` levels (`0..=7`) into `target_bars` compact buckets (peak per bin).
+#[must_use]
+pub fn downsample_levels(levels: &[u8], target_bars: usize) -> Vec<u8> {
+    if levels.is_empty() || target_bars == 0 {
+        return Vec::new();
+    }
+    let count = target_bars.clamp(1, 16);
+    let len = levels.len();
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let start = (i * len) / count;
+        let end = (((i + 1) * len) / count).max(start + 1).min(len);
+        let peak = levels[start..end].iter().copied().max().unwrap_or(0).min(7);
+        out.push(peak);
+    }
+    out
 }
 
 /// Maps a raw `cava` level (`0..=7`, clamped) to its Unicode block glyph.
@@ -250,9 +275,25 @@ mod tests {
     }
 
     #[test]
+    fn downsamples_levels_to_compact_bar_count() {
+        let raw = [0, 2, 1, 7, 3, 5, 4, 6, 1, 0, 2, 7, 6, 3, 2, 1];
+        let six = downsample_levels(&raw, 6);
+        assert_eq!(six.len(), 6);
+        assert!(six.iter().all(|&v| v <= 7));
+        assert_eq!(levels_to_unicode(&six).chars().count(), 6);
+
+        let eight = downsample_levels(&raw, 8);
+        assert_eq!(eight, vec![2, 7, 5, 6, 1, 7, 6, 2]);
+        assert!(downsample_levels(&[], 6).is_empty());
+        assert!(downsample_levels(&raw, 0).is_empty());
+    }
+
+    #[test]
     fn activation_gate_guarantees_zero_cpu_when_paused_gaming_or_hidden() {
         let active = VisualizerInputs {
             enabled: true,
+            visualizer_in_bar: false,
+            bar_has_media_visible: false,
             widget_or_popup_visible: true,
             mpris_playing: true,
             gaming_active: false,
@@ -279,6 +320,38 @@ mod tests {
             compositor_paused: true,
             ..active
         }));
+
+        // Bar visualizer activates when enabled + visualizer_in_bar + bar visible + Playing.
+        let bar_only = VisualizerInputs {
+            enabled: true,
+            visualizer_in_bar: true,
+            bar_has_media_visible: true,
+            widget_or_popup_visible: false,
+            mpris_playing: true,
+            gaming_active: false,
+            compositor_paused: false,
+        };
+        assert!(should_run_visualizer(bar_only));
+        assert!(!should_run_visualizer(VisualizerInputs {
+            visualizer_in_bar: false,
+            ..bar_only
+        }));
+        assert!(!should_run_visualizer(VisualizerInputs {
+            bar_has_media_visible: false,
+            ..bar_only
+        }));
+        assert!(!should_run_visualizer(VisualizerInputs {
+            mpris_playing: false,
+            ..bar_only
+        }));
+        assert!(!should_run_visualizer(VisualizerInputs {
+            gaming_active: true,
+            ..bar_only
+        }));
+        assert!(!should_run_visualizer(VisualizerInputs {
+            compositor_paused: true,
+            ..bar_only
+        }));
     }
 
     #[test]
@@ -286,13 +359,15 @@ mod tests {
         let legacy = Config::from_toml_str("[media]\ncover_max_px = 96\n")
             .expect("legacy [media] remains compatible");
         assert!(!legacy.media.visualizer_enabled);
+        assert!(legacy.media.visualizer_in_bar);
         assert_eq!(legacy.media.visualizer_bars, 16);
         assert_eq!(legacy.media.visualizer_fps, 15);
 
         let custom = Config::from_toml_str(
-            "[media]\nvisualizer_enabled = true\nvisualizer_bars = 24\nvisualizer_fps = 20\n",
+            "[media]\nvisualizer_enabled = true\nvisualizer_in_bar = false\nvisualizer_bars = 24\nvisualizer_fps = 20\n",
         )
         .expect("valid visualizer config");
+        assert!(!custom.media.visualizer_in_bar);
         let tmp = PathBuf::from(format!(
             "/tmp/evoker-cava-roundtrip-{}.toml",
             std::process::id()

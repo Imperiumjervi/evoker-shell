@@ -214,6 +214,7 @@ pub const fn contextual_help_key(tab: SettingsTab, selected: usize) -> SettingsK
         SettingsTab::Effects => SettingsKey::HelpEffects,
         SettingsTab::System => SettingsKey::HelpSystem,
         SettingsTab::Profiles => SettingsKey::HelpEffectsProfiles,
+        SettingsTab::Extras => SettingsKey::ExtrasHelp,
     }
 }
 

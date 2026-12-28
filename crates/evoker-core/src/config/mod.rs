@@ -377,6 +377,10 @@ pub struct CalendarConfig {
     pub first_weekday: FirstWeekday,
 }
 
+pub(super) const fn default_true() -> bool {
+    true
+}
+
 /// `[media]` configuration section (Etapa 3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -384,6 +388,8 @@ pub struct MediaConfig {
     pub player_priority: Vec<String>,
     pub cover_max_px: u32,
     pub visualizer_enabled: bool,
+    #[serde(default = "default_true")]
+    pub visualizer_in_bar: bool,
     pub visualizer_bars: u8,
     pub visualizer_fps: u8,
 }
@@ -394,6 +400,7 @@ impl Default for MediaConfig {
             player_priority: Vec::new(),
             cover_max_px: MEDIA_COVER_MAX_PX_DEFAULT,
             visualizer_enabled: false,
+            visualizer_in_bar: true,
             visualizer_bars: VISUALIZER_BARS_DEFAULT,
             visualizer_fps: VISUALIZER_FPS_DEFAULT,
         }

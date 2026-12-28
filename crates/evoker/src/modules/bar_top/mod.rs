@@ -170,6 +170,8 @@ pub struct TopView<'a> {
     pub cam_chip: Option<&'a str>,
     /// `true` while Gaming Mode is active (shows discrete clickable `GAME` chip).
     pub gaming_active: bool,
+    /// Optional compact audio visualizer levels (`0..=7`) when active on top bar.
+    pub visualizer: Option<&'a [u8]>,
     /// Active custom modules targeting top bar slots.
     pub custom_left: &'a [CustomBarChip<'a>],
     pub custom_center: &'a [CustomBarChip<'a>],
@@ -359,6 +361,15 @@ fn build_top_zone_items<'a>(
                 };
                 let cell = build_value_or_meter_cell(view.volume, view.tui, style, segs);
                 let mut group = vec![(cell, Some(target))];
+                if let Some(levels) = view.visualizer
+                    && !levels.is_empty()
+                {
+                    let compact = crate::sources::cava::downsample_levels(
+                        levels,
+                        crate::sources::cava::BAR_VISUALIZER_BARS,
+                    );
+                    group.push((BarCell::Visualizer(compact), Some(TopHitTarget::Media)));
+                }
                 if let Some(mic_label) = view.mic_chip {
                     let mic_target = TopHitTarget::Mic;
                     let mic_fg = if view.mic_muted {

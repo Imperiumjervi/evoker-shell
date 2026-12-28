@@ -39,9 +39,9 @@ ID=cachyos
 
 #[test]
 fn greeter_config_defaults_round_trip_and_validation() {
-    // Existing configs without `[greeter]` remain 100 % valid.
+    // Existing configs without `[greeter]` remain 100 % valid (enabled by default).
     let cfg = Config::from_toml_str("").expect("empty config should parse");
-    assert!(!cfg.greeter.enabled);
+    assert!(cfg.greeter.enabled);
     assert_eq!(cfg.greeter.style, GreeterStyle::Pacman);
     assert_eq!(cfg.greeter.frame_style, GreeterFrameStyle::Double);
     assert_eq!(cfg.greeter.title_style, GreeterTitleStyle::Brackets);
