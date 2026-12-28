@@ -167,11 +167,19 @@ pub enum TextKey {
     QuickDisconnectShort = 154,
     QuickConnectShort = 155,
     QuickConnectedShort = 156,
+    PolkitTitle = 157,
+    PolkitIdentity = 158,
+    PolkitPassword = 159,
+    PolkitAuthenticate = 160,
+    PolkitCancel = 161,
+    PolkitAuthenticating = 162,
+    PolkitAuthFailed = 163,
+    PolkitFooterHint = 164,
 }
 
 impl TextKey {
     /// Total number of `TextKey` variants.
-    pub const COUNT: usize = 157;
+    pub const COUNT: usize = 165;
 
     /// All `TextKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -332,6 +340,14 @@ impl TextKey {
         Self::QuickDisconnectShort,
         Self::QuickConnectShort,
         Self::QuickConnectedShort,
+        Self::PolkitTitle,
+        Self::PolkitIdentity,
+        Self::PolkitPassword,
+        Self::PolkitAuthenticate,
+        Self::PolkitCancel,
+        Self::PolkitAuthenticating,
+        Self::PolkitAuthFailed,
+        Self::PolkitFooterHint,
     ];
 }
 

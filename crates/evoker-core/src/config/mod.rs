@@ -76,6 +76,20 @@ pub const MEDIA_COVER_MAX_PX_MAX: u32 = 160;
 /// Default media cover dimension in pixels.
 pub const MEDIA_COVER_MAX_PX_DEFAULT: u32 = 96;
 
+/// Minimum allowed audio visualizer bar count.
+pub const VISUALIZER_BARS_MIN: u8 = 8;
+/// Maximum allowed audio visualizer bar count.
+pub const VISUALIZER_BARS_MAX: u8 = 32;
+/// Default audio visualizer bar count.
+pub const VISUALIZER_BARS_DEFAULT: u8 = 16;
+
+/// Minimum allowed audio visualizer framerate (Hz).
+pub const VISUALIZER_FPS_MIN: u8 = 10;
+/// Maximum allowed audio visualizer framerate (Hz).
+pub const VISUALIZER_FPS_MAX: u8 = 24;
+/// Default audio visualizer framerate (Hz).
+pub const VISUALIZER_FPS_DEFAULT: u8 = 15;
+
 /// Minimum allowed lyrics cache entry count.
 pub const LYRICS_CACHE_MAX_ENTRIES_MIN: usize = 10;
 /// Maximum allowed lyrics cache entry count.
@@ -369,6 +383,9 @@ pub struct CalendarConfig {
 pub struct MediaConfig {
     pub player_priority: Vec<String>,
     pub cover_max_px: u32,
+    pub visualizer_enabled: bool,
+    pub visualizer_bars: u8,
+    pub visualizer_fps: u8,
 }
 
 impl Default for MediaConfig {
@@ -376,6 +393,9 @@ impl Default for MediaConfig {
         Self {
             player_priority: Vec::new(),
             cover_max_px: MEDIA_COVER_MAX_PX_DEFAULT,
+            visualizer_enabled: false,
+            visualizer_bars: VISUALIZER_BARS_DEFAULT,
+            visualizer_fps: VISUALIZER_FPS_DEFAULT,
         }
     }
 }

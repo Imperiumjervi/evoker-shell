@@ -248,6 +248,11 @@ impl WaylandState {
             custom_modules: CustomModulesState::default(),
             custom_modules_token: None,
             custom_modules_handle: None,
+            cava_handle: None,
+            cava_token: None,
+            cava_key: None,
+            cava_levels: Vec::new(),
+            polkit_child: None,
             gaming: GamingState::default(),
             metrics_timer: None,
             wallpaper: WallpaperController::new(ctx.initial_wallpaper),
@@ -298,6 +303,7 @@ impl WaylandState {
         self.start_audio();
         self.start_privacy();
         self.start_custom_modules();
+        self.sync_polkit_agent();
         self.sync_metrics_timer();
         self.sync_rec_timer();
         self.maybe_lock_on_startup();
@@ -340,6 +346,41 @@ impl WaylandState {
         }
     }
 
+    /// Spawns or stops the opt-in `evoker polkit-agent` child according to `[system].polkit_agent`.
+    pub(super) fn sync_polkit_agent(&mut self) {
+        if !self.config.system.polkit_agent {
+            self.stop_polkit_agent();
+            return;
+        }
+        if let Some(ref mut child) = self.polkit_child {
+            match child.try_wait() {
+                Ok(None) => return,
+                _ => {
+                    self.polkit_child = None;
+                }
+            }
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        if let Ok(child) = std::process::Command::new(exe)
+            .arg("polkit-agent")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            self.polkit_child = Some(child);
+        }
+    }
+
+    pub(super) fn stop_polkit_agent(&mut self) {
+        if let Some(mut child) = self.polkit_child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
     pub fn should_exit(&self) -> bool {
         self.exit
     }
@@ -352,6 +393,8 @@ impl WaylandState {
     pub fn shutdown(&mut self) {
         self.teardown_session_lock(false);
         self.stop_live_wallpaper(false);
+        self.stop_visualizer();
+        self.stop_polkit_agent();
         self.close_notifications_surface();
         self.close_notif_history_popup();
         self.close_osd();

@@ -33,6 +33,7 @@ COMMANDS:
     fixer       Run diagnostics for logs, socket, config, fonts, D-Bus, and PAM
     profile     Manage shareable visual profiles / saved themes (rices)
     apps        Manage isolated opt-in app themes session (resume/suspend/sync/status)
+    polkit-agent  Run the native TUI Polkit authentication agent
 
 OPTIONS:
     -h, --help     Show this help message
@@ -101,6 +102,7 @@ enum Command {
     Fixer(cli::FixerArgs),
     Profile(cli::ProfileArgs),
     Apps(cli::AppsArgs),
+    PolkitAgent,
     MainHelp,
     DaemonHelp,
     CtlHelp,
@@ -109,6 +111,7 @@ enum Command {
     FixerHelp,
     ProfileHelp,
     AppsHelp,
+    PolkitAgentHelp,
     Version,
 }
 
@@ -131,6 +134,8 @@ where
         ["fixer", "--help"] | ["fixer", "-h"] => Ok(Command::FixerHelp),
         ["profile", "--help"] | ["profile", "-h"] | ["profile"] => Ok(Command::ProfileHelp),
         ["apps", "--help"] | ["apps", "-h"] | ["apps"] => Ok(Command::AppsHelp),
+        ["polkit-agent", "--help"] | ["polkit-agent", "-h"] => Ok(Command::PolkitAgentHelp),
+        ["polkit-agent"] => Ok(Command::PolkitAgent),
         ["ctl", rest @ ..] => ipc_client::parse_ctl_subcommand(rest).map(Command::Ctl),
         ["restart", rest @ ..] => cli::parse_restart_args(rest).map(Command::Restart),
         ["update", rest @ ..] => cli::parse_update_args(rest).map(Command::Update),
@@ -340,6 +345,11 @@ fn main() -> ExitCode {
             let _ = write!(stdout, "{}", cli::APPS_HELP);
             ExitCode::from(0)
         }
+        Ok(Command::PolkitAgentHelp) => {
+            let _ = write!(stdout, "{}", wayland::polkit::POLKIT_AGENT_HELP);
+            ExitCode::from(0)
+        }
+        Ok(Command::PolkitAgent) => ExitCode::from(wayland::polkit::run_polkit_agent(&mut stderr)),
         Ok(Command::Version) => {
             let _ = writeln!(
                 stdout,

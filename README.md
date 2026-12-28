@@ -324,6 +324,7 @@ Evoker sends **zero telemetry** and uses strict **HTTPS-only** requests (`ureq` 
 ## Credits & Media Notice
 
 - **Inspiration & Ecosystem:** Thanks to [`snowarch/iNiR`](https://github.com/snowarch/iNiR) (including its `ANSi` family) and [`snowarch/inir-hub`](https://github.com/snowarch/inir-hub) for workflow/aesthetic inspiration, the TUI grammar of frames, titles, separators, and mini-previews, and the reference design for the customizable `rmpc` component. Multi-shell switching is supported via the included `niri-shell-switcher` adapter ([`config/niri-shell-switcher-evoker.fish`](config/niri-shell-switcher-evoker.fish)).
+- **Wayland Shell References:** Also inspired by **Noctalia**, **DankMaterialShell**, **Caelestia**, and **Morgan** for Wayland desktop utilities (privacy indicators, launcher calculator, custom bar modules, gaming mode, audio visualizer, and Polkit authentication agent).
 - **Contributions & Security:**
   - **LTAR** — author of the Evoker SDDM TUI login theme (`sddm/evoker/`).
   - **[@amdelulu](https://github.com/amdelulu)** — responsible disclosure of `GHSA-f93p-68gg-g6w5` (CWE-732, atomic `0600` permissions for `config.toml`, state, and profiles).

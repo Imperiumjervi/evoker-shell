@@ -196,15 +196,37 @@ pub fn draw_media_popup(
     } else {
         palette.muted
     };
+    let status_y =
+        content_top.saturating_add(i32::try_from(line_h.saturating_mul(3)).unwrap_or(60));
+    let status_lbl = player.status.label();
     let _ = draw_text_in_band(
         pixmap,
         text_engine,
         meta_x,
-        content_top.saturating_add(i32::try_from(line_h.saturating_mul(3)).unwrap_or(60)),
+        status_y,
         line_h,
-        player.status.label(),
+        status_lbl,
         status_fg,
     );
+    if player.status == PlaybackStatus::Playing && !view.visualizer.is_empty() {
+        let status_w = i32::try_from(text_engine.measure_line_width(status_lbl)).unwrap_or(48);
+        let vis_x = meta_x
+            .saturating_add(status_w)
+            .saturating_add(scale.snap_px(8.0).max(4));
+        let right_edge = content_x.saturating_add(i32::try_from(content_w).unwrap_or(0));
+        let vis_w = u32::try_from(right_edge.saturating_sub(vis_x).max(0)).unwrap_or(0);
+        draw_visualizer_strip(
+            pixmap,
+            text_engine,
+            vis_x,
+            status_y,
+            vis_w,
+            line_h,
+            view.visualizer,
+            palette,
+            scale,
+        );
+    }
 
     // Progress bar row.
     let prog_y = content_top
@@ -521,5 +543,76 @@ pub(crate) fn blit_cover_centered(
                 *slot = px;
             }
         }
+    }
+}
+
+/// Renders `0..=7` visualizer levels as Unicode blocks (`▁▂▃▄▅▆▇█`), falling back to crisp
+/// `wl_shm` vertical bars if the active font lacks block glyphs.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_visualizer_strip(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    levels: &[u8],
+    palette: &Palette,
+    scale: ScaleFactor,
+) {
+    if levels.is_empty() || w < 12 || h < 6 {
+        return;
+    }
+    let glyph_w = text_engine.measure_line_width("█");
+    let use_unicode = glyph_w > 0 && text_engine.measure_line_width("▁") > 0;
+    if use_unicode {
+        let max_bars = usize::try_from(w / glyph_w.max(1)).unwrap_or(0).max(1);
+        let count = levels.len().min(max_bars);
+        let total_w = u32::try_from(count).unwrap_or(1).saturating_mul(glyph_w);
+        let mut cur_x = x.saturating_add(i32::try_from(w.saturating_sub(total_w) / 2).unwrap_or(0));
+        let mut buf = [0u8; 4];
+        for i in 0..count {
+            let idx = (i * levels.len()) / count;
+            let lvl = levels[idx].min(7);
+            let ch = crate::sources::cava::level_to_block(lvl);
+            let color = match lvl {
+                0 => palette.muted,
+                6..=7 => palette.accent2,
+                _ => palette.accent1,
+            };
+            let s = ch.encode_utf8(&mut buf);
+            let _ = draw_text_in_band(pixmap, text_engine, cur_x, y, h, s, color);
+            cur_x = cur_x.saturating_add(i32::try_from(glyph_w).unwrap_or(6));
+        }
+        return;
+    }
+
+    // Fallback: crisp vertical bars directly in `wl_shm`.
+    let gap = px_u32(scale, 2.0, 1);
+    let max_bars = usize::try_from((w + gap) / (gap + 2)).unwrap_or(1).max(1);
+    let count = levels.len().min(max_bars);
+    let count_u = u32::try_from(count).unwrap_or(1);
+    let bar_w = w
+        .saturating_sub(gap.saturating_mul(count_u.saturating_sub(1)))
+        .checked_div(count_u)
+        .unwrap_or(2)
+        .max(2);
+    let span = count_u
+        .saturating_mul(bar_w)
+        .saturating_add(gap.saturating_mul(count_u.saturating_sub(1)));
+    let mut cur_x = x.saturating_add(i32::try_from(w.saturating_sub(span) / 2).unwrap_or(0));
+    let max_h = h.saturating_sub(2).max(2);
+    for i in 0..count {
+        let idx = (i * levels.len()) / count;
+        let lvl = levels[idx].min(7);
+        let bh = ((max_h.saturating_mul(u32::from(lvl) + 1)) / 8).max(2);
+        let by = y.saturating_add(i32::try_from(h.saturating_sub(bh)).unwrap_or(0));
+        let color = match lvl {
+            0 => palette.muted,
+            6..=7 => palette.accent2,
+            _ => palette.accent1,
+        };
+        fill_rect(pixmap, cur_x, by, bar_w, bh, color);
+        cur_x = cur_x.saturating_add(i32::try_from(bar_w.saturating_add(gap)).unwrap_or(3));
     }
 }

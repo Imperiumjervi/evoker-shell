@@ -324,6 +324,7 @@ Evoker envía **cero telemetría** y usa exclusivamente peticiones **HTTPS estri
 ## Créditos y Aviso de Medios
 
 - **Inspiración y ecosistema:** Agradecimiento a [`snowarch/iNiR`](https://github.com/snowarch/iNiR) (incluida su familia `ANSi`) y [`snowarch/inir-hub`](https://github.com/snowarch/inir-hub) por la inspiración de flujo/estética, la gramática TUI de marcos, títulos, separadores y mini-previews, y como referencia para el diseño configurable del componente `rmpc`. La convivencia multi-shell se integra mediante el adaptador incluido para `niri-shell-switcher` ([`config/niri-shell-switcher-evoker.fish`](config/niri-shell-switcher-evoker.fish)).
+- **Referencias Wayland:** También inspirado en **Noctalia**, **DankMaterialShell**, **Caelestia** y **Morgan** como referencias de utilidades Wayland (privacidad, calculadora, módulos custom, modo gaming, visualizador y agente Polkit).
 - **Contribuciones y seguridad:**
   - **LTAR** — autor del tema SDDM TUI de Evoker (`sddm/evoker/`).
   - **[@amdelulu](https://github.com/amdelulu)** — divulgación responsable de `GHSA-f93p-68gg-g6w5` (CWE-732, permisos atómicos `0600` en `config.toml`, estado y perfiles).

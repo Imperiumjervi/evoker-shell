@@ -1,8 +1,8 @@
-//! Exhaustive 12-language string table — Part D (`TextKey` entries `130..156`).
+//! Exhaustive 12-language string table — Part D (`TextKey` entries `130..164`).
 //!
 //! Order: `[Es, En, Pt, Fr, De, It, Ru, Pl, Nl, Tr, Ja, Zh]`.
 
-pub(super) const TEXT_TABLE_D: [[&str; 12]; 27] = [
+pub(super) const TEXT_TABLE_D: [[&str; 12]; 35] = [
     // AudioOutput
     [
         "SALIDA",
@@ -407,5 +407,125 @@ pub(super) const TEXT_TABLE_D: [[&str; 12]; 27] = [
         "BAĞLI",
         "接続済",
         "已连接",
+    ],
+    // PolkitTitle
+    [
+        "AUTENTICACIÓN",
+        "AUTHENTICATION",
+        "AUTENTICAÇÃO",
+        "AUTHENTIFICATION",
+        "AUTHENTIFIZIERUNG",
+        "AUTENTICAZIONE",
+        "АУТЕНТИФИКАЦИЯ",
+        "UWIERZYTELNIANIE",
+        "AUTHENTICATIE",
+        "KİMLİK DOĞRULAMA",
+        "認証",
+        "身份验证",
+    ],
+    // PolkitIdentity
+    [
+        "Usuario",
+        "Identity",
+        "Usuário",
+        "Identité",
+        "Benutzer",
+        "Identità",
+        "Пользователь",
+        "Użytkownik",
+        "Gebruiker",
+        "Kullanıcı",
+        "ユーザー",
+        "用户",
+    ],
+    // PolkitPassword
+    [
+        "Contraseña",
+        "Password",
+        "Senha",
+        "Mot de passe",
+        "Passwort",
+        "Password",
+        "Пароль",
+        "Hasło",
+        "Wachtwoord",
+        "Parola",
+        "パスワード",
+        "密码",
+    ],
+    // PolkitAuthenticate
+    [
+        "[AUTENTICAR]",
+        "[AUTHENTICATE]",
+        "[AUTENTICAR]",
+        "[AUTHENTIFIER]",
+        "[AUTHENTIFIZIEREN]",
+        "[AUTENTICA]",
+        "[ПОДТВЕРДИТЬ]",
+        "[UWIERZYTELNIJ]",
+        "[VERIFIËREN]",
+        "[DOĞRULA]",
+        "[認証]",
+        "[验证]",
+    ],
+    // PolkitCancel
+    [
+        "[CANCELAR]",
+        "[CANCEL]",
+        "[CANCELAR]",
+        "[ANNULER]",
+        "[ABBRECHEN]",
+        "[ANNULLA]",
+        "[ОТМЕНА]",
+        "[ANULUJ]",
+        "[ANNULEREN]",
+        "[İPTAL]",
+        "[キャンセル]",
+        "[取消]",
+    ],
+    // PolkitAuthenticating
+    [
+        "Autenticando...",
+        "Authenticating...",
+        "Autenticando...",
+        "Authentification...",
+        "Authentifiziere...",
+        "Autenticazione...",
+        "Проверка...",
+        "Uwierzytelnianie...",
+        "Verifiëren...",
+        "Doğrulanıyor...",
+        "認証中...",
+        "正在验证...",
+    ],
+    // PolkitAuthFailed
+    [
+        "Autenticación fallida",
+        "Authentication failed",
+        "Falha na autenticação",
+        "Échec de l'authentification",
+        "Authentifizierung fehlgeschlagen",
+        "Autenticazione fallita",
+        "Ошибка аутентификации",
+        "Uwierzytelnianie nieudane",
+        "Authenticatie mislukt",
+        "Kimlik doğrulama başarısız",
+        "認証に失敗しました",
+        "身份验证失败",
+    ],
+    // PolkitFooterHint
+    [
+        "ENTER AUTENTICAR · TAB CAMBIAR · ESC CANCELAR",
+        "ENTER AUTH · TAB SWITCH · ESC CANCEL",
+        "ENTER AUTENTICAR · TAB ALTERNAR · ESC CANCELAR",
+        "ENTRÉE AUTH · TAB CHANGER · ESC ANNULER",
+        "ENTER AUTH · TAB WECHSELN · ESC ABBR.",
+        "INVIO AUTH · TAB CAMBIA · ESC ANNULLA",
+        "ENTER ВВОД · TAB ВЫБОР · ESC ОТМЕНА",
+        "ENTER AUTH · TAB ZMIEŃ · ESC ANULUJ",
+        "ENTER VERIF. · TAB WISSEL · ESC ANNUL.",
+        "ENTER DOĞRULA · TAB GEÇ · ESC İPTAL",
+        "ENTER 認証 · TAB 切替 · ESC 取消",
+        "ENTER 验证 · TAB 切换 · ESC 取消",
     ],
 ];

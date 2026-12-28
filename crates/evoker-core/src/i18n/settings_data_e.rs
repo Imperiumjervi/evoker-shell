@@ -1,8 +1,8 @@
-//! Exhaustive 12-language Settings string table — Part E (`SettingsKey` entries `151..191`).
+//! Exhaustive 12-language Settings string table — Part E (`SettingsKey` entries `151..195`).
 //!
 //! Order: `[Es, En, Pt, Fr, De, It, Ru, Pl, Nl, Tr, Ja, Zh]`.
 
-pub(super) const SETTINGS_TABLE_E: [[&str; 12]; 40] = [
+pub(super) const SETTINGS_TABLE_E: [[&str; 12]; 44] = [
     // SysSecAudioPrivacy
     [
         "CONTROL DE AUDIO Y PRIVACIDAD",
@@ -602,5 +602,65 @@ pub(super) const SETTINGS_TABLE_E: [[&str; 12]; 40] = [
         "Performans güç profili",
         "パフォーマンス電源プロファイル",
         "性能电源模式",
+    ],
+    // MediaVisualizer
+    [
+        "Visualizador audio (cava)",
+        "Audio visualizer (cava)",
+        "Visualizador de áudio (cava)",
+        "Visualiseur audio (cava)",
+        "Audio-Visualizer (cava)",
+        "Visualizzatore audio (cava)",
+        "Аудиовизуализатор (cava)",
+        "Wizualizator audio (cava)",
+        "Audiovisualizer (cava)",
+        "Ses görselleştirici (cava)",
+        "オーディオビジュアライザ (cava)",
+        "音频可视化 (cava)",
+    ],
+    // MediaVisualizerBars
+    [
+        "Barras visualizador",
+        "Visualizer bars",
+        "Barras do visualizador",
+        "Barres visualiseur",
+        "Visualizer-Balken",
+        "Barre visualizzatore",
+        "Полосы визуализатора",
+        "Słupki wizualizatora",
+        "Visualizer-balken",
+        "Görselleştirici çubukları",
+        "ビジュアライザ本数",
+        "可视化柱数",
+    ],
+    // MediaVisualizerFps
+    [
+        "FPS visualizador",
+        "Visualizer FPS",
+        "FPS do visualizador",
+        "IPS visualiseur",
+        "Visualizer-FPS",
+        "FPS visualizzatore",
+        "FPS визуализатора",
+        "FPS wizualizatora",
+        "Visualizer-FPS",
+        "Görselleştirici FPS",
+        "ビジュアライザFPS",
+        "可视化帧率",
+    ],
+    // SysPolkitAgent
+    [
+        "Agente Polkit TUI",
+        "Polkit TUI agent",
+        "Agente Polkit TUI",
+        "Agent Polkit TUI",
+        "Polkit-TUI-Agent",
+        "Agente Polkit TUI",
+        "Агент Polkit TUI",
+        "Agent Polkit TUI",
+        "Polkit TUI-agent",
+        "Polkit TUI aracısı",
+        "Polkit TUIエージェント",
+        "Polkit TUI 认证代理",
     ],
 ];

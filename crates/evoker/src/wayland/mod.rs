@@ -24,6 +24,7 @@ mod outputs;
 mod overlay_slots;
 mod pointer;
 mod pointer_overlays;
+pub mod polkit;
 mod popup_anchor;
 mod popups;
 mod power;
@@ -260,6 +261,7 @@ use crate::sources::{
     brightness,
     cache::HttpCache,
     capture::{CaptureController, CaptureError, PollOutcome, rec_pid_path},
+    cava::{CavaHandle, VisualizerInputs, should_run_visualizer},
     clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
     clock::{self, ClockState},
     custom_modules::{self, CustomModulesHandle, CustomModulesState},
@@ -441,6 +443,11 @@ pub struct WaylandState {
     custom_modules: CustomModulesState,
     custom_modules_token: Option<RegistrationToken>,
     custom_modules_handle: Option<CustomModulesHandle>,
+    cava_handle: Option<CavaHandle>,
+    cava_token: Option<RegistrationToken>,
+    cava_key: Option<(u8, u8)>,
+    cava_levels: Vec<u8>,
+    polkit_child: Option<std::process::Child>,
     gaming: GamingState,
     metrics_timer: Option<RegistrationToken>,
     wallpaper: WallpaperController,

@@ -135,6 +135,8 @@ pub struct CustomBindConfig {
 pub struct SystemConfig {
     /// Opt-in gate: only writes active overrides to `niri-system.kdl` when `true`.
     pub enabled: bool,
+    /// Opt-in built-in TUI Polkit authentication agent (`evoker polkit-agent`, default `false`).
+    pub polkit_agent: bool,
     /// Multi-monitor layout managed from the drag-and-drop `evoker:monitors` window.
     pub monitors: Vec<MonitorConfig>,
     /// Mouse acceleration speed in percent (`-100..=100` -> `-1.00..=1.00`).
@@ -183,6 +185,7 @@ impl Default for SystemConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            polkit_agent: false,
             monitors: Vec::new(),
             mouse_speed_pct: 0,
             mouse_accel_flat: false,

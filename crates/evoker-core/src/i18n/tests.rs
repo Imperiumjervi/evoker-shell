@@ -208,3 +208,90 @@ fn audio_privacy_and_gaming_keys_have_no_spanish_in_english_and_localize_es_pt()
         "NOTIFICATIONS"
     );
 }
+
+#[test]
+fn visualizer_and_polkit_keys_localize_cleanly_in_en_es_pt() {
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::MediaVisualizer),
+        "Audio visualizer (cava)"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Es, SettingsKey::MediaVisualizer),
+        "Visualizador audio (cava)"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Pt, SettingsKey::MediaVisualizer),
+        "Visualizador de áudio (cava)"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::MediaVisualizerBars),
+        "Visualizer bars"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Es, SettingsKey::MediaVisualizerBars),
+        "Barras visualizador"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Pt, SettingsKey::MediaVisualizerBars),
+        "Barras do visualizador"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::MediaVisualizerFps),
+        "Visualizer FPS"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::SysPolkitAgent),
+        "Polkit TUI agent"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Es, SettingsKey::SysPolkitAgent),
+        "Agente Polkit TUI"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Pt, SettingsKey::SysPolkitAgent),
+        "Agente Polkit TUI"
+    );
+
+    assert_eq!(
+        tr_for(ResolvedLang::En, TextKey::PolkitTitle),
+        "AUTHENTICATION"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::Es, TextKey::PolkitTitle),
+        "AUTENTICACIÓN"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::Pt, TextKey::PolkitTitle),
+        "AUTENTICAÇÃO"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::En, TextKey::PolkitAuthenticate),
+        "[AUTHENTICATE]"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::Es, TextKey::PolkitAuthenticate),
+        "[AUTENTICAR]"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::Pt, TextKey::PolkitAuthenticate),
+        "[AUTENTICAR]"
+    );
+    assert_eq!(tr_for(ResolvedLang::En, TextKey::PolkitCancel), "[CANCEL]");
+    assert_eq!(
+        tr_for(ResolvedLang::Es, TextKey::PolkitCancel),
+        "[CANCELAR]"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::Pt, TextKey::PolkitCancel),
+        "[CANCELAR]"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::En, TextKey::PolkitPassword),
+        "Password"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::Es, TextKey::PolkitPassword),
+        "Contraseña"
+    );
+    assert_eq!(tr_for(ResolvedLang::Pt, TextKey::PolkitPassword), "Senha");
+}

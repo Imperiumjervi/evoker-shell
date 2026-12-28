@@ -21,7 +21,8 @@ use super::persistence::create_private_file;
 use super::{
     AnimationsMode, BarsConfig, Config, ConfigError, EffectsConfig, FONT_SIZE_DEFAULT,
     GreeterConfig, LIVE_FPS_DEFAULT, LIVE_SCALE_PCT_DEFAULT, LiveBackend, LivePauseMode,
-    PaletteMode, TuiConfig, WIDGET_MARGIN_DEFAULT_PX, WidgetKind,
+    PaletteMode, TuiConfig, VISUALIZER_BARS_DEFAULT, VISUALIZER_FPS_DEFAULT,
+    WIDGET_MARGIN_DEFAULT_PX, WidgetKind,
 };
 
 /// Maximum length of a profile slug (`[a-zA-Z0-9_-]`).
@@ -211,6 +212,25 @@ impl Default for ProfileLiveWallpaper {
     }
 }
 
+/// Visual-only subset of `[media]` (audio visualizer preferences).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProfileMedia {
+    pub visualizer_enabled: bool,
+    pub visualizer_bars: u8,
+    pub visualizer_fps: u8,
+}
+
+impl Default for ProfileMedia {
+    fn default() -> Self {
+        Self {
+            visualizer_enabled: false,
+            visualizer_bars: VISUALIZER_BARS_DEFAULT,
+            visualizer_fps: VISUALIZER_FPS_DEFAULT,
+        }
+    }
+}
+
 /// Shareable Evoker visual profile ("Saved Theme" / Rice).
 ///
 /// Structurally excludes all secrets and host-local paths (`[ai]`, `[weather]`, `[capture]`,
@@ -229,6 +249,8 @@ pub struct RiceProfile {
     pub effects: EffectsConfig,
     #[serde(default)]
     pub live_wallpaper: ProfileLiveWallpaper,
+    #[serde(default)]
+    pub media: ProfileMedia,
     pub widgets: ProfileWidgets,
 }
 
@@ -269,6 +291,11 @@ impl RiceProfile {
                 live_scale_pct: config.wallpaper.live_scale_pct,
                 live_pause_mode: config.wallpaper.live_pause_mode,
                 live_backend: config.wallpaper.live_backend,
+            },
+            media: ProfileMedia {
+                visualizer_enabled: config.media.visualizer_enabled,
+                visualizer_bars: config.media.visualizer_bars,
+                visualizer_fps: config.media.visualizer_fps,
             },
             widgets: ProfileWidgets {
                 enabled: config.widgets.enabled.clone(),
@@ -338,6 +365,9 @@ pub fn apply_profile_to_config(
     merged.wallpaper.live_scale_pct = profile.live_wallpaper.live_scale_pct;
     merged.wallpaper.live_pause_mode = profile.live_wallpaper.live_pause_mode;
     merged.wallpaper.live_backend = profile.live_wallpaper.live_backend;
+    merged.media.visualizer_enabled = profile.media.visualizer_enabled;
+    merged.media.visualizer_bars = profile.media.visualizer_bars;
+    merged.media.visualizer_fps = profile.media.visualizer_fps;
 
     merged.widgets.enabled = profile.widgets.enabled.clone();
     merged.widgets.margin_x = profile.widgets.margin_x;
@@ -751,20 +781,11 @@ mod tests {
         assert!(merged.widgets.enabled.contains(&WidgetKind::MatrixClock));
 
         // Legacy profile TOML without `[tui]` or new `[bars]` fields remains 100% compatible.
-        let legacy_toml = r#"
-[meta]
-name = "legacy-rice"
-author = "old"
-description = "v0.3 profile"
-evoker_version = "0.3.0"
-
-[bars]
-layout = "floating"
-style = "modern"
-"#;
+        let legacy_toml = "[meta]\nname = \"legacy-rice\"\nauthor = \"old\"\ndescription = \"v0.3\"\nevoker_version = \"0.3.0\"\n[bars]\nlayout = \"floating\"\nstyle = \"modern\"\n";
         let legacy = RiceProfile::from_toml_str(legacy_toml).expect("legacy profile must parse");
         assert_eq!(legacy.tui, TuiConfig::default());
         assert_eq!(legacy.greeter, GreeterConfig::default());
+        assert_eq!(legacy.media, ProfileMedia::default());
         assert_eq!(legacy.bars.appearance_mode, BarAppearanceMode::Edge);
         assert_eq!(legacy.bars.separator_style, BarSeparatorStyle::Line);
     }
