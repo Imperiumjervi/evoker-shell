@@ -58,7 +58,7 @@ pub fn draw_clipboard_widget(
 ) -> WidgetLayout<ClipboardWidgetHitTarget> {
     let mut layout = WidgetLayout::default();
     let badge = if view.total_count == 0 {
-        "VACÍO".to_owned()
+        evoker_core::i18n::tr_es_en_pt("VACÍO", "EMPTY", "VAZIO").to_owned()
     } else {
         format!("{}", view.total_count)
     };
@@ -98,7 +98,11 @@ pub fn draw_clipboard_widget(
             inner_x,
             y,
             u32::try_from(empty_h).unwrap_or(60),
-            "Sin historial reciente",
+            evoker_core::i18n::tr_es_en_pt(
+                "Sin historial reciente",
+                "No recent history",
+                "Sem histórico recente",
+            ),
             palette.muted,
         );
         y = y
@@ -135,7 +139,7 @@ pub fn draw_clipboard_widget(
                 let clean = sanitize_single_line(entry);
                 let shown = truncate_chars(
                     if clean.is_empty() {
-                        "(espacios)"
+                        evoker_core::i18n::tr_es_en_pt("(espacios)", "(whitespace)", "(espaços)")
                     } else {
                         &clean
                     },
@@ -174,8 +178,9 @@ pub fn draw_clipboard_widget(
     let gap = scale.snap_px(4.0).max(2);
     let half_w = (inner_w.saturating_sub(gap) / 2).max(1);
     let open_hov = view.hovered == Some(ClipboardWidgetHitTarget::OpenAll);
+    let open_lbl = evoker_core::i18n::tr_es_en_pt("VER TODO", "VIEW ALL", "VER TUDO");
     draw_button(
-        pixmap, text, palette, border_px, inner_x, y, half_w, btn_h, "VER TODO", open_hov, false,
+        pixmap, text, palette, border_px, inner_x, y, half_w, btn_h, open_lbl, open_hov, false,
     );
     layout.regions.push(WidgetHitRegion {
         x: inner_x,
@@ -189,8 +194,9 @@ pub fn draw_clipboard_widget(
     let clear_w = inner_w.saturating_sub(half_w).saturating_sub(gap).max(1);
     let clear_hov =
         !view.entries.is_empty() && view.hovered == Some(ClipboardWidgetHitTarget::Clear);
+    let clear_lbl = evoker_core::i18n::tr_es_en_pt("LIMPIAR", "CLEAR", "LIMPAR");
     draw_button(
-        pixmap, text, palette, border_px, clear_x, y, clear_w, btn_h, "LIMPIAR", clear_hov, false,
+        pixmap, text, palette, border_px, clear_x, y, clear_w, btn_h, clear_lbl, clear_hov, false,
     );
     if !view.entries.is_empty() {
         layout.regions.push(WidgetHitRegion {

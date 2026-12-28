@@ -77,12 +77,24 @@ pub fn draw_monitors_modal(
     );
     let hint = if state.dragging_index().is_some() {
         if state.is_snapped() {
-            "ENCAJADO · SUELTA PARA FIJAR"
+            evoker_core::i18n::tr_es_en_pt(
+                "ENCAJADO · SUELTA PARA FIJAR",
+                "SNAPPED · RELEASE TO LOCK",
+                "ENCAIXADO · SOLTE PARA FIXAR",
+            )
         } else {
-            "ARRASTRANDO MONITOR..."
+            evoker_core::i18n::tr_es_en_pt(
+                "ARRASTRANDO MONITOR...",
+                "DRAGGING MONITOR...",
+                "ARRASTANDO MONITOR...",
+            )
         }
     } else {
-        "ARRASTRA PARA ACOMODAR  ESC CERRAR"
+        evoker_core::i18n::tr_es_en_pt(
+            "ARRASTRA PARA ACOMODAR  ESC CERRAR",
+            "DRAG TO ARRANGE  ESC CLOSE",
+            "ARRASTE PARA ORGANIZAR  ESC FECHAR",
+        )
     };
     let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
     let hint_x = content_x
@@ -141,7 +153,11 @@ pub fn draw_monitors_modal(
     layout.projection = projection;
 
     if state.monitors().is_empty() {
-        let msg = "Sin monitores detectados por Niri";
+        let msg = evoker_core::i18n::tr_es_en_pt(
+            "Sin monitores detectados por Niri",
+            "No monitors detected by Niri",
+            "Nenhum monitor detectado pelo Niri",
+        );
         let mw = i32::try_from(text_engine.measure_line_width(msg)).unwrap_or(0);
         let mx = content_x.saturating_add((i32::try_from(content_w).unwrap_or(0) - mw) / 2);
         let _ = draw_text_in_band(
@@ -272,17 +288,25 @@ pub fn draw_monitors_modal(
     let right_x = content_x.saturating_add(col_w_i).saturating_add(gap_i);
     let right_w = content_w.saturating_sub(col_w).saturating_sub(gap);
 
+    let scale_lbl = evoker_core::i18n::tr_es_en_pt("Escala", "Scale", "Escala");
+    let rot_lbl = evoker_core::i18n::tr_es_en_pt("Rotación", "Rotation", "Rotação");
+    let state_lbl = evoker_core::i18n::tr_es_en_pt("Estado", "Status", "Estado");
     let (scale_txt, rot_txt, en_txt) = if let Some(m) = state.selected_item() {
+        let on_off = if m.enabled {
+            evoker_core::i18n::tr_es_en_pt("ACTIVO", "ACTIVE", "ATIVO")
+        } else {
+            evoker_core::i18n::tr_es_en_pt("APAGADO", "OFF", "DESLIGADO")
+        };
         (
-            format!("Escala: {:.2}x", f64::from(m.scale_pct) / 100.0),
-            format!("Rotación: {}", m.transform.as_niri_str()),
-            format!("Estado: {}", if m.enabled { "ACTIVO" } else { "APAGADO" }),
+            format!("{scale_lbl}: {:.2}x", f64::from(m.scale_pct) / 100.0),
+            format!("{rot_lbl}: {}", m.transform.as_niri_str()),
+            format!("{state_lbl}: {on_off}"),
         )
     } else {
         (
-            "Escala: --".to_owned(),
-            "Rotación: --".to_owned(),
-            "Estado: --".to_owned(),
+            format!("{scale_lbl}: --"),
+            format!("{rot_lbl}: --"),
+            format!("{state_lbl}: --"),
         )
     };
 
@@ -420,9 +444,25 @@ pub fn draw_monitors_modal(
     let btn_w = content_w.saturating_sub(gap.saturating_mul(2)) / 3;
     let btn_w_i = i32::try_from(btn_w).unwrap_or(180);
     let buttons = [
-        ("[APLICAR Y GUARDAR]", MonitorsHit::ApplySave, focus),
-        ("[REFRESCAR]", MonitorsHit::Refresh, normal),
-        ("[CERRAR]", MonitorsHit::Close, normal),
+        (
+            evoker_core::i18n::tr_es_en_pt(
+                "[APLICAR Y GUARDAR]",
+                "[APPLY & SAVE]",
+                "[APLICAR E SALVAR]",
+            ),
+            MonitorsHit::ApplySave,
+            focus,
+        ),
+        (
+            evoker_core::i18n::tr_es_en_pt("[REFRESCAR]", "[REFRESH]", "[ATUALIZAR]"),
+            MonitorsHit::Refresh,
+            normal,
+        ),
+        (
+            evoker_core::i18n::tr_es_en_pt("[CERRAR]", "[CLOSE]", "[FECHAR]"),
+            MonitorsHit::Close,
+            normal,
+        ),
     ];
     for (i, (label, hit, base_c)) in buttons.into_iter().enumerate() {
         let bx = content_x.saturating_add(i32::try_from(i).unwrap_or(0) * (btn_w_i + gap_i));

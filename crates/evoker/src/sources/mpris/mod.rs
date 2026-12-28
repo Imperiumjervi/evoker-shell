@@ -309,6 +309,7 @@ pub struct MprisChange {
     pub track_changed: bool,
     pub status_changed: bool,
     pub seeked: bool,
+    pub position_resynced: bool,
     pub art_changed: bool,
     pub ui_dirty: bool,
 }
@@ -378,16 +379,26 @@ impl MprisState {
             .and_then(|p| p.metadata.art_url.clone());
 
         let mut seeked_bus: Option<String> = None;
+        let mut resynced_bus: Option<String> = None;
         let mut touched_active = false;
 
         match event {
             MprisEvent::PlayerUpsert(mut snap) => {
                 snap.position_anchor = now;
+                if let Some(existing) = self.players.get(&snap.bus_name) {
+                    let prev_extrap = existing.extrapolated_position_us(now);
+                    if existing.metadata.track_key() != snap.metadata.track_key()
+                        || prev_extrap.abs_diff(snap.position_us) > 500_000
+                    {
+                        resynced_bus = Some(snap.bus_name.clone());
+                    }
+                    if snap.status != PlaybackStatus::Playing {
+                        snap.last_active_seq = existing.last_active_seq;
+                    }
+                }
                 if snap.status == PlaybackStatus::Playing {
                     self.next_seq = self.next_seq.saturating_add(1);
                     snap.last_active_seq = self.next_seq;
-                } else if let Some(existing) = self.players.get(&snap.bus_name) {
-                    snap.last_active_seq = existing.last_active_seq;
                 }
                 let bus = snap.bus_name.clone();
                 self.players.insert(bus.clone(), *snap);
@@ -431,11 +442,16 @@ impl MprisState {
                     }
 
                     if let Some(new_meta) = patch.metadata {
-                        let track_changed = new_meta.track_key() != old_track;
+                        let track_changed = new_meta.track_key() != old_track
+                            || (new_meta.track_id.is_some()
+                                && new_meta.track_id != player.metadata.track_id)
+                            || new_meta.title != player.metadata.title
+                            || new_meta.artist != player.metadata.artist;
                         player.metadata = new_meta;
-                        if track_changed && patch.position_us.is_none() {
+                        if track_changed {
                             player.position_us = 0;
                             player.position_anchor = now;
+                            resynced_bus = Some(bus_name.clone());
                         }
                         if player.status == PlaybackStatus::Playing {
                             self.next_seq = self.next_seq.saturating_add(1);
@@ -446,6 +462,7 @@ impl MprisState {
                     if let Some(pos) = patch.position_us {
                         player.position_us = clamp_to_length(pos, player.metadata.length_us);
                         player.position_anchor = now;
+                        resynced_bus = Some(bus_name.clone());
                     }
 
                     if let Some(v) = patch.capabilities.can_go_next {
@@ -496,14 +513,23 @@ impl MprisState {
         let seeked = seeked_bus
             .as_deref()
             .is_some_and(|b| self.active_bus_name.as_deref() == Some(b));
-        let ui_dirty =
-            active_changed || track_changed || status_changed || seeked || touched_active;
+        let position_resynced = seeked
+            || resynced_bus
+                .as_deref()
+                .is_some_and(|b| self.active_bus_name.as_deref() == Some(b));
+        let ui_dirty = active_changed
+            || track_changed
+            || status_changed
+            || seeked
+            || position_resynced
+            || touched_active;
 
         MprisChange {
             active_changed,
             track_changed,
             status_changed,
             seeked,
+            position_resynced,
             art_changed,
             ui_dirty,
         }

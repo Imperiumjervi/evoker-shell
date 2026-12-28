@@ -501,6 +501,12 @@ impl BarsConfig {
         }
     }
 
+    /// Saves the currently active bar fields into `self.layout_presets[self.layout]`.
+    pub fn sync_active_layout_preset(&mut self) {
+        let snap = self.snapshot_preset();
+        self.layout_presets.insert(self.layout, snap);
+    }
+
     /// Switches `self.layout` to `next`, saving the current layout's settings into
     /// `self.layout_presets` and restoring `next`'s saved preset (or curated default).
     pub fn switch_layout(&mut self, next: BarLayout) {
@@ -656,5 +662,63 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn centered_compact_save_and_reload_persists_layout_and_preset() {
+        use super::super::{BarTarget, BarZoneConfig};
+        use super::{BarLayout, BarStyle};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "evoker-bars-persist-{}-{nanos}",
+            std::process::id()
+        ));
+        let cfg_path = dir.join("config.toml");
+
+        let mut cfg = Config::default();
+        cfg.bars.switch_layout(BarLayout::Compact);
+        cfg.bars.style = BarStyle::Modern;
+        cfg.bars.height = 24;
+        cfg.bars.margin_x = 16;
+        cfg.bars.margin_y = 0;
+        cfg.bars.module_gap = 2;
+        cfg.bars.compact_width_pct = 77;
+        cfg.bars.accent_border = false;
+        cfg.bars.set_zones(
+            BarTarget::Bottom,
+            BarZoneConfig {
+                left: vec![BarModule::Metrics],
+                center: vec![BarModule::Launcher],
+                right: vec![BarModule::Volume],
+            },
+        );
+        cfg.bars.sync_active_layout_preset();
+
+        cfg.save_atomic(&cfg_path).expect("save_atomic");
+        let mut reloaded = Config::from_file(&cfg_path).expect("reload from disk");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(reloaded.bars.layout, BarLayout::Compact);
+        assert_eq!(reloaded.bars.style, BarStyle::Modern);
+        assert_eq!(reloaded.bars.height, 24);
+        assert_eq!(reloaded.bars.margin_x, 16);
+        assert_eq!(reloaded.bars.margin_y, 0);
+        assert_eq!(reloaded.bars.compact_width_pct, 77);
+        assert_eq!(
+            reloaded.bars.layout_presets.get(&BarLayout::Compact),
+            Some(&reloaded.bars.snapshot_preset())
+        );
+
+        // Switching away and back to Compact must restore the exact saved preset.
+        reloaded.bars.switch_layout(BarLayout::Floating);
+        reloaded.bars.switch_layout(BarLayout::Compact);
+        assert_eq!(reloaded.bars.layout, BarLayout::Compact);
+        assert_eq!(reloaded.bars.height, 24);
+        assert_eq!(reloaded.bars.compact_width_pct, 77);
+        assert_eq!(reloaded.bars.bottom_zones.center, vec![BarModule::Launcher]);
     }
 }

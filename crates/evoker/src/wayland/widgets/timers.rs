@@ -239,20 +239,38 @@ impl WaylandState {
         let Some(handle) = self.loop_handle.clone() else {
             return;
         };
+        self.last_now_playing_tick = Some(Instant::now());
         if let Ok(token) =
             handle.insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, st| {
-                let keep = st.now_playing_widget.is_some()
-                    && st
-                        .mpris
+                let now = Instant::now();
+                let large_gap = st.last_now_playing_tick.is_some_and(|prev| {
+                    now.saturating_duration_since(prev) > Duration::from_secs(2)
+                });
+                st.last_now_playing_tick = Some(now);
+                let active_playing =
+                    st.mpris
                         .active_player()
-                        .is_some_and(|p| p.status == PlaybackStatus::Playing);
+                        .filter(|p| p.status == PlaybackStatus::Playing)
+                        .map(|p| {
+                            let reached_end = p.metadata.length_us.is_some_and(|len| {
+                                len > 0 && p.extrapolated_position_us(now) >= len
+                            });
+                            (p.bus_name.clone(), reached_end)
+                        });
+                let keep = st.now_playing_widget.is_some() && active_playing.is_some();
                 if keep {
+                    if let Some((bus_name, reached_end)) = active_playing
+                        && (large_gap || reached_end)
+                    {
+                        st.request_mpris_position_refresh(bus_name, now, false);
+                    }
                     if let Some(ref mut w) = st.now_playing_widget {
                         w.surface.redraw.mark_dirty();
                     }
                     TimeoutAction::ToDuration(Duration::from_secs(1))
                 } else {
                     st.now_playing_timer = None;
+                    st.last_now_playing_tick = None;
                     TimeoutAction::Drop
                 }
             })

@@ -5,6 +5,7 @@ mod capture;
 pub mod clipboard;
 mod draw;
 mod gallery;
+mod http;
 mod ipc;
 mod keyboard;
 mod launcher;
@@ -375,6 +376,9 @@ pub struct WaylandState {
     pomodoro_timer: Option<RegistrationToken>,
     ping_timer: Option<RegistrationToken>,
     now_playing_timer: Option<RegistrationToken>,
+    last_now_playing_tick: Option<Instant>,
+    last_media_draw: Option<Instant>,
+    last_mpris_pos_refresh: Option<Instant>,
     widget_bg_tx: Option<calloop::channel::Sender<WidgetBgEvent>>,
     widget_bg_token: Option<RegistrationToken>,
     widgets_initial_opened: bool,

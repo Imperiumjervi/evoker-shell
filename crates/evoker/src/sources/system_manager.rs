@@ -4,6 +4,7 @@
 //! Zero background threads or polling: queries `niri msg -j outputs` on demand, writes
 //! `niri-system.kdl` atomically (validated via `niri validate`), and applies live output changes.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, Write as _};
@@ -160,7 +161,21 @@ fn is_safe_kdl_keybind_combo(combo: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'.' | b'-'))
 }
 
+#[cfg(test)]
 pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
+    render_niri_system_kdl_with_user_binds(cfg, terminal, &HashSet::new())
+}
+
+/// Renders the Niri KDL fragment for `[system]`, skipping built-in binds whose key combo
+/// already exists in `existing_user_binds` (lowercased) so Evoker never silently overrides
+/// existing user Niri keybinds (e.g. `Mod+D { maximize-column; }`). Explicit `custom_binds`
+/// are always emitted.
+#[must_use]
+pub fn render_niri_system_kdl_with_user_binds(
+    cfg: &SystemConfig,
+    terminal: &str,
+    existing_user_binds: &HashSet<String>,
+) -> String {
     let mut out = String::with_capacity(960);
     out.push_str("// Auto-generado por Evoker Shell ([system] en config.toml).\n");
     out.push_str(
@@ -249,6 +264,7 @@ pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
         }
     };
 
+    let mut skipped_user_binds: Vec<String> = Vec::new();
     for (combo, action) in [
         (
             cfg.bind_launcher.trim(),
@@ -282,16 +298,24 @@ pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
         (cfg.bind_workspace_down.trim(), "focus-workspace-down;"),
     ] {
         if !combo.is_empty() {
-            push_dedup(combo, format!("    {combo} {{ {action} }}"));
+            if existing_user_binds.contains(&combo.to_ascii_lowercase()) {
+                skipped_user_binds.push(combo.to_owned());
+            } else {
+                push_dedup(combo, format!("    {combo} {{ {action} }}"));
+            }
         }
     }
     let term_combo = cfg.bind_terminal.trim();
     if is_safe_kdl_keybind_combo(term_combo) {
-        let escaped_term = escape_kdl_string(term_bin);
-        push_dedup(
-            term_combo,
-            format!("    {term_combo} {{ spawn \"{escaped_term}\"; }}"),
-        );
+        if existing_user_binds.contains(&term_combo.to_ascii_lowercase()) {
+            skipped_user_binds.push(term_combo.to_owned());
+        } else {
+            let escaped_term = escape_kdl_string(term_bin);
+            push_dedup(
+                term_combo,
+                format!("    {term_combo} {{ spawn \"{escaped_term}\"; }}"),
+            );
+        }
     }
 
     for custom in &cfg.custom_binds {
@@ -310,6 +334,13 @@ pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
         push_dedup(key, line);
     }
 
+    if !skipped_user_binds.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n// Atajos base omitidos para no sobrescribir binds del usuario en Niri: {}",
+            skipped_user_binds.join(", ")
+        );
+    }
     if !entries.is_empty() {
         out.push_str("\nbinds {\n");
         for (_, line) in entries {
@@ -322,8 +353,14 @@ pub fn render_niri_system_kdl(cfg: &SystemConfig, terminal: &str) -> String {
     out
 }
 
-/// Atomically writes `niri-system.kdl`, validating syntax with `niri validate` first.
-pub fn write_niri_system_atomic(path: &Path, cfg: &SystemConfig, terminal: &str) -> io::Result<()> {
+/// Atomically writes `niri-system.kdl` while preserving existing user Niri binds,
+/// validating syntax with `niri validate` first.
+pub fn write_niri_system_atomic_with_user_binds(
+    path: &Path,
+    cfg: &SystemConfig,
+    terminal: &str,
+    existing_user_binds: &HashSet<String>,
+) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -331,7 +368,7 @@ pub fn write_niri_system_atomic(path: &Path, cfg: &SystemConfig, terminal: &str)
         fs::create_dir_all(parent)?;
     }
 
-    let content = render_niri_system_kdl(cfg, terminal);
+    let content = render_niri_system_kdl_with_user_binds(cfg, terminal, existing_user_binds);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let base = path
         .file_name()
@@ -414,17 +451,32 @@ pub fn sync_niri_system(
     terminal: &str,
     paths: &EvokerPaths,
 ) -> io::Result<SystemSyncStatus> {
+    sync_niri_system_opts(cfg, terminal, paths, true)
+}
+
+/// Synchronizes `[system]` with `niri-system.kdl`, optionally skipping live `niri msg output`
+/// calls when only keybinds changed, and never overriding existing user Niri binds.
+pub fn sync_niri_system_opts(
+    cfg: &SystemConfig,
+    terminal: &str,
+    paths: &EvokerPaths,
+    sync_outputs: bool,
+) -> io::Result<SystemSyncStatus> {
     let target = paths.config_dir.join("niri-system.kdl");
-    write_niri_system_atomic(&target, cfg, terminal)?;
-    if !cfg.enabled {
-        return Ok(SystemSyncStatus::Disabled);
-    }
-    apply_niri_outputs_live(&cfg.monitors);
     let niri_cfg = paths
         .config_dir
         .parent()
         .map(|p| p.join("niri/config.kdl"))
         .unwrap_or_else(|| PathBuf::from("niri/config.kdl"));
+    let existing_user_binds =
+        crate::sources::niri_binds_parser::discover_user_niri_bind_keys(&niri_cfg);
+    write_niri_system_atomic_with_user_binds(&target, cfg, terminal, &existing_user_binds)?;
+    if !cfg.enabled {
+        return Ok(SystemSyncStatus::Disabled);
+    }
+    if sync_outputs {
+        apply_niri_outputs_live(&cfg.monitors);
+    }
     let included = fs::read_to_string(&niri_cfg)
         .ok()
         .is_some_and(|txt| txt.contains("niri-system.kdl"));
@@ -474,5 +526,28 @@ mod tests {
         assert!(kdl.contains("Mod+Q { close-window; }"));
         assert!(kdl.contains("Mod+O { toggle-overview; }"));
         assert!(kdl.contains("Mod+Return { spawn \"foot\"; }"));
+    }
+
+    #[test]
+    fn skips_builtin_binds_that_collide_with_existing_user_niri_binds() {
+        let mut cfg = SystemConfig {
+            enabled: true,
+            ..SystemConfig::default()
+        };
+        cfg.custom_binds
+            .push(evoker_core::config::CustomBindConfig {
+                key: "Mod+B".to_owned(),
+                label: "Browser".to_owned(),
+                action: "firefox".to_owned(),
+            });
+        let user_binds: HashSet<String> = ["mod+d", "mod+return"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let kdl = render_niri_system_kdl_with_user_binds(&cfg, "kitty", &user_binds);
+        assert!(!kdl.contains("Mod+D {"));
+        assert!(!kdl.contains("Mod+Return {"));
+        assert!(kdl.contains("Mod+P {"));
+        assert!(kdl.contains("Mod+B hotkey-overlay-title=\"Browser\""));
     }
 }

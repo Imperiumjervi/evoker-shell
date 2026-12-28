@@ -234,11 +234,15 @@ impl OutputHandler for WaylandState {
         let Some(&id) = self.output_ids.get(&output.id()) else {
             return;
         };
+        let prev_size = self.tracker.get(id).and_then(|o| o.logical_size);
         let (name, scale_factor, logical_size) = self.extract_output_metadata(&output);
         let action = self
             .tracker
             .on_wl_output_updated(id, name, scale_factor, logical_size);
         self.apply_action(action);
+        if prev_size != logical_size && self.config.bars.layout == BarLayout::Compact {
+            self.sync_compact_bar_sizes_for_output(id, logical_size.map(|(w, _)| w));
+        }
     }
 
     fn output_destroyed(

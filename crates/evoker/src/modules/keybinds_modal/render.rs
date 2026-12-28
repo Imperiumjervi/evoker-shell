@@ -102,7 +102,11 @@ pub fn draw_keybinds_modal(
         palette.accent1,
     );
 
-    let hint = "/:buscar  +:nuevo  Enter:editar  Ctrl+S:guardar";
+    let hint = evoker_core::i18n::tr_es_en_pt(
+        "/:buscar  +:nuevo  Enter:editar  Ctrl+S:guardar",
+        "/:search  +:new  Enter:edit  Ctrl+S:save",
+        "/:buscar  +:novo  Enter:editar  Ctrl+S:salvar",
+    );
     let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
     let hint_x = i32::try_from(w)
         .unwrap_or(720)
@@ -197,11 +201,24 @@ pub fn draw_keybinds_modal(
         },
     );
     let search_txt = if searching {
-        format!("Buscar: {}_", state.search())
+        format!(
+            "{}: {}_",
+            evoker_core::i18n::tr_es_en_pt("Buscar", "Search", "Buscar"),
+            state.search()
+        )
     } else if state.search().is_empty() {
-        "Buscar atajo o acción (/)".to_owned()
+        evoker_core::i18n::tr_es_en_pt(
+            "Buscar atajo o acción (/)",
+            "Search shortcut or action (/)",
+            "Buscar atalho ou ação (/)",
+        )
+        .to_owned()
     } else {
-        format!("Filtro: {}", state.search())
+        format!(
+            "{}: {}",
+            evoker_core::i18n::tr_es_en_pt("Filtro", "Filter", "Filtro"),
+            state.search()
+        )
     };
     let shown_search = truncate_to_width(
         text_engine,
@@ -253,7 +270,11 @@ pub fn draw_keybinds_modal(
             cx.saturating_add(inner_pad),
             y.saturating_add(12),
             row_h,
-            "Sin atajos que coincidan · Pulsa [+ NUEVO ATAJO] para crear uno",
+            evoker_core::i18n::tr_es_en_pt(
+                "Sin atajos que coincidan · Pulsa [+ NUEVO ATAJO] para crear uno",
+                "No matching shortcuts · Press [+ NEW SHORTCUT] to create one",
+                "Nenhum atalho encontrado · Pressione [+ NOVO ATALHO] para criar",
+            ),
             palette.muted,
         );
     } else {
@@ -262,7 +283,9 @@ pub fn draw_keybinds_modal(
         let del_w = px_u32(scale, 24.0, 18);
 
         for (slot, row_idx) in (start..end).enumerate() {
-            let row = &rows[row_idx];
+            let Some(row) = rows.get(row_idx) else {
+                continue;
+            };
             let ry = list_top_y.saturating_add(i32::try_from(slot).unwrap_or(0) * row_step);
             let is_sel = row_idx == sel_clamped;
             let is_hov = hov == Some(KeybindsHit::Row(row_idx));
@@ -418,8 +441,9 @@ pub fn draw_keybinds_modal(
         .max(18);
         let max_scroll = total.saturating_sub(VISIBLE_ROWS).max(1);
         let track_avail = sb_h.saturating_sub(thumb_h);
-        let thumb_off = (track_avail.saturating_mul(u32::try_from(start).unwrap_or(0)))
-            / u32::try_from(max_scroll).unwrap_or(1);
+        let thumb_off = ((track_avail.saturating_mul(u32::try_from(start).unwrap_or(0)))
+            / u32::try_from(max_scroll).unwrap_or(1))
+        .min(track_avail);
         fill_rect(
             pixmap,
             sb_x,
@@ -435,20 +459,30 @@ pub fn draw_keybinds_modal(
     fill_rect(pixmap, cx, ed_y, cw, editor_h, palette.surface);
     stroke_rect_border(pixmap, cx, ed_y, cw, editor_h, border_w, palette.border);
 
-    let sel_row = state.selected_row(&rows);
+    let sel_row = state.active_edit_row(&rows);
     let ed_hdr_h = px_u32(scale, 20.0, 16);
     let field_h = px_u32(scale, 28.0, 22);
     let hdr_msg = match sel_row.as_ref().map(|r| r.source) {
-        Some(BindSource::Custom(_)) => {
-            "EDITOR DE ATAJO PROPIO (clic o Tab: Tecla / Nombre / Comando o acción Niri)"
-        }
-        Some(BindSource::Builtin(_)) => {
-            "ATAJO BASE (clic en Tecla o Enter para cambiar la combinación)"
-        }
-        Some(BindSource::Discovered(_)) => {
-            "ATAJO DETECTADO DE NIRI (clic en cualquier campo o Enter para personalizarlo)"
-        }
-        None => "SELECCIONA UN ATAJO O PULSA [+ NUEVO ATAJO]",
+        Some(BindSource::Custom(_)) => evoker_core::i18n::tr_es_en_pt(
+            "EDITOR DE ATAJO PROPIO (clic o Tab: Tecla / Nombre / Comando o acción Niri)",
+            "CUSTOM SHORTCUT EDITOR (click or Tab: Key / Name / Command or Niri action)",
+            "EDITOR DE ATALHO PRÓPRIO (clique ou Tab: Tecla / Nome / Comando ou ação Niri)",
+        ),
+        Some(BindSource::Builtin(_)) => evoker_core::i18n::tr_es_en_pt(
+            "ATAJO BASE (clic en Tecla o Enter para cambiar la combinación)",
+            "BASE SHORTCUT (click Key or press Enter to change the binding)",
+            "ATALHO BASE (clique em Tecla ou Enter para alterar a combinação)",
+        ),
+        Some(BindSource::Discovered(_)) => evoker_core::i18n::tr_es_en_pt(
+            "ATAJO DETECTADO DE NIRI (clic en cualquier campo o Enter para personalizarlo)",
+            "DETECTED NIRI SHORTCUT (click any field or press Enter to customize)",
+            "ATALHO DETECTADO DO NIRI (clique em qualquer campo ou Enter para personalizar)",
+        ),
+        None => evoker_core::i18n::tr_es_en_pt(
+            "SELECCIONA UN ATAJO O PULSA [+ NUEVO ATAJO]",
+            "SELECT A SHORTCUT OR PRESS [+ NEW SHORTCUT]",
+            "SELECIONE UM ATALHO OU PRESSIONE [+ NOVO ATALHO]",
+        ),
     };
     let _ = draw_text_in_band(
         pixmap,
@@ -480,7 +514,7 @@ pub fn draw_keybinds_modal(
         (
             cx.saturating_add(f_pad),
             key_fw,
-            "Tecla",
+            evoker_core::i18n::tr_es_en_pt("Tecla", "Key", "Tecla"),
             cur_key,
             EditTarget::Key,
             KeybindsHit::EditKey,
@@ -490,7 +524,7 @@ pub fn draw_keybinds_modal(
                 .saturating_add(i32::try_from(key_fw).unwrap_or(160))
                 .saturating_add(gap),
             lbl_fw,
-            "Nombre",
+            evoker_core::i18n::tr_es_en_pt("Nombre", "Name", "Nome"),
             cur_lbl,
             EditTarget::Label,
             KeybindsHit::EditLabel,
@@ -500,7 +534,7 @@ pub fn draw_keybinds_modal(
                 .saturating_add(i32::try_from(key_fw + lbl_fw).unwrap_or(340))
                 .saturating_add(gap * 2),
             act_fw,
-            "Cmd/Acción",
+            evoker_core::i18n::tr_es_en_pt("Cmd/Acción", "Cmd/Action", "Cmd/Ação"),
             cur_act,
             EditTarget::Action,
             KeybindsHit::EditAction,
@@ -536,7 +570,10 @@ pub fn draw_keybinds_modal(
         let display = if active {
             format!("{prefix}: {val}_")
         } else if val.is_empty() {
-            format!("{prefix}: (vacío)")
+            format!(
+                "{prefix}: {}",
+                evoker_core::i18n::tr_es_en_pt("(vacío)", "(empty)", "(vazio)")
+            )
         } else {
             format!("{prefix}: {val}")
         };
@@ -602,16 +639,36 @@ pub fn draw_keybinds_modal(
             cx,
             banner_y,
             banner_h,
-            "En Cmd/Acción escribe un programa (ej: firefox) o acción Niri (ej: close-window)",
+            evoker_core::i18n::tr_es_en_pt(
+                "En Cmd/Acción escribe un programa (ej: firefox) o acción Niri (ej: close-window)",
+                "In Cmd/Action enter a program (e.g. firefox) or Niri action (e.g. close-window)",
+                "Em Cmd/Ação digite um programa (ex: firefox) ou ação Niri (ex: close-window)",
+            ),
             palette.muted,
         );
     }
 
     let btns = [
-        ("+ NUEVO ATAJO", KeybindsHit::AddCustom, true),
-        ("GUARDAR Y APLICAR", KeybindsHit::SaveApply, true),
-        ("RESTABLECER", KeybindsHit::ResetDefaults, false),
-        ("CERRAR", KeybindsHit::Close, false),
+        (
+            evoker_core::i18n::tr_es_en_pt("+ NUEVO ATAJO", "+ NEW SHORTCUT", "+ NOVO ATALHO"),
+            KeybindsHit::AddCustom,
+            true,
+        ),
+        (
+            evoker_core::i18n::tr_es_en_pt("GUARDAR Y APLICAR", "SAVE & APPLY", "SALVAR E APLICAR"),
+            KeybindsHit::SaveApply,
+            true,
+        ),
+        (
+            evoker_core::i18n::tr_es_en_pt("RESTABLECER", "RESET", "REDEFINIR"),
+            KeybindsHit::ResetDefaults,
+            false,
+        ),
+        (
+            evoker_core::i18n::tr_es_en_pt("CERRAR", "CLOSE", "FECHAR"),
+            KeybindsHit::Close,
+            false,
+        ),
     ];
     let btn_w = cw
         .saturating_sub(gap_u.saturating_mul(3))

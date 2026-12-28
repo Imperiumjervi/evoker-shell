@@ -11,7 +11,7 @@ use crate::modules::monitors_modal::{
     draw_monitors_modal,
 };
 use crate::sources::system_manager::{
-    SystemSyncStatus, apply_niri_outputs_live, detect_niri_outputs, sync_niri_system,
+    SystemSyncStatus, apply_niri_outputs_live, detect_niri_outputs,
 };
 
 pub(super) struct MonitorsOverlay {
@@ -292,8 +292,20 @@ impl WaylandState {
         self.close_system_modals();
     }
 
+    fn sync_locale_from_disk_config(&mut self) {
+        let lang = self
+            .paths
+            .as_ref()
+            .map(EvokerPaths::config_file)
+            .filter(|p| p.is_file())
+            .and_then(|p| Config::from_file(&p).ok())
+            .map_or(self.config.general.language, |c| c.general.language);
+        let _ = evoker_core::i18n::set_language(lang);
+    }
+
     pub(super) fn open_monitors_modal(&mut self) -> Result<(), String> {
         self.close_other_overlays_for_system_modal();
+        self.sync_locale_from_disk_config();
         let output_id = self
             .tracker
             .active_overlay_output()
@@ -319,6 +331,7 @@ impl WaylandState {
 
     pub(super) fn open_keybinds_modal(&mut self) -> Result<(), String> {
         self.close_other_overlays_for_system_modal();
+        self.sync_locale_from_disk_config();
         let output_id = self
             .tracker
             .active_overlay_output()
@@ -333,11 +346,18 @@ impl WaylandState {
         )?;
         let discovered =
             crate::sources::niri_binds_parser::discover_niri_binds(self.paths.as_ref());
+        let canonical_system = self
+            .paths
+            .as_ref()
+            .map(EvokerPaths::config_file)
+            .filter(|p| p.is_file())
+            .and_then(|p| Config::from_file(&p).ok())
+            .map_or_else(|| self.config.system.clone(), |c| c.system);
         self.system_modals.keybinds = Some(KeybindsOverlay {
             output_id,
             requested_size,
             surface,
-            state: KeybindsState::new(self.config.system.clone(), discovered),
+            state: KeybindsState::new(canonical_system, discovered),
             layout: KeybindsLayout::default(),
         });
         Ok(())
@@ -548,6 +568,7 @@ impl WaylandState {
     fn persist_system_config(
         &mut self,
         next_system: evoker_core::config::SystemConfig,
+        sync_outputs: bool,
     ) -> Result<SystemSyncStatus, String> {
         let mut draft = self.config.clone();
         draft.system = next_system;
@@ -555,6 +576,13 @@ impl WaylandState {
         let Some(ref paths) = self.paths else {
             return Err("ruta de config.toml no disponible".to_owned());
         };
+        let sync_status = crate::sources::system_manager::sync_niri_system_opts(
+            &draft.system,
+            &draft.general.terminal,
+            paths,
+            sync_outputs,
+        )
+        .map_err(|e| e.to_string())?;
         draft
             .save_atomic(&paths.config_file())
             .map_err(|e| e.to_string())?;
@@ -565,11 +593,7 @@ impl WaylandState {
                 .error
                 .unwrap_or_else(|| "error al recargar configuración".to_owned()));
         }
-        let Some(ref paths) = self.paths else {
-            return Err("ruta de config.toml no disponible".to_owned());
-        };
-        sync_niri_system(&self.config.system, &self.config.general.terminal, paths)
-            .map_err(|e| e.to_string())
+        Ok(sync_status)
     }
 
     fn apply_monitors_outcome(&mut self, outcome: MonitorsOutcome) {
@@ -602,7 +626,7 @@ impl WaylandState {
                 let mut next_sys = self.config.system.clone();
                 next_sys.enabled = true;
                 next_sys.monitors = configs;
-                let res = self.persist_system_config(next_sys);
+                let res = self.persist_system_config(next_sys, true);
                 if let Some(ref mut m) = self.system_modals.monitors {
                     match res {
                         Ok(SystemSyncStatus::ActiveInNiri) => {
@@ -644,7 +668,7 @@ impl WaylandState {
                     return;
                 };
                 next_sys.enabled = true;
-                let res = self.persist_system_config(next_sys);
+                let res = self.persist_system_config(next_sys, false);
                 let applied = self.config.system.clone();
                 if let Some(ref mut k) = self.system_modals.keybinds {
                     match res {

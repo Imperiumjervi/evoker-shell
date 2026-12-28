@@ -28,8 +28,8 @@ pub(crate) fn bars_geometry_changed(prev: &BarsConfig, next: &BarsConfig) -> boo
         return true;
     }
     if next.layout == BarLayout::Custom
-        && (prev.top.is_empty() != next.top.is_empty()
-            || prev.bottom.is_empty() != next.bottom.is_empty())
+        && (prev.effective_top_zones().is_empty() != next.effective_top_zones().is_empty()
+            || prev.effective_bottom_zones().is_empty() != next.effective_bottom_zones().is_empty())
     {
         return true;
     }
@@ -299,6 +299,24 @@ impl WaylandState {
         self.bar_bottom_layouts.clear();
         self.bar_bottom_hover.clear();
         let _ = self.sync_bar_surfaces();
+    }
+
+    /// Updates `BarLayout::Compact` surface widths once `wl_output`/`xdg_output` reports the real
+    /// logical output width (avoiding the 1920px startup fallback on narrower displays).
+    pub(super) fn sync_compact_bar_sizes_for_output(&mut self, id: u64, logical_w: Option<u32>) {
+        if self.config.bars.layout != BarLayout::Compact {
+            return;
+        }
+        for kind in BarKind::ALL {
+            if let Some(entry) = self.surfaces.get_mut(&(id, kind)) {
+                let geom = compute_bar_geometry(&self.config.bars, kind, logical_w);
+                if let Some(ref layer) = entry.layer {
+                    layer.set_size(geom.size.0, geom.size.1);
+                    layer.commit();
+                }
+                entry.redraw.mark_dirty();
+            }
+        }
     }
 
     pub(super) fn create_bar_surface(&mut self, id: u64, kind: BarKind) -> Result<(), ShmError> {

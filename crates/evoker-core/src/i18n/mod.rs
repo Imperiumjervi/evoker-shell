@@ -323,6 +323,16 @@ pub fn tr(key: TextKey) -> &'static str {
     tr_for(active_lang(), key)
 }
 
+/// Selects a localized string for English (`en`) or Portuguese (`pt`), keeping Spanish (`es`) as default.
+#[must_use]
+pub fn tr_es_en_pt(es: &'static str, en: &'static str, pt: &'static str) -> &'static str {
+    match active_lang() {
+        ResolvedLang::En => en,
+        ResolvedLang::Pt => pt,
+        _ => es,
+    }
+}
+
 /// Full uppercase weekday name (`0 = Sunday .. 6 = Saturday`, POSIX `tm_wday`).
 #[must_use]
 pub const fn weekday_full(lang: ResolvedLang, wday: u8) -> &'static str {

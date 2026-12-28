@@ -21,8 +21,26 @@ impl WaylandState {
             return Ok(());
         }
         let opacity = self.widgets_opacity();
-        let player = self.mpris.active_player();
         let now = Instant::now();
+        let resumed_after_gap = self
+            .last_media_draw
+            .is_some_and(|prev| now.saturating_duration_since(prev) > Duration::from_secs(2));
+        self.last_media_draw = Some(now);
+        if let Some(p) = self
+            .mpris
+            .active_player()
+            .filter(|p| p.status == PlaybackStatus::Playing)
+        {
+            let reached_end = p
+                .metadata
+                .length_us
+                .is_some_and(|len| len > 0 && p.extrapolated_position_us(now) >= len);
+            if resumed_after_gap || reached_end {
+                let bus_name = p.bus_name.clone();
+                self.request_mpris_position_refresh(bus_name, now, false);
+            }
+        }
+        let player = self.mpris.active_player();
         let active_line = match (&self.lyrics_widget.status, player) {
             (LyricsStatus::Synced { lines, .. }, Some(p)) => {
                 let pos_ms = p.extrapolated_position_us(now) / 1000;

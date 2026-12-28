@@ -196,7 +196,11 @@ pub fn draw_now_playing_widget(
         (inner_x, 30, 33)
     };
     let (title_text, title_fg) = if !view.has_player || view.title.trim().is_empty() {
-        ("Sin reproducción".to_owned(), palette.muted)
+        (
+            evoker_core::i18n::tr_es_en_pt("Sin reproducción", "Nothing playing", "Nada tocando")
+                .to_owned(),
+            palette.muted,
+        )
     } else {
         let fg = if view.hovered == Some(NowPlayingHitTarget::OpenMedia) {
             palette.accent1

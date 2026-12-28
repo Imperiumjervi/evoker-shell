@@ -77,10 +77,18 @@ impl WaylandState {
             .tracker
             .active_overlay_output()
             .ok_or_else(|| "no active Wayland output available for settings".to_owned())?;
-        let mut state = SettingsState::new(self.config.clone());
+        let canonical_cfg = self
+            .paths
+            .as_ref()
+            .map(EvokerPaths::config_file)
+            .filter(|p| p.is_file())
+            .and_then(|p| Config::from_file(&p).ok())
+            .unwrap_or_else(|| self.config.clone());
+        let active_profile = canonical_cfg.general.active_profile.clone();
+        let mut state = SettingsState::new(canonical_cfg);
         if let Some(ref paths) = self.paths {
             let slugs = evoker_core::config::list_profile_slugs(&paths.profiles_dir());
-            state.set_profiles(slugs, None);
+            state.set_profiles(slugs, active_profile.as_deref());
         }
         let out_size = self.tracker.get(output_id).and_then(|o| o.logical_size);
         let requested_size = settings_logical_size(out_size, state.tab());
@@ -256,7 +264,7 @@ impl WaylandState {
                 }
             }
             SettingsOutcome::SaveAndApply => {
-                let Some((draft, on_idle_tab, on_effects_tab, on_system_tab)) =
+                let Some((mut draft, on_idle_tab, on_effects_tab, on_system_tab)) =
                     self.settings.as_ref().map(|s| {
                         (
                             s.state.draft().clone(),
@@ -268,6 +276,7 @@ impl WaylandState {
                 else {
                     return;
                 };
+                draft.bars.sync_active_layout_preset();
                 if let Err(err) = draft.validate() {
                     if let Some(ref mut settings) = self.settings {
                         settings.state.set_error(err.to_string());
@@ -295,7 +304,7 @@ impl WaylandState {
                 let effects_changed = self.config.effects != draft.effects;
                 let system_changed = self.config.system != draft.system;
                 let mut stderr = io::stderr();
-                let resp = self.reload_config_inner(&mut stderr, false);
+                let resp = self.reload_config_full(&mut stderr, false, true);
                 if !resp.ok {
                     if let Some(ref mut settings) = self.settings {
                         settings.state.set_error(
@@ -449,10 +458,16 @@ impl WaylandState {
                 return;
             }
         };
+        let config_path = paths.config_file();
+        let disk_base = if config_path.is_file() {
+            Config::from_file(&config_path).unwrap_or_else(|_| self.config.clone())
+        } else {
+            self.config.clone()
+        };
         if let Err(err) = evoker_core::config::apply_profile_and_save(
-            &paths.config_file(),
+            &config_path,
             &paths.backups_dir(),
-            &self.config,
+            &disk_base,
             &profile,
         ) {
             if let Some(ref mut settings) = self.settings {
@@ -462,7 +477,7 @@ impl WaylandState {
             return;
         }
         let mut stderr = io::stderr();
-        let resp = self.reload_config_inner(&mut stderr, false);
+        let resp = self.reload_config_full(&mut stderr, false, true);
         if !resp.ok {
             if let Some(ref mut settings) = self.settings {
                 settings.state.set_error(
