@@ -120,6 +120,9 @@ fn split_simple_args(input: &str) -> Vec<String> {
     args
 }
 
+const MAX_INCLUDE_DEPTH: usize = 16;
+const MAX_KDL_FILE_BYTES: u64 = 1024 * 1024;
+
 /// Discovers ALL active keybinds from `~/.config/niri/config.kdl` and its included `.kdl` files
 /// (excluding `niri-system.kdl`, which is already managed directly in `config.toml`).
 #[must_use]
@@ -141,17 +144,53 @@ pub fn discover_niri_binds(paths: Option<&EvokerPaths>) -> Vec<DiscoveredBind> {
     };
     let mut visited = HashSet::new();
     let mut out = Vec::new();
-    collect_from_kdl_file(&root_cfg, &mut visited, &mut out);
+    collect_from_kdl_file(&root_cfg, 0, &mut visited, &mut out);
     out
+}
+
+/// Discovers lowercased user keybind combos from `niri_cfg` and its included `.kdl` files
+/// (excluding `niri-system.kdl`) so Evoker never silently overrides existing user binds.
+#[must_use]
+pub fn discover_user_niri_bind_keys(niri_cfg: &Path) -> HashSet<String> {
+    let mut visited = HashSet::new();
+    let mut binds = Vec::new();
+    collect_from_kdl_file(niri_cfg, 0, &mut visited, &mut binds);
+    binds
+        .into_iter()
+        .map(|b| b.key.trim().to_ascii_lowercase())
+        .filter(|k| !k.is_empty())
+        .collect()
+}
+
+fn extract_include_path(trimmed_line: &str) -> Option<&str> {
+    let rest = trimmed_line.strip_prefix("include")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let q_start = rest.find('"')? + 1;
+    let after = &rest[q_start..];
+    let q_end = after.find('"')?;
+    let inc = after[..q_end].trim();
+    (!inc.is_empty()).then_some(inc)
 }
 
 fn collect_from_kdl_file(
     path: &Path,
+    depth: usize,
     visited: &mut HashSet<PathBuf>,
     out: &mut Vec<DiscoveredBind>,
 ) {
+    if depth > MAX_INCLUDE_DEPTH {
+        return;
+    }
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if !visited.insert(canonical) {
+        return;
+    }
+    let Ok(meta) = fs::metadata(path) else {
+        return;
+    };
+    if !meta.is_file() || meta.len() > MAX_KDL_FILE_BYTES {
         return;
     }
     let Ok(content) = fs::read_to_string(path) else {
@@ -167,22 +206,70 @@ fn collect_from_kdl_file(
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     for line in content.lines() {
         let trimmed = strip_line_comment(line).trim();
-        if let Some(rest) = trimmed.strip_prefix("include ") {
-            let inc = rest.trim().trim_matches('"').trim();
-            if inc.is_empty() || inc.contains("niri-system.kdl") {
+        if trimmed.starts_with("/-") {
+            continue;
+        }
+        if let Some(inc) = extract_include_path(trimmed) {
+            if inc.contains("niri-system.kdl") {
                 continue;
             }
             let target = parent.join(inc);
-            collect_from_kdl_file(&target, visited, out);
+            collect_from_kdl_file(&target, depth + 1, visited, out);
         }
     }
+}
+
+/// Strips `/* ... */` block comments outside quoted strings, preserving UTF-8 boundaries.
+fn strip_block_comments(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    let mut in_str = false;
+    let mut escape = false;
+    let mut block_depth = 0_u32;
+
+    while let Some(ch) = chars.next() {
+        if block_depth > 0 {
+            if ch == '/' && chars.peek() == Some(&'*') {
+                chars.next();
+                block_depth = block_depth.saturating_add(1);
+            } else if ch == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                block_depth -= 1;
+            } else if ch == '\n' {
+                out.push('\n');
+            }
+            continue;
+        }
+        if in_str {
+            out.push(ch);
+            if escape {
+                escape = false;
+            } else if ch == '\\' {
+                escape = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_str = true;
+            out.push(ch);
+        } else if ch == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            block_depth = 1;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Parses every entry inside every `binds { ... }` block of a KDL document.
 #[must_use]
 pub fn parse_binds_from_kdl(kdl: &str, source: &'static str) -> Vec<DiscoveredBind> {
-    let mut cleaned = String::with_capacity(kdl.len());
-    for line in kdl.lines() {
+    let no_blocks = strip_block_comments(kdl);
+    let mut cleaned = String::with_capacity(no_blocks.len());
+    for line in no_blocks.lines() {
         cleaned.push_str(strip_line_comment(line));
         cleaned.push('\n');
     }
@@ -199,6 +286,10 @@ pub fn parse_binds_from_kdl(kdl: &str, source: &'static str) -> Vec<DiscoveredBi
                 parse_binds_inner(inner, source, &mut out);
                 i = block_close + 1;
                 continue;
+            }
+            // Malformed/unclosed `binds {` block: still salvage valid entries before the error.
+            if block_open + 1 < cleaned.len() {
+                parse_binds_inner(&cleaned[block_open + 1..], source, &mut out);
             }
         }
         break;
@@ -276,6 +367,9 @@ fn parse_binds_inner(inner: &str, source: &'static str, out: &mut Vec<Discovered
         let body = inner[open_idx + 1..close_idx].trim();
         i = close_idx + 1;
 
+        if header.starts_with("/-") {
+            continue;
+        }
         let Some(key) = header.split_whitespace().next() else {
             continue;
         };

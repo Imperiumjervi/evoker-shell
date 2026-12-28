@@ -3,23 +3,114 @@
 use super::KeybindsState;
 
 /// Built-in 16 core shortcuts (`0..8` Evoker Shell, `8..16` Niri Windows/Workspaces).
-pub(crate) const BUILTIN_META: [(&str, &str, bool); 16] = [
-    ("Launcher", "evoker ctl launcher", true),
-    ("Panel rápido", "evoker ctl quick", true),
-    ("Ajustes", "evoker ctl settings", true),
-    ("Galería fondos", "evoker ctl gallery", true),
-    ("Bloquear", "evoker ctl lock", true),
-    ("Captura", "evoker ctl cap ui", true),
-    ("Menú energía", "evoker ctl power", true),
-    ("Apps tematizadas", "evoker ctl apps", true),
-    ("Cerrar ventana", "close-window", false),
-    ("Ventana flotante", "toggle-window-floating", false),
-    ("Pantalla completa", "fullscreen-window", false),
-    ("Vista general", "toggle-overview", false),
-    ("Terminal", "spawn terminal", false),
-    ("Ancho columna", "switch-preset-column-width", false),
-    ("Espacio arriba", "focus-workspace-up", false),
-    ("Espacio abajo", "focus-workspace-down", false),
+/// Each entry holds `(es_label, en_label, pt_label, action, is_evoker)`.
+pub(crate) const BUILTIN_META: [(&str, &str, &str, &str, bool); 16] = [
+    (
+        "Launcher",
+        "Launcher",
+        "Lançador",
+        "evoker ctl launcher",
+        true,
+    ),
+    (
+        "Panel rápido",
+        "Quick panel",
+        "Painel rápido",
+        "evoker ctl quick",
+        true,
+    ),
+    (
+        "Ajustes",
+        "Settings",
+        "Configurações",
+        "evoker ctl settings",
+        true,
+    ),
+    (
+        "Galería fondos",
+        "Wallpaper gallery",
+        "Galeria de papéis",
+        "evoker ctl gallery",
+        true,
+    ),
+    (
+        "Bloquear",
+        "Lock screen",
+        "Bloquear",
+        "evoker ctl lock",
+        true,
+    ),
+    (
+        "Captura",
+        "Screenshot",
+        "Captura",
+        "evoker ctl cap ui",
+        true,
+    ),
+    (
+        "Menú energía",
+        "Power menu",
+        "Menu de energia",
+        "evoker ctl power",
+        true,
+    ),
+    (
+        "Apps tematizadas",
+        "Themed apps",
+        "Apps tematizados",
+        "evoker ctl apps",
+        true,
+    ),
+    (
+        "Cerrar ventana",
+        "Close window",
+        "Fechar janela",
+        "close-window",
+        false,
+    ),
+    (
+        "Ventana flotante",
+        "Floating window",
+        "Janela flutuante",
+        "toggle-window-floating",
+        false,
+    ),
+    (
+        "Pantalla completa",
+        "Fullscreen",
+        "Tela cheia",
+        "fullscreen-window",
+        false,
+    ),
+    (
+        "Vista general",
+        "Overview",
+        "Visão geral",
+        "toggle-overview",
+        false,
+    ),
+    ("Terminal", "Terminal", "Terminal", "spawn terminal", false),
+    (
+        "Ancho columna",
+        "Column width",
+        "Largura da coluna",
+        "switch-preset-column-width",
+        false,
+    ),
+    (
+        "Espacio arriba",
+        "Workspace up",
+        "Espaço acima",
+        "focus-workspace-up",
+        false,
+    ),
+    (
+        "Espacio abajo",
+        "Workspace down",
+        "Espaço abaixo",
+        "focus-workspace-down",
+        false,
+    ),
 ];
 
 /// Category filter tabs at the top of `evoker:keybinds`.
@@ -42,12 +133,12 @@ impl BindCategory {
     ];
 
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::All => "TODOS",
+            Self::All => evoker_core::i18n::tr_es_en_pt("TODOS", "ALL", "TODOS"),
             Self::Evoker => "EVOKER",
-            Self::Windows => "VENTANAS",
-            Self::Custom => "PROPIOS",
+            Self::Windows => evoker_core::i18n::tr_es_en_pt("VENTANAS", "WINDOWS", "JANELAS"),
+            Self::Custom => evoker_core::i18n::tr_es_en_pt("PROPIOS", "CUSTOM", "PRÓPRIOS"),
             Self::Niri => "NIRI",
         }
     }
@@ -124,10 +215,11 @@ impl KeybindsState {
 
         // 1. Custom user binds (always first in Custom/All so user creations are front-and-center)
         if matches!(self.category, BindCategory::All | BindCategory::Custom) {
+            let custom_tag = evoker_core::i18n::tr_es_en_pt("PROPIO", "CUSTOM", "PRÓPRIO");
             for (i, cb) in self.draft.custom_binds.iter().enumerate() {
                 rows.push(BindRow {
                     source: BindSource::Custom(i),
-                    tag: "PROPIO",
+                    tag: custom_tag,
                     label: cb.label.clone(),
                     action: cb.action.clone(),
                     key: cb.key.clone(),
@@ -136,7 +228,8 @@ impl KeybindsState {
         }
 
         // 2. Built-in 16 core shortcuts (8 Evoker Shell + 8 Niri Windows/Workspaces)
-        for (i, (label, action, is_evoker)) in BUILTIN_META.iter().enumerate() {
+        let win_tag = evoker_core::i18n::tr_es_en_pt("VENTANA", "WINDOW", "JANELA");
+        for (i, (es, en, pt, action, is_evoker)) in BUILTIN_META.iter().enumerate() {
             let show = match self.category {
                 BindCategory::All => true,
                 BindCategory::Evoker => *is_evoker,
@@ -146,8 +239,8 @@ impl KeybindsState {
             if show {
                 rows.push(BindRow {
                     source: BindSource::Builtin(i),
-                    tag: if *is_evoker { "EVOKER" } else { "VENTANA" },
-                    label: (*label).to_owned(),
+                    tag: if *is_evoker { "EVOKER" } else { win_tag },
+                    label: evoker_core::i18n::tr_es_en_pt(es, en, pt).to_owned(),
                     action: (*action).to_owned(),
                     key: self.builtin_key(i).to_owned(),
                 });
@@ -189,8 +282,15 @@ impl KeybindsState {
 
         let needle = self.search.trim().to_ascii_lowercase();
         if !needle.is_empty() {
+            let active_src = matches!(
+                self.edit,
+                super::EditTarget::Key | super::EditTarget::Label | super::EditTarget::Action
+            )
+            .then_some(self.editing_source)
+            .flatten();
             rows.retain(|r| {
-                r.key.to_ascii_lowercase().contains(&needle)
+                active_src == Some(r.source)
+                    || r.key.to_ascii_lowercase().contains(&needle)
                     || r.label.to_ascii_lowercase().contains(&needle)
                     || r.action.to_ascii_lowercase().contains(&needle)
                     || r.tag.to_ascii_lowercase().contains(&needle)
@@ -206,5 +306,19 @@ impl KeybindsState {
         } else {
             rows.get(self.selected.min(rows.len() - 1)).cloned()
         }
+    }
+
+    /// Resolves the row shown in the 3-field editor, prioritizing `editing_source` while editing.
+    #[must_use]
+    pub fn active_edit_row(&self, rows: &[BindRow]) -> Option<BindRow> {
+        if matches!(
+            self.edit,
+            super::EditTarget::Key | super::EditTarget::Label | super::EditTarget::Action
+        ) && let Some(src) = self.editing_source
+            && let Some(found) = rows.iter().find(|r| r.source == src)
+        {
+            return Some(found.clone());
+        }
+        self.selected_row(rows)
     }
 }

@@ -3,6 +3,8 @@
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io;
+use std::os::unix::fs::FileTypeExt as _;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -57,6 +59,127 @@ pub fn plan_restart(
     RestartPlan::Direct
 }
 
+/// Active Wayland/Niri session sockets resolved from the environment or `$XDG_RUNTIME_DIR`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaylandSessionEnv {
+    pub runtime_dir: PathBuf,
+    pub wayland_display: String,
+    pub niri_socket: Option<PathBuf>,
+}
+
+fn is_live_unix_socket(path: &Path) -> bool {
+    fs::metadata(path)
+        .map(|meta| meta.file_type().is_socket())
+        .unwrap_or(false)
+        && UnixStream::connect(path).is_ok()
+}
+
+/// Resolves the user's runtime base directory (`$XDG_RUNTIME_DIR`, or `/run/user/<euid>` fallback
+/// for TTY shells where `XDG_RUNTIME_DIR` was not exported).
+#[must_use]
+pub fn resolve_runtime_base(env_runtime: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = env_runtime
+        && !dir.as_os_str().is_empty()
+        && dir.is_dir()
+    {
+        return Some(dir.to_path_buf());
+    }
+    // SAFETY: `geteuid()` has no preconditions and always returns the process's effective UID.
+    let uid = unsafe { libc::geteuid() };
+    let fallback = PathBuf::from(format!("/run/user/{uid}"));
+    fallback.is_dir().then_some(fallback)
+}
+
+/// Probes `runtime_base` for an active Wayland display socket (and optional Niri IPC socket).
+///
+/// Allows `evoker restart` invoked from a TTY (where `WAYLAND_DISPLAY` / `NIRI_SOCKET` are unset)
+/// to attach cleanly to the running graphical session, or fail early with a clear one-line error.
+#[must_use]
+pub fn probe_wayland_session(
+    runtime_base: &Path,
+    env_wayland: Option<&str>,
+    env_niri: Option<&str>,
+) -> Option<WaylandSessionEnv> {
+    let wayland_display = env_wayland
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|disp| {
+            let p = Path::new(disp);
+            let sock = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                runtime_base.join(disp)
+            };
+            is_live_unix_socket(&sock).then(|| disp.to_owned())
+        })
+        .or_else(|| {
+            let mut candidates: Vec<(String, PathBuf)> = fs::read_dir(runtime_base)
+                .ok()?
+                .flatten()
+                .filter_map(|entry| {
+                    let name = entry.file_name().into_string().ok()?;
+                    if name.starts_with("wayland-") && !name.ends_with(".lock") {
+                        Some((name, entry.path()))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            candidates.sort_by(|a, b| a.0.cmp(&b.0));
+            candidates
+                .into_iter()
+                .find(|(_, path)| is_live_unix_socket(path))
+                .map(|(name, _)| name)
+        })?;
+
+    let niri_socket = env_niri
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .filter(|p| is_live_unix_socket(p))
+        .or_else(|| {
+            let preferred_prefix = format!("niri.{wayland_display}.");
+            let mut niri_socks: Vec<(String, PathBuf)> = fs::read_dir(runtime_base)
+                .ok()?
+                .flatten()
+                .filter_map(|entry| {
+                    let name = entry.file_name().into_string().ok()?;
+                    if name.starts_with("niri.") && name.ends_with(".sock") {
+                        Some((name, entry.path()))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            niri_socks.sort_by(|a, b| a.0.cmp(&b.0));
+            niri_socks
+                .iter()
+                .find(|(name, path)| {
+                    name.starts_with(&preferred_prefix) && is_live_unix_socket(path)
+                })
+                .or_else(|| {
+                    niri_socks
+                        .iter()
+                        .find(|(_, path)| is_live_unix_socket(path))
+                })
+                .map(|(_, path)| path.clone())
+        });
+
+    Some(WaylandSessionEnv {
+        runtime_dir: runtime_base.to_path_buf(),
+        wayland_display,
+        niri_socket,
+    })
+}
+
+fn apply_session_env(cmd: &mut Command, session: &WaylandSessionEnv) {
+    cmd.env("XDG_RUNTIME_DIR", &session.runtime_dir);
+    cmd.env("WAYLAND_DISPLAY", &session.wayland_display);
+    if let Some(ref niri_sock) = session.niri_socket {
+        cmd.env("NIRI_SOCKET", niri_sock);
+    }
+}
+
 /// Executes `evoker restart`, writing status to `stdout` and errors to `stderr`.
 pub fn run_restart(
     args: RestartArgs,
@@ -64,8 +187,9 @@ pub fn run_restart(
     stderr: &mut dyn io::Write,
 ) -> u8 {
     let env = CliEnv::capture();
+    let runtime_base = resolve_runtime_base(env.runtime_dir.as_deref());
     let switcher_active = detect_switcher_active_shell(
-        env.runtime_dir.as_deref(),
+        runtime_base.as_deref(),
         env.state_base_dir().as_deref(),
         env.home.as_deref(),
     );
@@ -87,7 +211,30 @@ pub fn run_restart(
         return 1;
     }
 
-    let runtime_dir = match resolve_runtime_dir(env.runtime_dir.as_deref()) {
+    let Some(runtime_base) = runtime_base else {
+        let _ = writeln!(
+            stderr,
+            "{}: no se pudo determinar XDG_RUNTIME_DIR ni se detectó sesión Wayland activa.",
+            evoker_core::APP_ID
+        );
+        return 1;
+    };
+
+    let Some(session) = probe_wayland_session(
+        &runtime_base,
+        env.wayland_display.as_deref(),
+        env.niri_socket.as_deref(),
+    ) else {
+        let _ = writeln!(
+            stderr,
+            "{}: no se detectó ninguna sesión Wayland activa en `{}` (ejecuta desde Niri o define WAYLAND_DISPLAY).",
+            evoker_core::APP_ID,
+            runtime_base.display()
+        );
+        return 1;
+    };
+
+    let runtime_dir = match resolve_runtime_dir(Some(session.runtime_dir.as_path())) {
         Ok(dir) => dir,
         Err(err) => {
             let _ = writeln!(stderr, "{}: {err}", evoker_core::APP_ID);
@@ -110,7 +257,10 @@ pub fn run_restart(
                 "evoker: reiniciando vía niri-shell-switcher ({})...",
                 bin.display()
             );
-            match Command::new(&bin).args(["switch", "evoker"]).status() {
+            let mut cmd = Command::new(&bin);
+            cmd.args(["switch", "evoker"]);
+            apply_session_env(&mut cmd, &session);
+            match cmd.status() {
                 Ok(status) if status.success() => {
                     if wait_for_daemon_ready(&socket_path, START_WAIT_TIMEOUT) {
                         let _ = writeln!(
@@ -156,7 +306,7 @@ pub fn run_restart(
                 .state_base_dir()
                 .map(|base| base.join(evoker_core::APP_ID).join("daemon.log"));
 
-            if let Err(msg) = spawn_daemon_detached(&exe, log_path.as_deref()) {
+            if let Err(msg) = spawn_daemon_detached(&exe, log_path.as_deref(), &session) {
                 let _ = writeln!(stderr, "evoker: {msg}");
                 return 1;
             }
@@ -266,7 +416,11 @@ fn resolve_evoker_binary(home: Option<&Path>) -> Result<PathBuf, String> {
         .ok_or_else(|| "no se encontró el binario ejecutable `evoker`".to_owned())
 }
 
-fn spawn_daemon_detached(exe: &Path, log_path: Option<&Path>) -> Result<(), String> {
+fn spawn_daemon_detached(
+    exe: &Path,
+    log_path: Option<&Path>,
+    session: &WaylandSessionEnv,
+) -> Result<(), String> {
     let (stdout_cfg, stderr_cfg) = match log_path {
         Some(path) => {
             if let Some(parent) = path.parent() {
@@ -288,6 +442,7 @@ fn spawn_daemon_detached(exe: &Path, log_path: Option<&Path>) -> Result<(), Stri
         .stdin(Stdio::null())
         .stdout(stdout_cfg)
         .stderr(stderr_cfg);
+    apply_session_env(&mut cmd, session);
 
     // SAFETY: `setsid()` is async-signal-safe and detaches the daemon into its own session.
     unsafe {
@@ -321,9 +476,11 @@ pub(crate) fn is_evoker_pid_alive(pid: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::os::unix::net::UnixListener;
     use std::path::{Path, PathBuf};
 
-    use super::{RestartPlan, plan_restart};
+    use super::{RestartPlan, plan_restart, probe_wayland_session};
 
     #[test]
     fn plan_restart_blocks_when_another_shell_is_active_unless_forced() {
@@ -358,5 +515,35 @@ mod tests {
             RestartPlan::Direct
         );
         assert_eq!(plan_restart(None, None, false), RestartPlan::Direct);
+    }
+
+    #[test]
+    fn probe_wayland_session_detects_live_wayland_and_niri_sockets_from_tty() {
+        let tmp = std::env::temp_dir().join(format!(
+            "evoker-restart-probe-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        fs::create_dir_all(&tmp).expect("create temp runtime dir");
+
+        // No sockets yet -> None (clean TTY failure without cascading errors)
+        assert_eq!(probe_wayland_session(&tmp, None, None), None);
+
+        // Regular lock file must be ignored
+        fs::write(tmp.join("wayland-1.lock"), b"").expect("write lock");
+        assert_eq!(probe_wayland_session(&tmp, None, None), None);
+
+        // Bind live wayland-1 and niri.wayland-1.999.sock
+        let _wl = UnixListener::bind(tmp.join("wayland-1")).expect("bind wayland-1");
+        let niri_path = tmp.join("niri.wayland-1.999.sock");
+        let _niri = UnixListener::bind(&niri_path).expect("bind niri sock");
+
+        let found = probe_wayland_session(&tmp, None, None).expect("should detect live session");
+        assert_eq!(found.wayland_display, "wayland-1");
+        assert_eq!(found.niri_socket, Some(niri_path));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

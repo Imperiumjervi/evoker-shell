@@ -99,3 +99,60 @@ fn keybinds_render_exposes_categories_search_editor_and_footer() {
             .any(|r| r.target == KeybindsHit::SaveApply)
     );
 }
+
+#[test]
+fn editing_mod_d_under_active_search_keeps_row_focused_and_never_panics() {
+    let discovered = vec![DiscoveredBind {
+        key: "Mod+D".to_owned(),
+        label: "Maximizar columna".to_owned(),
+        action: "maximize-column".to_owned(),
+        source: "Niri",
+    }];
+    let mut state = KeybindsState::new(SystemConfig::default(), discovered);
+
+    // Search for "Mod+D", then edit the built-in launcher bind (`Mod+D` -> `Mod+Space`)
+    assert_eq!(state.start_search(), KeybindsOutcome::Redraw);
+    assert_eq!(state.push_text("Mod+D"), KeybindsOutcome::Redraw);
+    assert_eq!(state.press_enter(), KeybindsOutcome::Redraw); // exit search
+    assert_eq!(state.press_enter(), KeybindsOutcome::Redraw); // start editing Builtin(0)
+    assert_eq!(state.edit_target(), EditTarget::Key);
+
+    // Backspace 'D' so key becomes "Mod+" (no longer matches search "Mod+D")
+    assert_eq!(state.backspace(), KeybindsOutcome::Redraw);
+    assert_eq!(state.draft().bind_launcher, "Mod+");
+
+    let rows = state.visible_rows();
+    let active = state
+        .active_edit_row(&rows)
+        .expect("active row must stay visible while editing under search");
+    assert_eq!(active.source, BindSource::Builtin(0));
+    assert_eq!(active.key, "Mod+");
+
+    // Type UTF-8 / replacement key and finish editing cleanly
+    assert_eq!(state.push_text("Space"), KeybindsOutcome::Redraw);
+    assert_eq!(state.draft().bind_launcher, "Mod+Space");
+    assert_eq!(state.press_enter(), KeybindsOutcome::Redraw);
+    assert_eq!(state.edit_target(), EditTarget::None);
+
+    // Out-of-bounds clicks and deletes are safely ignored
+    assert_eq!(state.click(KeybindsHit::Row(9999)), KeybindsOutcome::None);
+    assert_eq!(state.delete_custom_bind(9999), KeybindsOutcome::None);
+}
+
+#[test]
+fn kdl_parser_handles_malformed_blocks_comments_and_utf8_safely() {
+    use crate::sources::niri_binds_parser::parse_binds_from_kdl;
+
+    let malformed = r#"
+/* bloque comentado binds { Mod+D { quit; } } */
+binds {
+    /- Mod+X { close-window; }
+    Mod+D hotkey-overlay-title="Maximizar — español" { maximize-column; }
+    Mod+Broken { spawn "unclosed
+"#;
+    let parsed = parse_binds_from_kdl(malformed, "Niri");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].key, "Mod+D");
+    assert_eq!(parsed[0].label, "Maximizar — español");
+    assert_eq!(parsed[0].action, "maximize-column");
+}

@@ -207,10 +207,15 @@ impl KeybindsState {
         });
     }
 
+    fn clear_edit(&mut self) {
+        self.edit = EditTarget::None;
+        self.editing_source = None;
+    }
+
     pub fn mark_saved(&mut self, applied: SystemConfig, status: impl Into<String>) {
         self.baseline = applied.clone();
         self.draft = applied;
-        self.edit = EditTarget::None;
+        self.clear_edit();
         self.set_status(status);
     }
 
@@ -246,7 +251,7 @@ impl KeybindsState {
         self.category = cat;
         self.selected = 0;
         self.scroll = 0;
-        self.edit = EditTarget::None;
+        self.clear_edit();
         KeybindsOutcome::Redraw
     }
 
@@ -343,8 +348,7 @@ impl KeybindsState {
             return KeybindsOutcome::None;
         }
         self.draft.custom_binds.remove(custom_idx);
-        self.edit = EditTarget::None;
-        self.editing_source = None;
+        self.clear_edit();
         let len = self.visible_rows().len();
         self.clamp_selection(len);
         self.set_status("Atajo personalizado eliminado (pulsa GUARDAR Y APLICAR)");
@@ -391,9 +395,11 @@ impl KeybindsState {
                     }
                     self.edit = target;
                     self.editing_source = Some(BindSource::Custom(new_ci));
-                    self.set_status(
+                    self.set_status(evoker_core::i18n::tr_es_en_pt(
                         "Atajo copiado a PROPIOS para editarlo y sobrescribirlo en Niri",
-                    );
+                        "Shortcut copied to CUSTOM to edit and override in Niri",
+                        "Atalho copiado para PRÓPRIOS para editar e sobrescrever no Niri",
+                    ));
                     KeybindsOutcome::Redraw
                 } else {
                     KeybindsOutcome::None
@@ -406,8 +412,9 @@ impl KeybindsState {
         match self.edit {
             EditTarget::None => self.begin_edit_field(EditTarget::Key),
             EditTarget::Search | EditTarget::Key | EditTarget::Label | EditTarget::Action => {
-                self.edit = EditTarget::None;
-                self.editing_source = None;
+                self.clear_edit();
+                let len = self.visible_rows().len();
+                self.clamp_selection(len);
                 KeybindsOutcome::Redraw
             }
         }
@@ -423,8 +430,7 @@ impl KeybindsState {
                 self.select_category(BindCategory::ALL[(idx + 1) % BindCategory::ALL.len()])
             }
             EditTarget::Search => {
-                self.edit = EditTarget::None;
-                self.editing_source = None;
+                self.clear_edit();
                 KeybindsOutcome::Redraw
             }
             EditTarget::Key => {
@@ -432,8 +438,7 @@ impl KeybindsState {
                     self.edit = EditTarget::Label;
                     KeybindsOutcome::Redraw
                 } else {
-                    self.edit = EditTarget::None;
-                    self.editing_source = None;
+                    self.clear_edit();
                     KeybindsOutcome::Redraw
                 }
             }
@@ -450,8 +455,9 @@ impl KeybindsState {
 
     pub fn press_escape(&mut self) -> KeybindsOutcome {
         if self.is_editing() {
-            self.edit = EditTarget::None;
-            self.editing_source = None;
+            self.clear_edit();
+            let len = self.visible_rows().len();
+            self.clamp_selection(len);
             KeybindsOutcome::Redraw
         } else if !self.search.is_empty() {
             self.search.clear();
@@ -464,8 +470,7 @@ impl KeybindsState {
     }
 
     pub fn press_save(&mut self) -> KeybindsOutcome {
-        self.edit = EditTarget::None;
-        self.editing_source = None;
+        self.clear_edit();
         KeybindsOutcome::SaveApply
     }
 
@@ -540,8 +545,14 @@ impl KeybindsState {
 
     pub fn reset_defaults(&mut self) -> KeybindsOutcome {
         self.draft.reset_keybinds_to_default();
-        self.edit = EditTarget::None;
-        self.set_status("Atajos base restablecidos (pulsa GUARDAR Y APLICAR)");
+        self.clear_edit();
+        let len = self.visible_rows().len();
+        self.clamp_selection(len);
+        self.set_status(evoker_core::i18n::tr_es_en_pt(
+            "Atajos base restablecidos (pulsa GUARDAR Y APLICAR)",
+            "Base shortcuts reset (press SAVE & APPLY)",
+            "Atalhos base redefinidos (pressione SALVAR E APLICAR)",
+        ));
         KeybindsOutcome::Redraw
     }
 
@@ -560,7 +571,7 @@ impl KeybindsState {
                 if already {
                     self.begin_edit_field(EditTarget::Key)
                 } else {
-                    self.edit = EditTarget::None;
+                    self.clear_edit();
                     KeybindsOutcome::Redraw
                 }
             }
@@ -572,7 +583,7 @@ impl KeybindsState {
             KeybindsHit::SaveApply => self.press_save(),
             KeybindsHit::ResetDefaults => self.reset_defaults(),
             KeybindsHit::Close => {
-                self.edit = EditTarget::None;
+                self.clear_edit();
                 KeybindsOutcome::Close
             }
         }
