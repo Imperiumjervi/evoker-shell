@@ -10,7 +10,7 @@ pub(super) const SIDEBAR_ITEM_H: f32 = 26.0;
 /// Logical width of the slim right-edge TUI scrollbar lane.
 pub(super) const SCROLLBAR_W: f32 = 6.0;
 /// Offscreen logical canvas height for rendering any tab's full unclipped body.
-pub(super) const CONTENT_CANVAS_H: f32 = 1280.0;
+pub(super) const CONTENT_CANVAS_H: f32 = 1560.0;
 
 /// Geometry of the split body (left sidebar + right scrollable viewport).
 #[derive(Clone, Copy)]

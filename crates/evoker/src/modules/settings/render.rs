@@ -1,6 +1,24 @@
 //! Centered `evoker:settings` 5-tab TUI modal renderer.
 
 use super::*;
+use crate::render::tui_chrome::{TuiRect, TuiTitleColors, draw_tui_frame, draw_tui_title};
+use evoker_core::config::TuiFrameStyle;
+
+fn outer_frame_inset_px(style: TuiFrameStyle, stroke_px: u32) -> u32 {
+    let w = stroke_px.clamp(1, 6);
+    match style {
+        TuiFrameStyle::None | TuiFrameStyle::Thin | TuiFrameStyle::Dashed => w,
+        TuiFrameStyle::Rounded => w.max(2),
+        TuiFrameStyle::Thick => w.saturating_mul(2).max(2),
+        TuiFrameStyle::Double => w.saturating_mul(2).saturating_add((w + w / 2).max(1)),
+        TuiFrameStyle::Block => w.saturating_mul(4).clamp(3, 6),
+        TuiFrameStyle::Ascii => w
+            .saturating_mul(2)
+            .clamp(2, 4)
+            .saturating_mul(2)
+            .saturating_add(w),
+    }
+}
 
 /// Renders `evoker:settings` onto a 100 % opaque `Pixmap`.
 #[allow(clippy::too_many_lines)]
@@ -25,14 +43,21 @@ pub fn draw_settings(
     let disabled = theme.state_colors(ComponentState::Disabled);
     let error = theme.state_colors(ComponentState::Error);
     let border_px = scale.border_width_px();
-    let border_i = i32::try_from(border_px).unwrap_or(1);
+    let tui_cfg = &state.draft().tui;
+    let outer_inset = outer_frame_inset_px(tui_cfg.frame_style, border_px);
+    let border_i = i32::try_from(outer_inset).unwrap_or(1);
     let focus_bar_px = px_u32(scale, LIST_FOCUS_BAR_PX as f32, 2);
-    let inner_w = width.saturating_sub(border_px.saturating_mul(2));
+    let inner_w = width.saturating_sub(outer_inset.saturating_mul(2));
     let pad = px_u32(scale, PAD, 4);
     let pad_i = i32::try_from(pad).unwrap_or(10);
     let gap_i = scale.snap_px(GAP).max(3);
     let row_gap_i = scale.snap_px(ROW_GAP).max(2);
-    let header_h = px_u32(scale, HEADER_H, 18);
+    let title_band_h = text_engine
+        .shape_line("Ag")
+        .height_px
+        .max(12)
+        .saturating_add(4);
+    let header_h = px_u32(scale, HEADER_H, 18).max(title_band_h);
     let row_h = px_u32(scale, ROW_H, 18);
     let section_h = px_u32(scale, SECTION_H, 12);
     let banner_h = px_u32(scale, BANNER_H, 14);
@@ -43,18 +68,8 @@ pub fn draw_settings(
     let content_w = inner_w.saturating_sub(pad.saturating_mul(2));
 
     fill_rect(pixmap, 0, 0, width, height, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.border);
 
-    // Header.
-    fill_rect(
-        pixmap,
-        border_i,
-        border_i,
-        inner_w,
-        header_h,
-        palette.surface,
-    );
-    let header_div_y = border_i.saturating_add(i32::try_from(header_h).unwrap_or(30));
+    let header_div_y = i32::try_from(header_h).unwrap_or(30);
     fill_rect(
         pixmap,
         border_i,
@@ -63,15 +78,6 @@ pub fn draw_settings(
         border_px,
         palette.border,
     );
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        content_x,
-        border_i,
-        header_h,
-        tr(TextKey::SettingsTitle),
-        palette.accent1,
-    );
     let hint = if state.is_editing_text() {
         tr(TextKey::HintEditing)
     } else if state.has_unsaved_changes() {
@@ -79,19 +85,6 @@ pub fn draw_settings(
     } else {
         tr(TextKey::HintDefault)
     };
-    let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
-    let hint_x = content_x
-        .saturating_add(i32::try_from(content_w).unwrap_or(0))
-        .saturating_sub(hint_w);
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        hint_x.max(content_x),
-        border_i,
-        header_h,
-        hint,
-        palette.fg,
-    );
 
     // Footer geometry (computed upfront so the middle split body has an exact clipped viewport).
     let footer_btn_y = i32::try_from(height)
@@ -216,6 +209,38 @@ pub fn draw_settings(
         focus,
         disabled,
         error,
+    );
+
+    // Paint outer `[tui]` frame & border-embedded title using `draft.tui` for instant live preview.
+    let frame_top_off = (header_h / 2)
+        .saturating_sub(border_px / 2)
+        .min(height.saturating_sub(1));
+    draw_tui_frame(
+        pixmap,
+        TuiRect::new(
+            0,
+            i32::try_from(frame_top_off).unwrap_or(0),
+            width,
+            height.saturating_sub(frame_top_off).max(1),
+        ),
+        tui_cfg.frame_style,
+        border_px,
+        palette.border,
+    );
+    let title_y = i32::try_from(header_h.saturating_sub(title_band_h) / 2).unwrap_or(0);
+    draw_tui_title(
+        pixmap,
+        text_engine,
+        TuiRect::new(0, title_y, width, title_band_h),
+        tr(TextKey::SettingsTitle),
+        Some(hint),
+        tui_cfg,
+        TuiTitleColors {
+            bg: palette.bg,
+            border: palette.border,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.fg,
+        },
     );
 
     layout
@@ -511,6 +536,7 @@ fn draw_tab_body(
             state.bars_target(),
             sel,
             hov,
+            state.is_editing_text(),
             y,
             section_h,
             gap_i,
@@ -700,6 +726,7 @@ fn draw_tab_body(
             layout,
             ctx,
             palette,
+            scale,
             draft,
             sel,
             hov,

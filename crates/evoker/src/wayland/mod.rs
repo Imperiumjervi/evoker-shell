@@ -403,6 +403,7 @@ pub struct WaylandState {
     qh: QueueHandle<Self>,
     bar_visibility: BarVisibility,
     bar_pointer_hovered: std::collections::HashSet<(u64, BarKind)>,
+    bar_hover_leave_timers: HashMap<(u64, BarKind), RegistrationToken>,
     bar_sensor_strips: std::collections::HashSet<(u64, BarKind)>,
     niri: NiriLink,
     clock: ClockState,

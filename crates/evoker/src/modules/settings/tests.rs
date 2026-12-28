@@ -107,8 +107,10 @@ fn toggles_preserve_deterministic_order() {
     assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
     assert!(st.draft().bars.rail_compact);
 
-    // Row 15: Bar target selector (Top -> Bottom -> Rail -> Top).
-    st.move_down();
+    // Skip the 10 TUI Bar rows (15..=24) to reach Row 25: Bar target selector (Top -> Bottom -> Rail -> Top).
+    for _ in 0..11 {
+        st.move_down();
+    }
     assert_eq!(st.bars_target(), BarTarget::Top);
     assert_eq!(st.press_right(), SettingsOutcome::Redraw);
     assert_eq!(st.bars_target(), BarTarget::Bottom);
@@ -575,29 +577,32 @@ fn effects_bottom_padding_bars_dimmed_values_and_system_xkb_polish() {
     let scale = ScaleFactor::default();
     let bg_px = palette.bg;
 
-    // 1) `6: EFFECTS` fits cleanly at preferred_height with zero half-cut hint bleeding into footer.
+    // 1) `6: EFFECTS` (with `[TUI]` chrome section) scrolls cleanly with zero pixels leaking into footer.
     let mut st = SettingsState::new(Config::default());
     let _ = st.select_tab(SettingsTab::Effects);
     let eff_h = SettingsTab::Effects.preferred_height();
     let mut pixmap = Pixmap::new(SETTINGS_WIDTH, eff_h).expect("effects pixmap");
     let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
     assert_eq!(layout.scroll_y, 0);
-    assert_eq!(
-        layout.max_scroll, 0,
-        "6: EFFECTS at preferred_height must include final hint + padding without clipping"
+    assert!(
+        layout.max_scroll > 0,
+        "6: EFFECTS with TUI chrome previews should scroll cleanly inside preferred_height"
     );
+    st.sync_scroll_from_layout(layout.scroll_y, layout.max_scroll);
+    assert!(st.scroll_by(layout.max_scroll));
+    let bottom_layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
     let right_x0 = (viewport::SIDEBAR_W as usize) + 8;
-    let right_x1 = (SETTINGS_WIDTH as usize) - 4;
+    let right_x1 = (SETTINGS_WIDTH as usize) - 12;
     let eff_stride = pixmap.width() as usize;
     let eff_pixels = pixmap.pixels();
-    for py in (layout.viewport_bottom - 5)..layout.viewport_bottom {
+    for py in (bottom_layout.viewport_bottom - 5)..bottom_layout.viewport_bottom {
         for px in right_x0..right_x1 {
             let p = eff_pixels[(py as usize) * eff_stride + px];
             assert_eq!(
                 (p.red(), p.green(), p.blue()),
                 (bg_px.r, bg_px.g, bg_px.b),
                 "6: EFFECTS leaked text/pixels at ({px}, {py}) above footer divider {}",
-                layout.viewport_bottom
+                bottom_layout.viewport_bottom
             );
         }
     }
@@ -652,7 +657,10 @@ fn effects_bottom_padding_bars_dimmed_values_and_system_xkb_polish() {
         "Style column ({}) must fit `< modern (borderless) >` without truncation",
         style_row.w
     );
-    let ws_row = bars_layout
+    bars_st.sync_scroll_from_layout(bars_layout.scroll_y, bars_layout.max_scroll);
+    let _ = bars_st.scroll_by(bars_layout.max_scroll);
+    let bars_scrolled = draw_settings(&mut bars_pm, &mut text, &bars_st, &palette, scale);
+    let ws_row = bars_scrolled
         .regions
         .iter()
         .find(|r| r.target == SettingsHit::Row(bars_tab::BARS_MODULE_ROW_START))

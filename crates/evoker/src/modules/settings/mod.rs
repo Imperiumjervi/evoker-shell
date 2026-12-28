@@ -7,11 +7,12 @@
 
 use crate::render::Pixmap;
 use evoker_core::config::{
-    AnimationsMode, BarLayout, BarModule, BarStyle, BarTarget, Config, FONT_SIZE_MAX,
-    FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS, NIGHT_LIGHT_TEMP_MAX_K,
-    NIGHT_LIGHT_TEMP_MIN_K, NIGHT_LIGHT_TEMP_STEP_K, PaletteMode, RecAudioMode,
-    WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX,
-    WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
+    AnimationsMode, BarAppearanceMode, BarLayout, BarModule, BarSeparatorStyle, BarStyle,
+    BarTarget, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS,
+    NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K, NIGHT_LIGHT_TEMP_STEP_K, PaletteMode,
+    RecAudioMode, TuiFrameStyle, TuiTitleStyle, WIDGET_PING_INTERVAL_MAX_MS,
+    WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX, WIDGET_POMODORO_BREAK_MIN,
+    WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
 use evoker_core::i18n::{SettingsKey, TextKey, tr, tr_settings};
 use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
@@ -194,6 +195,10 @@ pub enum SettingsHit {
     StepInc(usize),
     OrderPrev(usize),
     OrderNext(usize),
+    TuiFrame(TuiFrameStyle),
+    TuiTitle(TuiTitleStyle),
+    BarAppearance(BarAppearanceMode),
+    BarSeparator(BarSeparatorStyle),
     ProfileAction(ProfileAction),
     SaveApply,
     Discard,
@@ -640,6 +645,34 @@ impl SettingsState {
                     SettingsOutcome::None
                 }
             }
+            SettingsHit::TuiFrame(style) => {
+                self.selected = effects_tab::TUI_FRAME_ROW;
+                self.editing_text = false;
+                self.draft.tui.frame_style = style;
+                self.banner = None;
+                SettingsOutcome::Redraw
+            }
+            SettingsHit::TuiTitle(style) => {
+                self.selected = effects_tab::TUI_TITLE_ROW;
+                self.editing_text = false;
+                self.draft.tui.title_style = style;
+                self.banner = None;
+                SettingsOutcome::Redraw
+            }
+            SettingsHit::BarAppearance(mode) => {
+                self.selected = bars_tab::BARS_APPEARANCE_ROW;
+                self.editing_text = false;
+                self.draft.bars.appearance_mode = mode;
+                self.banner = None;
+                SettingsOutcome::Redraw
+            }
+            SettingsHit::BarSeparator(style) => {
+                self.selected = bars_tab::BARS_SEPARATOR_ROW;
+                self.editing_text = false;
+                self.draft.bars.separator_style = style;
+                self.banner = None;
+                SettingsOutcome::Redraw
+            }
             SettingsHit::ProfileAction(action) => {
                 self.editing_text = false;
                 if self.selected_profile().is_none() {
@@ -688,6 +721,7 @@ impl SettingsState {
 
 mod actions;
 mod bars_tab;
+mod bars_tui_section;
 use self::bars_tab::draw_bars_tab;
 
 mod controls;
@@ -695,6 +729,7 @@ mod effects_tab;
 mod profiles_tab;
 mod render;
 mod system_tab;
+mod tui_previews;
 mod viewport;
 mod widgets_tab;
 pub use self::controls::*;
@@ -703,3 +738,5 @@ pub use self::render::*;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_tui;

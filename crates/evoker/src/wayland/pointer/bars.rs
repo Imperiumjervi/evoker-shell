@@ -3,6 +3,8 @@
 use super::super::*;
 use super::{axis_step, logical_to_physical_point};
 
+const BAR_HOVER_LEAVE_DELAY: Duration = Duration::from_millis(350);
+
 impl WaylandState {
     pub(super) fn handle_bar_pointer_event(&mut self, event: &PointerEvent) {
         let surface = &event.surface;
@@ -20,15 +22,45 @@ impl WaylandState {
 
         match event.kind {
             PointerEventKind::Enter { .. } => {
+                if let Some(token) = self.bar_hover_leave_timers.remove(&(output_id, kind))
+                    && let Some(ref handle) = self.loop_handle
+                {
+                    handle.remove(token);
+                }
                 self.bar_pointer_hovered.insert((output_id, kind));
                 if self.config.bars.visibility == evoker_core::config::BarVisibilityMode::OnHover {
                     let _ = self.sync_bar_surfaces();
                 }
             }
             PointerEventKind::Leave { .. } => {
-                self.bar_pointer_hovered.remove(&(output_id, kind));
-                if self.config.bars.visibility == evoker_core::config::BarVisibilityMode::OnHover {
-                    let _ = self.sync_bar_surfaces();
+                if self.config.bars.visibility == evoker_core::config::BarVisibilityMode::OnHover
+                    && let Some(handle) = self.loop_handle.clone()
+                {
+                    if let Some(prev) = self.bar_hover_leave_timers.remove(&(output_id, kind)) {
+                        handle.remove(prev);
+                    }
+                    if let Ok(token) = handle.insert_source(
+                        Timer::from_duration(BAR_HOVER_LEAVE_DELAY),
+                        move |_, _, st| {
+                            st.bar_hover_leave_timers.remove(&(output_id, kind));
+                            if st.bar_pointer_hovered.remove(&(output_id, kind))
+                                && st.config.bars.visibility
+                                    == evoker_core::config::BarVisibilityMode::OnHover
+                            {
+                                let _ = st.sync_bar_surfaces();
+                            }
+                            TimeoutAction::Drop
+                        },
+                    ) {
+                        self.bar_hover_leave_timers.insert((output_id, kind), token);
+                    }
+                } else {
+                    self.bar_pointer_hovered.remove(&(output_id, kind));
+                    if self.config.bars.visibility
+                        == evoker_core::config::BarVisibilityMode::OnHover
+                    {
+                        let _ = self.sync_bar_surfaces();
+                    }
                 }
             }
             _ => {}

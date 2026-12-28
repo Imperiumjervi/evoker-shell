@@ -20,7 +20,7 @@ use crate::palette::{AccentOverride, Palette, PaletteProfile, PaletteScheme};
 use super::persistence::create_private_file;
 use super::{
     AnimationsMode, BarsConfig, Config, ConfigError, EffectsConfig, FONT_SIZE_DEFAULT,
-    LIVE_FPS_DEFAULT, LIVE_SCALE_PCT_DEFAULT, LiveBackend, LivePauseMode, PaletteMode,
+    LIVE_FPS_DEFAULT, LIVE_SCALE_PCT_DEFAULT, LiveBackend, LivePauseMode, PaletteMode, TuiConfig,
     WIDGET_MARGIN_DEFAULT_PX, WidgetKind,
 };
 
@@ -221,6 +221,8 @@ pub struct RiceProfile {
     pub meta: ProfileMeta,
     pub general: ProfileGeneral,
     pub palette: ProfilePalette,
+    #[serde(default)]
+    pub tui: TuiConfig,
     pub bars: BarsConfig,
     pub effects: EffectsConfig,
     #[serde(default)]
@@ -255,6 +257,7 @@ impl RiceProfile {
                 custom_accent: config.palette.accent,
                 snapshot: palette_snapshot,
             },
+            tui: config.tui,
             bars: config.bars.clone(),
             effects: config.effects,
             live_wallpaper: ProfileLiveWallpaper {
@@ -323,6 +326,7 @@ pub fn apply_profile_to_config(
         merged.palette.fixed = snapshot;
     }
 
+    merged.tui = profile.tui;
     merged.bars = profile.bars.clone();
     merged.effects = profile.effects;
     merged.wallpaper.live_enabled = profile.live_wallpaper.live_enabled;
@@ -688,5 +692,73 @@ mod tests {
         assert!(list_profile_slugs(&profiles_dir).is_empty());
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn profile_roundtrips_tui_bars_matrix_clock_and_accepts_legacy_profiles() {
+        use crate::config::{
+            BarAppearanceMode, BarSeparatorStyle, BarVisibilityMode, BarWorkspaceStyle,
+            TuiFrameStyle, TuiTitleAlign, TuiTitleCase, TuiTitleStyle,
+        };
+
+        let mut donor = Config {
+            tui: TuiConfig {
+                frame_style: TuiFrameStyle::Double,
+                title_style: TuiTitleStyle::Inverted,
+                title_align: TuiTitleAlign::Center,
+                title_case: TuiTitleCase::Title,
+                panel_gap_ch: 2,
+            },
+            ..Config::default()
+        };
+        donor.bars.appearance_mode = BarAppearanceMode::Islands;
+        donor.bars.separator_style = BarSeparatorStyle::Segments;
+        donor.bars.visibility = BarVisibilityMode::OnHover;
+        donor.bars.workspace_style = BarWorkspaceStyle::Dots;
+        donor.bars.show_meters = true;
+        donor.bars.meter_length_ch = 9;
+        donor.bars.show_labels = false;
+        donor.bars.launcher_label = "ansi".to_owned();
+        donor.bars.vertical_padding_px = 6;
+        donor.bars.edge_gap_px = 14;
+        donor.widgets.enabled = vec![WidgetKind::MatrixClock, WidgetKind::NowPlaying];
+
+        let profile = RiceProfile::from_config(
+            &donor,
+            ProfileMeta {
+                name: "tui-ansi".to_owned(),
+                ..ProfileMeta::default()
+            },
+            None,
+        );
+        let toml_out = profile.to_toml_string().expect("serialize tui profile");
+        let parsed = RiceProfile::from_toml_str(&toml_out).expect("parse tui profile");
+        assert_eq!(parsed.tui, donor.tui);
+        assert_eq!(parsed.bars, donor.bars);
+        assert_eq!(parsed.widgets.enabled, donor.widgets.enabled);
+
+        let merged = apply_profile_to_config(&sample_sensitive_config(), &parsed).expect("apply");
+        assert_eq!(merged.tui, donor.tui);
+        assert_eq!(merged.bars.appearance_mode, BarAppearanceMode::Islands);
+        assert_eq!(merged.bars.separator_style, BarSeparatorStyle::Segments);
+        assert_eq!(merged.bars.launcher_label, "ansi");
+        assert!(merged.widgets.enabled.contains(&WidgetKind::MatrixClock));
+
+        // Legacy profile TOML without `[tui]` or new `[bars]` fields remains 100% compatible.
+        let legacy_toml = r#"
+[meta]
+name = "legacy-rice"
+author = "old"
+description = "v0.3 profile"
+evoker_version = "0.3.0"
+
+[bars]
+layout = "floating"
+style = "modern"
+"#;
+        let legacy = RiceProfile::from_toml_str(legacy_toml).expect("legacy profile must parse");
+        assert_eq!(legacy.tui, TuiConfig::default());
+        assert_eq!(legacy.bars.appearance_mode, BarAppearanceMode::Edge);
+        assert_eq!(legacy.bars.separator_style, BarSeparatorStyle::Line);
     }
 }

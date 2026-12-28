@@ -6,13 +6,21 @@ use evoker_core::config::{
     EFFECTS_BLUR_SATURATION_MIN_PCT, EFFECTS_BLUR_SATURATION_STEP_PCT, EFFECTS_OPACITY_MAX_PCT,
     EFFECTS_OPACITY_MIN_PCT, EFFECTS_OPACITY_STEP_PCT, EffectsConfig, LIVE_FPS_MAX, LIVE_FPS_MIN,
     LIVE_FPS_STEP, LIVE_SCALE_PCT_MAX, LIVE_SCALE_PCT_MIN, LIVE_SCALE_PCT_STEP, LiveBackend,
-    LivePauseMode, WallpaperConfig,
+    LivePauseMode, TUI_PANEL_GAP_CH_MAX, TuiConfig, TuiFrameStyle, TuiTitleAlign, TuiTitleCase,
+    TuiTitleStyle, WallpaperConfig,
 };
 
 use super::*;
 
-/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 5 live wallpaper).
-pub(super) const EFFECTS_ROW_COUNT: usize = 13;
+/// Row indices for the `[TUI]` chrome section inside `6:EFECTOS`.
+pub(super) const TUI_FRAME_ROW: usize = 13;
+pub(super) const TUI_TITLE_ROW: usize = 14;
+const TUI_ALIGN_ROW: usize = 15;
+const TUI_CASE_ROW: usize = 16;
+const TUI_GAP_ROW: usize = 17;
+
+/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 5 live wallpaper + 5 TUI).
+pub(super) const EFFECTS_ROW_COUNT: usize = 18;
 
 fn step_u8_by(val: u8, dir: i32, step: u8, min: u8, max: u8) -> u8 {
     if dir > 0 {
@@ -56,6 +64,7 @@ fn live_backend_label(backend: LiveBackend) -> &'static str {
 pub(super) fn activate_effects_row(
     effects: &mut EffectsConfig,
     wallpaper: &mut WallpaperConfig,
+    tui: &mut TuiConfig,
     idx: usize,
 ) -> SettingsOutcome {
     match idx {
@@ -83,6 +92,22 @@ pub(super) fn activate_effects_row(
             wallpaper.live_backend = wallpaper.live_backend.next();
             SettingsOutcome::Redraw
         }
+        TUI_FRAME_ROW => {
+            tui.frame_style = tui_previews::cycle_slice(&TuiFrameStyle::ALL, tui.frame_style, 1);
+            SettingsOutcome::Redraw
+        }
+        TUI_TITLE_ROW => {
+            tui.title_style = tui_previews::cycle_slice(&TuiTitleStyle::ALL, tui.title_style, 1);
+            SettingsOutcome::Redraw
+        }
+        TUI_ALIGN_ROW => {
+            tui.title_align = tui_previews::cycle_slice(&TuiTitleAlign::ALL, tui.title_align, 1);
+            SettingsOutcome::Redraw
+        }
+        TUI_CASE_ROW => {
+            tui.title_case = tui_previews::cycle_slice(&TuiTitleCase::ALL, tui.title_case, 1);
+            SettingsOutcome::Redraw
+        }
         _ => SettingsOutcome::None,
     }
 }
@@ -91,6 +116,7 @@ pub(super) fn activate_effects_row(
 pub(super) fn step_effects_row(
     effects: &mut EffectsConfig,
     wallpaper: &mut WallpaperConfig,
+    tui: &mut TuiConfig,
     idx: usize,
     dir: i32,
 ) -> (bool, bool) {
@@ -199,6 +225,28 @@ pub(super) fn step_effects_row(
             };
             (true, true)
         }
+        TUI_FRAME_ROW => {
+            tui.frame_style = tui_previews::cycle_slice(&TuiFrameStyle::ALL, tui.frame_style, dir);
+            (true, true)
+        }
+        TUI_TITLE_ROW => {
+            tui.title_style = tui_previews::cycle_slice(&TuiTitleStyle::ALL, tui.title_style, dir);
+            (true, true)
+        }
+        TUI_ALIGN_ROW => {
+            tui.title_align = tui_previews::cycle_slice(&TuiTitleAlign::ALL, tui.title_align, dir);
+            (true, true)
+        }
+        TUI_CASE_ROW => {
+            tui.title_case = tui_previews::cycle_slice(&TuiTitleCase::ALL, tui.title_case, dir);
+            (true, true)
+        }
+        TUI_GAP_ROW => {
+            let next = step_u8_by(tui.panel_gap_ch, dir, 1, 0, TUI_PANEL_GAP_CH_MAX);
+            let changed = next != tui.panel_gap_ch;
+            tui.panel_gap_ch = next;
+            (true, changed)
+        }
         _ => (false, false),
     }
 }
@@ -211,6 +259,7 @@ pub(super) fn draw_effects_tab(
     layout: &mut SettingsLayout,
     ctx: DrawCtx,
     palette: &Palette,
+    scale: ScaleFactor,
     draft: &Config,
     sel: usize,
     hov: Option<SettingsHit>,
@@ -428,5 +477,24 @@ pub(super) fn draw_effects_tab(
         &note,
         palette.muted,
     );
-    y.saturating_add(i32::try_from(section_h).unwrap_or(17))
+    y = y
+        .saturating_add(i32::try_from(section_h).unwrap_or(17))
+        .saturating_add(gap_i);
+
+    tui_previews::draw_tui_section(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        palette,
+        scale,
+        &draft.tui,
+        sel,
+        hov,
+        y,
+        row_step,
+        section_h,
+        gap_i,
+        TUI_FRAME_ROW,
+    )
 }
