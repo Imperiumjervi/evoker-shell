@@ -1,5 +1,6 @@
 mod app;
 mod cli;
+mod extras;
 mod ipc_client;
 mod ipc_server;
 mod modules;

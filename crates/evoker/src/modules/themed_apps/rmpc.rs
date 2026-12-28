@@ -235,6 +235,7 @@ pub struct RmpcOptions {
     pub mpd_address: Option<String>,
     pub lyrics_dir: Option<String>,
     pub cava_fifo: Option<String>,
+    pub on_song_change: Option<String>,
     pub cava_framerate: u32,
     pub cava_sample_rate: u32,
     pub cava_channels: u32,
@@ -254,6 +255,7 @@ impl Default for RmpcOptions {
             mpd_address: None,
             lyrics_dir: None,
             cava_fifo: None,
+            on_song_change: None,
             cava_framerate: 60,
             cava_sample_rate: 44_100,
             cava_channels: 2,
@@ -303,6 +305,9 @@ impl RmpcOptions {
             .map(str::to_owned);
         opts.cava_fifo = str_key("cava_fifo")
             .filter(|s| !s.eq_ignore_ascii_case("auto"))
+            .map(str::to_owned);
+        opts.on_song_change = str_key("on_song_change")
+            .filter(|s| !s.eq_ignore_ascii_case("auto") && !s.eq_ignore_ascii_case("none"))
             .map(str::to_owned);
         if let Some(n) = map.get("cava_framerate").and_then(Value::as_u64) {
             opts.cava_framerate = u32::try_from(n.clamp(15, 120)).unwrap_or(60);

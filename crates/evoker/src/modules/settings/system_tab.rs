@@ -13,6 +13,43 @@ use super::*;
 /// Total interactive rows in `7:SISTEMA`.
 pub(super) const SYSTEM_ROW_COUNT: usize = 21;
 
+/// Live audio control actions dispatched from `7: SYSTEM`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsAudioAction {
+    AdjustOutput(i8),
+    ToggleOutputMute,
+    CycleOutput(i32),
+    AdjustMic(i8),
+    ToggleMicMute,
+    CycleInput(i32),
+}
+
+/// Read-only live audio snapshot displayed in `7: SYSTEM`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SettingsAudioSnapshot {
+    pub output_percent: Option<u8>,
+    pub output_muted: bool,
+    pub mic_percent: Option<u8>,
+    pub mic_muted: bool,
+    pub output_device: String,
+    pub input_device: String,
+}
+
+impl SettingsState {
+    #[must_use]
+    pub fn audio_snapshot(&self) -> &SettingsAudioSnapshot {
+        &self.audio
+    }
+
+    pub fn set_audio_snapshot(&mut self, snap: SettingsAudioSnapshot) -> bool {
+        if self.audio == snap {
+            return false;
+        }
+        self.audio = snap;
+        true
+    }
+}
+
 /// Returns a live audio control action when stepping rows `13..=16` on `7:SISTEMA`.
 #[must_use]
 pub(super) const fn step_system_audio_action(

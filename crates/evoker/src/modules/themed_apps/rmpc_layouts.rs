@@ -296,6 +296,16 @@ fn resolve_cava_fifo(paths: &ThemedAppsPaths, opts: &RmpcOptions) -> String {
     )
 }
 
+fn resolve_on_song_change(paths: &ThemedAppsPaths, opts: &RmpcOptions) -> Option<String> {
+    if let Some(ref script) = opts.on_song_change {
+        return Some(script.clone());
+    }
+    let managed = paths.data_home.join("evoker/extras/rmpc/on-song-change.sh");
+    managed
+        .is_file()
+        .then(|| managed.to_string_lossy().into_owned())
+}
+
 /// Renders `~/.config/evoker/rmpc/config.ron` with all 7 tabs, double borders, and portable paths.
 #[must_use]
 pub fn render_rmpc_config(paths: &ThemedAppsPaths, opts: &RmpcOptions) -> String {
@@ -303,6 +313,9 @@ pub fn render_rmpc_config(paths: &ThemedAppsPaths, opts: &RmpcOptions) -> String
     let lyrics_dir = ron_escape(&resolve_lyrics_dir(paths, opts));
     let cache_dir = ron_escape(&paths.cache_home.join("rmpc").to_string_lossy());
     let cava_fifo = ron_escape(&resolve_cava_fifo(paths, opts));
+    let on_song_change_line = resolve_on_song_change(paths, opts)
+        .map(|p| format!("    on_song_change: [\"{}\"],\n", ron_escape(&p)))
+        .unwrap_or_default();
     let border_sym = opts.borders.ron_symbol();
     let (join_l, join_r) = opts.borders.queue_header_joins();
     let fps = opts.cava_framerate;
@@ -347,7 +360,7 @@ pub fn render_rmpc_config(paths: &ThemedAppsPaths, opts: &RmpcOptions) -> String
     ),
     cache_dir: Some("{cache_dir}"),
     lyrics_dir: Some("{lyrics_dir}"),
-    volume_step: 5,
+{on_song_change_line}    volume_step: 5,
     max_fps: 30,
     scrolloff: 2,
     wrap_navigation: false,

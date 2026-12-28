@@ -2,7 +2,7 @@
 //!
 //! Order: `[Es, En, Pt, Fr, De, It, Ru, Pl, Nl, Tr, Ja, Zh]`.
 
-pub(super) const TEXT_TABLE_D: [[&str; 12]; 35] = [
+pub(super) const TEXT_TABLE_D: [[&str; 12]; 36] = [
     // AudioOutput
     [
         "SALIDA",
@@ -527,5 +527,20 @@ pub(super) const TEXT_TABLE_D: [[&str; 12]; 35] = [
         "ENTER DOĞRULA · TAB GEÇ · ESC İPTAL",
         "ENTER 認証 · TAB 切替 · ESC 取消",
         "ENTER 验证 · TAB 切换 · ESC 取消",
+    ],
+    // TabExtras
+    [
+        "9: EXTRAS",
+        "9: EXTRAS",
+        "9: EXTRAS",
+        "9: EXTRAS",
+        "9: EXTRAS",
+        "9: EXTRA",
+        "9: ЭКСТРА",
+        "9: DODATKI",
+        "9: EXTRA'S",
+        "9: EKSTRALAR",
+        "9: 拡張",
+        "9: 扩展",
     ],
 ];

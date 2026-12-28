@@ -175,11 +175,12 @@ pub enum TextKey {
     PolkitAuthenticating = 162,
     PolkitAuthFailed = 163,
     PolkitFooterHint = 164,
+    TabExtras = 165,
 }
 
 impl TextKey {
     /// Total number of `TextKey` variants.
-    pub const COUNT: usize = 165;
+    pub const COUNT: usize = 166;
 
     /// All `TextKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -348,6 +349,7 @@ impl TextKey {
         Self::PolkitAuthenticating,
         Self::PolkitAuthFailed,
         Self::PolkitFooterHint,
+        Self::TabExtras,
     ];
 }
 

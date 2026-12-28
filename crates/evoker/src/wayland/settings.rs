@@ -88,6 +88,7 @@ impl WaylandState {
         let mut state = SettingsState::new(canonical_cfg);
         state.set_audio_snapshot(self.build_settings_audio_snapshot());
         state.set_gaming_active(self.gaming.is_active());
+        state.set_extras(self.probe_extras_snapshot());
         if let Some(ref paths) = self.paths {
             let slugs = evoker_core::config::list_profile_slugs(&paths.profiles_dir());
             state.set_profiles(slugs, active_profile.as_deref());
@@ -277,6 +278,9 @@ impl WaylandState {
             SettingsOutcome::ToggleGamingMode => {
                 let next = !self.gaming.is_active();
                 self.set_gaming_mode(next);
+            }
+            SettingsOutcome::RunExtraOp(op) => {
+                self.spawn_extra_op(op);
             }
             SettingsOutcome::RefreshPalette => {
                 let resp = self.handle_palette_refresh();

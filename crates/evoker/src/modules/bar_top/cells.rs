@@ -36,6 +36,7 @@ pub(crate) enum BarCell<'a> {
     Icon(&'a IconMask, FlushStyle),
     WorkspaceDot(&'a WorkspaceView, bool),
     Meter(String, u8, u8, FlushStyle),
+    Visualizer(Vec<u8>),
 }
 
 pub(crate) fn parse_battery_percent(raw: &str) -> Option<u8> {
@@ -266,6 +267,13 @@ pub(crate) fn measure_bar_cell(
                     .saturating_add(gauge_w)
             }
         }
+        BarCell::Visualizer(levels) => {
+            let count = i32::try_from(levels.len()).unwrap_or(0);
+            let gw = i32::try_from(p.text.measure_line_width("█"))
+                .unwrap_or(6)
+                .max(4);
+            count.saturating_mul(gw).saturating_add(p.px(4.0).max(2))
+        }
     }
 }
 
@@ -393,6 +401,40 @@ pub(crate) fn draw_bar_cell_item(
                 *pct,
                 palette,
                 semantic,
+                p.scale(),
+            );
+            total_w
+        }
+        BarCell::Visualizer(levels) => {
+            let total_w = measure_bar_cell(p, cell, sep_style);
+            let bar_h = p.pixmap.height();
+            let border = p.border_inset_px();
+            let inner_y = if bar_h > border.saturating_mul(2) {
+                border
+            } else {
+                0
+            };
+            let inner_h = bar_h.saturating_sub(inner_y.saturating_mul(2)).max(1);
+            let y_i = i32::try_from(inner_y).unwrap_or(0);
+            if let Some(bg) = segment_fill {
+                fill_rect(
+                    p.pixmap,
+                    x,
+                    y_i,
+                    u32::try_from(total_w).unwrap_or(0),
+                    inner_h,
+                    bg,
+                );
+            }
+            crate::modules::media_popup::draw_visualizer_strip(
+                p.pixmap,
+                p.text,
+                x.saturating_add(1),
+                y_i.saturating_add(1),
+                u32::try_from(total_w).unwrap_or(0).saturating_sub(2),
+                inner_h.saturating_sub(2).max(6),
+                levels,
+                palette,
                 p.scale(),
             );
             total_w

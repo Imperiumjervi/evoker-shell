@@ -94,6 +94,10 @@ impl SettingsState {
                 self.draft.media.visualizer_enabled = !self.draft.media.visualizer_enabled;
                 SettingsOutcome::Redraw
             }
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 8 => {
+                self.draft.media.visualizer_in_bar = !self.draft.media.visualizer_in_bar;
+                SettingsOutcome::Redraw
+            }
             (SettingsTab::Capture, 1) => {
                 self.draft.capture.rec_audio = cycle_rec_audio(self.draft.capture.rec_audio, 1);
                 SettingsOutcome::Redraw
@@ -132,6 +136,7 @@ impl SettingsState {
                     SettingsOutcome::None
                 }
             }
+            (SettingsTab::Extras, i) => self.activate_extras_row(i),
             _ => SettingsOutcome::None,
         }
     }
@@ -246,6 +251,11 @@ impl SettingsState {
                 true
             }
             (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 8 => {
+                self.draft.media.visualizer_in_bar = !self.draft.media.visualizer_in_bar;
+                self.banner = None;
+                true
+            }
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 9 => {
                 let next = step_u16(
                     u16::from(self.draft.media.visualizer_bars),
                     dir,
@@ -259,7 +269,7 @@ impl SettingsState {
                 }
                 true
             }
-            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 9 => {
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 10 => {
                 let next = step_u16(
                     u16::from(self.draft.media.visualizer_fps),
                     dir,

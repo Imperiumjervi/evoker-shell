@@ -217,6 +217,8 @@ impl Default for ProfileLiveWallpaper {
 #[serde(default, deny_unknown_fields)]
 pub struct ProfileMedia {
     pub visualizer_enabled: bool,
+    #[serde(default = "super::default_true")]
+    pub visualizer_in_bar: bool,
     pub visualizer_bars: u8,
     pub visualizer_fps: u8,
 }
@@ -225,6 +227,7 @@ impl Default for ProfileMedia {
     fn default() -> Self {
         Self {
             visualizer_enabled: false,
+            visualizer_in_bar: true,
             visualizer_bars: VISUALIZER_BARS_DEFAULT,
             visualizer_fps: VISUALIZER_FPS_DEFAULT,
         }
@@ -294,6 +297,7 @@ impl RiceProfile {
             },
             media: ProfileMedia {
                 visualizer_enabled: config.media.visualizer_enabled,
+                visualizer_in_bar: config.media.visualizer_in_bar,
                 visualizer_bars: config.media.visualizer_bars,
                 visualizer_fps: config.media.visualizer_fps,
             },
@@ -366,6 +370,7 @@ pub fn apply_profile_to_config(
     merged.wallpaper.live_pause_mode = profile.live_wallpaper.live_pause_mode;
     merged.wallpaper.live_backend = profile.live_wallpaper.live_backend;
     merged.media.visualizer_enabled = profile.media.visualizer_enabled;
+    merged.media.visualizer_in_bar = profile.media.visualizer_in_bar;
     merged.media.visualizer_bars = profile.media.visualizer_bars;
     merged.media.visualizer_fps = profile.media.visualizer_fps;
 

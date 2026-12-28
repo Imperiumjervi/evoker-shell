@@ -5,6 +5,7 @@ mod bar_geometry;
 mod capture;
 pub mod clipboard;
 mod draw;
+mod extras;
 mod gallery;
 mod gaming;
 mod greeter;
@@ -39,6 +40,7 @@ mod system_modals;
 mod themed_apps;
 mod tray;
 mod types;
+mod visualizer;
 use self::pointer::{axis_step, logical_to_physical_point};
 #[cfg(test)]
 use self::reload::write_palette_json_atomic;

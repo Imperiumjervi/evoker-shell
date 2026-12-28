@@ -657,5 +657,16 @@ fn draw_tab_body(
             section_h,
             gap_i,
         ),
+        SettingsTab::Extras => extras_tab::draw_extras_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            palette,
+            state,
+            scale,
+            y,
+            section_h,
+        ),
     }
 }

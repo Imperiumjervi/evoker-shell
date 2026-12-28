@@ -261,49 +261,157 @@ pub fn resolve_lyrics(
     }
 }
 
-/// Searches for a local `.lrc` file alongside `meta.url` (`file://...`) and in `local_dirs`.
+/// Searches for a local `.lrc` file alongside `meta.url` (`file://...` or MPD relative path),
+/// in configured `local_dirs`, and in `rmpc`'s default lyrics directory (`~/.local/share/rmpc/lyrics`).
 #[must_use]
 pub fn find_local_lrc(
     meta: &TrackMetadata,
     local_dirs: &[String],
     home_dir: Option<&Path>,
 ) -> Option<String> {
-    // 1. Sibling `.lrc` next to the audio file.
-    if let Some(url) = meta.url.as_deref()
-        && let Some(audio_path) = percent_decode_file_url(url)
-    {
-        let sibling = audio_path.with_extension("lrc");
-        if let Some(content) = read_bounded_utf8(&sibling) {
-            return Some(content);
-        }
-    }
-
-    // 2. Configured `[lyrics].local_dirs`.
-    let safe_title = sanitize_filename_component(&meta.title);
-    if safe_title.is_empty() {
-        return None;
-    }
-    let safe_artist = sanitize_filename_component(&meta.artist);
-
-    for raw_dir in local_dirs {
-        let dir = expand_tilde(raw_dir, home_dir).unwrap_or_else(|_| PathBuf::from(raw_dir));
-        if !dir.is_dir() {
-            continue;
-        }
-        let mut candidates: Vec<PathBuf> = Vec::with_capacity(3);
-        if !safe_artist.is_empty() {
-            candidates.push(dir.join(format!("{safe_artist} - {safe_title}.lrc")));
-            candidates.push(dir.join(&safe_artist).join(format!("{safe_title}.lrc")));
-        }
-        candidates.push(dir.join(format!("{safe_title}.lrc")));
-
-        for candidate in candidates {
-            if let Some(content) = read_bounded_utf8(&candidate) {
+    // 1. Sibling `.lrc` next to the audio file (`file://` URL).
+    let mut audio_stem: Option<String> = None;
+    let mut relative_audio: Option<PathBuf> = None;
+    if let Some(url) = meta.url.as_deref() {
+        if let Some(audio_path) = percent_decode_file_url(url) {
+            let sibling = audio_path.with_extension("lrc");
+            if let Some(content) = read_bounded_utf8(&sibling) {
                 return Some(content);
+            }
+            audio_stem = audio_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(sanitize_filename_component)
+                .filter(|s| !s.is_empty());
+        } else if !url.contains("://") && !url.starts_with('/') {
+            // `mpd-mpris` frequently reports a relative MPD library path (`Artist/Album/Track.flac`).
+            let rel = Path::new(url);
+            let safe_rel = rel
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+            if safe_rel {
+                audio_stem = rel
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(sanitize_filename_component)
+                    .filter(|s| !s.is_empty());
+                relative_audio = Some(rel.with_extension("lrc"));
             }
         }
     }
 
+    // 2. Build search dirs: configured `local_dirs` + `rmpc` lyrics dir (`$XDG_DATA_HOME/rmpc/lyrics`).
+    let mut search_dirs: Vec<PathBuf> = Vec::with_capacity(local_dirs.len() + 2);
+    for raw_dir in local_dirs {
+        let dir = expand_tilde(raw_dir, home_dir).unwrap_or_else(|_| PathBuf::from(raw_dir));
+        if dir.is_dir() && !search_dirs.contains(&dir) {
+            search_dirs.push(dir);
+        }
+    }
+    if let Some(rmpc_dir) = resolve_rmpc_lyrics_dir(home_dir)
+        && rmpc_dir.is_dir()
+        && !search_dirs.contains(&rmpc_dir)
+    {
+        search_dirs.push(rmpc_dir);
+    }
+
+    // 3. Try raw and cleaned (artist, title) pairs plus MPD relative path & stem.
+    let (clean_artist_raw, clean_title_raw) = clean_track_query(&meta.artist, &meta.title);
+    let pairs = [
+        (
+            sanitize_filename_component(&meta.artist),
+            sanitize_filename_component(&meta.title),
+        ),
+        (
+            sanitize_filename_component(&clean_artist_raw),
+            sanitize_filename_component(&clean_title_raw),
+        ),
+    ];
+    let safe_album = sanitize_filename_component(&meta.album);
+
+    for dir in &search_dirs {
+        if let Some(ref rel_lrc) = relative_audio
+            && let Some(content) = read_bounded_utf8(&dir.join(rel_lrc))
+        {
+            return Some(content);
+        }
+        for (safe_artist, safe_title) in &pairs {
+            if safe_title.is_empty() {
+                continue;
+            }
+            let mut candidates: Vec<PathBuf> = Vec::with_capacity(6);
+            if !safe_artist.is_empty() {
+                candidates.push(dir.join(format!("{safe_artist} - {safe_title}.lrc")));
+                candidates.push(dir.join(safe_artist).join(format!("{safe_title}.lrc")));
+                candidates.push(
+                    dir.join(safe_artist)
+                        .join(format!("{safe_artist} - {safe_title}.lrc")),
+                );
+                if !safe_album.is_empty() {
+                    candidates.push(
+                        dir.join(safe_artist)
+                            .join(&safe_album)
+                            .join(format!("{safe_title}.lrc")),
+                    );
+                }
+            }
+            candidates.push(dir.join(format!("{safe_title}.lrc")));
+            for candidate in candidates {
+                if let Some(content) = read_bounded_utf8(&candidate) {
+                    return Some(content);
+                }
+            }
+        }
+        if let Some(ref stem) = audio_stem
+            && let Some(content) = read_bounded_utf8(&dir.join(format!("{stem}.lrc")))
+        {
+            return Some(content);
+        }
+        // Single-level case-insensitive match for `<artist> - <title>.lrc` or `<title>.lrc`.
+        if let Some(content) = find_case_insensitive_lrc(dir, &pairs) {
+            return Some(content);
+        }
+    }
+
+    None
+}
+
+fn resolve_rmpc_lyrics_dir(home_dir: Option<&Path>) -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+        && !xdg.trim().is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("rmpc/lyrics"));
+    }
+    home_dir.map(|h| h.join(".local/share/rmpc/lyrics"))
+}
+
+fn find_case_insensitive_lrc(dir: &Path, pairs: &[(String, String); 2]) -> Option<String> {
+    let mut wanted: Vec<String> = Vec::with_capacity(4);
+    for (artist, title) in pairs {
+        if title.is_empty() {
+            continue;
+        }
+        if !artist.is_empty() {
+            wanted.push(format!("{artist} - {title}.lrc").to_ascii_lowercase());
+        }
+        wanted.push(format!("{title}.lrc").to_ascii_lowercase());
+    }
+    if wanted.is_empty() {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten().take(256) {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let lower = name_str.to_ascii_lowercase();
+        if wanted.iter().any(|w| w == &lower)
+            && let Some(content) = read_bounded_utf8(&entry.path())
+        {
+            return Some(content);
+        }
+    }
     None
 }
 
@@ -315,11 +423,12 @@ pub(super) fn document_to_status(doc: LyricsDocument, source: LyricsSource) -> L
 }
 
 pub(super) fn lrclib_cache_key(meta: &TrackMetadata) -> String {
+    let (artist, title) = clean_track_query(&meta.artist, &meta.title);
     let dur = meta.length_us.unwrap_or(0) / 1_000_000;
     format!(
         "{}|{}|{}|{dur}",
-        meta.artist.trim().to_ascii_lowercase(),
-        meta.title.trim().to_ascii_lowercase(),
+        artist.trim().to_ascii_lowercase(),
+        title.trim().to_ascii_lowercase(),
         meta.album.trim().to_ascii_lowercase()
     )
 }

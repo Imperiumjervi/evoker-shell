@@ -81,6 +81,15 @@ impl WaylandState {
             .draw_if_dirty(&self.compositor, &self.qh, self.palette.bg, stderr)?;
 
         let bars_opacity = self.bars_opacity();
+        let bar_viz_target = (self.config.media.visualizer_enabled
+            && self.config.media.visualizer_in_bar
+            && !self.cava_levels.is_empty()
+            && self
+                .mpris
+                .active_player()
+                .is_some_and(|p| p.status == PlaybackStatus::Playing))
+        .then(|| self.bar_visualizer_target())
+        .flatten();
         for (&(id, kind), entry) in &mut self.surfaces {
             let Some((logical_w, logical_h)) = entry.redraw.take() else {
                 continue;
@@ -222,6 +231,8 @@ impl WaylandState {
                                 .then(|| self.privacy.cam_chip_label())
                                 .flatten(),
                             gaming_active: self.gaming.is_active(),
+                            visualizer: (bar_viz_target == Some(BarKind::Top))
+                                .then_some(self.cava_levels.as_slice()),
                             custom_left: &custom_left,
                             custom_center: &custom_center,
                             custom_right: &custom_right,
@@ -389,6 +400,8 @@ impl WaylandState {
                                     .flatten(),
                                 gaming_active: self.gaming.is_active()
                                     && !self.config.bars.layout.shows_top(),
+                                visualizer: (bar_viz_target == Some(BarKind::Bottom))
+                                    .then_some(self.cava_levels.as_slice()),
                                 custom_left: &custom_left,
                                 custom_center: &custom_center,
                                 custom_right: &custom_right,
