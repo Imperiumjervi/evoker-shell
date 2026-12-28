@@ -485,6 +485,7 @@ fn bottom_bar_renders_all_cross_bar_modules_with_hit_regions() {
     let ws = [WorkspaceView {
         id: 7,
         label: "1".to_owned(),
+        name: None,
         active: true,
         focused: true,
         urgent: false,

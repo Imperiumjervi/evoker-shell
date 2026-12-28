@@ -55,6 +55,7 @@ fn vertical_rail_renders_opaque_and_hit_tests_all_sections() {
         WorkspaceView {
             id: 1,
             label: "1".to_owned(),
+            name: None,
             active: true,
             focused: true,
             urgent: false,
@@ -62,6 +63,7 @@ fn vertical_rail_renders_opaque_and_hit_tests_all_sections() {
         WorkspaceView {
             id: 2,
             label: "2".to_owned(),
+            name: None,
             active: false,
             focused: false,
             urgent: false,

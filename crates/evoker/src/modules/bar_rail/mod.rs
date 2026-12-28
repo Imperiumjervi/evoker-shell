@@ -9,12 +9,13 @@ mod top_stack;
 
 use crate::render::Pixmap;
 use evoker_core::{
-    config::{BarModule, BarZoneConfig},
+    config::{BarAppearanceMode, BarModule, BarZoneConfig, TuiFrameStyle},
     palette::{Palette, Rgb},
     theme::{ComponentState, SemanticColors, Theme, contrast_fg_on},
 };
 
 use crate::modules::bar_top::{TopHitRegion, TopHitTarget, TopLayout, TopView};
+use crate::render::tui_chrome::{TuiRect, draw_tui_frame};
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::wayland::output::ScaleFactor;
 
@@ -37,6 +38,8 @@ pub struct RailOptions {
     pub rail_width_logical: u16,
     pub show_date: bool,
     pub compact: bool,
+    pub appearance_mode: BarAppearanceMode,
+    pub frame_style: TuiFrameStyle,
 }
 
 impl Default for RailOptions {
@@ -51,6 +54,8 @@ impl Default for RailOptions {
             rail_width_logical: 52,
             show_date: true,
             compact: false,
+            appearance_mode: BarAppearanceMode::Edge,
+            frame_style: TuiFrameStyle::Thin,
         }
     }
 }
@@ -510,7 +515,20 @@ pub fn draw(
         } else {
             palette.border
         };
-        stroke_rect_border(pixmap, 0, 0, pw, ph, bw, bcol);
+        if matches!(
+            opts.appearance_mode,
+            BarAppearanceMode::Floating | BarAppearanceMode::Islands
+        ) {
+            draw_tui_frame(
+                pixmap,
+                TuiRect::new(0, 0, pw, ph),
+                opts.frame_style,
+                bw,
+                bcol,
+            );
+        } else {
+            stroke_rect_border(pixmap, 0, 0, pw, ph, bw, bcol);
+        }
     }
 
     let theme = Theme::from_palette(*palette);

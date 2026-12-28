@@ -1,14 +1,19 @@
 //! Shared cell styles, color segment helpers, and right-aligned cell painting for top & bottom bars.
 
 use evoker_core::{
-    config::BarStyle,
+    config::{BarAppearanceMode, BarSeparatorStyle, BarStyle},
     palette::{Palette, Rgb},
     theme::{ComponentState, SemanticColors, Theme, contrast_fg_on},
 };
 
 use crate::modules::bar_common::{AccentEdge, Painter};
+use crate::modules::bar_tui::{
+    self, BarTuiStyle, ZoneSide, dotted_meter_width, draw_dotted_meter, draw_workspace_dot,
+    paint_island_frame, segment_fill_color, workspace_dot_width,
+};
 use crate::modules::tray_popup::draw_icon_mask;
 use crate::render::{fill_rect, stroke_rect_border};
+use crate::sources::niri::WorkspaceView;
 use crate::sources::tray::IconMask;
 
 /// Minimum logical cell widths shared by horizontal bars.
@@ -29,6 +34,8 @@ pub(crate) enum BarCell<'a> {
     Text(String, i32, FlushStyle),
     Segments(Vec<(String, Rgb)>, i32, FlushStyle),
     Icon(&'a IconMask, FlushStyle),
+    WorkspaceDot(&'a WorkspaceView, bool),
+    Meter(String, u8, u8, FlushStyle),
 }
 
 pub(crate) fn parse_battery_percent(raw: &str) -> Option<u8> {
@@ -233,9 +240,13 @@ pub(crate) fn clock_weather_cell(
     }
 }
 
-pub(crate) fn measure_bar_cell(p: &mut Painter<'_>, cell: &BarCell<'_>) -> i32 {
+pub(crate) fn measure_bar_cell(
+    p: &mut Painter<'_>,
+    cell: &BarCell<'_>,
+    sep_style: BarSeparatorStyle,
+) -> i32 {
     match cell {
-        BarCell::Separator => p.separator_width(),
+        BarCell::Separator => p.tui_separator_width(sep_style),
         BarCell::Text(text, min_w, _) => p.measure(text, *min_w),
         BarCell::Segments(segs, min_w, _) => {
             let refs: Vec<(&str, Rgb)> = segs.iter().map(|(s, c)| (s.as_str(), *c)).collect();
@@ -244,24 +255,41 @@ pub(crate) fn measure_bar_cell(p: &mut Painter<'_>, cell: &BarCell<'_>) -> i32 {
         BarCell::Icon(_, _) => p
             .px(TRAY_CELL_W)
             .max(p.px(TRAY_ICON_LOGICAL_PX).saturating_add(4)),
+        BarCell::WorkspaceDot(ws, _) => workspace_dot_width(ws, p.scale()),
+        BarCell::Meter(text, _, cells, _) => {
+            let gauge_w = dotted_meter_width(*cells, p.scale());
+            if text.is_empty() {
+                gauge_w.saturating_add(p.edge_pad_px().saturating_mul(2))
+            } else {
+                p.measure(text, 0)
+                    .saturating_add(p.px(4.0).max(3))
+                    .saturating_add(gauge_w)
+            }
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_bar_cell_item(
     p: &mut Painter<'_>,
     bar_style: BarStyle,
     x: i32,
     cell: &BarCell<'_>,
     palette: &Palette,
+    semantic: SemanticColors,
+    sep_style: BarSeparatorStyle,
+    zone: ZoneSide,
+    segment_idx: usize,
+    segment_fill: Option<Rgb>,
 ) -> i32 {
     match cell {
-        BarCell::Separator => p.separator(x),
+        BarCell::Separator => p.tui_separator(sep_style, zone, x, segment_idx),
         BarCell::Text(text, min_w, style) => p.draw_bar_cell(
             bar_style,
             x,
             *min_w,
             text,
-            style.fill,
+            style.fill.or(segment_fill),
             style.fg,
             style.accent,
             palette.border,
@@ -273,12 +301,102 @@ pub(crate) fn draw_bar_cell_item(
                 x,
                 *min_w,
                 &refs,
-                style.fill,
+                style.fill.or(segment_fill),
                 style.accent,
                 palette.border,
             )
         }
-        BarCell::Icon(mask, style) => draw_tray_icon_cell(p, bar_style, x, mask, *style),
+        BarCell::Icon(mask, style) => {
+            let mut st = *style;
+            st.fill = st.fill.or(segment_fill);
+            draw_tray_icon_cell(p, bar_style, x, mask, st)
+        }
+        BarCell::WorkspaceDot(ws, hovered) => {
+            let w = workspace_dot_width(ws, p.scale());
+            let bar_h = p.pixmap.height();
+            let border = p.border_inset_px();
+            let inner_y = if bar_h > border.saturating_mul(2) {
+                border
+            } else {
+                0
+            };
+            let inner_h = bar_h.saturating_sub(inner_y.saturating_mul(2)).max(1);
+            if let Some(bg) = segment_fill {
+                fill_rect(
+                    p.pixmap,
+                    x,
+                    i32::try_from(inner_y).unwrap_or(0),
+                    u32::try_from(w).unwrap_or(0),
+                    inner_h,
+                    bg,
+                );
+            }
+            draw_workspace_dot(
+                p.pixmap,
+                x,
+                i32::try_from(inner_y).unwrap_or(0),
+                inner_h,
+                w,
+                ws,
+                *hovered,
+                palette,
+                semantic,
+                p.scale(),
+            );
+            w
+        }
+        BarCell::Meter(text, pct, cells, style) => {
+            let total_w = measure_bar_cell(p, cell, sep_style);
+            let gauge_w = dotted_meter_width(*cells, p.scale());
+            let bar_h = p.pixmap.height();
+            let border = p.border_inset_px();
+            let inner_y = if bar_h > border.saturating_mul(2) {
+                border
+            } else {
+                0
+            };
+            let inner_h = bar_h.saturating_sub(inner_y.saturating_mul(2)).max(1);
+            let y_i = i32::try_from(inner_y).unwrap_or(0);
+            if let Some(bg) = style.fill.or(segment_fill) {
+                fill_rect(
+                    p.pixmap,
+                    x,
+                    y_i,
+                    u32::try_from(total_w).unwrap_or(0),
+                    inner_h,
+                    bg,
+                );
+            }
+            if !text.is_empty() {
+                let _ = p.draw_bar_cell(
+                    bar_style,
+                    x,
+                    0,
+                    text,
+                    None,
+                    style.fg,
+                    style.accent,
+                    palette.border,
+                );
+            }
+            let gx = x.saturating_add(
+                total_w
+                    .saturating_sub(gauge_w)
+                    .saturating_sub(p.px(4.0).max(2)),
+            );
+            let _ = draw_dotted_meter(
+                p.pixmap,
+                gx.max(x),
+                y_i,
+                inner_h,
+                *cells,
+                *pct,
+                palette,
+                semantic,
+                p.scale(),
+            );
+            total_w
+        }
     }
 }
 
@@ -370,19 +488,206 @@ pub(crate) fn measure_group_row_widths<T>(
     p: &mut Painter<'_>,
     items: &[(BarCell<'_>, Option<T>)],
     gap: i32,
+    appearance: BarAppearanceMode,
+    sep_style: BarSeparatorStyle,
 ) -> (i32, Vec<i32>) {
-    let mut total = 0i32;
+    let island_pad = p.px(4.0).max(2);
+    let island_gap = gap.max(p.px(6.0).max(4));
     let mut widths = Vec::with_capacity(items.len());
-    for (i, (cell, _)) in items.iter().enumerate() {
+    for (cell, _) in items {
+        widths.push(measure_bar_cell(p, cell, sep_style));
+    }
+    if appearance == BarAppearanceMode::Islands {
+        let mut total = 0i32;
+        let mut groups = 0usize;
+        let mut idx = 0usize;
+        while idx < items.len() {
+            if matches!(items[idx].0, BarCell::Separator) {
+                idx += 1;
+                continue;
+            }
+            let start = idx;
+            let mut gw = island_pad.saturating_mul(2);
+            while idx < items.len() && !matches!(items[idx].0, BarCell::Separator) {
+                if idx > start {
+                    gw = gw.saturating_add(gap);
+                }
+                gw = gw.saturating_add(widths[idx]);
+                idx += 1;
+            }
+            if groups > 0 {
+                total = total.saturating_add(island_gap);
+            }
+            total = total.saturating_add(gw);
+            groups += 1;
+        }
+        return (total, widths);
+    }
+
+    let mut total = 0i32;
+    let is_segments = sep_style == BarSeparatorStyle::Segments;
+    for (i, ((cell, _), &w)) in items.iter().zip(widths.iter()).enumerate() {
         if i > 0
+            && !is_segments
             && !matches!(cell, BarCell::Separator)
             && !matches!(items[i - 1].0, BarCell::Separator)
         {
             total = total.saturating_add(gap);
         }
-        let w = measure_bar_cell(p, cell);
-        widths.push(w);
         total = total.saturating_add(w);
     }
     (total, widths)
+}
+
+/// Paints a zone row (`Left` / `Center` / `Right`), handling `Islands` transparent gaps + frames,
+/// all 6 separators (including `Segments` powerline chevrons), and exact per-item hit regions.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_tui_zone_row<T: Copy, F: FnMut(i32, i32, u32, u32, T)>(
+    p: &mut Painter<'_>,
+    bar_style: BarStyle,
+    tui: BarTuiStyle<'_>,
+    zone: ZoneSide,
+    palette: &Palette,
+    semantic: SemanticColors,
+    start_x: i32,
+    max_x: i32,
+    gap: i32,
+    bar_h: u32,
+    items: &[(BarCell<'_>, Option<T>)],
+    widths: &[i32],
+    mut push_hit: F,
+) -> i32 {
+    if tui.appearance == BarAppearanceMode::Islands {
+        let island_pad = p.px(4.0).max(2);
+        let island_gap = gap.max(p.px(6.0).max(4));
+        let border_px = p.border_inset_px().max(1);
+        let iy = 0i32;
+        let ih = bar_h;
+        let mut x = start_x;
+        let mut idx = 0usize;
+        while idx < items.len() {
+            if matches!(items[idx].0, BarCell::Separator) {
+                idx += 1;
+                continue;
+            }
+            let start = idx;
+            let mut gw = island_pad.saturating_mul(2);
+            while idx < items.len() && !matches!(items[idx].0, BarCell::Separator) {
+                if idx > start {
+                    gw = gw.saturating_add(gap);
+                }
+                gw = gw.saturating_add(widths[idx]);
+                idx += 1;
+            }
+            if x.saturating_add(gw) > max_x {
+                break;
+            }
+            paint_island_frame(
+                p.pixmap,
+                x,
+                iy,
+                u32::try_from(gw).unwrap_or(0),
+                ih,
+                palette,
+                tui.frame_style,
+                p.show_border(),
+                p.accent_border(),
+                border_px,
+            );
+            let mut ix = x.saturating_add(island_pad);
+            for (cell, target) in &items[start..idx] {
+                let drawn_w = draw_bar_cell_item(
+                    p,
+                    bar_style,
+                    ix,
+                    cell,
+                    palette,
+                    semantic,
+                    tui.separator,
+                    zone,
+                    0,
+                    None,
+                );
+                if let Some(target) = *target {
+                    push_hit(ix, iy, u32::try_from(drawn_w).unwrap_or(0), ih, target);
+                }
+                ix = ix.saturating_add(drawn_w).saturating_add(gap);
+            }
+            x = x.saturating_add(gw).saturating_add(island_gap);
+        }
+        return x;
+    }
+
+    let is_segments = tui.separator == BarSeparatorStyle::Segments;
+    let mut x = start_x;
+    let mut group_idx = 0usize;
+    for (i, ((cell, target), &w)) in items.iter().zip(widths.iter()).enumerate() {
+        if matches!(cell, BarCell::Separator)
+            && let Some(&next_w) = widths.get(i + 1)
+            && x.saturating_add(w).saturating_add(next_w) > max_x
+        {
+            break;
+        }
+        if x.saturating_add(w) > max_x {
+            break;
+        }
+        let seg_fill = if is_segments {
+            Some(segment_fill_color(palette, group_idx))
+        } else {
+            None
+        };
+        let drawn_w = draw_bar_cell_item(
+            p,
+            bar_style,
+            x,
+            cell,
+            palette,
+            semantic,
+            tui.separator,
+            zone,
+            group_idx,
+            seg_fill,
+        );
+        if matches!(cell, BarCell::Separator) {
+            group_idx = group_idx.saturating_add(1);
+        }
+        if let Some(target) = *target {
+            push_hit(x, 0, u32::try_from(drawn_w).unwrap_or(0), bar_h, target);
+        }
+        let next_is_sep = items
+            .get(i + 1)
+            .is_some_and(|(c, _)| matches!(c, BarCell::Separator));
+        let pad = if is_segments || matches!(cell, BarCell::Separator) || next_is_sep {
+            0
+        } else {
+            gap
+        };
+        x = x.saturating_add(drawn_w).saturating_add(pad);
+    }
+    x
+}
+
+/// Helper to build a metric/volume/battery cell honoring `show_meters`, `meter_length_ch`, and `show_labels`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_value_or_meter_cell(
+    raw: &str,
+    tui: BarTuiStyle<'_>,
+    style: FlushStyle,
+    segments: Vec<(String, Rgb)>,
+) -> BarCell<'static> {
+    let display = if tui.show_labels {
+        raw.to_owned()
+    } else {
+        bar_tui::compact_unlabeled_text(raw)
+    };
+    if tui.show_meters
+        && let Some(pct) = bar_tui::parse_first_percent(raw)
+    {
+        return BarCell::Meter(display, pct, tui.meter_length_ch, style);
+    }
+    if tui.show_labels {
+        BarCell::Segments(segments, 0, style)
+    } else {
+        BarCell::Text(display, 0, style)
+    }
 }

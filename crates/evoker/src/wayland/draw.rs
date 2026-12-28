@@ -124,6 +124,23 @@ impl WaylandState {
                 )?);
             }
             if let Some(ref mut pixmap) = entry.pixmap {
+                if self.bar_sensor_strips.contains(&(id, kind)) {
+                    crate::modules::bar_tui::clear_transparent(pixmap);
+                    match kind {
+                        BarKind::Top => {
+                            self.bar_top_layouts.remove(&id);
+                        }
+                        BarKind::Bottom => {
+                            self.bar_bottom_layouts.remove(&id);
+                        }
+                    }
+                    entry.canvas.paint_pixmap(wl_surface, pixmap)?;
+                    continue;
+                }
+                let bar_tui_style = crate::modules::bar_tui::BarTuiStyle::from_config(
+                    &self.config.bars,
+                    &self.config.tui,
+                );
                 let out_name = self.tracker.get(id).and_then(|o| o.name.as_deref());
                 match kind {
                     BarKind::Top => {
@@ -143,6 +160,7 @@ impl WaylandState {
                             modules: &self.config.bars.top,
                             zones: Some(&top_zones),
                             style: self.config.bars.style,
+                            tui: bar_tui_style,
                             workspaces: &workspaces,
                             apps: &apps,
                             pinned_apps: &pinned_labels,
@@ -200,6 +218,8 @@ impl WaylandState {
                                     rail_width_logical: self.config.bars.rail_width,
                                     show_date: self.config.bars.show_date,
                                     compact: self.config.bars.rail_compact,
+                                    appearance_mode: self.config.bars.appearance_mode,
+                                    frame_style: self.config.tui.frame_style,
                                 },
                                 &top_view,
                                 &bar_rail::RailExtras {
@@ -264,6 +284,7 @@ impl WaylandState {
                                 modules: &self.config.bars.bottom,
                                 zones: Some(&bottom_zones),
                                 style: self.config.bars.style,
+                                tui: bar_tui_style,
                                 metrics_enabled: self.config.modules.metrics_mode
                                     != MetricsMode::Off,
                                 metrics: self.metrics.label(),

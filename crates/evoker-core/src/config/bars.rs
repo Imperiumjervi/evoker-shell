@@ -225,6 +225,16 @@ pub struct BarStylePreset {
     pub compact_width_pct: u16,
     pub show_date: bool,
     pub rail_compact: bool,
+    pub appearance_mode: super::BarAppearanceMode,
+    pub separator_style: super::BarSeparatorStyle,
+    pub visibility: super::BarVisibilityMode,
+    pub workspace_style: super::BarWorkspaceStyle,
+    pub show_meters: bool,
+    pub meter_length_ch: u8,
+    pub show_labels: bool,
+    pub launcher_label: String,
+    pub vertical_padding_px: u8,
+    pub edge_gap_px: u8,
     pub top: Vec<BarModule>,
     pub bottom: Vec<BarModule>,
     #[serde(default, skip_serializing_if = "super::BarZoneConfig::is_empty")]
@@ -270,6 +280,16 @@ impl BarStylePreset {
             compact_width_pct: BAR_COMPACT_WIDTH_PCT_DEFAULT,
             show_date: true,
             rail_compact: false,
+            appearance_mode: super::BarAppearanceMode::Edge,
+            separator_style: super::BarSeparatorStyle::Line,
+            visibility: super::BarVisibilityMode::Always,
+            workspace_style: super::BarWorkspaceStyle::Numbers,
+            show_meters: false,
+            meter_length_ch: super::BAR_METER_LENGTH_DEFAULT,
+            show_labels: true,
+            launcher_label: super::default_launcher_label(),
+            vertical_padding_px: super::BAR_VERTICAL_PADDING_DEFAULT_PX,
+            edge_gap_px: super::BAR_EDGE_GAP_DEFAULT_PX,
             top: base_top,
             bottom: base_bottom,
             top_zones: super::BarZoneConfig::default(),
@@ -365,6 +385,16 @@ pub struct BarsConfig {
     pub compact_width_pct: u16,
     pub show_date: bool,
     pub rail_compact: bool,
+    pub appearance_mode: super::BarAppearanceMode,
+    pub separator_style: super::BarSeparatorStyle,
+    pub visibility: super::BarVisibilityMode,
+    pub workspace_style: super::BarWorkspaceStyle,
+    pub show_meters: bool,
+    pub meter_length_ch: u8,
+    pub show_labels: bool,
+    pub launcher_label: String,
+    pub vertical_padding_px: u8,
+    pub edge_gap_px: u8,
     pub top: Vec<BarModule>,
     pub bottom: Vec<BarModule>,
     /// Explicit Left / Center / Right module zones for the top bar (migrates from `top` if empty).
@@ -403,6 +433,16 @@ impl BarsConfig {
             compact_width_pct: self.compact_width_pct,
             show_date: self.show_date,
             rail_compact: self.rail_compact,
+            appearance_mode: self.appearance_mode,
+            separator_style: self.separator_style,
+            visibility: self.visibility,
+            workspace_style: self.workspace_style,
+            show_meters: self.show_meters,
+            meter_length_ch: self.meter_length_ch,
+            show_labels: self.show_labels,
+            launcher_label: self.launcher_label.clone(),
+            vertical_padding_px: self.vertical_padding_px,
+            edge_gap_px: self.edge_gap_px,
             top: self.top.clone(),
             bottom: self.bottom.clone(),
             top_zones: self.top_zones.clone(),
@@ -427,6 +467,16 @@ impl BarsConfig {
         self.compact_width_pct = preset.compact_width_pct;
         self.show_date = preset.show_date;
         self.rail_compact = preset.rail_compact;
+        self.appearance_mode = preset.appearance_mode;
+        self.separator_style = preset.separator_style;
+        self.visibility = preset.visibility;
+        self.workspace_style = preset.workspace_style;
+        self.show_meters = preset.show_meters;
+        self.meter_length_ch = preset.meter_length_ch;
+        self.show_labels = preset.show_labels;
+        self.launcher_label = preset.launcher_label;
+        self.vertical_padding_px = preset.vertical_padding_px;
+        self.edge_gap_px = preset.edge_gap_px;
         self.top = preset.top;
         self.bottom = preset.bottom;
         self.top_zones = preset.top_zones;
@@ -543,6 +593,16 @@ impl Default for BarsConfig {
             compact_width_pct: BAR_COMPACT_WIDTH_PCT_DEFAULT,
             show_date: true,
             rail_compact: false,
+            appearance_mode: super::BarAppearanceMode::Edge,
+            separator_style: super::BarSeparatorStyle::Line,
+            visibility: super::BarVisibilityMode::Always,
+            workspace_style: super::BarWorkspaceStyle::Numbers,
+            show_meters: false,
+            meter_length_ch: super::BAR_METER_LENGTH_DEFAULT,
+            show_labels: true,
+            launcher_label: super::default_launcher_label(),
+            vertical_padding_px: super::BAR_VERTICAL_PADDING_DEFAULT_PX,
+            edge_gap_px: super::BAR_EDGE_GAP_DEFAULT_PX,
             top: vec![
                 BarModule::Workspaces,
                 BarModule::Apps,

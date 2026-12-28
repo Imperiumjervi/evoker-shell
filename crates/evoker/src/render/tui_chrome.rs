@@ -3,9 +3,6 @@
 //! Pure software primitives over [`Pixmap`] and [`TextEngine`] supporting the 8 ANSi-inspired
 //! frame styles and 5 title styles configured via `[tui]`.
 
-// Ola 1 introduces the reusable engine ahead of wiring bars, widgets, and settings in later waves.
-#![allow(dead_code)]
-
 use evoker_core::config::{TuiConfig, TuiFrameStyle, TuiTitleAlign, TuiTitleCase, TuiTitleStyle};
 use evoker_core::palette::Rgb;
 
@@ -34,7 +31,8 @@ impl TuiRect {
     }
 }
 
-/// Resolved color tokens for border-embedded TUI titles.
+/// Resolved color tokens for border-embedded TUI titles (wired in Ola 3 widgets/popups).
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TuiTitleColors {
     pub bg: Rgb,
@@ -47,6 +45,7 @@ pub struct TuiTitleColors {
 ///
 /// Strips pre-existing outer `[ ... ]` brackets before formatting so callers never
 /// produce doubled brackets like `[ [ MEDIA ] ]`.
+#[allow(dead_code)]
 #[must_use]
 pub fn format_tui_title(raw: &str, style: TuiTitleStyle, case: TuiTitleCase) -> String {
     let trimmed = raw.trim();
@@ -391,6 +390,7 @@ fn draw_ascii_frame(pixmap: &mut Pixmap, rect: TuiRect, w: u32, color: Rgb) {
 /// Supports all 5 [`TuiTitleStyle`] variants (`inline`, `tab`, `brackets`, `inverted`, `plain`),
 /// alignment (`left`/`center`/`right`), case transforms (`lower`/`upper`/`title`), and
 /// collision-safe secondary status titles (e.g. `[ MULTIMEDIA ]` left + `[ MPD ]` right).
+#[allow(dead_code)]
 pub fn draw_tui_title(
     pixmap: &mut Pixmap,
     text_engine: &mut TextEngine,

@@ -197,6 +197,13 @@ impl Config {
         for preset in self.bars.layout_presets.values() {
             validate_bar_preset_ranges(preset)?;
         }
+        validate_bar_tui_fields(
+            self.bars.meter_length_ch,
+            &self.bars.launcher_label,
+            self.bars.vertical_padding_px,
+            self.bars.edge_gap_px,
+            false,
+        )?;
 
         if !(METRICS_INTERVAL_MIN_MS..=METRICS_INTERVAL_MAX_MS)
             .contains(&self.modules.metrics_interval_ms)
@@ -602,6 +609,13 @@ fn validate_bar_preset_ranges(preset: &BarStylePreset) -> Result<(), ConfigError
             });
         }
     }
+    validate_bar_tui_fields(
+        preset.meter_length_ch,
+        &preset.launcher_label,
+        preset.vertical_padding_px,
+        preset.edge_gap_px,
+        true,
+    )?;
     Ok(())
 }
 

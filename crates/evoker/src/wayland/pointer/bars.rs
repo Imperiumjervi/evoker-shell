@@ -18,6 +18,22 @@ impl WaylandState {
         };
         let (px, py) = logical_to_physical_point(scale, event.position);
 
+        match event.kind {
+            PointerEventKind::Enter { .. } => {
+                self.bar_pointer_hovered.insert((output_id, kind));
+                if self.config.bars.visibility == evoker_core::config::BarVisibilityMode::OnHover {
+                    let _ = self.sync_bar_surfaces();
+                }
+            }
+            PointerEventKind::Leave { .. } => {
+                self.bar_pointer_hovered.remove(&(output_id, kind));
+                if self.config.bars.visibility == evoker_core::config::BarVisibilityMode::OnHover {
+                    let _ = self.sync_bar_surfaces();
+                }
+            }
+            _ => {}
+        }
+
         match kind {
             BarKind::Top => match event.kind {
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {

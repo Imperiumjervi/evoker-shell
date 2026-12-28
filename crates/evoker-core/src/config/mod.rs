@@ -492,6 +492,7 @@ pub struct Config {
 }
 
 mod ai;
+mod bar_tui;
 mod bar_zones;
 mod effects;
 mod paths;
@@ -506,6 +507,7 @@ mod tui;
 mod wallpaper;
 
 pub use self::ai::*;
+pub use self::bar_tui::*;
 pub use self::bar_zones::*;
 pub use self::effects::*;
 pub use self::profiles::*;

@@ -16,6 +16,8 @@ struct Workspace {
     #[serde(default)]
     idx: u32,
     #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
     output: Option<String>,
     #[serde(default)]
     is_urgent: bool,
@@ -117,6 +119,7 @@ struct OverviewOpenedOrClosed {
 pub struct WorkspaceView {
     pub id: u64,
     pub label: String,
+    pub name: Option<String>,
     pub active: bool,
     pub focused: bool,
     pub urgent: bool,
@@ -385,6 +388,7 @@ impl NiriState {
             .map(|w| WorkspaceView {
                 id: w.id,
                 label: w.idx.to_string(),
+                name: w.name.clone(),
                 active: w.is_active,
                 focused: w.is_focused,
                 urgent: w.is_urgent,

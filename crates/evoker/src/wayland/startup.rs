@@ -219,6 +219,8 @@ impl WaylandState {
             live_wp: live_wallpaper::LiveWpState::default(),
             qh: qh.clone(),
             bar_visibility: BarVisibility::new(ctx.config.bars.always_visible),
+            bar_pointer_hovered: std::collections::HashSet::new(),
+            bar_sensor_strips: std::collections::HashSet::new(),
             niri: NiriLink::default(),
             clock: ClockState::default(),
             clock_timer: None,

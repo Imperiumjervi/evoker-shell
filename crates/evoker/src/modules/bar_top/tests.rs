@@ -85,8 +85,9 @@ fn empty_lists_render_opaque_with_border() {
     };
     assert_eq!((pm.width(), pm.height()), (480, 28));
     assert_opaque(&pm);
+    assert_eq!(px(&pm, 0, 0), [pal.bg.r, pal.bg.g, pal.bg.b, 255]);
     assert_eq!(
-        px(&pm, 0, 0),
+        px(&pm, 0, 27),
         [pal.border.r, pal.border.g, pal.border.b, 255]
     );
     assert_eq!(
@@ -101,6 +102,7 @@ fn many_workspaces_and_apps_do_not_panic_or_overflow() {
         .map(|i| WorkspaceView {
             id: u64::try_from(i).unwrap_or(0),
             label: i.to_string(),
+            name: None,
             active: i == 3,
             focused: i == 3,
             urgent: i == 5,
@@ -151,6 +153,7 @@ fn hit_test_resolves_workspaces_apps_and_hover_visual_state() {
         WorkspaceView {
             id: 10,
             label: "1".to_owned(),
+            name: None,
             active: true,
             focused: true,
             urgent: false,
@@ -158,6 +161,7 @@ fn hit_test_resolves_workspaces_apps_and_hover_visual_state() {
         WorkspaceView {
             id: 20,
             label: "2".to_owned(),
+            name: None,
             active: false,
             focused: false,
             urgent: false,
@@ -515,6 +519,7 @@ fn top_bar_renders_arbitrary_user_zones_left_center_right() {
     let workspaces = [WorkspaceView {
         id: 1,
         label: "1".to_owned(),
+        name: None,
         focused: true,
         active: true,
         urgent: false,

@@ -1,6 +1,7 @@
 //! Wayland connection, dynamic per-`wl_output` layer surfaces/pools, and
 //! `wp_fractional_scale_v1` + `wp_viewporter` integration.
 
+mod bar_geometry;
 mod capture;
 pub mod clipboard;
 mod draw;
@@ -399,6 +400,8 @@ pub struct WaylandState {
     live_wp: live_wallpaper::LiveWpState,
     qh: QueueHandle<Self>,
     bar_visibility: BarVisibility,
+    bar_pointer_hovered: std::collections::HashSet<(u64, BarKind)>,
+    bar_sensor_strips: std::collections::HashSet<(u64, BarKind)>,
     niri: NiriLink,
     clock: ClockState,
     clock_timer: Option<RegistrationToken>,

@@ -1,143 +1,9 @@
-//! Bar geometry/creation and event source wiring (niri, clock, D-Bus, audio, metrics).
+//! Bar creation and event source wiring (niri, clock, D-Bus, audio, metrics).
 
+pub(crate) use super::bar_geometry::{
+    bars_geometry_changed, compute_bar_geometry, compute_bar_geometry_for_mode,
+};
 use super::*;
-
-/// Pure layer-shell geometry computed for one `(BarLayout, BarKind)` surface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BarSurfaceGeometry {
-    pub anchor: Anchor,
-    /// Margins `(top, right, bottom, left)`.
-    pub margin: (i32, i32, i32, i32),
-    /// Requested logical `(width, height)` (`0` asks compositor to stretch along anchored axis).
-    pub size: (u32, u32),
-    pub exclusive_zone: i32,
-}
-
-/// Returns `true` when changing from `prev` to `next` requires rebuilding layer-shell bar
-/// surfaces (anchors, dimensions, margins, exclusive zone, visibility, or Custom bar presence).
-#[must_use]
-pub(crate) fn bars_geometry_changed(prev: &BarsConfig, next: &BarsConfig) -> bool {
-    if prev.layout != next.layout
-        || prev.height != next.height
-        || prev.margin_x != next.margin_x
-        || prev.margin_y != next.margin_y
-        || prev.rail_width != next.rail_width
-        || prev.compact_width_pct != next.compact_width_pct
-        || prev.always_visible != next.always_visible
-    {
-        return true;
-    }
-    if next.layout == BarLayout::Custom
-        && (prev.effective_top_zones().is_empty() != next.effective_top_zones().is_empty()
-            || prev.effective_bottom_zones().is_empty() != next.effective_bottom_zones().is_empty())
-    {
-        return true;
-    }
-    false
-}
-
-/// Computes the exact layer-shell geometry for a bar surface given `bars`, `kind`, and output width.
-#[must_use]
-pub(crate) fn compute_bar_geometry(
-    bars: &BarsConfig,
-    kind: BarKind,
-    output_logical_w: Option<u32>,
-) -> BarSurfaceGeometry {
-    let h = u32::from(bars.height);
-    let hi = i32::from(bars.height);
-    let my = i32::from(bars.margin_y);
-    let mx = i32::from(bars.margin_x);
-
-    match (bars.layout, kind) {
-        (BarLayout::Edge, BarKind::Top) => BarSurfaceGeometry {
-            anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
-            margin: (0, 0, 0, 0),
-            size: (0, h),
-            exclusive_zone: hi,
-        },
-        (BarLayout::Edge, BarKind::Bottom) => BarSurfaceGeometry {
-            anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-            margin: (0, 0, 0, 0),
-            size: (0, h),
-            exclusive_zone: hi,
-        },
-        (BarLayout::Floating | BarLayout::TopOnly | BarLayout::Custom, BarKind::Top) => {
-            BarSurfaceGeometry {
-                anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
-                margin: (my, mx, 0, mx),
-                size: (0, h),
-                exclusive_zone: hi.saturating_add(my),
-            }
-        }
-        (BarLayout::Floating | BarLayout::BottomOnly | BarLayout::Custom, BarKind::Bottom) => {
-            BarSurfaceGeometry {
-                anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-                margin: (0, mx, my, mx),
-                size: (0, h),
-                exclusive_zone: hi.saturating_add(my),
-            }
-        }
-        (BarLayout::Compact, BarKind::Top) => {
-            let w = compact_bar_width(output_logical_w, bars.compact_width_pct);
-            BarSurfaceGeometry {
-                anchor: Anchor::TOP,
-                margin: (my, 0, 0, 0),
-                size: (w, h),
-                exclusive_zone: hi.saturating_add(my),
-            }
-        }
-        (BarLayout::Compact, BarKind::Bottom) => {
-            let w = compact_bar_width(output_logical_w, bars.compact_width_pct);
-            BarSurfaceGeometry {
-                anchor: Anchor::BOTTOM,
-                margin: (0, 0, my, 0),
-                size: (w, h),
-                exclusive_zone: hi.saturating_add(my),
-            }
-        }
-        (BarLayout::LeftRail, BarKind::Top) => {
-            let rw = u32::from(bars.rail_width);
-            BarSurfaceGeometry {
-                anchor: Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM,
-                margin: (my, 0, my, mx),
-                size: (rw, 0),
-                exclusive_zone: i32::from(bars.rail_width).saturating_add(mx),
-            }
-        }
-        (BarLayout::RightRail, BarKind::Top) => {
-            let rw = u32::from(bars.rail_width);
-            BarSurfaceGeometry {
-                anchor: Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM,
-                margin: (my, mx, my, 0),
-                size: (rw, 0),
-                exclusive_zone: i32::from(bars.rail_width).saturating_add(mx),
-            }
-        }
-        // Unused pairs (omitted by `layout_shows_bar`, safe fallback if ever queried).
-        (BarLayout::BottomOnly, BarKind::Top) => BarSurfaceGeometry {
-            anchor: Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
-            margin: (my, mx, 0, mx),
-            size: (0, h),
-            exclusive_zone: 0,
-        },
-        (BarLayout::TopOnly | BarLayout::LeftRail | BarLayout::RightRail, BarKind::Bottom) => {
-            BarSurfaceGeometry {
-                anchor: Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-                margin: (0, mx, my, mx),
-                size: (0, h),
-                exclusive_zone: 0,
-            }
-        }
-    }
-}
-
-fn compact_bar_width(output_logical_w: Option<u32>, width_pct: u16) -> u32 {
-    let out_w = output_logical_w.unwrap_or(1920);
-    let max_fit = out_w.saturating_sub(24).max(320);
-    let pct = u32::from(width_pct.clamp(40, 100));
-    let target = (out_w.saturating_mul(pct)) / 100;
-    target.clamp(320.min(max_fit), max_fit)
-}
 
 impl WaylandState {
     #[must_use]
@@ -210,18 +76,104 @@ impl WaylandState {
         }
     }
 
-    /// Creates or destroys per-output bar surfaces to match [`BarVisibility`] and [`BarLayout`]
-    /// (destroying a layer surface releases its exclusive zone).
+    #[must_use]
+    pub(super) fn any_bar_popup_open(&self) -> bool {
+        self.launcher.is_some()
+            || self.calendar_popup.is_some()
+            || self.tray_popup.is_some()
+            || self.power_popup.is_some()
+            || self.quick_panel.is_some()
+            || self.power_menu.is_some()
+            || self.media_popup.is_some()
+            || self.lyrics_popup.is_some()
+            || self.audio_popup.is_some()
+            || self.metrics_popup.is_some()
+    }
+
+    #[must_use]
+    pub(super) fn bar_surface_mode(
+        &self,
+        output_id: u64,
+        kind: BarKind,
+    ) -> crate::modules::bar_tui::BarSurfaceMode {
+        let out_info = self.tracker.get(output_id);
+        let out_name = out_info.and_then(|o| o.name.as_deref());
+        let usable = out_info.and_then(|o| o.logical_size);
+        let occluded = self.niri.state.is_output_occluded(
+            out_name,
+            evoker_core::config::LivePauseMode::AnyWindow,
+            usable,
+        );
+        let hovered = self.bar_pointer_hovered.contains(&(output_id, kind));
+        crate::modules::bar_tui::resolve_bar_surface_mode(
+            self.config.bars.visibility,
+            self.bar_visibility.is_visible(kind),
+            occluded,
+            hovered,
+            self.any_bar_popup_open(),
+        )
+    }
+
+    /// Creates, resizes, or destroys per-output bar surfaces to match dynamic visibility and
+    /// [`BarLayout`] (destroying a layer surface releases its exclusive zone).
     pub(super) fn sync_bar_surfaces(&mut self) -> Result<(), ShmError> {
+        use crate::modules::bar_tui::BarSurfaceMode;
+
         let ids: Vec<u64> = self.wl_outputs.keys().copied().collect();
         for id in ids {
+            let logical_w = self
+                .tracker
+                .get(id)
+                .and_then(|o| o.logical_size.map(|(w, _)| w));
             for kind in BarKind::ALL {
-                let want = self.bar_visibility.is_visible(kind) && self.layout_shows_bar(kind);
+                let mode = if self.layout_shows_bar(kind) {
+                    self.bar_surface_mode(id, kind)
+                } else {
+                    BarSurfaceMode::Hidden
+                };
                 let has = self.surfaces.contains_key(&(id, kind));
-                if want && !has {
-                    self.create_bar_surface(id, kind)?;
-                } else if !want && has {
-                    let _ = self.surfaces.remove(&(id, kind));
+                match (mode, has) {
+                    (BarSurfaceMode::Hidden, true) => {
+                        let _ = self.surfaces.remove(&(id, kind));
+                        self.bar_sensor_strips.remove(&(id, kind));
+                    }
+                    (BarSurfaceMode::Hidden, false) => {
+                        self.bar_sensor_strips.remove(&(id, kind));
+                    }
+                    (want_mode, false) => {
+                        self.create_bar_surface(id, kind, want_mode)?;
+                    }
+                    (want_mode, true) => {
+                        let want_strip = want_mode == BarSurfaceMode::SensorStrip;
+                        let was_strip = self.bar_sensor_strips.contains(&(id, kind));
+                        if want_strip != was_strip {
+                            if want_strip {
+                                self.bar_sensor_strips.insert((id, kind));
+                            } else {
+                                self.bar_sensor_strips.remove(&(id, kind));
+                            }
+                            let geom = compute_bar_geometry_for_mode(
+                                &self.config.bars,
+                                kind,
+                                logical_w,
+                                want_mode,
+                            );
+                            if let Some(entry) = self.surfaces.get_mut(&(id, kind)) {
+                                if let Some(ref layer) = entry.layer {
+                                    layer.set_margin(
+                                        geom.margin.0,
+                                        geom.margin.1,
+                                        geom.margin.2,
+                                        geom.margin.3,
+                                    );
+                                    layer.set_size(geom.size.0, geom.size.1);
+                                    layer.set_exclusive_zone(geom.exclusive_zone);
+                                    layer.commit();
+                                }
+                                entry.redraw.mark_dirty();
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -294,6 +246,8 @@ impl WaylandState {
         // Recreate bar surfaces cleanly so anchor/orientation switches (e.g. horizontal <-> LeftRail
         // or Edge <-> Compact) always get a fresh configure sequence from the compositor.
         self.surfaces.clear();
+        self.bar_sensor_strips.clear();
+        self.bar_pointer_hovered.clear();
         self.bar_top_layouts.clear();
         self.bar_top_hover.clear();
         self.bar_bottom_layouts.clear();
@@ -319,7 +273,12 @@ impl WaylandState {
         }
     }
 
-    pub(super) fn create_bar_surface(&mut self, id: u64, kind: BarKind) -> Result<(), ShmError> {
+    pub(super) fn create_bar_surface(
+        &mut self,
+        id: u64,
+        kind: BarKind,
+        mode: crate::modules::bar_tui::BarSurfaceMode,
+    ) -> Result<(), ShmError> {
         let Some(output) = self.wl_outputs.get(&id).cloned() else {
             return Ok(());
         };
@@ -340,7 +299,12 @@ impl WaylandState {
                 (None, None)
             };
 
-        let geom = compute_bar_geometry(&self.config.bars, kind, logical_w);
+        let geom = compute_bar_geometry_for_mode(&self.config.bars, kind, logical_w, mode);
+        if mode == crate::modules::bar_tui::BarSurfaceMode::SensorStrip {
+            self.bar_sensor_strips.insert((id, kind));
+        } else {
+            self.bar_sensor_strips.remove(&(id, kind));
+        }
         let layer = self.layer_shell.create_layer_surface(
             &qh,
             wl_surface,
@@ -460,6 +424,9 @@ impl WaylandState {
     pub(super) fn on_niri_state_changed(&mut self) {
         let focused = self.niri.state.focused_output().map(str::to_owned);
         let _ = self.tracker.set_niri_focused_by_name(focused.as_deref());
+        if self.config.bars.visibility == evoker_core::config::BarVisibilityMode::EmptyWorkspace {
+            let _ = self.sync_bar_surfaces();
+        }
         self.mark_bars_dirty();
         self.evaluate_live_pause();
     }

@@ -3,18 +3,21 @@
 pub(crate) mod cells;
 
 use evoker_core::{
-    config::{BarModule, BarStyle, BarZoneConfig},
+    config::{
+        BarAppearanceMode, BarModule, BarSeparatorStyle, BarStyle, BarWorkspaceStyle, BarZoneConfig,
+    },
     palette::Palette,
     theme::{ComponentState, SemanticColors, Theme},
 };
 
 use self::cells::{
     APP_MIN_W, BarCell, FlushStyle, TRAY_CELL_W, WORKSPACE_MIN_W, accent_button_style,
-    battery_indicator_color, clock_weather_cell, draw_bar_cell_item, interactive_flush_style,
-    measure_group_row_widths, metrics_segments, push_group, volume_segments, workspace_flush_style,
+    battery_indicator_color, build_value_or_meter_cell, clock_weather_cell,
+    interactive_flush_style, measure_group_row_widths, metrics_segments, paint_tui_zone_row,
+    push_group, volume_segments, workspace_flush_style,
 };
-use super::bar_bottom::{LAUNCHER_LABEL, LAUNCHER_LABEL_CLASSIC};
 use super::bar_common::{AccentEdge, Painter};
+use super::bar_tui::{BarTuiStyle, ZoneSide, resolve_launcher_label, workspace_display_label};
 use crate::sources::audio::VOLUME_UNAVAILABLE_LABEL;
 use crate::sources::niri::{AppView, WorkspaceView};
 use crate::sources::tray::{TRAY_MAX_VISIBLE, TrayItem};
@@ -108,6 +111,7 @@ pub struct TopView<'a> {
     /// Optional explicit Left / Center / Right zone layout; migrates from `modules` when `None`.
     pub zones: Option<&'a BarZoneConfig>,
     pub style: BarStyle,
+    pub tui: BarTuiStyle<'a>,
     pub workspaces: &'a [WorkspaceView],
     pub apps: &'a [AppView],
     /// Short labels for optional `BarModule::PinnedApps` desktop launchers.
@@ -176,10 +180,7 @@ fn build_top_zone_items<'a>(
     for &module in modules {
         match module {
             BarModule::Launcher => {
-                let label = match bar_style {
-                    BarStyle::Modern => LAUNCHER_LABEL,
-                    BarStyle::Classic => LAUNCHER_LABEL_CLASSIC,
-                };
+                let label = resolve_launcher_label(view.tui.launcher_label, view.tui.show_labels);
                 let target = TopHitTarget::Launcher;
                 let style = if view.launcher_open {
                     FlushStyle {
@@ -202,7 +203,7 @@ fn build_top_zone_items<'a>(
                 };
                 push_group(
                     &mut out,
-                    vec![(BarCell::Text(label.to_owned(), 0, style), Some(target))],
+                    vec![(BarCell::Text(label, 0, style), Some(target))],
                     use_separators,
                 );
             }
@@ -212,18 +213,15 @@ fn build_top_zone_items<'a>(
                     .iter()
                     .map(|w| {
                         let target = TopHitTarget::Workspace(w.id);
+                        let hovered = view.hovered == Some(target);
+                        if view.tui.workspace_style == BarWorkspaceStyle::Dots {
+                            return (BarCell::WorkspaceDot(w, hovered), Some(target));
+                        }
                         let style = workspace_flush_style(
-                            palette,
-                            semantic,
-                            w.focused,
-                            w.active,
-                            w.urgent,
-                            view.hovered == Some(target),
+                            palette, semantic, w.focused, w.active, w.urgent, hovered,
                         );
-                        (
-                            BarCell::Text(w.label.clone(), ws_min_w, style),
-                            Some(target),
-                        )
+                        let label = workspace_display_label(w, view.tui.workspace_style).to_owned();
+                        (BarCell::Text(label, ws_min_w, style), Some(target))
                     })
                     .collect();
                 push_group(&mut out, group, use_separators);
@@ -311,11 +309,8 @@ fn build_top_zone_items<'a>(
                         .into_iter()
                         .map(|(s, c)| (s.to_owned(), c))
                         .collect();
-                    push_group(
-                        &mut out,
-                        vec![(BarCell::Segments(segs, 0, style), Some(target))],
-                        use_separators,
-                    );
+                    let cell = build_value_or_meter_cell(text, view.tui, style, segs);
+                    push_group(&mut out, vec![(cell, Some(target))], use_separators);
                 }
             }
             BarModule::Volume if !view.volume.is_empty() => {
@@ -343,11 +338,8 @@ fn build_top_zone_items<'a>(
                         .map(|(s, c)| (s.to_owned(), c))
                         .collect()
                 };
-                push_group(
-                    &mut out,
-                    vec![(BarCell::Segments(segs, 0, style), Some(target))],
-                    use_separators,
-                );
+                let cell = build_value_or_meter_cell(view.volume, view.tui, style, segs);
+                push_group(&mut out, vec![(cell, Some(target))], use_separators);
             }
             BarModule::Clock if !view.clock.is_empty() => {
                 let target = TopHitTarget::Clock;
@@ -371,18 +363,13 @@ fn build_top_zone_items<'a>(
                         accent: None,
                     };
                     let dot_color = battery_indicator_color(text, semantic);
-                    push_group(
-                        &mut out,
-                        vec![(
-                            BarCell::Segments(
-                                vec![("• ".to_owned(), dot_color), (text.to_owned(), style.fg)],
-                                0,
-                                style,
-                            ),
-                            None,
-                        )],
-                        use_separators,
+                    let cell = build_value_or_meter_cell(
+                        text,
+                        view.tui,
+                        style,
+                        vec![("• ".to_owned(), dot_color), (text.to_owned(), style.fg)],
                     );
+                    push_group(&mut out, vec![(cell, None)], use_separators);
                 }
             }
             BarModule::Tray => {
@@ -525,59 +512,18 @@ fn build_top_zone_items<'a>(
     out
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_zone_row(
-    p: &mut Painter<'_>,
-    bar_style: BarStyle,
-    palette: &Palette,
-    start_x: i32,
-    max_x: i32,
-    gap: i32,
-    bar_h: u32,
-    items: &[ZoneItem<'_>],
-    widths: &[i32],
-    layout: &mut TopLayout,
-) -> i32 {
-    let mut x = start_x;
-    for (i, ((cell, target), &w)) in items.iter().zip(widths.iter()).enumerate() {
-        if matches!(cell, BarCell::Separator)
-            && let Some(&next_w) = widths.get(i + 1)
-            && x.saturating_add(w).saturating_add(next_w) > max_x
-        {
-            break;
-        }
-        if x.saturating_add(w) > max_x {
-            break;
-        }
-        let drawn_w = draw_bar_cell_item(p, bar_style, x, cell, palette);
-        if let Some(target) = *target {
-            layout.regions.push(TopHitRegion {
-                x,
-                y: 0,
-                w: u32::try_from(drawn_w).unwrap_or(0),
-                h: bar_h,
-                target,
-            });
-        }
-        let next_is_sep = items
-            .get(i + 1)
-            .is_some_and(|(c, _)| matches!(c, BarCell::Separator));
-        let pad = if matches!(cell, BarCell::Separator) || next_is_sep {
-            0
-        } else {
-            gap
-        };
-        x = x.saturating_add(drawn_w).saturating_add(pad);
-    }
-    x
-}
-
 /// Paints the top bar onto `p.pixmap` directly from its Left / Center / Right zones.
 pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
-    p.paint_frame();
+    p.paint_tui_frame(
+        view.tui.appearance,
+        view.tui.frame_style,
+        AccentEdge::Bottom,
+    );
     let mut layout = TopLayout::default();
     let bar_style = view.style;
-    let use_separators = bar_style == BarStyle::Modern;
+    let use_separators = bar_style == BarStyle::Modern
+        || view.tui.appearance == BarAppearanceMode::Islands
+        || view.tui.separator != BarSeparatorStyle::Line;
     let edge = p.edge_pad_px();
     let gap = p.gap_px();
     let width = p.width();
@@ -628,9 +574,12 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         use_separators,
     );
 
-    let (_, left_widths) = measure_group_row_widths(p, &left, gap);
-    let (center_w, center_widths) = measure_group_row_widths(p, &center, gap);
-    let (right_w, right_widths) = measure_group_row_widths(p, &right, gap);
+    let (_, left_widths) =
+        measure_group_row_widths(p, &left, gap, view.tui.appearance, view.tui.separator);
+    let (center_w, center_widths) =
+        measure_group_row_widths(p, &center, gap, view.tui.appearance, view.tui.separator);
+    let (right_w, right_widths) =
+        measure_group_row_widths(p, &right, gap, view.tui.appearance, view.tui.separator);
 
     let right_x = if right.is_empty() {
         width.saturating_sub(edge)
@@ -654,44 +603,53 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         right_bound
     };
 
-    let _ = paint_zone_row(
+    let _ = paint_tui_zone_row(
         p,
         bar_style,
+        view.tui,
+        ZoneSide::Left,
         &palette,
+        semantic,
         edge,
         left_limit,
         gap,
         bar_h,
         &left,
         &left_widths,
-        &mut layout,
+        |x, y, w, h, target| layout.regions.push(TopHitRegion { x, y, w, h, target }),
     );
     if !center.is_empty() {
-        let _ = paint_zone_row(
+        let _ = paint_tui_zone_row(
             p,
             bar_style,
+            view.tui,
+            ZoneSide::Center,
             &palette,
+            semantic,
             center_x,
             right_bound,
             gap,
             bar_h,
             &center,
             &center_widths,
-            &mut layout,
+            |x, y, w, h, target| layout.regions.push(TopHitRegion { x, y, w, h, target }),
         );
     }
     if !right.is_empty() {
-        let _ = paint_zone_row(
+        let _ = paint_tui_zone_row(
             p,
             bar_style,
+            view.tui,
+            ZoneSide::Right,
             &palette,
+            semantic,
             right_x,
             width,
             gap,
             bar_h,
             &right,
             &right_widths,
-            &mut layout,
+            |x, y, w, h, target| layout.regions.push(TopHitRegion { x, y, w, h, target }),
         );
     }
     layout
