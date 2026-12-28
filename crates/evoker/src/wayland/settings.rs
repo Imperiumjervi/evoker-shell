@@ -86,6 +86,7 @@ impl WaylandState {
             .unwrap_or_else(|| self.config.clone());
         let active_profile = canonical_cfg.general.active_profile.clone();
         let mut state = SettingsState::new(canonical_cfg);
+        state.set_audio_snapshot(self.build_settings_audio_snapshot());
         if let Some(ref paths) = self.paths {
             let slugs = evoker_core::config::list_profile_slugs(&paths.profiles_dir());
             state.set_profiles(slugs, active_profile.as_deref());
@@ -268,6 +269,9 @@ impl WaylandState {
             }
             SettingsOutcome::DeleteSelectedProfile => {
                 self.delete_selected_settings_profile();
+            }
+            SettingsOutcome::AudioAction(act) => {
+                self.apply_settings_audio_action(act);
             }
             SettingsOutcome::RefreshPalette => {
                 let resp = self.handle_palette_refresh();

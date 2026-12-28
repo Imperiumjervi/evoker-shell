@@ -152,6 +152,7 @@ impl WaylandState {
                 self.bar_top_hover.remove(&id);
                 self.bar_bottom_layouts.remove(&id);
                 self.bar_bottom_hover.remove(&id);
+                self.popup_anchors.remove_output(id);
                 self.wl_outputs.remove(&id);
                 self.wallpaper.remove_output(id);
             }

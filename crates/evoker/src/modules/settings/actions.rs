@@ -113,7 +113,9 @@ impl SettingsState {
                 &mut self.draft.greeter,
                 i,
             ),
-            (SettingsTab::System, i) => system_tab::activate_system_row(&mut self.draft.system, i),
+            (SettingsTab::System, i) => {
+                system_tab::activate_system_row(&mut self.draft.system, &mut self.draft.bars, i)
+            }
             (SettingsTab::Profiles, 1) => SettingsOutcome::SaveCurrentProfile,
             (SettingsTab::Profiles, 2) => {
                 self.export_with_wallpaper = !self.export_with_wallpaper;
@@ -312,7 +314,12 @@ impl SettingsState {
                 handled
             }
             (SettingsTab::System, i) => {
-                let handled = system_tab::step_system_row(&mut self.draft.system, i, dir);
+                let handled = system_tab::step_system_row(
+                    &mut self.draft.system,
+                    &mut self.draft.bars,
+                    i,
+                    dir,
+                );
                 if handled {
                     self.banner = None;
                 }

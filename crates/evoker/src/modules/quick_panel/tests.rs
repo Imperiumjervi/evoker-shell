@@ -52,8 +52,8 @@ fn hides_unavailable_sections_cleanly() {
 
     assert!(!state.has_section("WI-FI"));
     assert!(!state.has_section("BLUETOOTH"));
-    // DND, Caffeine, Light/Dark theme, and Night Light toggles are always present.
-    assert_eq!(state.action_count(), 4);
+    // DND, Notification History, Caffeine, Light/Dark theme, and Night Light toggles are always present.
+    assert_eq!(state.action_count(), 5);
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleDnd));
 }
 
@@ -123,6 +123,8 @@ fn keyboard_navigation_and_pointer_hit_testing_and_opaque_render() {
     assert!(state.has_section("BLUETOOTH"));
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleDnd));
 
+    assert!(state.move_down());
+    assert_eq!(state.activate(), Some(QuickActionKind::OpenNotifHistory));
     assert!(state.move_down());
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleCaffeine));
     assert!(state.move_down());

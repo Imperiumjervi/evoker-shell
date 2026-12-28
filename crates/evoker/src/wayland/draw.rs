@@ -196,6 +196,16 @@ impl WaylandState {
                             metrics_open: self.metrics_popup.is_some(),
                             volume: self.audio.label(),
                             audio_open: self.audio_popup.is_some(),
+                            mic_chip: (self.config.bars.show_privacy_indicators
+                                && self.config.bars.show_mic_indicator)
+                                .then(|| self.privacy.mic_chip_label())
+                                .flatten(),
+                            mic_muted: self.privacy.mic_muted,
+                            mic_capturing: self.privacy.mic_capturing,
+                            cam_chip: (self.config.bars.show_privacy_indicators
+                                && self.config.bars.show_cam_indicator)
+                                .then(|| self.privacy.cam_chip_label())
+                                .flatten(),
                             hovered,
                         };
                         let gap = f32::from(self.config.bars.module_gap);
@@ -255,6 +265,15 @@ impl WaylandState {
                             painter.set_border_width(border_width);
                             bar_top::draw(&mut painter, &top_view)
                         };
+                        let output_size = self.tracker.get(id).and_then(|o| o.logical_size);
+                        self.popup_anchors.record_top_layout(
+                            id,
+                            &self.config.bars,
+                            (logical_w, logical_h),
+                            output_size,
+                            render_scale,
+                            &layout,
+                        );
                         self.bar_top_layouts.insert(id, layout);
                     }
                     BarKind::Bottom => {
@@ -324,7 +343,26 @@ impl WaylandState {
                                 caffeine_active: self.caffeine,
                                 quick_panel_open: self.quick_panel.is_some(),
                                 power_open: self.power_menu.is_some(),
+                                mic_chip: (self.config.bars.show_privacy_indicators
+                                    && self.config.bars.show_mic_indicator)
+                                    .then(|| self.privacy.mic_chip_label())
+                                    .flatten(),
+                                mic_muted: self.privacy.mic_muted,
+                                mic_capturing: self.privacy.mic_capturing,
+                                cam_chip: (self.config.bars.show_privacy_indicators
+                                    && self.config.bars.show_cam_indicator)
+                                    .then(|| self.privacy.cam_chip_label())
+                                    .flatten(),
                             },
+                        );
+                        let output_size = self.tracker.get(id).and_then(|o| o.logical_size);
+                        self.popup_anchors.record_bottom_layout(
+                            id,
+                            &self.config.bars,
+                            (logical_w, logical_h),
+                            output_size,
+                            render_scale,
+                            &layout,
                         );
                         self.bar_bottom_layouts.insert(id, layout);
                     }
@@ -354,6 +392,7 @@ impl WaylandState {
         self.draw_metrics_popup_if_dirty()?;
         self.draw_widgets_if_dirty()?;
         self.draw_osd_if_dirty()?;
+        self.draw_notif_history_if_dirty()?;
         self.draw_notifications_if_dirty()?;
         self.draw_greeter_if_dirty()?;
         self.draw_session_lock_if_dirty()?;

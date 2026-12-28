@@ -224,7 +224,7 @@ pub fn draw_launcher(
         palette.surface,
     );
     let footer_hints = match state.tab() {
-        LauncherTab::Apps => "TAB ASCII  ENTER ABRIR  : CMD  ESC CERRAR",
+        LauncherTab::Apps => "TAB ASCII  ENTER ABRIR  = CALC  : CMD  ESC",
         LauncherTab::Ascii => "TAB CLIP  ENTER COPIAR  ESC CERRAR",
         LauncherTab::Clip => "TAB APPS  ENTER COPIAR  ESC CERRAR",
     };
@@ -383,7 +383,7 @@ pub fn draw_launcher(
                             }
                         }
                     }
-                    PrefixAction::Shell(_) | PrefixAction::Web(_) => {
+                    PrefixAction::Shell(_) | PrefixAction::Web(_) | PrefixAction::Calc(_) => {
                         let row_y = list_top;
                         fill_rect(pixmap, search_x, row_y, search_w, row_h, focus_colors.bg);
                         stroke_rect_border(
@@ -406,6 +406,18 @@ pub fn draw_launcher(
                             target: LauncherHitTarget::Item(0),
                         });
                         let (label, fg) = match prefix {
+                            PrefixAction::Calc(expr) => match calc::eval_expression(expr) {
+                                calc::CalcOutcome::Empty => (
+                                    "[ = ] Escribe una expresión (ej. (120 * 3) / 4)".to_owned(),
+                                    palette.muted,
+                                ),
+                                calc::CalcOutcome::Value(val) => {
+                                    (format!("[ = ] {val}   (Enter copiar)"), palette.accent1)
+                                }
+                                calc::CalcOutcome::Error(err) => {
+                                    (format!("[ = ] {err}"), palette.muted)
+                                }
+                            },
                             PrefixAction::Shell("") => {
                                 ("[ $ ] Escribe un comando...".to_owned(), palette.muted)
                             }

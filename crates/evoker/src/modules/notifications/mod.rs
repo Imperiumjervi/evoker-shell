@@ -4,6 +4,13 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+pub mod history;
+pub use history::{
+    NOTIF_HISTORY_RIGHT_MARGIN, NOTIF_HISTORY_TOP_GAP, NOTIF_HISTORY_WIDTH, NotifHistoryHitTarget,
+    NotifHistoryLayout, NotifHistoryPopupState, NotificationHistory, copy_text_with_wl_copy,
+    draw_notif_history_popup,
+};
+
 use crate::render::Pixmap;
 use evoker_core::palette::{Palette, Rgb};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};

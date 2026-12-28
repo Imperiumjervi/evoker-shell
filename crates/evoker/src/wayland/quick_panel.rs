@@ -200,16 +200,21 @@ impl WaylandState {
             bluetooth: &self.bluetooth,
         });
         let requested_size = (QUICK_PANEL_WIDTH, state.logical_height());
+        let placement = self.resolve_popup_placement(
+            output_id,
+            PopupTrigger::QuickPanel,
+            requested_size,
+            QUICK_PANEL_TOP_GAP,
+            PopupFallback::TopRight {
+                top_margin: self.quick_panel_top_margin(),
+                right_margin: QUICK_PANEL_RIGHT_MARGIN,
+            },
+        );
         let surface = self.create_overlay_surface(
             output_id,
             "quick",
-            Anchor::TOP | Anchor::RIGHT,
-            (
-                self.quick_panel_top_margin(),
-                QUICK_PANEL_RIGHT_MARGIN,
-                0,
-                0,
-            ),
+            placement.anchor,
+            placement.margin,
             requested_size,
         )?;
         self.quick_panel = Some(QuickPanelOverlay {
@@ -272,6 +277,9 @@ impl WaylandState {
             QuickActionKind::ToggleDnd => {
                 let next = !self.dnd;
                 self.set_dnd(next, &mut stderr);
+            }
+            QuickActionKind::OpenNotifHistory => {
+                let _ = self.open_notif_history_popup();
             }
             QuickActionKind::ToggleCaffeine => {
                 let next = !self.sync_caffeine_from_disk();

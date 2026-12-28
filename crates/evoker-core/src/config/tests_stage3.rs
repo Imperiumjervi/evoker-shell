@@ -349,6 +349,9 @@ fn save_atomic_round_trip_and_rejects_invalid_without_modifying_file() {
     custom.palette.profile = PaletteProfile::Vivid;
     custom.bars.height = 30;
     custom.bars.always_visible = false;
+    custom.bars.show_privacy_indicators = false;
+    custom.bars.show_mic_indicator = false;
+    custom.bars.show_cam_indicator = true;
     custom.widgets.enabled = vec![super::WidgetKind::Pomodoro, super::WidgetKind::Ping];
     custom.widgets.ping_interval_ms = 7000;
     custom.capture.rec_audio = super::RecAudioMode::System;

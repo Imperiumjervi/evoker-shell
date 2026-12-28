@@ -37,6 +37,7 @@ pub enum BottomHitTarget {
     Cap,
     Rec,
     Volume,
+    Mic,
     Workspace(u64),
     App(u64),
     Clock,
@@ -130,6 +131,12 @@ pub struct BottomView<'a> {
     pub caffeine_active: bool,
     pub quick_panel_open: bool,
     pub power_open: bool,
+    /// Optional microphone privacy chip (`MIC`, `● MIC`, `MIC×`).
+    pub mic_chip: Option<&'a str>,
+    pub mic_muted: bool,
+    pub mic_capturing: bool,
+    /// Optional active camera privacy chip (`● CAM`).
+    pub cam_chip: Option<&'a str>,
 }
 
 pub(super) fn split_media_indicator(text: &str) -> Option<(&str, &str)> {
@@ -292,7 +299,39 @@ fn build_bottom_zone_items<'a>(
                         .collect()
                 };
                 let cell = build_value_or_meter_cell(view.volume, view.tui, style, segs);
-                push_group(&mut out, vec![(cell, Some(target))], use_separators);
+                let mut group = vec![(cell, Some(target))];
+                if let Some(mic_label) = view.mic_chip {
+                    let mic_target = BottomHitTarget::Mic;
+                    let mic_fg = if view.mic_muted {
+                        semantic.danger
+                    } else if view.mic_capturing {
+                        semantic.warn
+                    } else {
+                        palette.fg
+                    };
+                    let mic_style = interactive_flush_style(
+                        palette,
+                        semantic,
+                        false,
+                        view.mic_capturing && !view.mic_muted,
+                        view.hovered == Some(mic_target),
+                        mic_fg,
+                        AccentEdge::Top,
+                    );
+                    group.push((
+                        BarCell::Text(mic_label.to_owned(), 0, mic_style),
+                        Some(mic_target),
+                    ));
+                }
+                if let Some(cam_label) = view.cam_chip {
+                    let cam_style = FlushStyle {
+                        fill: None,
+                        fg: semantic.danger,
+                        accent: Some((AccentEdge::Top, semantic.danger)),
+                    };
+                    group.push((BarCell::Text(cam_label.to_owned(), 0, cam_style), None));
+                }
+                push_group(&mut out, group, use_separators);
             }
             BarModule::Clock if !view.clock.is_empty() => {
                 let target = BottomHitTarget::Clock;

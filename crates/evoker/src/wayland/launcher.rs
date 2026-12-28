@@ -328,6 +328,12 @@ impl WaylandState {
                 let _ = self.clipboard_history.push_text(&text);
                 let _ = self.clipboard.copy_text(&self.qh, seat_id, text, serial);
             }
+            Some(LauncherSelection::CopyCalc(result)) => {
+                let _ = self.clipboard_history.push_text(&result);
+                if !copy_text_with_wl_copy(&result) {
+                    let _ = self.clipboard.copy_text(&self.qh, seat_id, result, serial);
+                }
+            }
             Some(LauncherSelection::ShellCommand(cmd)) => {
                 let argv = ["sh".to_owned(), "-c".to_owned(), cmd];
                 if let Err(err) = spawn_detached(&argv, None) {

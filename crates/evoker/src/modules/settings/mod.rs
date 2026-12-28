@@ -234,8 +234,32 @@ pub enum SettingsOutcome {
     ExportSelectedProfile,
     /// Delete the currently selected saved profile.
     DeleteSelectedProfile,
+    /// Live audio control command emitted from `7: SYSTEM` Audio Control subsection.
+    AudioAction(SettingsAudioAction),
     /// Close the modal.
     Close,
+}
+
+/// Live audio control actions dispatched from `7: SYSTEM`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsAudioAction {
+    AdjustOutput(i8),
+    ToggleOutputMute,
+    CycleOutput(i32),
+    AdjustMic(i8),
+    ToggleMicMute,
+    CycleInput(i32),
+}
+
+/// Read-only live audio snapshot displayed in `7: SYSTEM`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SettingsAudioSnapshot {
+    pub output_percent: Option<u8>,
+    pub output_muted: bool,
+    pub mic_percent: Option<u8>,
+    pub mic_muted: bool,
+    pub output_device: String,
+    pub input_device: String,
 }
 
 /// Pure state machine of `evoker:settings`.
@@ -253,6 +277,7 @@ pub struct SettingsState {
     profile_name: String,
     export_with_wallpaper: bool,
     bars_target: BarTarget,
+    audio: SettingsAudioSnapshot,
     scroll_y: i32,
     max_scroll: i32,
     follow_selected: bool,
@@ -275,6 +300,7 @@ impl SettingsState {
             profile_name: String::new(),
             export_with_wallpaper: false,
             bars_target,
+            audio: SettingsAudioSnapshot::default(),
             scroll_y: 0,
             max_scroll: 0,
             follow_selected: true,
@@ -284,6 +310,19 @@ impl SettingsState {
     #[must_use]
     pub const fn bars_target(&self) -> BarTarget {
         self.bars_target
+    }
+
+    #[must_use]
+    pub fn audio_snapshot(&self) -> &SettingsAudioSnapshot {
+        &self.audio
+    }
+
+    pub fn set_audio_snapshot(&mut self, snap: SettingsAudioSnapshot) -> bool {
+        if self.audio == snap {
+            return false;
+        }
+        self.audio = snap;
+        true
     }
 
     #[must_use]
@@ -483,6 +522,9 @@ impl SettingsState {
         if self.editing_text {
             return SettingsOutcome::None;
         }
+        if let Some(act) = system_tab::step_system_audio_action(self.tab, self.selected, -1) {
+            return SettingsOutcome::AudioAction(act);
+        }
         if self.step_row(self.selected, -1) {
             return SettingsOutcome::Redraw;
         }
@@ -493,6 +535,9 @@ impl SettingsState {
     pub fn press_right(&mut self) -> SettingsOutcome {
         if self.editing_text {
             return SettingsOutcome::None;
+        }
+        if let Some(act) = system_tab::step_system_audio_action(self.tab, self.selected, 1) {
+            return SettingsOutcome::AudioAction(act);
         }
         if self.step_row(self.selected, 1) {
             return SettingsOutcome::Redraw;
@@ -605,6 +650,9 @@ impl SettingsState {
                 }
                 self.selected = idx;
                 self.editing_text = false;
+                if let Some(act) = system_tab::step_system_audio_action(self.tab, idx, -1) {
+                    return SettingsOutcome::AudioAction(act);
+                }
                 if self.step_row(idx, -1) {
                     SettingsOutcome::Redraw
                 } else {
@@ -617,6 +665,9 @@ impl SettingsState {
                 }
                 self.selected = idx;
                 self.editing_text = false;
+                if let Some(act) = system_tab::step_system_audio_action(self.tab, idx, 1) {
+                    return SettingsOutcome::AudioAction(act);
+                }
                 if self.step_row(idx, 1) {
                     SettingsOutcome::Redraw
                 } else {

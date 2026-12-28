@@ -313,6 +313,15 @@ pub(super) struct NotificationsOverlay {
     pub(super) layout: NotificationLayout,
 }
 
+/// Ephemeral `evoker:notif-history` popup; owns its `SlotPool`.
+pub(super) struct NotifHistoryOverlay {
+    pub(super) output_id: u64,
+    pub(super) requested_size: (u32, u32),
+    pub(super) surface: OutputSurface,
+    pub(super) state: NotifHistoryPopupState,
+    pub(super) layout: NotifHistoryLayout,
+}
+
 /// Per-`wl_output` `ext_session_lock_surface_v1` resources; `Drop` destroys in strict protocol order.
 pub(super) struct LockSurfaceEntry {
     pub(super) fractional_scale: Option<WpFractionalScaleV1>,

@@ -99,6 +99,7 @@ pub enum LauncherSelection {
     ShellCommand(String),
     WebSearch(String),
     IpcCommand(IpcRequest),
+    CopyCalc(String),
 }
 
 /// Active prefix command mode when `tab == LauncherTab::Apps`.
@@ -107,6 +108,7 @@ enum PrefixAction<'a> {
     Shell(&'a str),
     Web(&'a str),
     Ipc(&'a str),
+    Calc(&'a str),
 }
 
 /// Builds a DuckDuckGo web search URL with UTF-8 percent-encoding (no extra crates).
@@ -280,7 +282,9 @@ impl LauncherState {
             return None;
         }
         let trimmed = self.query.trim_start();
-        if let Some(rest) = trimmed.strip_prefix('$') {
+        if let Some(rest) = trimmed.strip_prefix('=') {
+            Some(PrefixAction::Calc(rest.trim()))
+        } else if let Some(rest) = trimmed.strip_prefix('$') {
             Some(PrefixAction::Shell(rest.trim()))
         } else if let Some(rest) = trimmed.strip_prefix('?') {
             Some(PrefixAction::Web(rest.trim()))
@@ -296,7 +300,7 @@ impl LauncherState {
     pub fn match_count(&self) -> usize {
         match self.tab {
             LauncherTab::Apps => match self.prefix_action() {
-                Some(PrefixAction::Shell(_) | PrefixAction::Web(_)) => 1,
+                Some(PrefixAction::Shell(_) | PrefixAction::Web(_) | PrefixAction::Calc(_)) => 1,
                 Some(PrefixAction::Ipc(_)) => self.filtered_ipc.len(),
                 None => self.filtered_apps.len(),
             },
@@ -449,6 +453,10 @@ impl LauncherState {
                             .filtered_ipc
                             .get(self.selected)
                             .map(|m| LauncherSelection::IpcCommand(m.request.clone())),
+                        PrefixAction::Calc(expr) => match calc::eval_expression(expr) {
+                            calc::CalcOutcome::Value(val) => Some(LauncherSelection::CopyCalc(val)),
+                            calc::CalcOutcome::Empty | calc::CalcOutcome::Error(_) => None,
+                        },
                         PrefixAction::Shell(_) | PrefixAction::Web(_) => None,
                     };
                 }
@@ -595,6 +603,7 @@ fn filter_clip(entries: &[String], query: &str) -> Vec<usize> {
         .collect()
 }
 
+pub mod calc;
 mod ipc_commands;
 pub use self::ipc_commands::*;
 

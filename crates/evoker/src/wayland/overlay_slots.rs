@@ -6,6 +6,7 @@ use super::*;
 macro_rules! for_each_overlay_ref {
     ($self:expr, |$slot:ident| $body:block) => {
         if let Some(ref $slot) = $self.notifications $body
+        if let Some(ref $slot) = $self.notif_history_popup $body
         if let Some(ref $slot) = $self.osd $body
         if let Some(ref $slot) = $self.power_popup $body
         if let Some(ref $slot) = $self.quick_panel $body
@@ -39,6 +40,7 @@ macro_rules! for_each_overlay_ref {
 macro_rules! for_each_overlay_mut {
     ($self:expr, |$slot:ident| $body:block) => {
         if let Some(ref mut $slot) = $self.notifications $body
+        if let Some(ref mut $slot) = $self.notif_history_popup $body
         if let Some(ref mut $slot) = $self.osd $body
         if let Some(ref mut $slot) = $self.power_popup $body
         if let Some(ref mut $slot) = $self.quick_panel $body
@@ -109,6 +111,14 @@ impl WaylandState {
             .is_some_and(|s| s.surface.matches_wl_surface(wl_surface))
         {
             self.close_notifications_surface();
+            return true;
+        }
+        if self
+            .notif_history_popup
+            .as_ref()
+            .is_some_and(|s| s.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_notif_history_popup();
             return true;
         }
         if self
@@ -318,6 +328,13 @@ impl WaylandState {
         {
             self.close_notifications_surface();
         }
+        if self
+            .notif_history_popup
+            .as_ref()
+            .is_some_and(|s| s.output_id == output_id)
+        {
+            self.close_notif_history_popup();
+        }
         if self.osd.as_ref().is_some_and(|s| s.output_id == output_id) {
             self.close_osd();
         }
@@ -464,6 +481,7 @@ impl WaylandState {
         self.close_themed_apps();
         self.close_system_modals();
         self.close_osd();
+        self.close_notif_history_popup();
         self.close_notifications_surface();
     }
 }

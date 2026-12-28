@@ -114,6 +114,7 @@ pub fn terminal_tool_argv(terminal: &str, tool: &str) -> Option<Vec<String>> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuickActionKind {
     ToggleDnd,
+    OpenNotifHistory,
     ToggleCaffeine,
     ToggleThemeScheme,
     ToggleNightLight,
@@ -354,6 +355,13 @@ fn build_rows(data: &QuickPanelData<'_>) -> Vec<QuickRow> {
         tag: Some(if data.dnd { "ON" } else { "OFF" }.to_owned()),
         active: data.dnd,
         action: QuickActionKind::ToggleDnd,
+    });
+    rows.push(QuickRow::Action {
+        id: "notif_history".to_owned(),
+        label: "Historial de notificaciones".to_owned(),
+        tag: Some("VER".to_owned()),
+        active: false,
+        action: QuickActionKind::OpenNotifHistory,
     });
     rows.push(QuickRow::Action {
         id: "caffeine".to_owned(),

@@ -43,6 +43,8 @@ pub enum TopHitTarget {
     Metrics,
     /// Volume chip opening `evoker:audio` (scroll/middle-click supported).
     Volume,
+    /// Microphone privacy/mute chip (left-click toggles mute, right-click opens `evoker:audio`).
+    Mic,
     /// Compact `PWR` / `BAL` / `PRF` indicator opening `evoker:power-profile`.
     PowerProfile,
     /// Compact `PANEL` button opening `evoker:quick`.
@@ -155,6 +157,12 @@ pub struct TopView<'a> {
     pub volume: &'a str,
     /// `true` while `evoker:audio` is open.
     pub audio_open: bool,
+    /// Optional microphone privacy chip (`MIC`, `● MIC`, `MIC×`).
+    pub mic_chip: Option<&'a str>,
+    pub mic_muted: bool,
+    pub mic_capturing: bool,
+    /// Optional active camera privacy chip (`● CAM`).
+    pub cam_chip: Option<&'a str>,
     pub hovered: Option<TopHitTarget>,
 }
 
@@ -339,7 +347,39 @@ fn build_top_zone_items<'a>(
                         .collect()
                 };
                 let cell = build_value_or_meter_cell(view.volume, view.tui, style, segs);
-                push_group(&mut out, vec![(cell, Some(target))], use_separators);
+                let mut group = vec![(cell, Some(target))];
+                if let Some(mic_label) = view.mic_chip {
+                    let mic_target = TopHitTarget::Mic;
+                    let mic_fg = if view.mic_muted {
+                        semantic.danger
+                    } else if view.mic_capturing {
+                        semantic.warn
+                    } else {
+                        palette.fg
+                    };
+                    let mic_style = interactive_flush_style(
+                        palette,
+                        semantic,
+                        false,
+                        view.mic_capturing && !view.mic_muted,
+                        view.hovered == Some(mic_target),
+                        mic_fg,
+                        AccentEdge::Bottom,
+                    );
+                    group.push((
+                        BarCell::Text(mic_label.to_owned(), 0, mic_style),
+                        Some(mic_target),
+                    ));
+                }
+                if let Some(cam_label) = view.cam_chip {
+                    let cam_style = FlushStyle {
+                        fill: None,
+                        fg: semantic.danger,
+                        accent: Some((AccentEdge::Bottom, semantic.danger)),
+                    };
+                    group.push((BarCell::Text(cam_label.to_owned(), 0, cam_style), None));
+                }
+                push_group(&mut out, group, use_separators);
             }
             BarModule::Clock if !view.clock.is_empty() => {
                 let target = TopHitTarget::Clock;

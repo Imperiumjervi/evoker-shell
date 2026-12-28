@@ -126,6 +126,7 @@ impl WaylandState {
             pinned_apps,
             bar_bottom_layouts: HashMap::new(),
             bar_bottom_hover: HashMap::new(),
+            popup_anchors: PopupAnchorMap::default(),
             wl_outputs: HashMap::new(),
             keyboards: HashMap::new(),
             pointers: HashMap::new(),
@@ -218,6 +219,8 @@ impl WaylandState {
             pending_http: HashMap::new(),
             notifications: None,
             notification_stack: NotificationStack::new(),
+            notif_history: NotificationHistory::default(),
+            notif_history_popup: None,
             notification_timer: None,
             session_lock: None,
             live_wp: live_wallpaper::LiveWpState::default(),
@@ -239,6 +242,9 @@ impl WaylandState {
             session_bus_handle: None,
             audio_token: None,
             audio_handle: None,
+            privacy: PrivacyState::default(),
+            privacy_token: None,
+            privacy_handle: None,
             metrics_timer: None,
             wallpaper: WallpaperController::new(ctx.initial_wallpaper),
             text_engine: ctx.text_engine,
@@ -286,6 +292,7 @@ impl WaylandState {
         self.start_system_bus();
         self.start_session_bus();
         self.start_audio();
+        self.start_privacy();
         self.sync_metrics_timer();
         self.sync_rec_timer();
         self.maybe_lock_on_startup();
@@ -305,6 +312,7 @@ impl WaylandState {
         self.teardown_session_lock(false);
         self.stop_live_wallpaper(false);
         self.close_notifications_surface();
+        self.close_notif_history_popup();
         self.close_osd();
         self.close_tray_popup();
         self.close_power_popup();
@@ -331,6 +339,9 @@ impl WaylandState {
         }
         for (_, ptr) in self.pointers.drain() {
             ptr.release();
+        }
+        if let Some(mut handle) = self.privacy_handle.take() {
+            handle.shutdown();
         }
         self.bar_top_layouts.clear();
         self.bar_top_hover.clear();

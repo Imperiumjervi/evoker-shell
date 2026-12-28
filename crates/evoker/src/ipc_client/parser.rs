@@ -134,6 +134,9 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["notifications", "clear"] => IpcRequest::Notifications {
             action: NotificationsAction::Clear,
         },
+        ["notifications", "history"] => IpcRequest::Notifications {
+            action: NotificationsAction::History,
+        },
         ["power-profile"] | ["power-profile", "toggle"] => IpcRequest::PowerProfile {
             action: PowerProfileAction::Toggle,
             profile: None,

@@ -96,6 +96,7 @@ pub enum PowerProfileKind {
 #[serde(rename_all = "snake_case")]
 pub enum NotificationsAction {
     Clear,
+    History,
 }
 
 /// Action for the `power_profile` IPC command.

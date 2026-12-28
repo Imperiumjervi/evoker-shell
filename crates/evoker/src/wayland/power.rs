@@ -139,16 +139,21 @@ impl WaylandState {
             .active_overlay_output()
             .ok_or_else(|| "no active Wayland output available for power-profile".to_owned())?;
         let requested_size = (POWER_POPUP_WIDTH, POWER_POPUP_HEIGHT);
+        let placement = self.resolve_popup_placement(
+            output_id,
+            PopupTrigger::PowerProfile,
+            requested_size,
+            POWER_POPUP_TOP_GAP,
+            PopupFallback::TopRight {
+                top_margin: self.power_popup_top_margin(),
+                right_margin: POWER_POPUP_RIGHT_MARGIN,
+            },
+        );
         let surface = self.create_overlay_surface(
             output_id,
             "power-profile",
-            Anchor::TOP | Anchor::RIGHT,
-            (
-                self.power_popup_top_margin(),
-                POWER_POPUP_RIGHT_MARGIN,
-                0,
-                0,
-            ),
+            placement.anchor,
+            placement.margin,
             requested_size,
         )?;
         self.power_popup = Some(PowerPopupOverlay {
