@@ -2,6 +2,8 @@
 
 Thank you for your interest in contributing to Evoker Shell. This project prioritizes low resource usage, clean architecture, and stability on Wayland / Niri.
 
+See also [`docs/README.md`](docs/README.md) (architecture and development guides) and [`AGENTS.md`](AGENTS.md) (rules for AI-assisted contributions).
+
 ## Development Setup
 
 ### Runtime and Build Dependencies

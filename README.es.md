@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>Español</strong> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1">Descargar v0.3.1</a> · <a href="config/config.example.toml">Referencia de configuración</a>
+  <a href="README.md">English</a> · <strong>Español</strong> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1">Descargar v0.3.1</a> · <a href="docs/README.md">Documentación</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="config/config.example.toml">Referencia de configuración</a>
 </p>
 
 https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4

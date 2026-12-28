@@ -1,8 +1,7 @@
 # Build artifacts
 target/
 
-# Agent context, memories, specs, and backlog
-AGENTS.md
+# Agent context, memories, specs, and backlog (AGENTS.md is public)
 .agents/
 docs/memory/
 docs/SPEC-*.md
