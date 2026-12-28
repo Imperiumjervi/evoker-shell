@@ -489,6 +489,7 @@ impl Config {
             });
         }
 
+        self.tui.validate()?;
         self.system.validate()?;
         self.ai.validate()?;
 

@@ -486,6 +486,7 @@ pub struct Config {
     pub idle: IdleConfig,
     pub night_light: NightLightConfig,
     pub effects: EffectsConfig,
+    pub tui: TuiConfig,
     pub system: SystemConfig,
     pub ai: AiConfig,
 }
@@ -501,6 +502,7 @@ mod system;
 mod tests;
 #[cfg(test)]
 mod tests_stage3;
+mod tui;
 mod wallpaper;
 
 pub use self::ai::*;
@@ -508,6 +510,7 @@ pub use self::bar_zones::*;
 pub use self::effects::*;
 pub use self::profiles::*;
 pub use self::system::*;
+pub use self::tui::*;
 pub use self::wallpaper::*;
 
 pub use self::paths::{

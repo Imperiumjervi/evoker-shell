@@ -3,6 +3,7 @@
 pub mod canvas;
 pub mod image;
 pub mod text;
+pub mod tui_chrome;
 
 use evoker_core::palette::{Palette, Rgb};
 
