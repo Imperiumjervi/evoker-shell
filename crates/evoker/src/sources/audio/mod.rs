@@ -62,14 +62,18 @@ pub enum AudioEvent {
     /// Updated list of available output sinks.
     Sinks(Vec<AudioSink>),
     /// Updated default microphone volume / mute state.
+    #[cfg_attr(not(feature = "audio"), allow(dead_code))]
     MicVolume(VolumeState),
     /// Updated list of available input sources (non-monitor).
+    #[cfg_attr(not(feature = "audio"), allow(dead_code))]
     Sources(Vec<AudioInput>),
     /// Whether any client stream is actively capturing from a microphone.
+    #[cfg_attr(not(feature = "audio"), allow(dead_code))]
     MicCapturing(bool),
 }
 
 /// Applies a signed percentage delta to `current_percent`, clamping to `[0, max(max_pct, current)]`.
+#[cfg(any(feature = "audio", test))]
 #[must_use]
 pub fn apply_bounded_volume_delta(current_percent: u8, delta_percent: i8, max_pct: u8) -> u8 {
     let ceiling = i16::from(current_percent.max(max_pct));
