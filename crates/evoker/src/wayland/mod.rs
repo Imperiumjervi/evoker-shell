@@ -1,6 +1,7 @@
 //! Wayland connection, dynamic per-`wl_output` layer surfaces/pools, and
 //! `wp_fractional_scale_v1` + `wp_viewporter` integration.
 
+mod bar_geometry;
 mod capture;
 pub mod clipboard;
 mod draw;
@@ -225,15 +226,15 @@ use crate::modules::widgets::{
     CALENDAR_WIDGET_HEIGHT, CLIPBOARD_WIDGET_HEIGHT, CLIPBOARD_WIDGET_MAX_ITEMS, CLOCK_HEIGHT,
     CalendarWidgetHitTarget, CalendarWidgetState, ClipboardWidgetHitTarget, ClipboardWidgetView,
     ClockHitTarget, ClockWidgetView, LYRICS_WIDGET_HEIGHT, LyricsWidgetHitTarget, LyricsWidgetView,
-    NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget, NotesWidgetState, NowPlayingHitTarget,
-    NowPlayingView, PING_HEIGHT, POMODORO_HEIGHT, PingHitTarget, PingWidgetState,
-    PomodoroHitTarget, PomodoroWidgetState, SYSTEM_HEIGHT, SystemHitTarget, SystemWidgetView,
-    WEATHER_HEIGHT, WIDGET_WIDTH, WeatherHitTarget, WeatherWidgetView, WidgetBgEvent, WidgetBounds,
-    WidgetDragState, WidgetLayout, WidgetPosition, WidgetsLayoutStore, clamp_widget_pos_in_bounds,
-    draw_ai_widget, draw_calendar_widget, draw_clipboard_widget, draw_clock_widget,
-    draw_lyrics_widget, draw_notes_widget, draw_now_playing_widget, draw_ping_widget,
-    draw_pomodoro_widget, draw_system_widget, draw_weather_widget, is_widget_header_y,
-    spawn_ping_probe,
+    MATRIX_CLOCK_HEIGHT, MATRIX_CLOCK_WIDTH, NOTES_HEIGHT, NOW_PLAYING_HEIGHT, NotesHitTarget,
+    NotesWidgetState, NowPlayingHitTarget, NowPlayingView, PING_HEIGHT, POMODORO_HEIGHT,
+    PingHitTarget, PingWidgetState, PomodoroHitTarget, PomodoroWidgetState, SYSTEM_HEIGHT,
+    SystemHitTarget, SystemWidgetView, WEATHER_HEIGHT, WIDGET_WIDTH, WeatherHitTarget,
+    WeatherWidgetView, WidgetBgEvent, WidgetBounds, WidgetDragState, WidgetLayout, WidgetPosition,
+    WidgetsLayoutStore, clamp_widget_pos_in_bounds, draw_ai_widget, draw_calendar_widget,
+    draw_clipboard_widget, draw_clock_widget, draw_lyrics_widget, draw_matrix_clock_widget,
+    draw_notes_widget, draw_now_playing_widget, draw_ping_widget, draw_pomodoro_widget,
+    draw_system_widget, draw_weather_widget, is_widget_header_y, spawn_ping_probe,
 };
 use crate::modules::{
     bar_bottom::{self, BottomHitTarget, BottomLayout},
@@ -359,6 +360,8 @@ pub struct WaylandState {
     cover_lru: CoverArtLru,
     clock_widget: Option<WidgetSurface<ClockHitTarget>>,
     clock_hovered: Option<ClockHitTarget>,
+    matrix_clock_widget: Option<WidgetSurface<ClockHitTarget>>,
+    matrix_clock_hovered: Option<ClockHitTarget>,
     system_widget: Option<WidgetSurface<SystemHitTarget>>,
     system_hovered: Option<SystemHitTarget>,
     weather_widget: Option<WidgetSurface<WeatherHitTarget>>,
@@ -402,6 +405,9 @@ pub struct WaylandState {
     live_wp: live_wallpaper::LiveWpState,
     qh: QueueHandle<Self>,
     bar_visibility: BarVisibility,
+    bar_pointer_hovered: std::collections::HashSet<(u64, BarKind)>,
+    bar_hover_leave_timers: HashMap<(u64, BarKind), RegistrationToken>,
+    bar_sensor_strips: std::collections::HashSet<(u64, BarKind)>,
     niri: NiriLink,
     clock: ClockState,
     clock_timer: Option<RegistrationToken>,

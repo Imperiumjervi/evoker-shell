@@ -55,6 +55,7 @@ impl WaylandState {
         let Some(ref mut w) = self.lyrics_widget.surface else {
             return Ok(());
         };
+        let tui = self.config.tui;
         Self::paint_overlay_surface(
             &self.compositor,
             &mut w.surface,
@@ -66,6 +67,7 @@ impl WaylandState {
                     &mut self.text_engine,
                     &self.palette,
                     scale,
+                    &tui,
                     &LyricsWidgetView {
                         track_title,
                         track_artist,

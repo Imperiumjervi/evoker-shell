@@ -66,6 +66,7 @@ pub fn draw_calendar_widget(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     state: &CalendarWidgetState,
 ) -> WidgetLayout<CalendarWidgetHitTarget> {
     let mut layout = WidgetLayout::default();
@@ -80,6 +81,7 @@ pub fn draw_calendar_widget(
         text,
         palette,
         scale,
+        tui,
         evoker_core::i18n::tr(evoker_core::i18n::TextKey::CalendarTitle),
         Some(&badge),
         state.displayed == state.today.ym(),

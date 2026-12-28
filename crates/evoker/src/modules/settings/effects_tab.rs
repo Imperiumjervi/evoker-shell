@@ -7,13 +7,24 @@ use evoker_core::config::{
     EFFECTS_OPACITY_MIN_PCT, EFFECTS_OPACITY_STEP_PCT, EffectsConfig, GREETER_DURATION_MAX_MS,
     GREETER_DURATION_STEP_MS, GREETER_FPS_MAX, GREETER_FPS_MIN, GreeterConfig, LIVE_FPS_MAX,
     LIVE_FPS_MIN, LIVE_FPS_STEP, LIVE_SCALE_PCT_MAX, LIVE_SCALE_PCT_MIN, LIVE_SCALE_PCT_STEP,
-    LiveBackend, LivePauseMode, WallpaperConfig,
+    LiveBackend, LivePauseMode, TUI_PANEL_GAP_CH_MAX, TuiConfig, TuiFrameStyle, TuiTitleAlign,
+    TuiTitleCase, TuiTitleStyle, WallpaperConfig,
 };
 
 use super::*;
 
-/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 5 live wallpaper + 10 greeter).
-pub(super) const EFFECTS_ROW_COUNT: usize = 23;
+/// Row indices for the `[TUI]` chrome section inside `6:EFECTOS`.
+pub(super) const TUI_FRAME_ROW: usize = 13;
+pub(super) const TUI_TITLE_ROW: usize = 14;
+const TUI_ALIGN_ROW: usize = 15;
+const TUI_CASE_ROW: usize = 16;
+const TUI_GAP_ROW: usize = 17;
+
+/// First row index of the `[GREETER]` section inside `6:EFECTOS` (10 rows: `18..=27`).
+const GREETER_ROW_START: usize = 18;
+
+/// Number of interactive rows in `6:EFECTOS` (8 effects + 5 live wallpaper + 5 TUI + 10 greeter).
+pub(super) const EFFECTS_ROW_COUNT: usize = 28;
 
 fn step_u8_by(val: u8, dir: i32, step: u8, min: u8, max: u8) -> u8 {
     if dir > 0 {
@@ -57,6 +68,7 @@ fn live_backend_label(backend: LiveBackend) -> &'static str {
 pub(super) fn activate_effects_row(
     effects: &mut EffectsConfig,
     wallpaper: &mut WallpaperConfig,
+    tui: &mut TuiConfig,
     greeter: &mut GreeterConfig,
     idx: usize,
 ) -> SettingsOutcome {
@@ -85,35 +97,51 @@ pub(super) fn activate_effects_row(
             wallpaper.live_backend = wallpaper.live_backend.next();
             SettingsOutcome::Redraw
         }
-        13 => {
+        TUI_FRAME_ROW => {
+            tui.frame_style = tui_previews::cycle_slice(&TuiFrameStyle::ALL, tui.frame_style, 1);
+            SettingsOutcome::Redraw
+        }
+        TUI_TITLE_ROW => {
+            tui.title_style = tui_previews::cycle_slice(&TuiTitleStyle::ALL, tui.title_style, 1);
+            SettingsOutcome::Redraw
+        }
+        TUI_ALIGN_ROW => {
+            tui.title_align = tui_previews::cycle_slice(&TuiTitleAlign::ALL, tui.title_align, 1);
+            SettingsOutcome::Redraw
+        }
+        TUI_CASE_ROW => {
+            tui.title_case = tui_previews::cycle_slice(&TuiTitleCase::ALL, tui.title_case, 1);
+            SettingsOutcome::Redraw
+        }
+        18 => {
             greeter.enabled = !greeter.enabled;
             SettingsOutcome::Redraw
         }
-        14 => {
+        19 => {
             greeter.style = greeter.style.cycle(1);
             SettingsOutcome::Redraw
         }
-        15 => {
+        20 => {
             greeter.frame_style = greeter.frame_style.cycle(1);
             SettingsOutcome::Redraw
         }
-        16 => {
+        21 => {
             greeter.title_style = greeter.title_style.cycle(1);
             SettingsOutcome::Redraw
         }
-        17 => {
+        22 => {
             greeter.glyph_mode = greeter.glyph_mode.toggle();
             SettingsOutcome::Redraw
         }
-        19 => {
+        24 => {
             greeter.density = greeter.density.cycle(1);
             SettingsOutcome::Redraw
         }
-        21 => {
+        26 => {
             greeter.show_system_info = !greeter.show_system_info;
             SettingsOutcome::Redraw
         }
-        22 => SettingsOutcome::PreviewGreeter,
+        27 => SettingsOutcome::PreviewGreeter,
         _ => SettingsOutcome::None,
     }
 }
@@ -122,6 +150,7 @@ pub(super) fn activate_effects_row(
 pub(super) fn step_effects_row(
     effects: &mut EffectsConfig,
     wallpaper: &mut WallpaperConfig,
+    tui: &mut TuiConfig,
     greeter: &mut GreeterConfig,
     idx: usize,
     dir: i32,
@@ -231,37 +260,59 @@ pub(super) fn step_effects_row(
             };
             (true, true)
         }
-        13 => {
+        TUI_FRAME_ROW => {
+            tui.frame_style = tui_previews::cycle_slice(&TuiFrameStyle::ALL, tui.frame_style, dir);
+            (true, true)
+        }
+        TUI_TITLE_ROW => {
+            tui.title_style = tui_previews::cycle_slice(&TuiTitleStyle::ALL, tui.title_style, dir);
+            (true, true)
+        }
+        TUI_ALIGN_ROW => {
+            tui.title_align = tui_previews::cycle_slice(&TuiTitleAlign::ALL, tui.title_align, dir);
+            (true, true)
+        }
+        TUI_CASE_ROW => {
+            tui.title_case = tui_previews::cycle_slice(&TuiTitleCase::ALL, tui.title_case, dir);
+            (true, true)
+        }
+        TUI_GAP_ROW => {
+            let next = step_u8_by(tui.panel_gap_ch, dir, 1, 0, TUI_PANEL_GAP_CH_MAX);
+            let changed = next != tui.panel_gap_ch;
+            tui.panel_gap_ch = next;
+            (true, changed)
+        }
+        18 => {
             greeter.enabled = !greeter.enabled;
             (true, true)
         }
-        14 => {
+        19 => {
             greeter.style = greeter.style.cycle(dir);
             (true, true)
         }
-        15 => {
+        20 => {
             greeter.frame_style = greeter.frame_style.cycle(dir);
             (true, true)
         }
-        16 => {
+        21 => {
             greeter.title_style = greeter.title_style.cycle(dir);
             (true, true)
         }
-        17 => {
+        22 => {
             greeter.glyph_mode = greeter.glyph_mode.toggle();
             (true, true)
         }
-        18 => {
+        23 => {
             let next = step_u8_by(greeter.fps, dir, 1, GREETER_FPS_MIN, GREETER_FPS_MAX);
             let changed = next != greeter.fps;
             greeter.fps = next;
             (true, changed)
         }
-        19 => {
+        24 => {
             greeter.density = greeter.density.cycle(dir);
             (true, true)
         }
-        20 => {
+        25 => {
             let next = step_u32(
                 greeter.duration_ms,
                 dir,
@@ -273,7 +324,7 @@ pub(super) fn step_effects_row(
             greeter.duration_ms = next;
             (true, changed)
         }
-        21 => {
+        26 => {
             greeter.show_system_info = !greeter.show_system_info;
             (true, true)
         }
@@ -289,6 +340,7 @@ pub(super) fn draw_effects_tab(
     layout: &mut SettingsLayout,
     ctx: DrawCtx,
     palette: &Palette,
+    scale: ScaleFactor,
     draft: &Config,
     sel: usize,
     hov: Option<SettingsHit>,
@@ -510,29 +562,48 @@ pub(super) fn draw_effects_tab(
         .saturating_add(i32::try_from(section_h).unwrap_or(17))
         .saturating_add(gap_i);
 
-    let _ = draw_text_in_band(
+    y = tui_previews::draw_tui_section(
         pixmap,
         text_engine,
-        ctx.content_x,
+        layout,
+        ctx,
+        palette,
+        scale,
+        &draft.tui,
+        sel,
+        hov,
+        y,
+        row_step,
+        section_h,
+        gap_i,
+        TUI_FRAME_ROW,
+    )
+    .saturating_add(gap_i);
+
+    y = draw_section_header(
+        pixmap,
+        text_engine,
+        ctx,
         y,
         section_h,
-        "-- GREETER (TUI) --",
-        palette.accent1,
-    );
-    y = y.saturating_add(i32::try_from(section_h).unwrap_or(17));
+        "GREETER (TUI)",
+        palette,
+    )
+    .saturating_add(gap_i);
 
     let g = &draft.greeter;
+    let r = GREETER_ROW_START;
     draw_key_value_row(
         pixmap,
         text_engine,
         layout,
         ctx,
-        13,
+        r,
         y,
         "Greeter startup",
         on_off(g.enabled),
-        sel == 13,
-        hov == Some(SettingsHit::Row(13)),
+        sel == r,
+        hov == Some(SettingsHit::Row(r)),
         false,
     );
     y = y.saturating_add(row_step);
@@ -542,11 +613,11 @@ pub(super) fn draw_effects_tab(
         text_engine,
         layout,
         ctx,
-        14,
+        r + 1,
         y,
         "Greeter style",
         g.style.label(),
-        sel == 14,
+        sel == r + 1,
         hov,
     );
     y = y.saturating_add(row_step);
@@ -556,11 +627,11 @@ pub(super) fn draw_effects_tab(
         text_engine,
         layout,
         ctx,
-        15,
+        r + 2,
         y,
         "Greeter frame",
         g.frame_style.label(),
-        sel == 15,
+        sel == r + 2,
         hov,
     );
     y = y.saturating_add(row_step);
@@ -570,11 +641,11 @@ pub(super) fn draw_effects_tab(
         text_engine,
         layout,
         ctx,
-        16,
+        r + 3,
         y,
         "Greeter title",
         g.title_style.label(),
-        sel == 16,
+        sel == r + 3,
         hov,
     );
     y = y.saturating_add(row_step);
@@ -584,11 +655,11 @@ pub(super) fn draw_effects_tab(
         text_engine,
         layout,
         ctx,
-        17,
+        r + 4,
         y,
         "Greeter glyphs",
         g.glyph_mode.label(),
-        sel == 17,
+        sel == r + 4,
         hov,
     );
     y = y.saturating_add(row_step);
@@ -599,11 +670,11 @@ pub(super) fn draw_effects_tab(
         text_engine,
         layout,
         ctx,
-        18,
+        r + 5,
         y,
         "Greeter speed",
         &g_fps,
-        sel == 18,
+        sel == r + 5,
         hov,
     );
     y = y.saturating_add(row_step);
@@ -613,11 +684,11 @@ pub(super) fn draw_effects_tab(
         text_engine,
         layout,
         ctx,
-        19,
+        r + 6,
         y,
         "Greeter density",
         g.density.label(),
-        sel == 19,
+        sel == r + 6,
         hov,
     );
     y = y.saturating_add(row_step);
@@ -632,11 +703,11 @@ pub(super) fn draw_effects_tab(
         text_engine,
         layout,
         ctx,
-        20,
+        r + 7,
         y,
         "Greeter duration",
         &g_dur,
-        sel == 20,
+        sel == r + 7,
         hov,
     );
     y = y.saturating_add(row_step);
@@ -646,12 +717,12 @@ pub(super) fn draw_effects_tab(
         text_engine,
         layout,
         ctx,
-        21,
+        r + 8,
         y,
         "Greeter sys info",
         on_off(g.show_system_info),
-        sel == 21,
-        hov == Some(SettingsHit::Row(21)),
+        sel == r + 8,
+        hov == Some(SettingsHit::Row(r + 8)),
         false,
     );
     y = y.saturating_add(row_step);
@@ -661,12 +732,12 @@ pub(super) fn draw_effects_tab(
         text_engine,
         layout,
         ctx,
-        22,
+        r + 9,
         y,
         "Greeter",
         "[PREVIEW GREETER]",
-        sel == 22,
-        hov == Some(SettingsHit::Row(22)),
+        sel == r + 9,
+        hov == Some(SettingsHit::Row(r + 9)),
         false,
     );
     y.saturating_add(row_step)

@@ -32,7 +32,6 @@ impl PremultipliedColorU8 {
         self.0[0]
     }
 
-    #[cfg(test)]
     #[must_use]
     pub const fn alpha(self) -> u8 {
         self.0[3]

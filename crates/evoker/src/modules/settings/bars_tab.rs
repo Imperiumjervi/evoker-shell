@@ -6,14 +6,21 @@ use evoker_core::config::{
     BAR_COMPACT_WIDTH_PCT_MIN, BAR_COMPACT_WIDTH_PCT_STEP, BAR_HEIGHT_MAX, BAR_HEIGHT_MIN,
     BAR_MARGIN_X_MAX, BAR_MARGIN_X_STEP, BAR_MARGIN_Y_MAX, BAR_MARGIN_Y_STEP, BAR_MODULE_GAP_MAX,
     BAR_MODULE_GAP_STEP, BAR_PADDING_X_MAX, BAR_PADDING_X_MIN, BAR_PADDING_X_STEP,
-    BAR_RAIL_WIDTH_MAX, BAR_RAIL_WIDTH_MIN, BAR_RAIL_WIDTH_STEP, BarStyle, BarTarget, BarZone,
-    BarZoneConfig, BarsConfig,
+    BAR_RAIL_WIDTH_MAX, BAR_RAIL_WIDTH_MIN, BAR_RAIL_WIDTH_STEP, BarAppearanceMode, BarStyle,
+    BarTarget, BarZone, BarZoneConfig, BarsConfig,
 };
 
 use super::*;
 
+/// Row indices for the TUI Bar controls inside `2:BARRAS`.
+pub(super) const BARS_APPEARANCE_ROW: usize = 15;
+pub(super) const BARS_SEPARATOR_ROW: usize = 16;
+const BARS_METER_LEN_ROW: usize = 20;
+pub(super) const BARS_LAUNCHER_LABEL_ROW: usize = 22;
+const BARS_EDGE_GAP_ROW: usize = 24;
+
 /// Number of fixed control rows before the bar selector & module zone editor.
-pub(super) const BARS_FIXED_ROWS: usize = 15;
+pub(super) const BARS_FIXED_ROWS: usize = 25;
 /// Row index of the `< Top | Bottom | Rail >` bar selector.
 pub(super) const BARS_TARGET_ROW: usize = BARS_FIXED_ROWS;
 /// First row index of the per-module zone & ordering list.
@@ -104,6 +111,9 @@ pub(super) fn activate_bars_row(
         14 => {
             bars.rail_compact = !bars.rail_compact;
             SettingsOutcome::Redraw
+        }
+        i if (BARS_APPEARANCE_ROW..BARS_FIXED_ROWS).contains(&i) => {
+            bars_tui_section::activate_bar_tui_row(bars, i - BARS_APPEARANCE_ROW)
         }
         BARS_TARGET_ROW => {
             *target = target.cycle(1);
@@ -218,6 +228,9 @@ pub(super) fn step_bars_row(
             bars.border_width = next;
             (true, changed)
         }
+        i if (BARS_APPEARANCE_ROW..BARS_FIXED_ROWS).contains(&i) => {
+            bars_tui_section::step_bar_tui_row(bars, i - BARS_APPEARANCE_ROW, dir)
+        }
         BARS_TARGET_ROW => {
             *target = target.cycle(dir);
             (true, false)
@@ -261,6 +274,8 @@ pub fn is_bars_row_applicable(bars: &BarsConfig, idx: usize) -> bool {
         4 | 5 => bars.layout != BarLayout::Edge,
         8 => bars.layout == BarLayout::Compact,
         9 => bars.show_border,
+        BARS_METER_LEN_ROW => bars.show_meters,
+        BARS_EDGE_GAP_ROW => bars.appearance_mode != BarAppearanceMode::Edge,
         _ => true,
     }
 }
@@ -471,6 +486,7 @@ pub(super) fn draw_bars_tab(
     bars_target: BarTarget,
     sel: usize,
     hov: Option<SettingsHit>,
+    editing_text: bool,
     start_y: i32,
     section_h: u32,
     _gap_i: i32,
@@ -688,6 +704,27 @@ pub(super) fn draw_bars_tab(
         false,
     );
     y = y.saturating_add(row_step).saturating_add(compact_gap);
+
+    y = bars_tui_section::draw_bar_tui_section(
+        pixmap,
+        text_engine,
+        layout,
+        full_ctx,
+        left_ctx,
+        right_ctx,
+        palette,
+        scale,
+        bars,
+        &draft.tui,
+        sel,
+        hov,
+        editing_text,
+        y,
+        row_step,
+        section_h,
+        compact_gap,
+        BARS_APPEARANCE_ROW,
+    );
 
     y = draw_section_header(
         pixmap,

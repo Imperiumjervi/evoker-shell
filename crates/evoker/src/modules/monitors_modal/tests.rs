@@ -69,7 +69,14 @@ fn scale_rotation_and_render_emit_valid_hit_regions() {
     let Ok(mut engine) = TextEngine::load_default(&mut log) else {
         return;
     };
-    let layout = draw_monitors_modal(&mut pix, &mut engine, &state, &palette, scale);
+    let layout = draw_monitors_modal(
+        &mut pix,
+        &mut engine,
+        &state,
+        &palette,
+        scale,
+        &evoker_core::config::TuiConfig::default(),
+    );
     // 2 monitor cards + 5 inspector controls + 3 footer buttons = 10 regions
     assert_eq!(layout.regions.len(), 10);
 }

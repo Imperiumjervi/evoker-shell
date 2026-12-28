@@ -9,6 +9,7 @@ pub(super) struct SurfaceOpacity {
     pub(super) alpha: u8,
     pub(super) preserve_bg: Option<[Rgb; 3]>,
     pub(super) accent_border: Option<Rgb>,
+    pub(super) frame_style: evoker_core::config::TuiFrameStyle,
 }
 
 impl WaylandState {
@@ -29,6 +30,7 @@ impl WaylandState {
             alpha,
             preserve_bg,
             accent_border,
+            frame_style: self.config.tui.frame_style,
         }
     }
 
@@ -124,6 +126,23 @@ impl WaylandState {
                 )?);
             }
             if let Some(ref mut pixmap) = entry.pixmap {
+                if self.bar_sensor_strips.contains(&(id, kind)) {
+                    crate::modules::bar_tui::clear_transparent(pixmap);
+                    match kind {
+                        BarKind::Top => {
+                            self.bar_top_layouts.remove(&id);
+                        }
+                        BarKind::Bottom => {
+                            self.bar_bottom_layouts.remove(&id);
+                        }
+                    }
+                    entry.canvas.paint_pixmap(wl_surface, pixmap)?;
+                    continue;
+                }
+                let bar_tui_style = crate::modules::bar_tui::BarTuiStyle::from_config(
+                    &self.config.bars,
+                    &self.config.tui,
+                );
                 let out_name = self.tracker.get(id).and_then(|o| o.name.as_deref());
                 match kind {
                     BarKind::Top => {
@@ -143,6 +162,7 @@ impl WaylandState {
                             modules: &self.config.bars.top,
                             zones: Some(&top_zones),
                             style: self.config.bars.style,
+                            tui: bar_tui_style,
                             workspaces: &workspaces,
                             apps: &apps,
                             pinned_apps: &pinned_labels,
@@ -200,6 +220,8 @@ impl WaylandState {
                                     rail_width_logical: self.config.bars.rail_width,
                                     show_date: self.config.bars.show_date,
                                     compact: self.config.bars.rail_compact,
+                                    appearance_mode: self.config.bars.appearance_mode,
+                                    frame_style: self.config.tui.frame_style,
                                 },
                                 &top_view,
                                 &bar_rail::RailExtras {
@@ -264,6 +286,7 @@ impl WaylandState {
                                 modules: &self.config.bars.bottom,
                                 zones: Some(&bottom_zones),
                                 style: self.config.bars.style,
+                                tui: bar_tui_style,
                                 metrics_enabled: self.config.modules.metrics_mode
                                     != MetricsMode::Off,
                                 metrics: self.metrics.label(),
@@ -392,12 +415,10 @@ impl WaylandState {
             draw(pixmap, render_scale);
             if let Some(accent) = opacity.accent_border {
                 let bw = render_scale.border_width_px();
-                crate::render::stroke_rect_border(
+                crate::render::tui_chrome::draw_tui_frame(
                     pixmap,
-                    0,
-                    0,
-                    pixmap.width(),
-                    pixmap.height(),
+                    crate::render::tui_chrome::TuiRect::new(0, 0, pixmap.width(), pixmap.height()),
+                    opacity.frame_style,
                     bw,
                     accent,
                 );

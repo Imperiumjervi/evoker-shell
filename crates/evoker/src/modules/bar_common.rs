@@ -2,11 +2,13 @@
 
 use crate::render::Pixmap;
 use evoker_core::{
-    config::BarStyle,
+    config::{BarAppearanceMode, BarSeparatorStyle, BarStyle, TuiFrameStyle},
     ipc::BarTarget,
     palette::{Palette, Rgb},
     theme::{ComponentState, Theme},
 };
+
+use super::bar_tui::{self, ZoneSide};
 
 use crate::render::{
     TextEngine, center_y_in_band, composite_opaque_pixel, fill_rect, stroke_rect_border,
@@ -35,7 +37,7 @@ pub enum AccentEdge {
 }
 
 /// Which bar a surface/draw call refers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BarKind {
     Top,
     Bottom,
@@ -240,22 +242,78 @@ impl<'a> Painter<'a> {
         i32::try_from(self.pixmap.width()).unwrap_or(i32::MAX)
     }
 
-    /// Fills the bar with `palette.bg` and optional crisp outer border.
-    pub fn paint_frame(&mut self) {
-        let (w, h) = (self.pixmap.width(), self.pixmap.height());
-        fill_rect(self.pixmap, 0, 0, w, h, self.palette.bg);
-        if self.show_border {
-            let bw = self
-                .scale
-                .border_width_px()
-                .saturating_mul(u32::from(self.border_width_logical));
-            let color = if self.accent_border {
-                self.palette.accent1
-            } else {
-                self.palette.border
-            };
-            stroke_rect_border(self.pixmap, 0, 0, w, h, bw, color);
-        }
+    #[must_use]
+    pub const fn scale(&self) -> ScaleFactor {
+        self.scale
+    }
+
+    #[must_use]
+    pub const fn show_border(&self) -> bool {
+        self.show_border
+    }
+
+    #[must_use]
+    pub const fn accent_border(&self) -> bool {
+        self.accent_border
+    }
+
+    /// Fills the bar background and frame according to `[bars].appearance_mode` and `[tui].frame_style`.
+    pub fn paint_tui_frame(
+        &mut self,
+        appearance: BarAppearanceMode,
+        frame_style: TuiFrameStyle,
+        inner_edge: AccentEdge,
+    ) {
+        let bw = self
+            .scale
+            .border_width_px()
+            .saturating_mul(u32::from(self.border_width_logical));
+        bar_tui::paint_bar_surface_chrome(
+            self.pixmap,
+            self.palette,
+            appearance,
+            frame_style,
+            inner_edge,
+            self.show_border,
+            self.accent_border,
+            bw,
+        );
+    }
+
+    /// Physical slot width for one of the 6 configured bar separators.
+    #[must_use]
+    pub fn tui_separator_width(&self, style: BarSeparatorStyle) -> i32 {
+        bar_tui::separator_slot_width(style, self.scale, self.pixmap.height())
+    }
+
+    /// Draws one of the 6 configured bar separators and returns its slot width.
+    pub fn tui_separator(
+        &mut self,
+        style: BarSeparatorStyle,
+        zone: ZoneSide,
+        x: i32,
+        segment_idx: usize,
+    ) -> i32 {
+        let bar_h = self.pixmap.height();
+        let border = self.border_inset_px();
+        let inner_y = if bar_h > border.saturating_mul(2) {
+            border
+        } else {
+            0
+        };
+        let inner_h = bar_h.saturating_sub(inner_y.saturating_mul(2)).max(1);
+        bar_tui::draw_bar_separator(
+            self.pixmap,
+            self.text,
+            self.palette,
+            self.scale,
+            style,
+            zone,
+            x,
+            i32::try_from(inner_y).unwrap_or(0),
+            inner_h,
+            segment_idx,
+        )
     }
 
     fn cell_width(&mut self, text: &str, min_w_px: i32) -> (i32, crate::render::text::ShapedLine) {

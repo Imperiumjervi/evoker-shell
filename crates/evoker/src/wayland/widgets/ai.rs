@@ -31,6 +31,7 @@ impl WaylandState {
             model_label: &model_label,
             has_api_key,
         };
+        let tui = self.config.tui;
         Self::paint_overlay_surface(
             &self.compositor,
             &mut w.surface,
@@ -42,6 +43,7 @@ impl WaylandState {
                     &mut self.text_engine,
                     &self.palette,
                     scale,
+                    &tui,
                     state,
                     &meta,
                 );

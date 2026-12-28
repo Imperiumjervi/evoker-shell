@@ -1,5 +1,9 @@
 //! Clean, scrollable, searchable TUI renderer for `evoker:keybinds`.
 
+use evoker_core::config::TuiConfig;
+
+use crate::render::tui_chrome::{TuiRect, TuiTitleColors, paint_tui_panel};
+
 use super::*;
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -43,6 +47,7 @@ pub fn draw_keybinds_modal(
     state: &KeybindsState,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
 ) -> KeybindsLayout {
     let mut layout = KeybindsLayout::default();
     let w = pixmap.width();
@@ -70,56 +75,34 @@ pub fn draw_keybinds_modal(
     let hov = state.hovered();
     let edit = state.edit_target();
 
-    fill_rect(pixmap, 0, 0, w, h, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, w, h, border_w, palette.accent1);
-
-    // Header
-    fill_rect(pixmap, 0, 0, w, header_h, palette.surface);
-    fill_rect(
-        pixmap,
-        0,
-        i32::try_from(header_h.saturating_sub(border_w)).unwrap_or(0),
-        w,
-        border_w,
-        palette.border,
-    );
     let star = if state.has_unsaved_changes() {
         " *"
     } else {
         ""
     };
     let title = format!(
-        "[ {} ({total}){star} ]",
+        "{} ({total}){star}",
         evoker_core::i18n::tr(evoker_core::i18n::TextKey::KeybindsTitle)
     );
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        pad,
-        0,
-        header_h,
-        &title,
-        palette.accent1,
-    );
-
     let hint = evoker_core::i18n::tr_es_en_pt(
         "/:buscar  +:nuevo  Enter:editar  Ctrl+S:guardar",
         "/:search  +:new  Enter:edit  Ctrl+S:save",
         "/:buscar  +:novo  Enter:editar  Ctrl+S:salvar",
     );
-    let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
-    let hint_x = i32::try_from(w)
-        .unwrap_or(720)
-        .saturating_sub(pad)
-        .saturating_sub(hint_w);
-    let _ = draw_text_in_band(
+    let _ = paint_tui_panel(
         pixmap,
         text_engine,
-        hint_x,
-        0,
-        header_h,
-        hint,
-        palette.muted,
+        TuiRect::new(0, 0, w, h),
+        &title,
+        Some(hint),
+        tui,
+        border_w,
+        TuiTitleColors {
+            bg: palette.bg,
+            border: palette.accent1,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.muted,
+        },
     );
 
     let cx = pad;

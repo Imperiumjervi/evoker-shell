@@ -8,6 +8,7 @@ impl SettingsState {
         matches!(
             (self.tab, idx),
             (SettingsTab::General, 0 | 6 | 11)
+                | (SettingsTab::Bars, bars_tab::BARS_LAUNCHER_LABEL_ROW)
                 | (SettingsTab::Capture, 0)
                 | (SettingsTab::Profiles, 0)
         ) || (self.tab == SettingsTab::Widgets
@@ -21,6 +22,9 @@ impl SettingsState {
             (SettingsTab::General, 0) => Some(&mut self.draft.wallpaper.dir),
             (SettingsTab::General, 6) => Some(&mut self.draft.general.font_primary),
             (SettingsTab::General, 11) => Some(&mut self.draft.general.terminal),
+            (SettingsTab::Bars, bars_tab::BARS_LAUNCHER_LABEL_ROW) => {
+                Some(&mut self.draft.bars.launcher_label)
+            }
             (SettingsTab::Widgets, i) if i == wbase + 2 => Some(&mut self.draft.widgets.ping_host),
             (SettingsTab::Widgets, i) if i == wbase + 5 => Some(&mut self.draft.ai.model),
             (SettingsTab::Widgets, i) if i == wbase + 6 => Some(&mut self.draft.ai.api_key),
@@ -105,6 +109,7 @@ impl SettingsState {
             (SettingsTab::Effects, i) => effects_tab::activate_effects_row(
                 &mut self.draft.effects,
                 &mut self.draft.wallpaper,
+                &mut self.draft.tui,
                 &mut self.draft.greeter,
                 i,
             ),
@@ -296,6 +301,7 @@ impl SettingsState {
                 let (handled, changed) = effects_tab::step_effects_row(
                     &mut self.draft.effects,
                     &mut self.draft.wallpaper,
+                    &mut self.draft.tui,
                     &mut self.draft.greeter,
                     i,
                     dir,

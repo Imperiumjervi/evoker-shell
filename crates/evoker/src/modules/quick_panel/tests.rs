@@ -151,7 +151,14 @@ fn keyboard_navigation_and_pointer_hit_testing_and_opaque_render() {
     let h = state.logical_height();
     let mut pixmap =
         new_opaque_pixmap(QUICK_PANEL_WIDTH, h, palette.bg).expect("test pixmap allocation");
-    let layout = draw_quick_panel(&mut pixmap, &mut text, &state, &palette, scale);
+    let layout = draw_quick_panel(
+        &mut pixmap,
+        &mut text,
+        &state,
+        &palette,
+        scale,
+        &evoker_core::config::TuiConfig::default(),
+    );
     assert_opaque(&pixmap);
     assert_eq!(layout.regions.len(), state.action_count());
 

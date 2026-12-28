@@ -168,6 +168,10 @@ pub fn pixmap_to_wl_shm_bgra_alpha(
     match preserve_bg {
         None => {
             for (src, dst) in pixels.iter().zip(dst_pixels.iter_mut()) {
+                if src.alpha() == 0 {
+                    *dst = [0, 0, 0, 0];
+                    continue;
+                }
                 let b = premultiply_channel(src.blue(), alpha);
                 let g = premultiply_channel(src.green(), alpha);
                 let r = premultiply_channel(src.red(), alpha);
@@ -178,6 +182,10 @@ pub fn pixmap_to_wl_shm_bgra_alpha(
             let base = u16::from(alpha);
             let span = 255u16.saturating_sub(base);
             for (src, dst) in pixels.iter().zip(dst_pixels.iter_mut()) {
+                if src.alpha() == 0 {
+                    *dst = [0, 0, 0, 0];
+                    continue;
+                }
                 let (sr, sg, sb) = (src.red(), src.green(), src.blue());
                 let mut delta = u8::MAX;
                 for tone in bg_tones {

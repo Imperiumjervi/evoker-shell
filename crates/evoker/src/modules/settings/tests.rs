@@ -107,8 +107,10 @@ fn toggles_preserve_deterministic_order() {
     assert_eq!(st.press_activate(), SettingsOutcome::Redraw);
     assert!(st.draft().bars.rail_compact);
 
-    // Row 15: Bar target selector (Top -> Bottom -> Rail -> Top).
-    st.move_down();
+    // Skip the 10 TUI Bar rows (15..=24) to reach Row 25: Bar target selector (Top -> Bottom -> Rail -> Top).
+    for _ in 0..11 {
+        st.move_down();
+    }
     assert_eq!(st.bars_target(), BarTarget::Top);
     assert_eq!(st.press_right(), SettingsOutcome::Redraw);
     assert_eq!(st.bars_target(), BarTarget::Bottom);
@@ -575,8 +577,8 @@ fn effects_bottom_padding_bars_dimmed_values_and_system_xkb_polish() {
     let scale = ScaleFactor::default();
     let bg_px = palette.bg;
 
-    // 1) `6: EFFECTS` (including the 10-row Greeter section) stays compact for 1366×768 and scrolls
-    //    cleanly to the final `[PREVIEW GREETER]` row without clipping or bleeding into the footer.
+    // 1) `6: EFFECTS` (with TUI chrome + Greeter sections) stays compact for 1366×768 and scrolls
+    //    cleanly to `[PREVIEW GREETER]` with zero pixels leaking into the footer.
     let mut st = SettingsState::new(Config::default());
     let _ = st.select_tab(SettingsTab::Effects);
     let eff_h = SettingsTab::Effects.preferred_height();
@@ -586,7 +588,7 @@ fn effects_bottom_padding_bars_dimmed_values_and_system_xkb_polish() {
     assert_eq!(layout.scroll_y, 0);
     assert!(
         layout.max_scroll > 0,
-        "6: EFFECTS with Greeter section should scroll inside its compact viewport"
+        "6: EFFECTS with TUI chrome + Greeter sections should scroll cleanly"
     );
     let last_eff_idx = SettingsTab::Effects.row_count() - 1;
     for _ in 0..last_eff_idx {
@@ -601,10 +603,10 @@ fn effects_bottom_padding_bars_dimmed_values_and_system_xkb_polish() {
     assert!(last_row.y >= scrolled.viewport_top);
     assert!(last_row.y + last_row.h as i32 <= scrolled.viewport_bottom);
     let right_x0 = (viewport::SIDEBAR_W as usize) + 8;
-    let right_x1 = (SETTINGS_WIDTH as usize) - 4;
+    let right_x1 = (SETTINGS_WIDTH as usize) - 12;
     let eff_stride = pixmap.width() as usize;
     let eff_pixels = pixmap.pixels();
-    for py in (scrolled.viewport_bottom - 3)..scrolled.viewport_bottom {
+    for py in (scrolled.viewport_bottom - 5)..scrolled.viewport_bottom {
         for px in right_x0..right_x1 {
             let p = eff_pixels[(py as usize) * eff_stride + px];
             assert_eq!(
@@ -666,7 +668,10 @@ fn effects_bottom_padding_bars_dimmed_values_and_system_xkb_polish() {
         "Style column ({}) must fit `< modern (borderless) >` without truncation",
         style_row.w
     );
-    let ws_row = bars_layout
+    bars_st.sync_scroll_from_layout(bars_layout.scroll_y, bars_layout.max_scroll);
+    let _ = bars_st.scroll_by(bars_layout.max_scroll);
+    let bars_scrolled = draw_settings(&mut bars_pm, &mut text, &bars_st, &palette, scale);
+    let ws_row = bars_scrolled
         .regions
         .iter()
         .find(|r| r.target == SettingsHit::Row(bars_tab::BARS_MODULE_ROW_START))

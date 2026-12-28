@@ -14,13 +14,13 @@ use std::thread;
 use crate::render::Pixmap;
 use calloop::channel::Sender;
 use evoker_core::{
-    config::{WidgetKind, WidgetsConfig},
+    config::{TuiConfig, WidgetKind, WidgetsConfig},
     palette::{Palette, Rgb},
     theme::{ComponentState, Theme},
 };
 use serde::{Deserialize, Serialize};
 
-use crate::modules::bar_common::Painter;
+use crate::render::tui_chrome::{TuiRect, TuiTitleColors, paint_tui_panel};
 use crate::render::{TextEngine, draw_text_in_band, fill_rect, stroke_rect_border};
 use crate::sources::mpris::PlaybackStatus;
 use crate::wayland::output::ScaleFactor;
@@ -37,6 +37,10 @@ pub const PING_HEIGHT: u32 = 140;
 pub const NOW_PLAYING_HEIGHT: u32 = 156;
 /// Logical height of `evoker:widget-clock`.
 pub const CLOCK_HEIGHT: u32 = 96;
+/// Logical width of `evoker:widget-matrix-clock` (fits cleanly on 1366×768).
+pub const MATRIX_CLOCK_WIDTH: u32 = 300;
+/// Logical height of `evoker:widget-matrix-clock`.
+pub const MATRIX_CLOCK_HEIGHT: u32 = 136;
 /// Logical height of `evoker:widget-system`.
 pub const SYSTEM_HEIGHT: u32 = 128;
 /// Logical height of `evoker:widget-weather`.

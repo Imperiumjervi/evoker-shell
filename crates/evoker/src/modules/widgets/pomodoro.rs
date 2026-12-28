@@ -177,6 +177,7 @@ pub fn draw_pomodoro_widget(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     state: &PomodoroWidgetState,
 ) -> WidgetLayout<PomodoroHitTarget> {
     let mut layout = WidgetLayout::default();
@@ -186,6 +187,7 @@ pub fn draw_pomodoro_widget(
         text,
         palette,
         scale,
+        tui,
         "[ POMODORO ]",
         Some(if state.running { "ACTIVO" } else { "PAUSA" }),
         accent_frame,

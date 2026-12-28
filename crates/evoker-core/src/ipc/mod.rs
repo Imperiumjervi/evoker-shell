@@ -224,6 +224,8 @@ pub enum WidgetTarget {
     Clipboard,
     Ai,
     Lyrics,
+    #[serde(rename = "matrix_clock")]
+    MatrixClock,
     All,
 }
 

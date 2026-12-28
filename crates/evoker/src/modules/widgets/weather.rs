@@ -34,6 +34,7 @@ pub fn draw_weather_widget(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     view: &WeatherWidgetView,
 ) -> WidgetLayout<WeatherHitTarget> {
     let mut layout = WidgetLayout::default();
@@ -43,6 +44,7 @@ pub fn draw_weather_widget(
         text,
         palette,
         scale,
+        tui,
         evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetWeatherTitle),
         badge,
         !view.is_error && view.can_refresh,

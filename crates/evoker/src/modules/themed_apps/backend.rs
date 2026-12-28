@@ -11,6 +11,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use evoker_core::config::TuiFrameStyle;
 use evoker_core::palette::{Palette, Rgb};
 use serde_json::Value;
 
@@ -21,11 +22,11 @@ use super::desktop::{
     signal_proc, suspend_btop, suspend_desktop_apps, suspend_gtk, suspend_terminals,
     write_isolated_terminal_themes,
 };
-use super::fastfetch::render_fastfetch_for_paths;
+use super::fastfetch::{render_fastfetch_for_paths, render_fastfetch_for_paths_with_tui};
 use super::generators::{render_btop_theme, render_lazygit_config, render_yazi_theme};
 use super::obsidian::{set_obsidian_enabled, sync_obsidian_palette};
 use super::paths::read_fastfetch_overrides;
-use super::rmpc::{set_rmpc_enabled, sync_rmpc_files};
+use super::rmpc::{set_rmpc_enabled, sync_rmpc_files, sync_rmpc_files_with_tui};
 
 pub use super::paths::{
     FastfetchLogoMode, THEMED_APPS_TOTAL, ThemedAppKind, ThemedAppsPaths, ThemedAppsSnapshot,
@@ -358,15 +359,25 @@ pub fn load_cached_palette(paths: &ThemedAppsPaths) -> Palette {
 
 /// Refreshes isolated CLI/TUI theme files and all currently active opt-in apps at `paths`.
 pub fn sync_active_optin_apps_at(paths: &ThemedAppsPaths, palette: &Palette) {
+    sync_active_optin_apps_at_with_tui(paths, palette, None);
+}
+
+/// Refreshes isolated CLI/TUI theme files and all currently active opt-in apps at `paths`,
+/// subtly adapting `rmpc` borders and generated `fastfetch` separators to `frame_style`.
+pub fn sync_active_optin_apps_at_with_tui(
+    paths: &ThemedAppsPaths,
+    palette: &Palette,
+    frame_style: Option<TuiFrameStyle>,
+) {
     let _ = write_isolated_terminal_themes(paths, palette);
     let snap = ThemedAppsSnapshot::detect_at(paths);
     if snap.fastfetch_enabled {
         let overrides = read_fastfetch_overrides(paths);
-        let cfg = render_fastfetch_for_paths(paths, palette, &overrides);
+        let cfg = render_fastfetch_for_paths_with_tui(paths, palette, &overrides, frame_style);
         let _ = write_atomic(&paths.fastfetch_conf(), cfg.as_bytes(), false);
     }
     if snap.rmpc_enabled {
-        let _ = sync_rmpc_files(paths, palette);
+        let _ = sync_rmpc_files_with_tui(paths, palette, frame_style);
     }
     if snap.lazygit_enabled {
         let _ = write_atomic(
@@ -408,12 +419,12 @@ pub fn sync_active_optin_apps_at(paths: &ThemedAppsPaths, palette: &Palette) {
     }
 }
 
-/// Refreshes every currently active opt-in app whenever Evoker's palette changes.
-pub fn sync_active_optin_apps(palette: &Palette) {
+/// Refreshes every currently active opt-in app with Evoker's active `[tui].frame_style`.
+pub fn sync_active_optin_apps_with_tui(palette: &Palette, frame_style: TuiFrameStyle) {
     let Some(p) = ThemedAppsPaths::detect() else {
         return;
     };
-    sync_active_optin_apps_at(&p, palette);
+    sync_active_optin_apps_at_with_tui(&p, palette, Some(frame_style));
 }
 
 /// Activates the Evoker session flag and re-applies all opt-in apps enabled by the user.

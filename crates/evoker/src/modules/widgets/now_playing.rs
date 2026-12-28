@@ -61,6 +61,8 @@ impl WidgetLayout<NowPlayingHitTarget> {
 /// Lightweight view model fed from `MprisState::active_player()` into `draw_now_playing_widget`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NowPlayingView {
+    /// Active MPRIS player name (e.g. `"MPD"`, `"Spotify"`) shown as secondary border title.
+    pub player_name: String,
     pub title: String,
     pub artist: String,
     pub album: String,
@@ -80,6 +82,7 @@ pub struct NowPlayingView {
 impl Default for NowPlayingView {
     fn default() -> Self {
         Self {
+            player_name: String::new(),
             title: String::new(),
             artist: String::new(),
             album: String::new(),
@@ -103,10 +106,11 @@ pub fn draw_now_playing_widget(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     view: &NowPlayingView,
 ) -> WidgetLayout<NowPlayingHitTarget> {
     let mut layout = WidgetLayout::default();
-    let badge = if !view.has_player {
+    let status_badge = if !view.has_player {
         tr(TextKey::MediaNoPlayer)
     } else {
         match view.status {
@@ -115,30 +119,24 @@ pub fn draw_now_playing_widget(
             PlaybackStatus::Stopped => tr(TextKey::MediaStopped),
         }
     };
+    let secondary_title = if view.has_player && !view.player_name.trim().is_empty() {
+        truncate_chars(view.player_name.trim(), 14)
+    } else {
+        status_badge.to_owned()
+    };
     let is_playing = view.has_player && view.status == PlaybackStatus::Playing;
     let (inner_x, inner_w, mut y, border_px) = paint_widget_chrome(
         pixmap,
         text,
         palette,
         scale,
+        tui,
         tr(TextKey::WidgetMusicTitle),
-        Some(badge),
+        Some(secondary_title.as_str()),
         is_playing,
     );
 
     let border_i32 = i32::try_from(border_px).unwrap_or(1);
-    if is_playing {
-        let accent_h = u32::try_from(scale.snap_px(2.0).max(2)).unwrap_or(2);
-        fill_rect(
-            pixmap,
-            border_i32,
-            border_i32,
-            pixmap.width().saturating_sub(border_px.saturating_mul(2)),
-            accent_h,
-            palette.accent1,
-        );
-    }
-
     let header_hu = u32::try_from(scale.snap_px(HEADER_H).max(1)).unwrap_or(1);
     layout.regions.push(WidgetHitRegion {
         x: border_i32,
@@ -257,25 +255,11 @@ pub fn draw_now_playing_widget(
     }
     y = y.saturating_add(ts_h).saturating_add(scale.snap_px(2.0));
 
-    // Interactive TUI progress bar with crisp 2 px playhead cursor.
-    let bar_h = scale.snap_px(9.0).max(4);
-    let bar_hu = u32::try_from(bar_h).unwrap_or(4);
+    // Interactive dotted TGauge progress bar (ANSi `dots` style: solid active dots, hollow rings).
+    let bar_h = scale.snap_px(10.0).max(6);
+    let bar_hu = u32::try_from(bar_h).unwrap_or(6);
     let bar_hovered =
         view.has_player && view.can_seek && view.hovered == Some(NowPlayingHitTarget::ProgressBar);
-    fill_rect(pixmap, inner_x, y, inner_wu, bar_hu, palette.chip_bg);
-    stroke_rect_border(
-        pixmap,
-        inner_x,
-        y,
-        inner_wu,
-        bar_hu,
-        border_px,
-        if bar_hovered {
-            palette.accent1
-        } else {
-            palette.border
-        },
-    );
     let hit_pad = scale.snap_px(2.0).max(1);
     let hit_pad_u = u32::try_from(hit_pad).unwrap_or(1);
     layout.regions.push(WidgetHitRegion {
@@ -290,36 +274,22 @@ pub fn draw_now_playing_widget(
     } else {
         0.0
     };
-    let track_inner_w = inner_wu.saturating_sub(border_px.saturating_mul(2));
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let fill_wu = ((f64::from(track_inner_w) * f64::from(clamped_progress)).round() as u32)
-        .min(track_inner_w);
-    if fill_wu > 0 {
-        let inner_h = bar_hu.saturating_sub(border_px.saturating_mul(2)).max(1);
-        fill_rect(
-            pixmap,
-            inner_x.saturating_add(border_i32),
-            y.saturating_add(border_i32),
-            fill_wu,
-            inner_h,
-            palette.accent1,
-        );
-        let head_w = u32::try_from(scale.snap_px(2.0).max(2))
-            .unwrap_or(2)
-            .min(fill_wu);
-        let head_x = inner_x
-            .saturating_add(border_i32)
-            .saturating_add(i32::try_from(fill_wu.saturating_sub(head_w)).unwrap_or(0));
-        fill_rect(
-            pixmap,
-            head_x,
-            y.saturating_add(border_i32),
-            head_w,
-            inner_h,
-            palette.fg,
-        );
-    }
-    y = y.saturating_add(bar_h).saturating_add(scale.snap_px(7.0));
+    draw_dotted_gauge(
+        pixmap,
+        inner_x,
+        y,
+        inner_wu,
+        bar_hu,
+        clamped_progress,
+        palette.accent1,
+        palette.fg,
+        if bar_hovered {
+            palette.accent1
+        } else {
+            palette.border
+        },
+    );
+    y = y.saturating_add(bar_h).saturating_add(scale.snap_px(6.0));
 
     // Three clickable transport buttons: [ |< PREV ] [ || PAUSE / > PLAY ] [ NEXT >| ].
     let gap = scale.snap_px(4.0).max(2);
@@ -366,6 +336,72 @@ pub fn draw_now_playing_widget(
     }
 
     layout
+}
+
+/// Renders an ANSi `TGauge` (`dots`) progress bar: solid circles for elapsed cells,
+/// a highlighted playhead dot at the active tip, and hollow rings for remaining cells.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn draw_dotted_gauge(
+    pixmap: &mut Pixmap,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    progress: f32,
+    active_color: Rgb,
+    head_color: Rgb,
+    inactive_color: Rgb,
+) {
+    let cell = h.max(6);
+    let cells = (w / cell).max(1);
+    let span = cells.saturating_mul(cell);
+    let start_x = x.saturating_add(i32::try_from(w.saturating_sub(span) / 2).unwrap_or(0));
+    let r = (cell as f32 * 0.32).max(2.0);
+    let ring_inner = (r - 1.15).max(0.5);
+    let active_count = (progress.clamp(0.0, 1.0) * cells as f32).floor() as u32;
+    let cy = y as f32 + h as f32 * 0.5;
+    let y0 = y;
+    let y1 = y.saturating_add(i32::try_from(h).unwrap_or(0));
+
+    for idx in 0..cells {
+        let cell_x = start_x.saturating_add(i32::try_from(idx.saturating_mul(cell)).unwrap_or(0));
+        let cx = cell_x as f32 + cell as f32 * 0.5;
+        let is_active = (idx as f32 + 0.5) < progress * (cells as f32);
+        let is_head = is_active && active_count > 0 && idx + 1 == active_count;
+        let color = if is_head {
+            head_color
+        } else if is_active {
+            active_color
+        } else {
+            inactive_color
+        };
+
+        let x0 = cell_x;
+        let x1 = cell_x.saturating_add(i32::try_from(cell).unwrap_or(0));
+        for py in y0..y1 {
+            let dy = py as f32 + 0.5 - cy;
+            for px in x0..x1 {
+                let dx = px as f32 + 0.5 - cx;
+                let dist = dx.hypot(dy);
+                let cov = if is_active {
+                    (r - dist + 0.5).clamp(0.0, 1.0)
+                } else {
+                    let outer = (r - dist + 0.5).clamp(0.0, 1.0);
+                    let inner = (dist - ring_inner + 0.5).clamp(0.0, 1.0);
+                    outer.min(inner)
+                };
+                if cov > 0.0 {
+                    let alpha = (cov * 255.0).round() as u8;
+                    crate::render::composite_opaque_pixel(pixmap, px, py, color, alpha);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

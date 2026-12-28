@@ -434,3 +434,60 @@ bottom = ["launcher", "metrics", "volume"]
     );
     Ok(())
 }
+
+#[test]
+fn config_roundtrip_coexists_greeter_and_tui() -> Result<(), ConfigError> {
+    let raw = r#"
+[greeter]
+enabled = true
+style = "snake"
+frame_style = "double"
+title_style = "brackets"
+glyph_mode = "ascii"
+fps = 14
+density = "high"
+duration_ms = 5000
+show_system_info = false
+
+[tui]
+frame_style = "rounded"
+title_style = "tab"
+title_align = "center"
+title_case = "title"
+panel_gap_ch = 2
+
+[bars]
+appearance_mode = "islands"
+separator_style = "segments"
+visibility = "on_hover"
+workspace_style = "dots"
+show_meters = true
+meter_length_ch = 8
+launcher_label = "ansi"
+
+[widgets]
+enabled = ["matrix_clock", "clock"]
+"#;
+
+    let parsed = Config::from_toml_str(raw)?;
+    assert!(parsed.greeter.enabled);
+    assert_eq!(parsed.greeter.style, GreeterStyle::Snake);
+    assert_eq!(parsed.greeter.fps, 14);
+    assert_eq!(parsed.tui.frame_style, TuiFrameStyle::Rounded);
+    assert_eq!(parsed.tui.title_style, TuiTitleStyle::Tab);
+    assert_eq!(parsed.tui.panel_gap_ch, 2);
+    assert_eq!(parsed.bars.appearance_mode, BarAppearanceMode::Islands);
+    assert_eq!(parsed.bars.visibility, BarVisibilityMode::OnHover);
+    assert!(parsed.widgets.enabled.contains(&WidgetKind::MatrixClock));
+
+    let tmp = std::env::temp_dir().join(format!(
+        "evoker-greeter-tui-roundtrip-{}.toml",
+        std::process::id()
+    ));
+    parsed.save_atomic(&tmp)?;
+    let reloaded = Config::from_file(&tmp)?;
+    let _ = std::fs::remove_file(&tmp);
+
+    assert_eq!(reloaded, parsed);
+    Ok(())
+}

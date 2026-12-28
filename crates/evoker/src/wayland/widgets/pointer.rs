@@ -77,6 +77,75 @@ impl WaylandState {
             }
             return true;
         }
+        if self
+            .matrix_clock_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if matches!(event.kind, PointerEventKind::Motion { .. })
+                        && self.handle_widget_drag_motion(
+                            WidgetKind::MatrixClock,
+                            event.position.0,
+                            event.position.1,
+                        )
+                    {
+                        return true;
+                    }
+                    let target = self.matrix_clock_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    if self.matrix_clock_hovered != target {
+                        self.matrix_clock_hovered = target;
+                        if let Some(ref mut w) = self.matrix_clock_widget {
+                            w.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if self.matrix_clock_hovered.take().is_some()
+                        && let Some(ref mut w) = self.matrix_clock_widget
+                    {
+                        w.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Release { button, .. } if button == BTN_LEFT => {
+                    self.finish_widget_drag();
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let hit = self.matrix_clock_widget.as_ref().and_then(|w| {
+                        let (px, py) =
+                            logical_to_physical_point(w.surface.render_scale(), event.position);
+                        w.layout.hit_test(px, py)
+                    });
+                    match hit {
+                        Some(ClockHitTarget::Body) => {
+                            let _ = self.handle_calendar_ipc(CalendarAction::Toggle);
+                        }
+                        Some(ClockHitTarget::Header) => {
+                            self.begin_widget_drag(
+                                WidgetKind::MatrixClock,
+                                event.position.0,
+                                event.position.1,
+                            );
+                        }
+                        None if is_widget_header_y(event.position.1) => {
+                            self.begin_widget_drag(
+                                WidgetKind::MatrixClock,
+                                event.position.0,
+                                event.position.1,
+                            );
+                        }
+                        None => {}
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
 
         if self
             .system_widget

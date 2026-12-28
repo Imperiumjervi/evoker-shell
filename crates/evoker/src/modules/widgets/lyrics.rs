@@ -34,6 +34,7 @@ pub fn draw_lyrics_widget(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     view: &LyricsWidgetView<'_>,
 ) -> WidgetLayout<LyricsWidgetHitTarget> {
     let mut layout = WidgetLayout::default();
@@ -50,6 +51,7 @@ pub fn draw_lyrics_widget(
         text,
         palette,
         scale,
+        tui,
         evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetLyricsTitle),
         Some(badge),
         accent_badge,

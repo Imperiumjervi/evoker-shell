@@ -58,6 +58,7 @@ impl WaylandState {
                 &osd.state,
                 &self.palette,
                 render_scale,
+                &self.config.tui,
             );
             osd.surface.canvas.paint_pixmap_alpha(
                 wl_surface,

@@ -40,6 +40,7 @@ pub(super) struct SystemModals {
 impl WaylandState {
     pub(super) fn draw_system_modals_if_dirty(&mut self) -> Result<(), WaylandError> {
         let opacity = self.popups_opacity();
+        let tui = self.config.tui;
         if let Some(ref mut modal) = self.system_modals.monitors {
             Self::paint_overlay_surface(
                 &self.compositor,
@@ -53,6 +54,7 @@ impl WaylandState {
                         &modal.state,
                         &self.palette,
                         scale,
+                        &tui,
                     );
                 },
             )?;
@@ -70,6 +72,7 @@ impl WaylandState {
                         &modal.state,
                         &self.palette,
                         scale,
+                        &tui,
                     );
                 },
             )?;

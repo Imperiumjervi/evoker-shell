@@ -487,11 +487,13 @@ pub struct Config {
     pub night_light: NightLightConfig,
     pub effects: EffectsConfig,
     pub greeter: GreeterConfig,
+    pub tui: TuiConfig,
     pub system: SystemConfig,
     pub ai: AiConfig,
 }
 
 mod ai;
+mod bar_tui;
 mod bar_zones;
 mod effects;
 mod greeter;
@@ -503,14 +505,17 @@ mod system;
 mod tests;
 #[cfg(test)]
 mod tests_stage3;
+mod tui;
 mod wallpaper;
 
 pub use self::ai::*;
+pub use self::bar_tui::*;
 pub use self::bar_zones::*;
 pub use self::effects::*;
 pub use self::greeter::*;
 pub use self::profiles::*;
 pub use self::system::*;
+pub use self::tui::*;
 pub use self::wallpaper::*;
 
 pub use self::paths::{

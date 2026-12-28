@@ -181,6 +181,7 @@ impl WaylandState {
             alpha: 0xFF,
             preserve_bg: None,
             accent_border: None,
+            frame_style: evoker_core::config::TuiFrameStyle::None,
         };
         Self::paint_overlay_surface(
             &self.compositor,

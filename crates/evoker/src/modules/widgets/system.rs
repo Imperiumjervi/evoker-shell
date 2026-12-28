@@ -146,6 +146,7 @@ pub fn draw_system_widget(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     view: &SystemWidgetView,
 ) -> WidgetLayout<SystemHitTarget> {
     let mut layout = WidgetLayout::default();
@@ -154,6 +155,7 @@ pub fn draw_system_widget(
         text,
         palette,
         scale,
+        tui,
         evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetSystemTitle),
         view.power_profile.as_deref(),
         view.hovered == Some(SystemHitTarget::Body),

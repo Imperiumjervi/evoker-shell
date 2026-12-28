@@ -56,6 +56,7 @@ impl WaylandState {
                 &launcher.state,
                 &self.palette,
                 render_scale,
+                &self.config.tui,
             );
             launcher.surface.canvas.paint_pixmap_alpha(
                 wl_surface,

@@ -24,11 +24,13 @@ pub enum WidgetKind {
     Clipboard,
     Ai,
     Lyrics,
+    #[serde(rename = "matrix_clock")]
+    MatrixClock,
 }
 
 impl WidgetKind {
-    /// All eleven built-in desktop widgets in deterministic order.
-    pub const ALL: [Self; 11] = [
+    /// All twelve built-in desktop widgets in deterministic order.
+    pub const ALL: [Self; 12] = [
         Self::Pomodoro,
         Self::Notes,
         Self::Ping,
@@ -40,6 +42,7 @@ impl WidgetKind {
         Self::Clipboard,
         Self::Ai,
         Self::Lyrics,
+        Self::MatrixClock,
     ];
 
     /// Canonical lowercase identifier.
@@ -57,6 +60,7 @@ impl WidgetKind {
             Self::Clipboard => "clipboard",
             Self::Ai => "ai",
             Self::Lyrics => "lyrics",
+            Self::MatrixClock => "matrix_clock",
         }
     }
 
@@ -75,6 +79,7 @@ impl WidgetKind {
             Self::Clipboard => "widget-clipboard",
             Self::Ai => "widget-ai",
             Self::Lyrics => "widget-lyrics",
+            Self::MatrixClock => "widget-matrix-clock",
         }
     }
 }
@@ -113,6 +118,7 @@ where
             "clipboard" => out.push(WidgetKind::Clipboard),
             "ai" => out.push(WidgetKind::Ai),
             "lyrics" => out.push(WidgetKind::Lyrics),
+            "matrix_clock" => out.push(WidgetKind::MatrixClock),
             // Legacy v0.2.0 widget removed for security; ignore cleanly on load.
             "command" => {}
             other => {
@@ -130,6 +136,7 @@ where
                         "clipboard",
                         "ai",
                         "lyrics",
+                        "matrix_clock",
                     ],
                 ));
             }

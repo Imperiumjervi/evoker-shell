@@ -140,6 +140,7 @@ impl WaylandState {
             let baseline_lang = baseline.general.language;
             let baseline_bars = baseline.bars.clone();
             let baseline_palette = baseline.palette.clone();
+            let baseline_tui = baseline.tui;
             if self.config.general.language != baseline_lang {
                 self.config.general.language = baseline_lang;
                 let _ = evoker_core::i18n::set_language(baseline_lang);
@@ -150,6 +151,11 @@ impl WaylandState {
                 if let Ok(restored) = self.resolve_active_palette() {
                     self.start_palette_transition(restored);
                 }
+            }
+            if self.config.tui != baseline_tui {
+                self.config.tui = baseline_tui;
+                self.mark_all_bars_dirty();
+                self.mark_all_overlays_dirty();
             }
             if self.config.bars != baseline_bars {
                 let prev = std::mem::replace(&mut self.config.bars, baseline_bars);
@@ -168,6 +174,8 @@ impl WaylandState {
             lang_unsaved,
             draft_palette,
             palette_unsaved,
+            draft_tui,
+            tui_unsaved,
         )) = self.settings.as_ref().map(|s| {
             let d = s.state.draft();
             let b = s.state.baseline();
@@ -178,6 +186,8 @@ impl WaylandState {
                 d.general.language != b.general.language,
                 d.palette.clone(),
                 d.palette != b.palette,
+                d.tui,
+                d.tui != b.tui,
             )
         })
         else {
@@ -196,6 +206,12 @@ impl WaylandState {
                 self.start_palette_transition(next_palette);
             }
             previewed |= palette_unsaved;
+        }
+        if draft_tui != self.config.tui {
+            self.config.tui = draft_tui;
+            self.mark_all_bars_dirty();
+            self.mark_all_overlays_dirty();
+            previewed |= tui_unsaved;
         }
         if draft_bars != self.config.bars {
             let prev = std::mem::replace(&mut self.config.bars, draft_bars);
@@ -270,15 +286,21 @@ impl WaylandState {
                 }
             }
             SettingsOutcome::SaveAndApply => {
-                let Some((mut draft, on_idle_tab, on_effects_tab, on_system_tab)) =
-                    self.settings.as_ref().map(|s| {
-                        (
-                            s.state.draft().clone(),
-                            s.state.tab() == SettingsTab::Idle,
-                            s.state.tab() == SettingsTab::Effects,
-                            s.state.tab() == SettingsTab::System,
-                        )
-                    })
+                let Some((
+                    mut draft,
+                    baseline_tui_frame,
+                    on_idle_tab,
+                    on_effects_tab,
+                    on_system_tab,
+                )) = self.settings.as_ref().map(|s| {
+                    (
+                        s.state.draft().clone(),
+                        s.state.baseline().tui.frame_style,
+                        s.state.tab() == SettingsTab::Idle,
+                        s.state.tab() == SettingsTab::Effects,
+                        s.state.tab() == SettingsTab::System,
+                    )
+                })
                 else {
                     return;
                 };
@@ -309,6 +331,8 @@ impl WaylandState {
                 let idle_changed = self.config.idle != draft.idle;
                 let effects_changed = self.config.effects != draft.effects;
                 let system_changed = self.config.system != draft.system;
+                let tui_frame_changed = self.config.tui.frame_style != draft.tui.frame_style
+                    || baseline_tui_frame != draft.tui.frame_style;
                 let mut stderr = io::stderr();
                 let resp = self.reload_config_full(&mut stderr, false, true);
                 if !resp.ok {
@@ -320,6 +344,18 @@ impl WaylandState {
                         settings.surface.redraw.mark_dirty();
                     }
                     return;
+                }
+                if tui_frame_changed {
+                    let palette = self.palette;
+                    let frame_style = self.config.tui.frame_style;
+                    let _ = std::thread::Builder::new()
+                        .name("evoker-tui-app-sync".to_owned())
+                        .spawn(move || {
+                            crate::modules::themed_apps::sync_active_optin_apps_with_tui(
+                                &palette,
+                                frame_style,
+                            );
+                        });
                 }
                 for kind in WidgetKind::ALL {
                     if self.config.widgets.enabled.contains(&kind) {
@@ -502,6 +538,13 @@ impl WaylandState {
             }
         }
         let _ = crate::sources::effects::sync_niri_effects(&self.config.effects, &paths);
+        let palette = self.palette;
+        let frame_style = self.config.tui.frame_style;
+        let _ = std::thread::Builder::new()
+            .name("evoker-profile-tui-sync".to_owned())
+            .spawn(move || {
+                crate::modules::themed_apps::sync_active_optin_apps_with_tui(&palette, frame_style);
+            });
         if let Some(ref mut settings) = self.settings {
             settings.state.mark_saved(self.config.clone());
             settings.state.set_status(format!(

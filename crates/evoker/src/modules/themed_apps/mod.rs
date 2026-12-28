@@ -28,8 +28,8 @@ mod tests;
 pub use backend::{
     FastfetchLogoMode, THEMED_APPS_TOTAL, ThemedAppKind, ThemedAppsPaths, ThemedAppsSnapshot,
     load_cached_palette, resume_session_apps, set_app_enabled, set_fastfetch_logo_mode,
-    suspend_session_apps, suspend_session_apps_default, sync_active_optin_apps,
-    sync_active_optin_apps_at,
+    suspend_session_apps, suspend_session_apps_default, sync_active_optin_apps_at,
+    sync_active_optin_apps_with_tui,
 };
 pub use render::draw_themed_apps;
 

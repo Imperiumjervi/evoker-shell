@@ -15,6 +15,7 @@ use crate::sources::mpris::format_duration_mmss;
 impl WaylandState {
     pub(super) fn draw_widgets_if_dirty(&mut self) -> Result<(), WaylandError> {
         let opacity = self.widgets_opacity();
+        let tui = self.config.tui;
         if let Some(ref mut w) = self.pomodoro_widget
             && w.surface.redraw.is_dirty()
         {
@@ -30,6 +31,7 @@ impl WaylandState {
                         &mut self.text_engine,
                         &self.palette,
                         scale,
+                        &tui,
                         state,
                     );
                 },
@@ -50,6 +52,7 @@ impl WaylandState {
                         &mut self.text_engine,
                         &self.palette,
                         scale,
+                        &tui,
                         state,
                     );
                 },
@@ -70,6 +73,7 @@ impl WaylandState {
                         &mut self.text_engine,
                         &self.palette,
                         scale,
+                        &tui,
                         state,
                     );
                 },
@@ -124,6 +128,7 @@ impl WaylandState {
                         (0.0, None, None)
                     };
                 NowPlayingView {
+                    player_name: player.identity.clone(),
                     title,
                     artist: player.metadata.artist.clone(),
                     album: player.metadata.album.clone(),
@@ -155,6 +160,7 @@ impl WaylandState {
                         &mut self.text_engine,
                         &self.palette,
                         scale,
+                        &tui,
                         &view,
                     );
                 },
@@ -176,6 +182,30 @@ impl WaylandState {
                         &mut self.text_engine,
                         &self.palette,
                         scale,
+                        &tui,
+                        &view,
+                    );
+                },
+            )?;
+        }
+        if let Some(ref mut w) = self.matrix_clock_widget
+            && w.surface.redraw.is_dirty()
+        {
+            let weather = self.weather.bar_label(&self.config.weather);
+            let view =
+                ClockWidgetView::from_local_now(weather.as_deref(), self.matrix_clock_hovered);
+            Self::paint_overlay_surface(
+                &self.compositor,
+                &mut w.surface,
+                self.palette.bg,
+                opacity,
+                |pixmap, scale| {
+                    w.layout = draw_matrix_clock_widget(
+                        pixmap,
+                        &mut self.text_engine,
+                        &self.palette,
+                        scale,
+                        &tui,
                         &view,
                     );
                 },
@@ -203,6 +233,7 @@ impl WaylandState {
                         &mut self.text_engine,
                         &self.palette,
                         scale,
+                        &tui,
                         &view,
                     );
                 },
@@ -246,6 +277,7 @@ impl WaylandState {
                         &mut self.text_engine,
                         &self.palette,
                         scale,
+                        &tui,
                         &view,
                     );
                 },
@@ -268,6 +300,7 @@ impl WaylandState {
                         &mut self.text_engine,
                         &self.palette,
                         scale,
+                        &tui,
                         &state,
                     );
                 },
@@ -296,6 +329,7 @@ impl WaylandState {
                         &mut self.text_engine,
                         &self.palette,
                         scale,
+                        &tui,
                         &view,
                     );
                 },
@@ -319,6 +353,7 @@ impl WaylandState {
             WidgetKind::Clipboard => (WIDGET_WIDTH, CLIPBOARD_WIDGET_HEIGHT),
             WidgetKind::Ai => (AI_WIDGET_WIDTH, AI_WIDGET_HEIGHT),
             WidgetKind::Lyrics => (WIDGET_WIDTH, LYRICS_WIDGET_HEIGHT),
+            WidgetKind::MatrixClock => (MATRIX_CLOCK_WIDTH, MATRIX_CLOCK_HEIGHT),
         }
     }
 
@@ -392,6 +427,7 @@ impl WaylandState {
                     .saturating_sub(i32::try_from(NOW_PLAYING_HEIGHT).unwrap_or(144))
                     .saturating_sub(my),
             ),
+            WidgetKind::MatrixClock => ((out_wi.saturating_sub(wi)) / 2, top_y),
         };
         clamp_widget_pos_in_bounds(raw_x, raw_y, w, h, bounds)
     }
@@ -479,6 +515,7 @@ impl WaylandState {
             WidgetKind::Clipboard => self.clipboard_widget.is_some(),
             WidgetKind::Ai => self.ai_widget.surface.is_some(),
             WidgetKind::Lyrics => self.lyrics_widget.surface.is_some(),
+            WidgetKind::MatrixClock => self.matrix_clock_widget.is_some(),
         }
     }
 
@@ -495,6 +532,7 @@ impl WaylandState {
             WidgetKind::Clipboard => self.clipboard_widget.as_ref().map(|w| w.output_id),
             WidgetKind::Ai => self.ai_widget.surface.as_ref().map(|w| w.output_id),
             WidgetKind::Lyrics => self.lyrics_widget.surface.as_ref().map(|w| w.output_id),
+            WidgetKind::MatrixClock => self.matrix_clock_widget.as_ref().map(|w| w.output_id),
         }
     }
 
@@ -605,6 +643,14 @@ impl WaylandState {
                 });
                 self.refresh_lyrics_widget_for_active_track();
             }
+            WidgetKind::MatrixClock => {
+                self.matrix_clock_widget = Some(WidgetSurface {
+                    output_id,
+                    requested_size,
+                    surface,
+                    layout: WidgetLayout::default(),
+                });
+            }
         }
         Ok(())
     }
@@ -667,6 +713,10 @@ impl WaylandState {
                 self.lyrics_widget.hovered = None;
                 self.lyrics_widget.track_key = None;
                 self.lyrics_widget.status = LyricsStatus::Idle;
+            }
+            WidgetKind::MatrixClock => {
+                self.matrix_clock_widget = None;
+                self.matrix_clock_hovered = None;
             }
         }
     }

@@ -7,6 +7,7 @@ use std::path::Path;
 #[cfg(not(test))]
 use std::process::{Command, Stdio};
 
+use evoker_core::config::TuiFrameStyle;
 use evoker_core::palette::Palette;
 use serde_json::{Map, Value};
 
@@ -56,6 +57,20 @@ impl RmpcBorders {
             "rounded" => Self::Rounded,
             "thick" => Self::Thick,
             _ => Self::Double,
+        }
+    }
+
+    /// Maps Evoker's `[tui].frame_style` to `rmpc`'s native `border_symbols` type.
+    #[must_use]
+    pub const fn from_tui_frame_style(style: TuiFrameStyle) -> Self {
+        match style {
+            TuiFrameStyle::Rounded => Self::Rounded,
+            TuiFrameStyle::Double => Self::Double,
+            TuiFrameStyle::Thick | TuiFrameStyle::Block => Self::Thick,
+            TuiFrameStyle::Thin
+            | TuiFrameStyle::Dashed
+            | TuiFrameStyle::Ascii
+            | TuiFrameStyle::None => Self::Plain,
         }
     }
 
@@ -303,12 +318,27 @@ impl RmpcOptions {
 }
 
 #[must_use]
-pub fn read_rmpc_options(paths: &ThemedAppsPaths) -> RmpcOptions {
-    fs::read_to_string(paths.rmpc_user_overrides())
+pub fn read_rmpc_options_with_tui(
+    paths: &ThemedAppsPaths,
+    frame_style: Option<TuiFrameStyle>,
+) -> RmpcOptions {
+    let map = fs::read_to_string(paths.rmpc_user_overrides())
         .ok()
         .and_then(|txt| serde_json::from_str::<Value>(&txt).ok())
-        .and_then(|v| v.as_object().cloned())
-        .map_or_else(RmpcOptions::default, |m| RmpcOptions::from_map(&m))
+        .and_then(|v| v.as_object().cloned());
+    let has_explicit_borders = map.as_ref().is_some_and(|m| {
+        m.get("borders")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+    });
+    let mut opts = map
+        .as_ref()
+        .map_or_else(RmpcOptions::default, RmpcOptions::from_map);
+    if !has_explicit_borders && let Some(style) = frame_style {
+        opts.borders = RmpcBorders::from_tui_frame_style(style);
+    }
+    opts
 }
 
 /// Renders `~/.config/evoker/rmpc/themes/evoker.ron` using the active palette and user options.
@@ -453,7 +483,15 @@ pub fn notify_evoker_rmpc(rmpc_dir: &Path, theme_path: &Path) {
 pub fn notify_evoker_rmpc(_rmpc_dir: &Path, _theme_path: &Path) {}
 
 pub fn sync_rmpc_files(paths: &ThemedAppsPaths, palette: &Palette) -> Result<(), String> {
-    let opts = read_rmpc_options(paths);
+    sync_rmpc_files_with_tui(paths, palette, None)
+}
+
+pub fn sync_rmpc_files_with_tui(
+    paths: &ThemedAppsPaths,
+    palette: &Palette,
+    frame_style: Option<TuiFrameStyle>,
+) -> Result<(), String> {
+    let opts = read_rmpc_options_with_tui(paths, frame_style);
     let cfg = render_rmpc_config(paths, &opts);
     write_atomic(&paths.rmpc_conf(), cfg.as_bytes(), false).map_err(|e| e.to_string())?;
     let theme = render_rmpc_theme_with_options(palette, &opts);

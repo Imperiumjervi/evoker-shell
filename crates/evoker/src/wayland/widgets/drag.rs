@@ -51,6 +51,10 @@ impl WaylandState {
                 .surface
                 .as_ref()
                 .and_then(|s| s.surface.layer.as_ref()),
+            WidgetKind::MatrixClock => self
+                .matrix_clock_widget
+                .as_ref()
+                .and_then(|s| s.surface.layer.as_ref()),
         }
     }
 

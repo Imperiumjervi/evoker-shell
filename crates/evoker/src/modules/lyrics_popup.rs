@@ -140,6 +140,7 @@ pub fn draw_lyrics_popup(
     view: &LyricsPopupView<'_>,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &evoker_core::config::TuiConfig,
 ) -> LyricsPopupLayout {
     let mut layout = LyricsPopupLayout::default();
     let width = pixmap.width();
@@ -160,30 +161,6 @@ pub fn draw_lyrics_popup(
     let sub_h = px_u32(scale, SUBHEADER_H, 16);
     let footer_h = px_u32(scale, FOOTER_H, 14);
 
-    fill_rect(pixmap, 0, 0, width, height, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.border);
-
-    // Header strip.
-    fill_rect(
-        pixmap,
-        border_i,
-        border_i,
-        inner_w,
-        header_h,
-        palette.surface,
-    );
-    let div_y = border_i.saturating_add(i32::try_from(header_h).unwrap_or(26));
-    fill_rect(pixmap, border_i, div_y, inner_w, border_px, palette.border);
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        border_i.saturating_add(pad_i),
-        border_i,
-        header_h,
-        evoker_core::i18n::tr(evoker_core::i18n::TextKey::LyricsTitle),
-        palette.accent1,
-    );
-
     let source_tag = match view.status {
         LyricsStatus::Idle => "VACÍO",
         LyricsStatus::Disabled => "DESACTIVADO",
@@ -193,26 +170,27 @@ pub fn draw_lyrics_popup(
         LyricsStatus::NotFound => "SIN LETRA",
         LyricsStatus::Offline => "SIN RED",
     };
-    let tag_w = i32::try_from(text_engine.measure_line_width(source_tag)).unwrap_or(0);
-    let tag_x = i32::try_from(width)
-        .unwrap_or(0)
-        .saturating_sub(border_i)
-        .saturating_sub(pad_i)
-        .saturating_sub(tag_w);
     let tag_fg = if matches!(view.status, LyricsStatus::Offline) {
         palette.accent1
     } else {
         palette.muted
     };
-    let _ = draw_text_in_band(
+    let title_bottom = crate::render::tui_chrome::paint_tui_panel(
         pixmap,
         text_engine,
-        tag_x.max(border_i),
-        border_i,
-        header_h,
-        source_tag,
-        tag_fg,
+        crate::render::tui_chrome::TuiRect::new(0, 0, width, height),
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::LyricsTitle),
+        Some(source_tag),
+        tui,
+        border_px,
+        crate::render::tui_chrome::TuiTitleColors {
+            bg: palette.bg,
+            border: palette.border,
+            primary_fg: palette.accent1,
+            secondary_fg: tag_fg,
+        },
     );
+    let div_y = title_bottom.max(border_i.saturating_add(i32::try_from(header_h).unwrap_or(26)));
 
     // Sub-header: track title + `[ ← MEDIA ]` button.
     let sub_y = div_y.saturating_add(border_i);
@@ -574,6 +552,7 @@ mod tests {
                 },
                 &palette,
                 ScaleFactor::default(),
+                &evoker_core::config::TuiConfig::default(),
             );
             assert_opaque(&pm);
             if let Some(back) = layout

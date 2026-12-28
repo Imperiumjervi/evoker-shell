@@ -59,10 +59,14 @@ impl WaylandState {
                 }
 
                 for kind in BarKind::ALL {
-                    if !self.bar_visibility.is_visible(kind) || !self.layout_shows_bar(kind) {
+                    if !self.layout_shows_bar(kind) {
                         continue;
                     }
-                    if let Err(err) = self.create_bar_surface(id, kind) {
+                    let mode = self.bar_surface_mode(id, kind);
+                    if mode == crate::modules::bar_tui::BarSurfaceMode::Hidden {
+                        continue;
+                    }
+                    if let Err(err) = self.create_bar_surface(id, kind, mode) {
                         self.wallpaper.remove_output(id);
                         self.pending_error = Some(WaylandError::Shm(err));
                         self.request_exit();
@@ -126,6 +130,8 @@ impl WaylandState {
                 }
                 for kind in BarKind::ALL {
                     let _ = self.surfaces.remove(&(id, kind));
+                    self.bar_pointer_hovered.remove(&(id, kind));
+                    self.bar_sensor_strips.remove(&(id, kind));
                 }
                 self.bar_top_layouts.remove(&id);
                 self.bar_top_hover.remove(&id);

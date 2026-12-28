@@ -204,6 +204,7 @@ pub fn draw_power_popup(
     state: &PowerPopupState,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &evoker_core::config::TuiConfig,
 ) -> PowerPopupLayout {
     let mut layout = PowerPopupLayout::default();
     let width = pixmap.width();
@@ -224,29 +225,22 @@ pub fn draw_power_popup(
     let row_h = px_u32(scale, ROW_H, 16);
     let footer_h = px_u32(scale, FOOTER_H, 12);
 
-    fill_rect(pixmap, 0, 0, width, height, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.border);
-
-    // Header strip.
-    fill_rect(
-        pixmap,
-        border_i,
-        border_i,
-        inner_w,
-        header_h,
-        palette.surface,
-    );
-    let div_y = border_i.saturating_add(i32::try_from(header_h).unwrap_or(26));
-    fill_rect(pixmap, border_i, div_y, inner_w, border_px, palette.border);
-    let _ = draw_text_in_band(
+    let title_bottom = crate::render::tui_chrome::paint_tui_panel(
         pixmap,
         text_engine,
-        border_i.saturating_add(pad_i),
-        border_i,
-        header_h,
+        crate::render::tui_chrome::TuiRect::new(0, 0, width, height),
         "PERFIL DE ENERGÍA",
-        palette.muted,
+        None,
+        tui,
+        border_px,
+        crate::render::tui_chrome::TuiTitleColors {
+            bg: palette.bg,
+            border: palette.border,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.muted,
+        },
     );
+    let div_y = title_bottom.max(border_i.saturating_add(i32::try_from(header_h).unwrap_or(26)));
 
     // Rows.
     let list_x = border_i.saturating_add(pad_i);
@@ -422,7 +416,14 @@ mod tests {
             let Ok(mut pixmap) = new_opaque_pixmap(w, h, palette.bg) else {
                 return;
             };
-            let layout = draw_power_popup(&mut pixmap, &mut text, &state, &palette, scale);
+            let layout = draw_power_popup(
+                &mut pixmap,
+                &mut text,
+                &state,
+                &palette,
+                scale,
+                &evoker_core::config::TuiConfig::default(),
+            );
             assert_opaque(&pixmap);
             assert_eq!(layout.regions.len(), 2);
             let first = layout.regions[0];
