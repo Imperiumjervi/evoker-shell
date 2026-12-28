@@ -202,11 +202,15 @@ pub enum SettingsKey {
     GamingHideWidgets = 188,
     GamingPauseLive = 189,
     GamingPerfProfile = 190,
+    MediaVisualizer = 191,
+    MediaVisualizerBars = 192,
+    MediaVisualizerFps = 193,
+    SysPolkitAgent = 194,
 }
 
 impl SettingsKey {
     /// Total number of `SettingsKey` variants.
-    pub const COUNT: usize = 191;
+    pub const COUNT: usize = 195;
 
     /// All `SettingsKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -401,6 +405,10 @@ impl SettingsKey {
         Self::GamingHideWidgets,
         Self::GamingPauseLive,
         Self::GamingPerfProfile,
+        Self::MediaVisualizer,
+        Self::MediaVisualizerBars,
+        Self::MediaVisualizerFps,
+        Self::SysPolkitAgent,
     ];
 }
 

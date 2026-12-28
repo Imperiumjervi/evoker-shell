@@ -117,9 +117,8 @@ impl SettingsTab {
             Self::General => 13,
             // layout..rail_compact (15) + bar target selector (1) + 11 module zone/order rows
             Self::Bars => bars_tab::BARS_ROW_COUNT,
-            // 11 widgets.enabled toggles + work_mins + break_mins + ping_host + ping_interval_ms
-            // + ai.provider + ai.model + ai.api_key
-            Self::Widgets => WidgetKind::ALL.len() + 7,
+            // widgets.enabled toggles + pomodoro + ping + ai + audio visualizer (cava)
+            Self::Widgets => WidgetKind::ALL.len() + 10,
             // rec_dir, rec_audio, rec_remux_mp4
             Self::Capture => 3,
             Self::Idle => idle_tab::IDLE_ROW_COUNT,

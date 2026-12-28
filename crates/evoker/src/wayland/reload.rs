@@ -282,6 +282,8 @@ impl WaylandState {
             }
         }
         self.sync_live_wallpaper(stderr);
+        self.sync_visualizer();
+        self.sync_polkit_agent();
 
         self.refresh_pinned_apps_cache();
         if let Ok(next_palette) = self.resolve_active_palette() {

@@ -318,6 +318,22 @@ impl Config {
                 max: u64::from(MEDIA_COVER_MAX_PX_MAX),
             });
         }
+        if !(VISUALIZER_BARS_MIN..=VISUALIZER_BARS_MAX).contains(&self.media.visualizer_bars) {
+            return Err(ConfigError::OutOfRange {
+                field: "media.visualizer_bars",
+                value: u64::from(self.media.visualizer_bars),
+                min: u64::from(VISUALIZER_BARS_MIN),
+                max: u64::from(VISUALIZER_BARS_MAX),
+            });
+        }
+        if !(VISUALIZER_FPS_MIN..=VISUALIZER_FPS_MAX).contains(&self.media.visualizer_fps) {
+            return Err(ConfigError::OutOfRange {
+                field: "media.visualizer_fps",
+                value: u64::from(self.media.visualizer_fps),
+                min: u64::from(VISUALIZER_FPS_MIN),
+                max: u64::from(VISUALIZER_FPS_MAX),
+            });
+        }
         for player in &self.media.player_priority {
             validate_non_empty_field("media.player_priority", player)?;
         }

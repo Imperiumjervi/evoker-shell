@@ -11,7 +11,7 @@ use evoker_core::config::{
 use super::*;
 
 /// Total interactive rows in `7:SISTEMA`.
-pub(super) const SYSTEM_ROW_COUNT: usize = 20;
+pub(super) const SYSTEM_ROW_COUNT: usize = 21;
 
 /// Returns a live audio control action when stepping rows `13..=16` on `7:SISTEMA`.
 #[must_use]
@@ -94,6 +94,10 @@ pub(super) fn activate_system_row(
         }
         19 => {
             bars.show_cam_indicator = !bars.show_cam_indicator;
+            SettingsOutcome::Redraw
+        }
+        20 => {
+            sys.polkit_agent = !sys.polkit_agent;
             SettingsOutcome::Redraw
         }
         _ => SettingsOutcome::None,
@@ -208,6 +212,10 @@ pub(super) fn step_system_row(
         }
         19 => {
             bars.show_cam_indicator = !bars.show_cam_indicator;
+            true
+        }
+        20 => {
+            sys.polkit_agent = !sys.polkit_agent;
             true
         }
         _ => false,
@@ -638,6 +646,21 @@ pub(super) fn draw_system_tab(
         on_off(bars.show_cam_indicator),
         sel == 19,
         hov == Some(SettingsHit::Row(19)),
+        false,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        full_ctx,
+        20,
+        y,
+        tr_settings(SettingsKey::SysPolkitAgent),
+        on_off(sys.polkit_agent),
+        sel == 20,
+        hov == Some(SettingsHit::Row(20)),
         false,
     );
     y.saturating_add(i32::try_from(row_h).unwrap_or(26))

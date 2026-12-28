@@ -84,7 +84,7 @@ impl WaylandState {
     }
 
     /// Computes which configured output IDs are currently occluded by Niri windows.
-    fn occluded_live_outputs(&self) -> (HashSet<u64>, bool) {
+    pub(super) fn occluded_live_outputs(&self) -> (HashSet<u64>, bool) {
         let mode = self.config.wallpaper.live_pause_mode;
         let top_in = self.effective_top_bar_inset().max(0) as u32;
         let bot_in = self.effective_bottom_bar_inset().max(0) as u32;
@@ -146,6 +146,7 @@ impl WaylandState {
     /// Evaluates occlusion, power-saver, battery, DPMS/lock, and idle signals and freezes
     /// (`SIGSTOP`, keeping last rendered frame) or resumes (`SIGCONT` after 1.5 s hysteresis).
     pub(super) fn evaluate_live_pause(&mut self) {
+        self.sync_visualizer();
         if self.live_wp.running.is_none() {
             return;
         }

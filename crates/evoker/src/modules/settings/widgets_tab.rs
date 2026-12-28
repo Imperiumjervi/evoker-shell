@@ -230,5 +230,55 @@ pub(super) fn draw_widgets_tab(
         hov == Some(SettingsHit::Row(wbase + 6)),
         sel == wbase + 6 && editing_text,
     );
+    y = y.saturating_add(param_step);
+
+    let vis_toggle = if draft.media.visualizer_enabled {
+        "[ON]"
+    } else {
+        "[OFF]"
+    };
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        param_ctx,
+        wbase + 7,
+        y,
+        tr_settings(SettingsKey::MediaVisualizer),
+        vis_toggle,
+        sel == wbase + 7,
+        hov == Some(SettingsHit::Row(wbase + 7)),
+        false,
+    );
+    y = y.saturating_add(param_step);
+
+    let bars_str = format!("{}", draft.media.visualizer_bars);
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        param_ctx,
+        wbase + 8,
+        y,
+        tr_settings(SettingsKey::MediaVisualizerBars),
+        &bars_str,
+        sel == wbase + 8,
+        hov,
+    );
+    y = y.saturating_add(param_step);
+
+    let fps_str = format!("{} FPS", draft.media.visualizer_fps);
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        param_ctx,
+        wbase + 9,
+        y,
+        tr_settings(SettingsKey::MediaVisualizerFps),
+        &fps_str,
+        sel == wbase + 9,
+        hov,
+    );
     y.saturating_add(i32::try_from(param_h).unwrap_or(24))
 }

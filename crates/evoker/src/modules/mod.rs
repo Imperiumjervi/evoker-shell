@@ -18,6 +18,7 @@ pub mod metrics_popup;
 pub mod monitors_modal;
 pub mod notifications;
 pub mod osd;
+pub mod polkit;
 pub mod power_menu;
 pub mod power_popup;
 pub mod quick_panel;

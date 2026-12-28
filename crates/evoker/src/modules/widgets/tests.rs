@@ -179,6 +179,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         has_player: true,
         cover: Some(cover),
         hovered: Some(NowPlayingHitTarget::PlayPause),
+        visualizer: Vec::new(),
     };
     let np_layout =
         draw_now_playing_widget(&mut pix, &mut text, &palette, scale, &tui, &active_view);
@@ -660,6 +661,7 @@ fn now_playing_widget_renders_primary_and_secondary_tui_titles_across_styles() {
         has_player: true,
         cover: None,
         hovered: None,
+        visualizer: Vec::new(),
     };
     for &frame_style in &TuiFrameStyle::ALL {
         for &title_style in &TuiTitleStyle::ALL {

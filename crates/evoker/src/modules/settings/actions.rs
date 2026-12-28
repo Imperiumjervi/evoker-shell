@@ -90,6 +90,10 @@ impl SettingsState {
                 self.draft.ai.provider = self.draft.ai.provider.cycle(1);
                 SettingsOutcome::Redraw
             }
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 7 => {
+                self.draft.media.visualizer_enabled = !self.draft.media.visualizer_enabled;
+                SettingsOutcome::Redraw
+            }
             (SettingsTab::Capture, 1) => {
                 self.draft.capture.rec_audio = cycle_rec_audio(self.draft.capture.rec_audio, 1);
                 SettingsOutcome::Redraw
@@ -234,6 +238,39 @@ impl SettingsState {
             (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 4 => {
                 self.draft.ai.provider = self.draft.ai.provider.cycle(dir);
                 self.banner = None;
+                true
+            }
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 7 => {
+                self.draft.media.visualizer_enabled = !self.draft.media.visualizer_enabled;
+                self.banner = None;
+                true
+            }
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 8 => {
+                let next = step_u16(
+                    u16::from(self.draft.media.visualizer_bars),
+                    dir,
+                    u16::from(evoker_core::config::VISUALIZER_BARS_MIN),
+                    u16::from(evoker_core::config::VISUALIZER_BARS_MAX),
+                );
+                let next_u8 = u8::try_from(next).unwrap_or(self.draft.media.visualizer_bars);
+                if next_u8 != self.draft.media.visualizer_bars {
+                    self.draft.media.visualizer_bars = next_u8;
+                    self.banner = None;
+                }
+                true
+            }
+            (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 9 => {
+                let next = step_u16(
+                    u16::from(self.draft.media.visualizer_fps),
+                    dir,
+                    u16::from(evoker_core::config::VISUALIZER_FPS_MIN),
+                    u16::from(evoker_core::config::VISUALIZER_FPS_MAX),
+                );
+                let next_u8 = u8::try_from(next).unwrap_or(self.draft.media.visualizer_fps);
+                if next_u8 != self.draft.media.visualizer_fps {
+                    self.draft.media.visualizer_fps = next_u8;
+                    self.banner = None;
+                }
                 true
             }
             (SettingsTab::Capture, 1) => {

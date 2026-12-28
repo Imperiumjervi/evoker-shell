@@ -199,6 +199,7 @@ impl WaylandState {
         }
         self.mark_all_bars_dirty();
         self.sync_quick_panel();
+        self.sync_visualizer();
     }
 }
 

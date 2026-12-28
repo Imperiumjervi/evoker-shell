@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use evoker_core::i18n::{TextKey, tr};
 
-use crate::modules::media_popup::blit_cover_centered;
+use crate::modules::media_popup::{blit_cover_centered, draw_visualizer_strip};
 use crate::sources::mpris::CoverImage;
 
 use super::*;
@@ -77,6 +77,7 @@ pub struct NowPlayingView {
     pub has_player: bool,
     pub cover: Option<Arc<CoverImage>>,
     pub hovered: Option<NowPlayingHitTarget>,
+    pub visualizer: Vec<u8>,
 }
 
 impl Default for NowPlayingView {
@@ -96,6 +97,7 @@ impl Default for NowPlayingView {
             has_player: false,
             cover: None,
             hovered: None,
+            visualizer: Vec::new(),
         }
     }
 }
@@ -242,16 +244,40 @@ pub fn draw_now_playing_widget(
     }
     y = y.saturating_add(scale.snap_px(4.0));
 
-    // Compact timestamps row ("01:24" left, "03:45" right) above progress bar.
+    // Compact timestamps row ("01:24" left, optional visualizer center, "03:45" right).
     let ts_h = scale.snap_px(13.0).max(1);
     let ts_hu = u32::try_from(ts_h).unwrap_or(1);
+    let mut left_used = 0i32;
     if let Some(ref elapsed) = view.elapsed_label {
+        left_used = i32::try_from(text.measure_line_width(elapsed)).unwrap_or(0);
         let _ = draw_text_in_band(pixmap, text, inner_x, y, ts_hu, elapsed, palette.accent1);
     }
+    let mut right_used = 0i32;
     if let Some(ref dur) = view.duration_label {
         let dw = i32::try_from(text.measure_line_width(dur)).unwrap_or(0);
+        right_used = dw;
         let dx = inner_x.saturating_add(inner_w).saturating_sub(dw);
         let _ = draw_text_in_band(pixmap, text, dx, y, ts_hu, dur, palette.muted);
+    }
+    if is_playing && !view.visualizer.is_empty() {
+        let pad_x = scale.snap_px(6.0).max(3);
+        let vx = inner_x.saturating_add(left_used).saturating_add(pad_x);
+        let vr = inner_x
+            .saturating_add(inner_w)
+            .saturating_sub(right_used)
+            .saturating_sub(pad_x);
+        let vw = u32::try_from(vr.saturating_sub(vx).max(0)).unwrap_or(0);
+        draw_visualizer_strip(
+            pixmap,
+            text,
+            vx,
+            y,
+            vw,
+            ts_hu,
+            &view.visualizer,
+            palette,
+            scale,
+        );
     }
     y = y.saturating_add(ts_h).saturating_add(scale.snap_px(2.0));
 

@@ -288,6 +288,7 @@ pub struct MediaPopupView<'a> {
     pub cover: Option<&'a CoverImage>,
     pub lyrics_enabled: bool,
     pub state: &'a MediaPopupState,
+    pub visualizer: &'a [u8],
 }
 
 mod render;

@@ -142,6 +142,7 @@ impl WaylandState {
                     has_player: true,
                     cover: self.now_playing_cover.clone(),
                     hovered: self.now_playing_hovered,
+                    visualizer: self.cava_levels.clone(),
                 }
             } else {
                 NowPlayingView {
@@ -582,6 +583,7 @@ impl WaylandState {
                 });
                 self.refresh_now_playing_widget_cover();
                 self.sync_now_playing_timer();
+                self.sync_visualizer();
             }
             WidgetKind::Clock => {
                 self.clock_widget = Some(WidgetSurface {
@@ -680,6 +682,7 @@ impl WaylandState {
                 self.now_playing_hovered = None;
                 self.now_playing_cover = None;
                 self.now_playing_cover_url = None;
+                self.sync_visualizer();
             }
             WidgetKind::Clock => {
                 self.clock_widget = None;
