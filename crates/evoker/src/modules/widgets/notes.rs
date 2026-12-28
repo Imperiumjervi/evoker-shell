@@ -137,6 +137,7 @@ pub fn draw_notes_widget(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     state: &NotesWidgetState,
 ) -> WidgetLayout<NotesHitTarget> {
     let mut layout = WidgetLayout::default();
@@ -146,6 +147,7 @@ pub fn draw_notes_widget(
         text,
         palette,
         scale,
+        tui,
         evoker_core::i18n::tr(evoker_core::i18n::TextKey::WidgetNotesTitle),
         Some(&count_badge),
         state.focused,

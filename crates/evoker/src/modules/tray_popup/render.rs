@@ -1,5 +1,9 @@
 //! SNI tray popup and monochrome icon mask TUI rendering.
 
+use evoker_core::config::TuiConfig;
+
+use crate::render::tui_chrome::{TuiRect, TuiTitleColors, paint_tui_panel};
+
 use super::*;
 
 /// Draws a `16×16` monochrome [`IconMask`] tinted to `fg` onto an opaque `Pixmap`.
@@ -47,6 +51,7 @@ pub fn draw_tray_popup(
     state: &TrayPopupState,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
 ) -> TrayPopupLayout {
     let mut layout = TrayPopupLayout::default();
     let width = pixmap.width();
@@ -69,41 +74,33 @@ pub fn draw_tray_popup(
     let sep_h = px_u32(scale, SEP_H, 5);
     let footer_h = px_u32(scale, FOOTER_H, 12);
 
-    fill_rect(pixmap, 0, 0, width, height, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.border);
-
-    // Header strip.
-    fill_rect(
-        pixmap,
-        border_i,
-        border_i,
-        inner_w,
-        header_h,
-        palette.surface,
-    );
-    let div_y = border_i.saturating_add(i32::try_from(header_h).unwrap_or(26));
-    fill_rect(pixmap, border_i, div_y, inner_w, border_px, palette.border);
-
     let header_text = match &state.mode {
         TrayPopupMode::Menu { app_title, .. } => {
             let short: String = app_title.to_uppercase().chars().take(18).collect();
             if short.is_empty() {
                 evoker_core::i18n::tr(evoker_core::i18n::TextKey::TrayTitle).to_owned()
             } else {
-                format!("[ TRAY · {short} ]")
+                format!("TRAY · {short}")
             }
         }
-        TrayPopupMode::Hidden { items } => format!("[ TRAY · +{} OCULTOS ]", items.len()),
+        TrayPopupMode::Hidden { items } => format!("TRAY · +{} OCULTOS", items.len()),
     };
-    let _ = draw_text_in_band(
+    let title_bottom = paint_tui_panel(
         pixmap,
         text_engine,
-        border_i.saturating_add(pad_i),
-        border_i,
-        header_h,
+        TuiRect::new(0, 0, width, height),
         &header_text,
-        palette.muted,
+        None,
+        tui,
+        border_px,
+        TuiTitleColors {
+            bg: palette.bg,
+            border: palette.border,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.muted,
+        },
     );
+    let div_y = title_bottom.max(border_i.saturating_add(i32::try_from(header_h).unwrap_or(26)));
 
     let list_x = border_i.saturating_add(pad_i);
     let list_w = inner_w.saturating_sub(pad.saturating_mul(2));

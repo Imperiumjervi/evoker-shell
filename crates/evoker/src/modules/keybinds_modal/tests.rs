@@ -67,6 +67,7 @@ fn keybinds_render_exposes_categories_search_editor_and_footer() {
         &state,
         &Palette::fallback_accessible(),
         ScaleFactor::default(),
+        &evoker_core::config::TuiConfig::default(),
     );
     assert!(
         layout

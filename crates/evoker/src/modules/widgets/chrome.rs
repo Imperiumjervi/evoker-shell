@@ -40,6 +40,7 @@ impl WidgetsLayoutStore {
                 "clipboard" => Some(WidgetKind::Clipboard),
                 "ai" => Some(WidgetKind::Ai),
                 "lyrics" => Some(WidgetKind::Lyrics),
+                "matrix_clock" => Some(WidgetKind::MatrixClock),
                 _ => None,
             };
             if let Some(kind) = kind {
@@ -375,77 +376,51 @@ pub fn is_widget_header_y(local_y: f64) -> bool {
 }
 // ============================================================================
 
-/// Paints the shared 100% opaque TUI widget frame + `[ HEADER ]` band using [`Painter`].
+/// Paints the shared 100% opaque TUI widget frame + border-embedded title using `[tui]`.
 /// Returns `(inner_x, inner_w, body_start_y, border_px)`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_widget_chrome(
     pixmap: &mut Pixmap,
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     title: &str,
     right_badge: Option<&str>,
     accent_border: bool,
 ) -> (i32, i32, i32, u32) {
-    {
-        let mut painter = Painter::new(pixmap, text, palette, scale);
-        painter.paint_frame();
-    }
     let w = pixmap.width();
     let h = pixmap.height();
     let wi = i32::try_from(w).unwrap_or(0);
     let border_px = scale.border_width_px();
-    let border_i32 = i32::try_from(border_px).unwrap_or(1);
-
-    if accent_border {
-        stroke_rect_border(pixmap, 0, 0, w, h, border_px, palette.accent1);
-    }
-
-    let pad = scale.snap_px(PAD).max(2);
-    let inner_x = pad;
-    let inner_w = wi.saturating_sub(pad.saturating_mul(2)).max(1);
-
-    let header_h = scale.snap_px(HEADER_H).max(1);
-    let header_hu = u32::try_from(header_h).unwrap_or(1);
-    fill_rect(
-        pixmap,
-        border_i32,
-        border_i32,
-        w.saturating_sub(border_px.saturating_mul(2)),
-        header_hu,
-        palette.surface,
-    );
-    let _ = draw_text_in_band(
+    let border_color = if accent_border {
+        palette.accent1
+    } else {
+        palette.border
+    };
+    let title_bottom = paint_tui_panel(
         pixmap,
         text,
-        inner_x,
-        border_i32,
-        header_hu,
+        TuiRect::new(0, 0, w, h),
         title,
-        palette.accent1,
+        right_badge,
+        tui,
+        border_px,
+        TuiTitleColors {
+            bg: palette.bg,
+            border: border_color,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.muted,
+        },
     );
-    if let Some(badge) = right_badge {
-        let shaped = text.shape_line(badge);
-        let bw = i32::try_from(shaped.width_px).unwrap_or(0);
-        let bx = inner_x
-            .saturating_add(inner_w)
-            .saturating_sub(bw)
-            .max(inner_x);
-        let _ = draw_text_in_band(
-            pixmap,
-            text,
-            bx,
-            border_i32,
-            header_hu,
-            badge,
-            palette.muted,
-        );
-    }
 
-    let sep_y = border_i32.saturating_add(header_h);
-    fill_rect(pixmap, 0, sep_y, w, border_px, palette.border);
-    let body_y = sep_y
-        .saturating_add(border_i32)
-        .saturating_add(scale.snap_px(6.0));
+    let pad = scale.snap_px(PAD).max(4);
+    let inner_x = pad;
+    let inner_w = wi.saturating_sub(pad.saturating_mul(2)).max(1);
+    let header_h = scale.snap_px(HEADER_H).max(1);
+    let body_y = title_bottom
+        .max(header_h)
+        .saturating_add(scale.snap_px(4.0).max(2));
     (inner_x, inner_w, body_y, border_px)
 }
 

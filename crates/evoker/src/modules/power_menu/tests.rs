@@ -179,7 +179,14 @@ fn draw_is_opaque_and_layout_matches_confirmation_state() {
         let Ok(mut pixmap) = new_opaque_pixmap(w, h, palette.bg) else {
             return;
         };
-        let layout = draw_power_menu(&mut pixmap, &mut text, &idle, &palette, scale);
+        let layout = draw_power_menu(
+            &mut pixmap,
+            &mut text,
+            &idle,
+            &palette,
+            scale,
+            &evoker_core::config::TuiConfig::default(),
+        );
         assert_opaque(&pixmap);
         // 5 rows + btop button.
         assert_eq!(layout.regions.len(), 6);
@@ -196,7 +203,14 @@ fn draw_is_opaque_and_layout_matches_confirmation_state() {
         let Ok(mut pending_pm) = new_opaque_pixmap(w, h, palette.bg) else {
             return;
         };
-        let pending_layout = draw_power_menu(&mut pending_pm, &mut text, &idle, &palette, scale);
+        let pending_layout = draw_power_menu(
+            &mut pending_pm,
+            &mut text,
+            &idle,
+            &palette,
+            scale,
+            &evoker_core::config::TuiConfig::default(),
+        );
         assert_opaque(&pending_pm);
         assert_eq!(pending_layout.regions.len(), 2);
         assert_eq!(pending_layout.regions[0].target, PowerMenuHit::Confirm);

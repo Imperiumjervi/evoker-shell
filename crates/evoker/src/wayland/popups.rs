@@ -25,6 +25,7 @@ impl WaylandState {
             can_refresh,
             is_error,
         };
+        let tui = self.config.tui;
         Self::paint_overlay_surface(
             &self.compositor,
             &mut popup.surface,
@@ -38,6 +39,7 @@ impl WaylandState {
                     scale,
                     state,
                     &weather_view,
+                    &tui,
                 );
             },
         )
@@ -45,6 +47,7 @@ impl WaylandState {
 
     pub(super) fn draw_audio_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
         let opacity = self.popups_opacity();
+        let tui = self.config.tui;
         let Some(ref mut popup) = self.audio_popup else {
             return Ok(());
         };
@@ -55,14 +58,21 @@ impl WaylandState {
             self.palette.bg,
             opacity,
             |pixmap, scale| {
-                popup.layout =
-                    draw_audio_popup(pixmap, &mut self.text_engine, &self.palette, scale, state);
+                popup.layout = draw_audio_popup(
+                    pixmap,
+                    &mut self.text_engine,
+                    &self.palette,
+                    scale,
+                    &tui,
+                    state,
+                );
             },
         )
     }
 
     pub(super) fn draw_metrics_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
         let opacity = self.popups_opacity();
+        let tui = self.config.tui;
         let Some(ref mut popup) = self.metrics_popup else {
             return Ok(());
         };
@@ -73,8 +83,14 @@ impl WaylandState {
             self.palette.bg,
             opacity,
             |pixmap, scale| {
-                popup.layout =
-                    draw_metrics_popup(pixmap, &mut self.text_engine, &self.palette, scale, state);
+                popup.layout = draw_metrics_popup(
+                    pixmap,
+                    &mut self.text_engine,
+                    &self.palette,
+                    scale,
+                    &tui,
+                    state,
+                );
             },
         )
     }

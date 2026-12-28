@@ -115,7 +115,14 @@ fn draw_menu_and_hidden_modes_are_opaque_with_accurate_hit_testing() {
         let Ok(mut pixmap) = new_opaque_pixmap(w, h, palette.bg) else {
             return;
         };
-        let layout = draw_tray_popup(&mut pixmap, &mut text, &menu_state, &palette, scale);
+        let layout = draw_tray_popup(
+            &mut pixmap,
+            &mut text,
+            &menu_state,
+            &palette,
+            scale,
+            &evoker_core::config::TuiConfig::default(),
+        );
         assert_opaque(&pixmap);
         assert_eq!(layout.regions.len(), 2);
         assert_eq!(layout.regions[0].row, 0);
@@ -133,7 +140,14 @@ fn draw_menu_and_hidden_modes_are_opaque_with_accurate_hit_testing() {
     let Ok(mut pixmap) = new_opaque_pixmap(w, h, palette.bg) else {
         return;
     };
-    let layout = draw_tray_popup(&mut pixmap, &mut text, &hidden_state, &palette, scale);
+    let layout = draw_tray_popup(
+        &mut pixmap,
+        &mut text,
+        &hidden_state,
+        &palette,
+        scale,
+        &evoker_core::config::TuiConfig::default(),
+    );
     assert_opaque(&pixmap);
     assert_eq!(layout.regions.len(), 2);
     let r1 = layout.regions[1];

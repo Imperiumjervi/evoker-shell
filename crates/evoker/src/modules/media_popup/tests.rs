@@ -64,6 +64,7 @@ fn renders_opaque_empty_and_active_states_with_capability_hit_testing() {
         },
         &palette,
         ScaleFactor::default(),
+        &evoker_core::config::TuiConfig::default(),
     );
     assert_opaque(&pm_empty);
     assert!(empty_layout.regions.is_empty());
@@ -95,6 +96,7 @@ fn renders_opaque_empty_and_active_states_with_capability_hit_testing() {
         },
         &palette,
         ScaleFactor::default(),
+        &evoker_core::config::TuiConfig::default(),
     );
     assert_opaque(&pm_active);
     assert_eq!(layout.regions.len(), 3);
@@ -140,14 +142,18 @@ fn hit_tests_all_four_buttons_and_progress_bar_seek() {
         },
         &palette,
         ScaleFactor::default(),
+        &evoker_core::config::TuiConfig::default(),
     );
     assert_opaque(&pm);
 
-    // Outer 1 px border is tinted with `palette.accent1`.
-    let corner = pm.pixels()[0];
-    assert_eq!(
-        [corner.red(), corner.green(), corner.blue(), corner.alpha()],
-        [palette.accent1.r, palette.accent1.g, palette.accent1.b, 255]
+    // Outer TUI frame border is tinted with `palette.accent1`.
+    assert!(
+        (0..pm.height() as usize).any(|y| {
+            let px = pm.pixels()[y * pm.width() as usize];
+            [px.red(), px.green(), px.blue(), px.alpha()]
+                == [palette.accent1.r, palette.accent1.g, palette.accent1.b, 255]
+        }),
+        "expected left-edge accent1 TUI border pixels"
     );
 
     // All four buttons (`Prev`, `PlayPause`, `Next`, `Lyrics`) are clickable.

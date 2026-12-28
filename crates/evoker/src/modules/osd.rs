@@ -250,6 +250,7 @@ pub fn draw_osd(
     state: &OsdState,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &evoker_core::config::TuiConfig,
 ) {
     let w = pixmap.width();
     let h = pixmap.height();
@@ -261,20 +262,35 @@ pub fn draw_osd(
     let style = OsdStyle::for_content(content, palette);
     let border_px = scale.border_width_px();
 
-    // Opaque base background + crisp 1 px outer border (r = 0).
-    fill_rect(pixmap, 0, 0, w, h, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, w, h, border_px, style.border);
+    let value_label = content.value_label();
+    let title_bottom = crate::render::tui_chrome::paint_tui_panel(
+        pixmap,
+        text_engine,
+        crate::render::tui_chrome::TuiRect::new(0, 0, w, h),
+        content.header_title(),
+        Some(value_label.as_str()),
+        tui,
+        border_px,
+        crate::render::tui_chrome::TuiTitleColors {
+            bg: palette.bg,
+            border: style.border,
+            primary_fg: style.title_fg,
+            secondary_fg: style.value_fg,
+        },
+    );
 
-    // 3 px vertical accent strip along the inner left edge.
+    // 3 px vertical accent strip along the inner left edge below the title band.
     let accent_w = u32::try_from(scale.snap_px(f32::from(LIST_FOCUS_BAR_PX)).max(1)).unwrap_or(3);
-    let inner_h = h.saturating_sub(border_px.saturating_mul(2));
+    let accent_top = title_bottom.max(i32::try_from(border_px).unwrap_or(1));
+    let inner_h = h
+        .saturating_sub(u32::try_from(accent_top.max(0)).unwrap_or(0))
+        .saturating_sub(border_px.saturating_add(2));
     if inner_h > 0 {
         let bx = i32::try_from(border_px).unwrap_or(1);
-        fill_rect(pixmap, bx, bx, accent_w, inner_h, style.accent);
+        fill_rect(pixmap, bx, accent_top, accent_w, inner_h, style.accent);
     }
 
     let pad_x = scale.snap_px(10.0).max(2);
-    let pad_y = scale.snap_px(7.0).max(2);
     let left_x = i32::try_from(border_px.saturating_add(accent_w))
         .unwrap_or(4)
         .saturating_add(pad_x);
@@ -286,38 +302,9 @@ pub fn draw_osd(
         return;
     }
 
-    // Row 1: Header title (left) + value label (right).
-    let header_y = i32::try_from(border_px).unwrap_or(1).saturating_add(pad_y);
-    let header_h = u32::try_from(scale.snap_px(18.0).max(10)).unwrap_or(18);
-    let value_label = content.value_label();
-    let value_shaped = text_engine.shape_line(&value_label);
-    let value_w = i32::try_from(value_shaped.width_px).unwrap_or(0);
-    let value_x = right_limit.saturating_sub(value_w).max(left_x);
-
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        left_x,
-        header_y,
-        header_h,
-        content.header_title(),
-        style.title_fg,
-    );
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        value_x,
-        header_y,
-        header_h,
-        &value_label,
-        style.value_fg,
-    );
-
     // Row 2: Segmented TUI bar inside a 1 px bordered `chip_bg` track.
     let gap_y = scale.snap_px(6.0).max(2);
-    let bar_y = header_y
-        .saturating_add(i32::try_from(header_h).unwrap_or(18))
-        .saturating_add(gap_y);
+    let bar_y = title_bottom.saturating_add(gap_y);
     let bar_h = u32::try_from(scale.snap_px(14.0).max(6)).unwrap_or(14);
     draw_segmented_bar(
         pixmap,
@@ -579,5 +566,75 @@ mod tests {
         assert_eq!(mute.border, mute.accent);
         assert_eq!(saver.accent, palette.accent2);
         assert_eq!(perf.accent, mute.accent);
+    }
+
+    #[test]
+    fn osd_and_overlays_render_without_panics_across_tui_styles() {
+        use super::{OSD_HEIGHT, OSD_WIDTH, draw_osd};
+        use crate::wayland::output::ScaleFactor;
+        use evoker_core::config::{
+            TuiConfig, TuiFrameStyle, TuiTitleAlign, TuiTitleCase, TuiTitleStyle,
+        };
+
+        let mut log = Vec::new();
+        let Ok(mut engine) = crate::render::TextEngine::load_default(&mut log) else {
+            return;
+        };
+        let palette = Palette::default_fixed();
+        let scale = ScaleFactor::default();
+        let osd_state = OsdState::new(
+            OsdContent::Volume {
+                percent: 65,
+                subtitle: Some("HDMI".to_owned()),
+            },
+            Instant::now(),
+            Duration::from_secs(2),
+        );
+        let mut notifs = crate::modules::notifications::NotificationStack::new();
+        let _ = notifs.push_or_replace(
+            crate::sources::notifications::IncomingNotification {
+                id: 1,
+                app_name: "evoker".to_owned(),
+                summary: "TUI Chrome".to_owned(),
+                body: "Probando marcos y títulos".to_owned(),
+                urgency: crate::sources::notifications::NotificationUrgency::Normal,
+                timeout: Some(Duration::from_secs(5)),
+                actions: Vec::new(),
+            },
+            Instant::now(),
+        );
+
+        for &frame_style in &TuiFrameStyle::ALL {
+            for &title_style in &TuiTitleStyle::ALL {
+                let tui = TuiConfig {
+                    frame_style,
+                    title_style,
+                    title_align: TuiTitleAlign::Center,
+                    title_case: TuiTitleCase::Title,
+                    panel_gap_ch: 0,
+                };
+                let mut osd_pm =
+                    crate::render::new_opaque_pixmap(OSD_WIDTH, OSD_HEIGHT, palette.bg)
+                        .expect("osd pixmap");
+                draw_osd(&mut osd_pm, &mut engine, &osd_state, &palette, scale, &tui);
+                assert!(osd_pm.pixels().iter().all(|p| p.alpha() == 0xFF));
+
+                let mut notif_pm = crate::render::new_opaque_pixmap(
+                    crate::modules::notifications::NOTIF_WIDTH,
+                    96,
+                    palette.bg,
+                )
+                .expect("notif pixmap");
+                let _ = crate::modules::notifications::draw_notifications(
+                    &mut notif_pm,
+                    &mut engine,
+                    &notifs,
+                    &palette,
+                    scale,
+                    &tui,
+                );
+                assert!(notif_pm.pixels().iter().all(|p| p.alpha() == 0xFF));
+            }
+        }
     }
 }

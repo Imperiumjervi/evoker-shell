@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::fs;
 
+use evoker_core::config::TuiFrameStyle;
 use evoker_core::palette::{Palette, Rgb};
 use serde_json::{Map, Value, json};
 
@@ -54,7 +55,26 @@ fn fastfetch_key_label(name: &str) -> Option<&'static str> {
     }
 }
 
-fn build_fastfetch_module(item: &Value, acc1: &str, acc2: &str, muted: &str) -> Option<Value> {
+/// Maps Evoker's `[tui].frame_style` to a subtle `fastfetch` separator glyph
+/// used only in Evoker's generated fallback config (never mutating user `config.jsonc`).
+#[must_use]
+pub const fn fastfetch_separator_for_tui(style: TuiFrameStyle) -> &'static str {
+    match style {
+        TuiFrameStyle::Double => "═",
+        TuiFrameStyle::Thick | TuiFrameStyle::Block => "━",
+        TuiFrameStyle::Dashed => "┄",
+        TuiFrameStyle::Ascii => "-",
+        TuiFrameStyle::Rounded | TuiFrameStyle::Thin | TuiFrameStyle::None => "─",
+    }
+}
+
+fn build_fastfetch_module(
+    item: &Value,
+    acc1: &str,
+    acc2: &str,
+    muted: &str,
+    sep_glyph: &str,
+) -> Option<Value> {
     if item.is_object() {
         return Some(item.clone());
     }
@@ -68,7 +88,7 @@ fn build_fastfetch_module(item: &Value, acc1: &str, acc2: &str, muted: &str) -> 
             "type": "title",
             "color": { "user": acc1, "at": muted, "host": acc2 }
         })),
-        "separator" => Some(json!({ "type": "separator", "string": "─" })),
+        "separator" => Some(json!({ "type": "separator", "string": sep_glyph })),
         "colors" => Some(json!({ "type": "colors", "symbol": "square" })),
         other => fastfetch_key_label(other)
             .map(|k| json!({ "type": other, "key": k }))
@@ -358,9 +378,13 @@ pub fn adapt_user_fastfetch_config(
 }
 
 /// Renders `~/.config/evoker/fastfetch/config.jsonc` from active palette + `user.json`
-/// (fallback used when the user has no existing `~/.config/fastfetch/config.jsonc`).
+/// with optional `[tui].frame_style` separator adaptation.
 #[must_use]
-pub fn render_fastfetch_config(palette: &Palette, overrides: &Map<String, Value>) -> String {
+pub fn render_fastfetch_config_with_tui(
+    palette: &Palette,
+    overrides: &Map<String, Value>,
+    frame_style: Option<TuiFrameStyle>,
+) -> String {
     let acc1 = hex(palette.accent1);
     let acc2 = hex(palette.accent2);
     let muted = hex(palette.muted);
@@ -446,9 +470,10 @@ pub fn render_fastfetch_config(palette: &Palette, overrides: &Map<String, Value>
                 .map(|m| Value::String((*m).to_owned()))
                 .collect()
         });
+    let sep_glyph = frame_style.map_or("─", fastfetch_separator_for_tui);
     let modules: Vec<Value> = raw_modules
         .iter()
-        .filter_map(|item| build_fastfetch_module(item, &acc1, &acc2, &muted))
+        .filter_map(|item| build_fastfetch_module(item, &acc1, &acc2, &muted, sep_glyph))
         .collect();
 
     let cfg = json!({
@@ -475,6 +500,18 @@ pub fn render_fastfetch_for_paths(
     palette: &Palette,
     overrides: &Map<String, Value>,
 ) -> String {
+    render_fastfetch_for_paths_with_tui(paths, palette, overrides, None)
+}
+
+/// Same as [`render_fastfetch_for_paths`] with optional `[tui].frame_style` separator adaptation
+/// for Evoker's generated fallback config (user `config.jsonc` is preserved intact).
+#[must_use]
+pub fn render_fastfetch_for_paths_with_tui(
+    paths: &ThemedAppsPaths,
+    palette: &Palette,
+    overrides: &Map<String, Value>,
+    frame_style: Option<TuiFrameStyle>,
+) -> String {
     let preserve = overrides
         .get("preserve_user_config")
         .and_then(Value::as_bool)
@@ -491,5 +528,5 @@ pub fn render_fastfetch_for_paths(
             }
         }
     }
-    render_fastfetch_config(palette, overrides)
+    render_fastfetch_config_with_tui(palette, overrides, frame_style)
 }

@@ -17,6 +17,7 @@ impl WaylandState {
         let lyrics_enabled = self.config.lyrics.enabled;
         let cover = popup.cover.as_deref();
         let state = &popup.state;
+        let tui = self.config.tui;
         Self::paint_overlay_surface(
             &self.compositor,
             &mut popup.surface,
@@ -35,6 +36,7 @@ impl WaylandState {
                     },
                     &self.palette,
                     scale,
+                    &tui,
                 );
             },
         )
@@ -61,6 +63,7 @@ impl WaylandState {
         let track_artist = player.map(|p| p.metadata.artist.as_str());
         let status = &popup.status;
         let state = &popup.state;
+        let tui = self.config.tui;
         Self::paint_overlay_surface(
             &self.compositor,
             &mut popup.surface,
@@ -79,6 +82,7 @@ impl WaylandState {
                     },
                     &self.palette,
                     scale,
+                    &tui,
                 );
             },
         )

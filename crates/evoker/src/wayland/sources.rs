@@ -441,6 +441,9 @@ impl WaylandState {
             if let Some(ref mut w) = self.clock_widget {
                 w.surface.redraw.mark_dirty();
             }
+            if let Some(ref mut w) = self.matrix_clock_widget {
+                w.surface.redraw.mark_dirty();
+            }
             if let Some(ref mut w) = self.calendar_widget {
                 w.surface.redraw.mark_dirty();
             }
@@ -453,6 +456,9 @@ impl WaylandState {
             if state.clock.update(text) {
                 state.mark_bars_dirty();
                 if let Some(ref mut w) = state.clock_widget {
+                    w.surface.redraw.mark_dirty();
+                }
+                if let Some(ref mut w) = state.matrix_clock_widget {
                     w.surface.redraw.mark_dirty();
                 }
                 if let Some(ref mut w) = state.calendar_widget {

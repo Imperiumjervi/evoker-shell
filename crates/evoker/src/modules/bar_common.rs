@@ -316,24 +316,6 @@ impl<'a> Painter<'a> {
         )
     }
 
-    /// Fills the bar with `palette.bg` and optional crisp outer border.
-    pub fn paint_frame(&mut self) {
-        let (w, h) = (self.pixmap.width(), self.pixmap.height());
-        fill_rect(self.pixmap, 0, 0, w, h, self.palette.bg);
-        if self.show_border {
-            let bw = self
-                .scale
-                .border_width_px()
-                .saturating_mul(u32::from(self.border_width_logical));
-            let color = if self.accent_border {
-                self.palette.accent1
-            } else {
-                self.palette.border
-            };
-            stroke_rect_border(self.pixmap, 0, 0, w, h, bw, color);
-        }
-    }
-
     fn cell_width(&mut self, text: &str, min_w_px: i32) -> (i32, crate::render::text::ShapedLine) {
         let shaped = self.text.shape_line(text);
         let pad = self.px(self.cell_pad_x_logical).max(1);

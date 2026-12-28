@@ -411,8 +411,9 @@ fn parse_widget_kind(raw: &str) -> Result<WidgetKind, String> {
         "clipboard" | "clip" | "portapapeles" => Ok(WidgetKind::Clipboard),
         "ai" | "ia" | "assistant" | "asistente" => Ok(WidgetKind::Ai),
         "lyrics" | "letras" => Ok(WidgetKind::Lyrics),
+        "matrix_clock" | "matrix-clock" | "reloj-matriz" => Ok(WidgetKind::MatrixClock),
         other => Err(format!(
-            "invalid widget `{other}`: expected `pomodoro`, `notes`, `ping`, `now_playing`, `clock`, `system`, `weather`, `calendar`, `clipboard`, `ai`, or `lyrics`"
+            "invalid widget `{other}`: expected `pomodoro`, `notes`, `ping`, `now_playing`, `clock`, `matrix_clock`, `system`, `weather`, `calendar`, `clipboard`, `ai`, or `lyrics`"
         )),
     }
 }
@@ -430,9 +431,10 @@ fn parse_widget_target(raw: &str) -> Result<WidgetTarget, String> {
         "clipboard" | "clip" | "portapapeles" => Ok(WidgetTarget::Clipboard),
         "ai" | "ia" | "assistant" | "asistente" => Ok(WidgetTarget::Ai),
         "lyrics" | "letras" => Ok(WidgetTarget::Lyrics),
+        "matrix_clock" | "matrix-clock" | "reloj-matriz" => Ok(WidgetTarget::MatrixClock),
         "all" => Ok(WidgetTarget::All),
         other => Err(format!(
-            "invalid widget target `{other}`: expected `pomodoro`, `notes`, `ping`, `now_playing`, `clock`, `system`, `weather`, `calendar`, `clipboard`, `ai`, `lyrics`, or `all`"
+            "invalid widget target `{other}`: expected `pomodoro`, `notes`, `ping`, `now_playing`, `clock`, `matrix_clock`, `system`, `weather`, `calendar`, `clipboard`, `ai`, `lyrics`, or `all`"
         )),
     }
 }

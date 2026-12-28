@@ -145,25 +145,25 @@ fn opaque_render_460x352_stays_fully_opaque_across_tabs_and_empty_state() {
 
     let mut state = LauncherState::new(LauncherTab::Apps, sample_apps(), Vec::new());
     let _ = state.push_text("ñá");
+    let tui = evoker_core::config::TuiConfig::default();
     draw_launcher(
         &mut pixmap,
         &mut engine,
         &state,
         &palette,
         ScaleFactor::default(),
+        &tui,
     );
     assert_eq!(pixmap.width(), 460);
     assert_eq!(pixmap.height(), 352);
 
-    let top_left = pixmap.pixels()[0];
-    assert_eq!(
-        [
-            top_left.red(),
-            top_left.green(),
-            top_left.blue(),
-            top_left.alpha()
-        ],
-        [palette.border.r, palette.border.g, palette.border.b, 0xFF]
+    assert!(
+        (0..pixmap.height() as usize).any(|y| {
+            let px = pixmap.pixels()[y * pixmap.width() as usize];
+            [px.red(), px.green(), px.blue(), px.alpha()]
+                == [palette.border.r, palette.border.g, palette.border.b, 0xFF]
+        }),
+        "expected left-edge TUI border pixels"
     );
 
     let mut glyph_pixels = 0usize;
@@ -194,6 +194,7 @@ fn opaque_render_460x352_stays_fully_opaque_across_tabs_and_empty_state() {
         &state,
         &palette,
         ScaleFactor::default(),
+        &tui,
     );
     assert!(pixmap.pixels().iter().all(|px| px.alpha() == 0xFF));
 
@@ -204,6 +205,7 @@ fn opaque_render_460x352_stays_fully_opaque_across_tabs_and_empty_state() {
         &state,
         &palette,
         ScaleFactor::default(),
+        &tui,
     );
     assert!(pixmap.pixels().iter().all(|px| px.alpha() == 0xFF));
 }
@@ -234,6 +236,7 @@ fn hit_test_resolves_tabs_items_ascii_grid_and_hover_preview() {
         &state,
         &palette,
         ScaleFactor::default(),
+        &evoker_core::config::TuiConfig::default(),
     );
 
     let apps_tab = apps_layout
@@ -287,6 +290,7 @@ fn hit_test_resolves_tabs_items_ascii_grid_and_hover_preview() {
         &state,
         &palette,
         ScaleFactor::default(),
+        &evoker_core::config::TuiConfig::default(),
     );
     let cell0 = ascii_layout
         .regions
@@ -329,6 +333,7 @@ fn hit_test_resolves_tabs_items_ascii_grid_and_hover_preview() {
         &state,
         &palette,
         ScaleFactor::default(),
+        &evoker_core::config::TuiConfig::default(),
     );
     assert!(pm_ascii_hover.pixels().iter().all(|px| px.alpha() == 0xFF));
     assert_ne!(pm_ascii.data(), pm_ascii_hover.data());
@@ -506,6 +511,7 @@ fn ipc_prefix_catalog_filtering_custom_commands_and_opaque_render() -> Result<()
             &state,
             &palette,
             ScaleFactor::default(),
+            &evoker_core::config::TuiConfig::default(),
         );
         assert!(pixmap.pixels().iter().all(|px| px.alpha() == 255));
         assert!(

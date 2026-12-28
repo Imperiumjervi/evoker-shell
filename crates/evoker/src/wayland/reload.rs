@@ -1,7 +1,7 @@
 //! Config reload, palette transitions, crossfade timers, and palette export hooks.
 
 use super::*;
-use crate::modules::themed_apps::sync_active_optin_apps;
+use crate::modules::themed_apps::sync_active_optin_apps_with_tui;
 
 impl WaylandState {
     pub(super) fn handle_reload(&mut self, stderr: &mut dyn io::Write) -> IpcResponse {
@@ -344,13 +344,14 @@ impl WaylandState {
         if let Some(ref paths) = self.paths {
             let cache_dir = paths.cache_dir.clone();
             let config_dir = paths.config_dir.clone();
+            let frame_style = self.config.tui.frame_style;
             // Run palette JSON write, opt-in app theme sync, and user hook off-thread so
             // wallpaper crossfades and UI palette transitions never stall on disk I/O.
             let _ = std::thread::Builder::new()
                 .name("evoker-palette-sync".to_owned())
                 .spawn(move || {
                     if write_palette_json_atomic(&cache_dir, &palette).is_ok() {
-                        sync_active_optin_apps(&palette);
+                        sync_active_optin_apps_with_tui(&palette, frame_style);
                         run_palette_change_hook(&config_dir);
                     }
                 });

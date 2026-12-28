@@ -145,6 +145,7 @@ pub fn draw_ping_widget(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     state: &PingWidgetState,
 ) -> WidgetLayout<PingHitTarget> {
     let mut layout = WidgetLayout::default();
@@ -154,6 +155,7 @@ pub fn draw_ping_widget(
         text,
         palette,
         scale,
+        tui,
         "[ PING ]",
         Some(&host_badge),
         state.in_flight,

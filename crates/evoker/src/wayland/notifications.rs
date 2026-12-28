@@ -56,6 +56,7 @@ impl WaylandState {
                 &self.notification_stack,
                 &self.palette,
                 render_scale,
+                &self.config.tui,
             );
             notif.surface.canvas.paint_pixmap_alpha(
                 wl_surface,

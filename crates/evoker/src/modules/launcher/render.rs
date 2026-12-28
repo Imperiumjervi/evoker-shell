@@ -1,5 +1,9 @@
 //! `evoker:launcher` (`APPS`/`ASCII`/`CLIP`) TUI modal renderer.
 
+use evoker_core::config::TuiConfig;
+
+use crate::render::tui_chrome::{TuiRect, TuiTitleColors, paint_tui_panel};
+
 use super::*;
 
 /// Renders the compact `evoker:launcher` (`460x352 px` logical) onto a 100 % opaque `Pixmap`
@@ -11,6 +15,7 @@ pub fn draw_launcher(
     state: &LauncherState,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
 ) -> LauncherLayout {
     let mut layout = LauncherLayout::default();
     let width = pixmap.width();
@@ -33,20 +38,26 @@ pub fn draw_launcher(
     let footer_h = u32::try_from(scale.snap_px(26.0).max(18)).unwrap_or(26);
     let gap_y = u32::try_from(scale.snap_px(8.0).max(4)).unwrap_or(8);
 
-    // 1) Opaque panel background + 1 px outer frame.
-    fill_rect(pixmap, 0, 0, width, height, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.border);
+    // 1) Opaque panel background + [tui] frame & border-embedded title.
+    let title_bottom = paint_tui_panel(
+        pixmap,
+        text_engine,
+        TuiRect::new(0, 0, width, height),
+        "LAUNCHER",
+        None,
+        tui,
+        border_px,
+        TuiTitleColors {
+            bg: palette.bg,
+            border: palette.border,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.muted,
+        },
+    );
 
     // 2) Header strip with `[ APPS ]` and `[ ASCII ]` tabs + match count.
-    fill_rect(
-        pixmap,
-        border_i,
-        border_i,
-        inner_w,
-        header_h,
-        palette.surface,
-    );
-    let header_div_y = border_i.saturating_add(i32::try_from(header_h).unwrap_or(34));
+    let strip_y = title_bottom.max(border_i);
+    let header_div_y = strip_y.saturating_add(i32::try_from(header_h).unwrap_or(34));
     fill_rect(
         pixmap,
         border_i,
@@ -58,7 +69,7 @@ pub fn draw_launcher(
 
     let chip_h = header_h.saturating_sub(8).max(14);
     let chip_y =
-        border_i.saturating_add(i32::try_from(header_h.saturating_sub(chip_h) / 2).unwrap_or(4));
+        strip_y.saturating_add(i32::try_from(header_h.saturating_sub(chip_h) / 2).unwrap_or(4));
     let active_chip = ChipColors {
         chip_bg: palette.chip_bg,
         border: focus_colors.border,

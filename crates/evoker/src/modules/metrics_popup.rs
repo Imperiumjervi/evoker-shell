@@ -134,6 +134,7 @@ pub fn draw_metrics_popup(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &evoker_core::config::TuiConfig,
     state: &MetricsPopupState,
 ) -> MetricsPopupLayout {
     let mut layout = MetricsPopupLayout::default();
@@ -148,34 +149,28 @@ pub fn draw_metrics_popup(
     let theme = Theme::from_palette(*palette);
     let hover_c = theme.state_colors(ComponentState::Hover);
 
-    fill_rect(pixmap, 0, 0, w, h, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, w, h, border_px, palette.border);
-
-    let mut y = i32::try_from(border_px).unwrap_or(1);
-
-    // Header.
     let header_h = scale.snap_px(HEADER_H).max(1);
-    let header_hu = u32::try_from(header_h).unwrap_or(1);
-    fill_rect(
-        pixmap,
-        i32::try_from(border_px).unwrap_or(1),
-        y,
-        w.saturating_sub(border_px.saturating_mul(2)),
-        header_hu,
-        palette.surface,
-    );
-    let _ = draw_text_in_band(
+    let title_bottom = crate::render::tui_chrome::paint_tui_panel(
         pixmap,
         text,
-        inner_x,
-        y,
-        header_hu,
+        crate::render::tui_chrome::TuiRect::new(0, 0, w, h),
         evoker_core::i18n::tr(evoker_core::i18n::TextKey::MetricsTitle),
-        palette.accent1,
+        None,
+        tui,
+        border_px,
+        crate::render::tui_chrome::TuiTitleColors {
+            bg: palette.bg,
+            border: palette.border,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.muted,
+        },
     );
-    y = y.saturating_add(header_h);
-    fill_rect(pixmap, 0, y, w, border_px, palette.border);
-    y = y
+    let mut y = title_bottom
+        .max(
+            i32::try_from(border_px)
+                .unwrap_or(1)
+                .saturating_add(header_h),
+        )
         .saturating_add(i32::try_from(border_px).unwrap_or(1))
         .saturating_add(2);
 
@@ -502,7 +497,14 @@ mod tests {
         let Ok(mut pm) = new_opaque_pixmap(pw, ph, palette.bg) else {
             return;
         };
-        let layout = draw_metrics_popup(&mut pm, &mut text, &palette, scale, &state);
+        let layout = draw_metrics_popup(
+            &mut pm,
+            &mut text,
+            &palette,
+            scale,
+            &evoker_core::config::TuiConfig::default(),
+            &state,
+        );
         assert_opaque(&pm);
 
         let btop = layout

@@ -1,5 +1,9 @@
 //! Interactive TUI renderer for `evoker:monitors` (`[ GESTOR DE MONITORES ]`).
 
+use evoker_core::config::TuiConfig;
+
+use crate::render::tui_chrome::{TuiRect, TuiTitleColors, paint_tui_panel};
+
 use super::*;
 
 fn px_u32(scale: ScaleFactor, logical: f32, min_px: u32) -> u32 {
@@ -16,6 +20,7 @@ pub fn draw_monitors_modal(
     state: &MonitorsState,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
 ) -> MonitorsLayout {
     let mut layout = MonitorsLayout::default();
     let width = pixmap.width();
@@ -45,36 +50,6 @@ pub fn draw_monitors_modal(
     let content_x = border_i.saturating_add(pad_i);
     let content_w = inner_w.saturating_sub(pad.saturating_mul(2));
 
-    fill_rect(pixmap, 0, 0, width, height, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.border);
-
-    // Header
-    fill_rect(
-        pixmap,
-        border_i,
-        border_i,
-        inner_w,
-        header_h,
-        palette.surface,
-    );
-    let header_div_y = border_i.saturating_add(i32::try_from(header_h).unwrap_or(32));
-    fill_rect(
-        pixmap,
-        border_i,
-        header_div_y,
-        inner_w,
-        border_px,
-        palette.border,
-    );
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        content_x,
-        border_i,
-        header_h,
-        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MonitorsTitle),
-        palette.accent1,
-    );
     let hint = if state.dragging_index().is_some() {
         if state.is_snapped() {
             evoker_core::i18n::tr_es_en_pt(
@@ -96,20 +71,23 @@ pub fn draw_monitors_modal(
             "ARRASTE PARA ORGANIZAR  ESC FECHAR",
         )
     };
-    let hint_w = i32::try_from(text_engine.measure_line_width(hint)).unwrap_or(0);
-    let hint_x = content_x
-        .saturating_add(i32::try_from(content_w).unwrap_or(0))
-        .saturating_sub(hint_w)
-        .max(content_x);
-    let _ = draw_text_in_band(
+    let title_bottom = paint_tui_panel(
         pixmap,
         text_engine,
-        hint_x,
-        border_i,
-        header_h,
-        hint,
-        palette.muted,
+        TuiRect::new(0, 0, width, height),
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MonitorsTitle),
+        Some(hint),
+        tui,
+        border_px,
+        TuiTitleColors {
+            bg: palette.bg,
+            border: palette.border,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.muted,
+        },
     );
+    let header_div_y =
+        title_bottom.max(border_i.saturating_add(i32::try_from(header_h).unwrap_or(32)));
 
     // Interactive visual canvas (Dux Shell style)
     let canvas_y = header_div_y.saturating_add(border_i).saturating_add(gap_i);

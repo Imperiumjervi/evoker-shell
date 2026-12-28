@@ -1,5 +1,9 @@
 //! Centered `evoker:power` session/power modal TUI rendering.
 
+use evoker_core::config::TuiConfig;
+
+use crate::render::tui_chrome::{TuiRect, TuiTitleColors, paint_tui_panel};
+
 use super::*;
 
 pub(super) fn px_u32(scale: ScaleFactor, logical: f32, min: i32) -> u32 {
@@ -31,6 +35,7 @@ pub fn draw_power_menu(
     state: &PowerMenuState,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
 ) -> PowerMenuLayout {
     let mut layout = PowerMenuLayout::default();
     let width = pixmap.width();
@@ -60,29 +65,22 @@ pub fn draw_power_menu(
     let content_w_i = i32::try_from(content_w).unwrap_or(0);
     let pending = state.pending();
 
-    fill_rect(pixmap, 0, 0, width, height, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.border);
-
-    // Header.
-    fill_rect(
-        pixmap,
-        border_i,
-        border_i,
-        inner_w,
-        header_h,
-        palette.surface,
-    );
-    let div_y = border_i.saturating_add(i32::try_from(header_h).unwrap_or(32));
-    fill_rect(pixmap, border_i, div_y, inner_w, border_px, palette.border);
-    let _ = draw_text_in_band(
+    let title_bottom = paint_tui_panel(
         pixmap,
         text_engine,
-        content_x,
-        border_i,
-        header_h,
+        TuiRect::new(0, 0, width, height),
         evoker_core::i18n::tr(evoker_core::i18n::TextKey::PowerTitle),
-        palette.fg,
+        None,
+        tui,
+        border_px,
+        TuiTitleColors {
+            bg: palette.bg,
+            border: palette.border,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.muted,
+        },
     );
+    let div_y = title_bottom.max(border_i.saturating_add(i32::try_from(header_h).unwrap_or(32)));
 
     // Action rows.
     let focus_bar_w = px_u32(scale, f32::from(LIST_FOCUS_BAR_PX), 2);

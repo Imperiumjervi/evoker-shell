@@ -247,6 +247,7 @@ pub fn draw_ai_widget(
     text: &mut TextEngine,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     state: &AiWidgetState,
     meta: &AiWidgetMeta<'_>,
 ) -> WidgetLayout<AiHitTarget> {
@@ -260,12 +261,13 @@ pub fn draw_ai_widget(
     } else {
         "OK"
     };
-    let title = format!("[ AI · {} ]", truncate_chars(meta.model_label, 18));
+    let title = format!("AI · {}", truncate_chars(meta.model_label, 18));
     let (inner_x, inner_w, mut y, border_px) = paint_widget_chrome(
         pixmap,
         text,
         palette,
         scale,
+        tui,
         &title,
         Some(badge),
         state.focused,

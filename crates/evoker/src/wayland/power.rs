@@ -5,6 +5,7 @@ use super::*;
 impl WaylandState {
     pub(super) fn draw_power_popup_if_dirty(&mut self) -> Result<(), WaylandError> {
         let opacity = self.popups_opacity();
+        let tui = self.config.tui;
         let Some(ref mut popup) = self.power_popup else {
             return Ok(());
         };
@@ -20,6 +21,7 @@ impl WaylandState {
                     &popup.state,
                     &self.palette,
                     scale,
+                    &tui,
                 );
             },
         )
@@ -27,6 +29,7 @@ impl WaylandState {
 
     pub(super) fn draw_power_menu_if_dirty(&mut self) -> Result<(), WaylandError> {
         let opacity = self.popups_opacity();
+        let tui = self.config.tui;
         let Some(ref mut menu) = self.power_menu else {
             return Ok(());
         };
@@ -42,6 +45,7 @@ impl WaylandState {
                     &menu.state,
                     &self.palette,
                     scale,
+                    &tui,
                 );
             },
         )

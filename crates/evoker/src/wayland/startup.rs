@@ -174,6 +174,8 @@ impl WaylandState {
             cover_lru: CoverArtLru::default(),
             clock_widget: None,
             clock_hovered: None,
+            matrix_clock_widget: None,
+            matrix_clock_hovered: None,
             system_widget: None,
             system_hovered: None,
             weather_widget: None,

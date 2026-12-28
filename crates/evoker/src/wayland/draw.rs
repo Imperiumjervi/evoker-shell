@@ -9,6 +9,7 @@ pub(super) struct SurfaceOpacity {
     pub(super) alpha: u8,
     pub(super) preserve_bg: Option<[Rgb; 3]>,
     pub(super) accent_border: Option<Rgb>,
+    pub(super) frame_style: evoker_core::config::TuiFrameStyle,
 }
 
 impl WaylandState {
@@ -29,6 +30,7 @@ impl WaylandState {
             alpha,
             preserve_bg,
             accent_border,
+            frame_style: self.config.tui.frame_style,
         }
     }
 
@@ -412,12 +414,10 @@ impl WaylandState {
             draw(pixmap, render_scale);
             if let Some(accent) = opacity.accent_border {
                 let bw = render_scale.border_width_px();
-                crate::render::stroke_rect_border(
+                crate::render::tui_chrome::draw_tui_frame(
                     pixmap,
-                    0,
-                    0,
-                    pixmap.width(),
-                    pixmap.height(),
+                    crate::render::tui_chrome::TuiRect::new(0, 0, pixmap.width(), pixmap.height()),
+                    opacity.frame_style,
                     bw,
                     accent,
                 );

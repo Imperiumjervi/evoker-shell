@@ -1,5 +1,9 @@
 //! `evoker:notifications` TUI toast stack rendering and line wrapping.
 
+use evoker_core::config::TuiConfig;
+
+use crate::render::tui_chrome::{TuiRect, TuiTitleColors, paint_tui_panel};
+
 use super::*;
 
 /// Renders the visible notification stack onto a 100 % opaque `Pixmap` (`r = 0`, `1 px` borders)
@@ -11,6 +15,7 @@ pub fn draw_notifications(
     stack: &NotificationStack,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
 ) -> NotificationLayout {
     let mut layout = NotificationLayout::default();
     let w = pixmap.width();
@@ -43,6 +48,7 @@ pub fn draw_notifications(
             stack.hovered(),
             palette,
             scale,
+            tui,
             cursor_y,
             w,
             draw_h,
@@ -63,6 +69,7 @@ pub(super) fn draw_toast_card(
     hovered: Option<NotificationHitTarget>,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
     card_y: i32,
     card_w: u32,
     card_h: u32,
@@ -90,8 +97,22 @@ pub(super) fn draw_toast_card(
         style.border
     };
 
-    fill_rect(pixmap, 0, card_y, card_w, card_h, card_bg);
-    stroke_rect_border(pixmap, 0, card_y, card_w, card_h, border_px, card_border);
+    let secondary_app = (!item.app_name.trim().is_empty()).then_some(item.app_name.trim());
+    let _ = paint_tui_panel(
+        pixmap,
+        text_engine,
+        TuiRect::new(0, card_y, card_w, card_h),
+        style_kind.header_label(),
+        secondary_app,
+        tui,
+        border_px,
+        TuiTitleColors {
+            bg: card_bg,
+            border: card_border,
+            primary_fg: style.accent,
+            secondary_fg: palette.muted,
+        },
+    );
 
     layout.toasts.push((
         HitRect {

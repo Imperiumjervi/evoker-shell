@@ -535,3 +535,78 @@ fn modular_nvim_toggles_marker_without_overwriting_user_config() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn themed_apps_rmpc_and_fastfetch_adapt_to_tui_frame_style_reversibly() {
+    use super::backend::sync_active_optin_apps_at_with_tui;
+    use super::fastfetch::{fastfetch_separator_for_tui, render_fastfetch_for_paths_with_tui};
+    use super::rmpc::RmpcBorders;
+    use evoker_core::config::TuiFrameStyle;
+
+    // 1) Pure mapping verification across all 8 TuiFrameStyle variants.
+    assert_eq!(
+        RmpcBorders::from_tui_frame_style(TuiFrameStyle::Rounded),
+        RmpcBorders::Rounded
+    );
+    assert_eq!(
+        RmpcBorders::from_tui_frame_style(TuiFrameStyle::Double),
+        RmpcBorders::Double
+    );
+    assert_eq!(
+        RmpcBorders::from_tui_frame_style(TuiFrameStyle::Thick),
+        RmpcBorders::Thick
+    );
+    assert_eq!(
+        RmpcBorders::from_tui_frame_style(TuiFrameStyle::Thin),
+        RmpcBorders::Plain
+    );
+    assert_eq!(fastfetch_separator_for_tui(TuiFrameStyle::Double), "═");
+    assert_eq!(fastfetch_separator_for_tui(TuiFrameStyle::Thick), "━");
+    assert_eq!(fastfetch_separator_for_tui(TuiFrameStyle::Dashed), "┄");
+    assert_eq!(fastfetch_separator_for_tui(TuiFrameStyle::Ascii), "-");
+    assert_eq!(fastfetch_separator_for_tui(TuiFrameStyle::Rounded), "─");
+
+    // 2) Live sync adapts rmpc + fallback fastfetch, respects user.json override, and preserves user jsonc.
+    let root = temp_test_dir("tui-adapt");
+    let paths = ThemedAppsPaths::from_root(&root);
+    let palette = light_test_palette();
+
+    set_app_enabled(&paths, ThemedAppKind::Rmpc, true, &palette).expect("enable rmpc");
+    // Remove default "borders": "double" from example user.json so TUI frame_style drives it.
+    fs::write(paths.rmpc_user_overrides(), "{}\n").expect("write empty rmpc user.json");
+    set_app_enabled(&paths, ThemedAppKind::Fastfetch, true, &palette).expect("enable fastfetch");
+
+    sync_active_optin_apps_at_with_tui(&paths, &palette, Some(TuiFrameStyle::Rounded));
+    let rmpc_cfg = fs::read_to_string(paths.rmpc_conf()).expect("read rmpc config");
+    assert!(rmpc_cfg.contains("border_symbols: Rounded"));
+
+    sync_active_optin_apps_at_with_tui(&paths, &palette, Some(TuiFrameStyle::Double));
+    let rmpc_cfg_dbl = fs::read_to_string(paths.rmpc_conf()).expect("read rmpc double");
+    assert!(rmpc_cfg_dbl.contains("border_symbols: Double"));
+    let ff_cfg = fs::read_to_string(paths.fastfetch_conf()).expect("read fallback fastfetch");
+    assert!(ff_cfg.contains("\"string\": \"═\""));
+
+    // Existing user fastfetch config.jsonc structure/separator must remain untouched.
+    fs::create_dir_all(paths.user_fastfetch_conf().parent().expect("ff dir")).expect("mkdir ff");
+    fs::write(
+        paths.user_fastfetch_conf(),
+        r#"{"display":{"separator":" :: "},"modules":["title",{"type":"separator","string":"***"}]}"#,
+    )
+    .expect("write user jsonc");
+    let adapted_user = render_fastfetch_for_paths_with_tui(
+        &paths,
+        &palette,
+        &serde_json::Map::new(),
+        Some(TuiFrameStyle::Thick),
+    );
+    assert!(adapted_user.contains("\"string\": \"***\""));
+    assert!(adapted_user.contains("\"separator\": \" :: \""));
+
+    // Clean disable reverses everything without touching user fastfetch config.
+    set_app_enabled(&paths, ThemedAppKind::Rmpc, false, &palette).expect("disable rmpc");
+    set_app_enabled(&paths, ThemedAppKind::Fastfetch, false, &palette).expect("disable fastfetch");
+    assert!(paths.user_fastfetch_conf().is_file());
+    assert!(!paths.rmpc_conf().exists());
+
+    let _ = fs::remove_dir_all(&root);
+}

@@ -23,6 +23,7 @@ macro_rules! for_each_overlay_ref {
         if let Some(ref $slot) = $self.ping_widget $body
         if let Some(ref $slot) = $self.now_playing_widget $body
         if let Some(ref $slot) = $self.clock_widget $body
+        if let Some(ref $slot) = $self.matrix_clock_widget $body
         if let Some(ref $slot) = $self.system_widget $body
         if let Some(ref $slot) = $self.weather_widget $body
         if let Some(ref $slot) = $self.calendar_widget $body
@@ -54,6 +55,7 @@ macro_rules! for_each_overlay_mut {
         if let Some(ref mut $slot) = $self.ping_widget $body
         if let Some(ref mut $slot) = $self.now_playing_widget $body
         if let Some(ref mut $slot) = $self.clock_widget $body
+        if let Some(ref mut $slot) = $self.matrix_clock_widget $body
         if let Some(ref mut $slot) = $self.system_widget $body
         if let Some(ref mut $slot) = $self.weather_widget $body
         if let Some(ref mut $slot) = $self.calendar_widget $body
@@ -278,6 +280,10 @@ impl WaylandState {
             WidgetKind::Lyrics => self
                 .lyrics_widget
                 .surface
+                .as_ref()
+                .is_some_and(|w| w.surface.matches_wl_surface(wl_surface)),
+            WidgetKind::MatrixClock => self
+                .matrix_clock_widget
                 .as_ref()
                 .is_some_and(|w| w.surface.matches_wl_surface(wl_surface)),
         }

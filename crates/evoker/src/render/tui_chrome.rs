@@ -31,8 +31,7 @@ impl TuiRect {
     }
 }
 
-/// Resolved color tokens for border-embedded TUI titles (wired in Ola 3 widgets/popups).
-#[allow(dead_code)]
+/// Resolved color tokens for border-embedded TUI titles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TuiTitleColors {
     pub bg: Rgb,
@@ -45,7 +44,6 @@ pub struct TuiTitleColors {
 ///
 /// Strips pre-existing outer `[ ... ]` brackets before formatting so callers never
 /// produce doubled brackets like `[ [ MEDIA ] ]`.
-#[allow(dead_code)]
 #[must_use]
 pub fn format_tui_title(raw: &str, style: TuiTitleStyle, case: TuiTitleCase) -> String {
     let trimmed = raw.trim();
@@ -390,7 +388,6 @@ fn draw_ascii_frame(pixmap: &mut Pixmap, rect: TuiRect, w: u32, color: Rgb) {
 /// Supports all 5 [`TuiTitleStyle`] variants (`inline`, `tab`, `brackets`, `inverted`, `plain`),
 /// alignment (`left`/`center`/`right`), case transforms (`lower`/`upper`/`title`), and
 /// collision-safe secondary status titles (e.g. `[ MULTIMEDIA ]` left + `[ MPD ]` right).
-#[allow(dead_code)]
 pub fn draw_tui_title(
     pixmap: &mut Pixmap,
     text_engine: &mut TextEngine,
@@ -581,6 +578,60 @@ fn best_contrast_fg(bg: Rgb, a: Rgb, b: Rgb) -> Rgb {
 
 fn luma(c: Rgb) -> f32 {
     0.2126 * f32::from(c.r) + 0.7152 * f32::from(c.g) + 0.0722 * f32::from(c.b)
+}
+
+/// Paints an opaque `colors.bg` surface, a `[tui]` frame, and border-embedded primary/secondary
+/// titles. Returns the physical `y` coordinate directly below the title band.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_tui_panel(
+    pixmap: &mut Pixmap,
+    text_engine: &mut TextEngine,
+    rect: TuiRect,
+    primary: &str,
+    secondary: Option<&str>,
+    config: &TuiConfig,
+    stroke_px: u32,
+    colors: TuiTitleColors,
+) -> i32 {
+    if rect.width == 0 || rect.height == 0 {
+        return rect.y;
+    }
+    fill_rect(pixmap, rect.x, rect.y, rect.width, rect.height, colors.bg);
+    let has_title = !primary.trim().is_empty() || secondary.is_some_and(|s| !s.trim().is_empty());
+    if !has_title {
+        draw_tui_frame(pixmap, rect, config.frame_style, stroke_px, colors.border);
+        return rect.y.saturating_add(i32::try_from(stroke_px).unwrap_or(1));
+    }
+
+    let sample_h = text_engine.shape_line("Ag").height_px.max(12);
+    let band_h = sample_h.saturating_add(2).min(rect.height);
+    let frame_top_off = (band_h / 2)
+        .saturating_sub(stroke_px / 2)
+        .min(rect.height.saturating_sub(1));
+    let frame_rect = TuiRect::new(
+        rect.x,
+        rect.y
+            .saturating_add(i32::try_from(frame_top_off).unwrap_or(0)),
+        rect.width,
+        rect.height.saturating_sub(frame_top_off).max(1),
+    );
+    draw_tui_frame(
+        pixmap,
+        frame_rect,
+        config.frame_style,
+        stroke_px,
+        colors.border,
+    );
+    draw_tui_title(
+        pixmap,
+        text_engine,
+        TuiRect::new(rect.x, rect.y, rect.width, band_h),
+        primary,
+        secondary,
+        config,
+        colors,
+    );
+    rect.y.saturating_add(i32::try_from(band_h).unwrap_or(16))
 }
 
 #[cfg(test)]

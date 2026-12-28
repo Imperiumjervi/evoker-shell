@@ -109,11 +109,12 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
     };
     let palette = Palette::default_fixed();
     let scale = ScaleFactor::default();
+    let tui = evoker_core::config::TuiConfig::default();
 
     // 1. Pomodoro
     let mut pix = Pixmap::new(WIDGET_WIDTH, POMODORO_HEIGHT).expect("pixmap");
     let pomo = PomodoroWidgetState::new(25, 5);
-    let pomo_layout = draw_pomodoro_widget(&mut pix, &mut text, &palette, scale, &pomo);
+    let pomo_layout = draw_pomodoro_widget(&mut pix, &mut text, &palette, scale, &tui, &pomo);
     assert_opaque(&pix);
     assert_eq!(pomo_layout.regions.len(), 3);
     let first = pomo_layout.regions[0];
@@ -127,7 +128,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
     let mut notes = NotesWidgetState::default();
     notes.add("probar widgets");
     notes.toggle(0);
-    let notes_layout = draw_notes_widget(&mut pix, &mut text, &palette, scale, &notes);
+    let notes_layout = draw_notes_widget(&mut pix, &mut text, &palette, scale, &tui, &notes);
     assert_opaque(&pix);
     assert!(
         notes_layout
@@ -148,7 +149,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
     ping.push_sample(PingSample::Ok(18));
     ping.push_sample(PingSample::Offline);
     ping.push_sample(PingSample::Ok(22));
-    let ping_layout = draw_ping_widget(&mut pix, &mut text, &palette, scale, &ping);
+    let ping_layout = draw_ping_widget(&mut pix, &mut text, &palette, scale, &tui, &ping);
     assert_opaque(&pix);
     let probe_btn = ping_layout.regions[0];
     assert_eq!(
@@ -164,6 +165,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         premul_rgba: [200, 120, 80, 255].repeat(16),
     });
     let active_view = NowPlayingView {
+        player_name: "MPD".to_owned(),
         title: "Feather".to_owned(),
         artist: "Nujabes".to_owned(),
         album: "Modal Soul".to_owned(),
@@ -178,7 +180,8 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         cover: Some(cover),
         hovered: Some(NowPlayingHitTarget::PlayPause),
     };
-    let np_layout = draw_now_playing_widget(&mut pix, &mut text, &palette, scale, &active_view);
+    let np_layout =
+        draw_now_playing_widget(&mut pix, &mut text, &palette, scale, &tui, &active_view);
     let bar = np_layout
         .regions
         .iter()
@@ -217,6 +220,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         &mut text,
         &palette,
         scale,
+        &tui,
         &NowPlayingView::default(),
     );
     assert_opaque(&empty_pix);
@@ -237,7 +241,14 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         weather: Some("18°C NUB".to_owned()),
         hovered: Some(ClockHitTarget::Body),
     };
-    let clock_layout = draw_clock_widget(&mut clock_pix, &mut text, &palette, scale, &clock_view);
+    let clock_layout = draw_clock_widget(
+        &mut clock_pix,
+        &mut text,
+        &palette,
+        scale,
+        &tui,
+        &clock_view,
+    );
     assert_opaque(&clock_pix);
     for target in [ClockHitTarget::Header, ClockHitTarget::Body] {
         let region = clock_layout
@@ -264,7 +275,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
     assert_eq!(sys_view.cpu_pct, Some(14));
     assert_eq!(sys_view.ram_label.as_deref(), Some("3.2G"));
     assert_eq!(sys_view.temp_label.as_deref(), Some("46°"));
-    let sys_layout = draw_system_widget(&mut sys_pix, &mut text, &palette, scale, &sys_view);
+    let sys_layout = draw_system_widget(&mut sys_pix, &mut text, &palette, scale, &tui, &sys_view);
     assert_opaque(&sys_pix);
     for target in [SystemHitTarget::Header, SystemHitTarget::Body] {
         let region = sys_layout
@@ -288,7 +299,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         is_error: false,
         hovered: Some(WeatherHitTarget::Refresh),
     };
-    let w_layout = draw_weather_widget(&mut w_pix, &mut text, &palette, scale, &w_view);
+    let w_layout = draw_weather_widget(&mut w_pix, &mut text, &palette, scale, &tui, &w_view);
     assert_opaque(&w_pix);
     for target in [
         WeatherHitTarget::Header,
@@ -311,7 +322,7 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
     assert_eq!(cal_st.displayed.month, 11);
     cal_st.jump_today();
     assert_eq!(cal_st.displayed.month, 12);
-    let cal_layout = draw_calendar_widget(&mut cal_pix, &mut text, &palette, scale, &cal_st);
+    let cal_layout = draw_calendar_widget(&mut cal_pix, &mut text, &palette, scale, &tui, &cal_st);
     assert_opaque(&cal_pix);
     for target in [
         CalendarWidgetHitTarget::Header,
@@ -338,7 +349,8 @@ fn widgets_render_opaque_and_hit_test_without_panic() {
         copied_index: Some(0),
         hovered: Some(ClipboardWidgetHitTarget::Item(1)),
     };
-    let clip_layout = draw_clipboard_widget(&mut clip_pix, &mut text, &palette, scale, &clip_view);
+    let clip_layout =
+        draw_clipboard_widget(&mut clip_pix, &mut text, &palette, scale, &tui, &clip_view);
     assert_opaque(&clip_pix);
     for target in [
         ClipboardWidgetHitTarget::Header,
@@ -472,7 +484,8 @@ fn cover_lru_evicts_oldest_and_lyrics_widget_renders_synced_lines() {
         active_line: Some(1),
         hovered: None,
     };
-    let layout = draw_lyrics_widget(&mut pix, &mut text, &palette, scale, &view);
+    let tui = evoker_core::config::TuiConfig::default();
+    let layout = draw_lyrics_widget(&mut pix, &mut text, &palette, scale, &tui, &view);
     assert_opaque(&pix);
     assert!(
         layout
@@ -525,7 +538,8 @@ fn ai_widget_state_wrapping_and_opaque_render_with_hit_regions() {
         model_label: "gemini-2.5-flash",
         has_api_key: true,
     };
-    let layout = draw_ai_widget(&mut pm, &mut text, &palette, scale, &st, &meta);
+    let tui = evoker_core::config::TuiConfig::default();
+    let layout = draw_ai_widget(&mut pm, &mut text, &palette, scale, &tui, &st, &meta);
     assert_opaque(&pm);
     for target in [
         AiHitTarget::Header,
@@ -543,4 +557,128 @@ fn ai_widget_state_wrapping_and_opaque_render_with_hit_regions() {
 
     assert!(st.clear());
     assert!(st.messages.is_empty());
+}
+
+#[test]
+fn matrix_clock_widget_renders_opaque_digits_and_persists_layout() {
+    use super::{
+        MATRIX_CLOCK_HEIGHT, MATRIX_CLOCK_WIDTH, WidgetBounds, clamp_widget_pos_in_bounds,
+        draw_matrix_clock_widget,
+    };
+    use evoker_core::config::{
+        TuiConfig, TuiFrameStyle, TuiTitleAlign, TuiTitleCase, TuiTitleStyle,
+    };
+
+    let Some(mut text) = engine() else {
+        return;
+    };
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::default();
+    let view = ClockWidgetView {
+        hour: "23".to_owned(),
+        minute: "45".to_owned(),
+        date_label: "DOM 27 DIC".to_owned(),
+        weather: Some("19°C".to_owned()),
+        hovered: None,
+    };
+
+    for &frame_style in &[
+        TuiFrameStyle::Rounded,
+        TuiFrameStyle::Double,
+        TuiFrameStyle::Dashed,
+        TuiFrameStyle::None,
+    ] {
+        let tui = TuiConfig {
+            frame_style,
+            title_style: TuiTitleStyle::Brackets,
+            title_align: TuiTitleAlign::Left,
+            title_case: TuiTitleCase::Upper,
+            panel_gap_ch: 0,
+        };
+        let mut pix = Pixmap::new(MATRIX_CLOCK_WIDTH, MATRIX_CLOCK_HEIGHT).expect("pixmap");
+        let layout = draw_matrix_clock_widget(&mut pix, &mut text, &palette, scale, &tui, &view);
+        assert_opaque(&pix);
+        assert!(
+            pix.pixels()
+                .iter()
+                .any(|p| p.red() == palette.fg.r && p.green() == palette.fg.g),
+            "expected matrix dot pixels for {frame_style:?}"
+        );
+        for target in [ClockHitTarget::Header, ClockHitTarget::Body] {
+            assert!(layout.regions.iter().any(|r| r.target == target));
+        }
+    }
+
+    // Clamp cleanly on 1366×768 and persist roundtrip in WidgetsLayoutStore.
+    let bounds = WidgetBounds {
+        out_w: 1366,
+        out_h: 768,
+        left_inset: 0,
+        right_inset: 0,
+        top_inset: 32,
+        bottom_inset: 28,
+    };
+    let clamped =
+        clamp_widget_pos_in_bounds(1200, 700, MATRIX_CLOCK_WIDTH, MATRIX_CLOCK_HEIGHT, bounds);
+    assert!(clamped.x + MATRIX_CLOCK_WIDTH as i32 <= 1366);
+    assert!(clamped.y + MATRIX_CLOCK_HEIGHT as i32 <= 768 - 28);
+
+    let dir = std::env::temp_dir().join(format!("evoker-mclock-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("widgets-layout.json");
+    let mut store = WidgetsLayoutStore::default();
+    store.set(WidgetKind::MatrixClock, clamped);
+    store.save_atomic(&path).expect("save layout");
+    let loaded = WidgetsLayoutStore::load_from_file(&path);
+    assert_eq!(loaded.get(WidgetKind::MatrixClock), Some(clamped));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn now_playing_widget_renders_primary_and_secondary_tui_titles_across_styles() {
+    use evoker_core::config::{
+        TuiConfig, TuiFrameStyle, TuiTitleAlign, TuiTitleCase, TuiTitleStyle,
+    };
+
+    let Some(mut text) = engine() else {
+        return;
+    };
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::default();
+    let view = NowPlayingView {
+        player_name: "MPD".to_owned(),
+        title: "Aruarian Dance".to_owned(),
+        artist: "Nujabes".to_owned(),
+        album: "Samurai Champloo".to_owned(),
+        elapsed_label: Some("01:10".to_owned()),
+        duration_label: Some("04:10".to_owned()),
+        status: PlaybackStatus::Playing,
+        progress: 0.35,
+        can_prev: true,
+        can_next: true,
+        can_seek: true,
+        has_player: true,
+        cover: None,
+        hovered: None,
+    };
+    for &frame_style in &TuiFrameStyle::ALL {
+        for &title_style in &TuiTitleStyle::ALL {
+            let tui = TuiConfig {
+                frame_style,
+                title_style,
+                title_align: TuiTitleAlign::Left,
+                title_case: TuiTitleCase::Upper,
+                panel_gap_ch: 0,
+            };
+            let mut pix = Pixmap::new(WIDGET_WIDTH, NOW_PLAYING_HEIGHT).expect("pixmap");
+            let layout = draw_now_playing_widget(&mut pix, &mut text, &palette, scale, &tui, &view);
+            assert_opaque(&pix);
+            assert!(
+                layout
+                    .regions
+                    .iter()
+                    .any(|r| r.target == NowPlayingHitTarget::ProgressBar)
+            );
+        }
+    }
 }

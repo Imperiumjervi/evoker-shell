@@ -1,5 +1,9 @@
 //! `evoker:media` Now Playing MPRIS popup TUI rendering.
 
+use evoker_core::config::TuiConfig;
+
+use crate::render::tui_chrome::{TuiRect, TuiTitleColors, paint_tui_panel};
+
 use super::*;
 
 pub(super) fn px_u32(scale: ScaleFactor, logical: f32, min: i32) -> u32 {
@@ -13,6 +17,7 @@ pub fn draw_media_popup(
     view: &MediaPopupView<'_>,
     palette: &Palette,
     scale: ScaleFactor,
+    tui: &TuiConfig,
 ) -> MediaPopupLayout {
     let mut layout = MediaPopupLayout::default();
     let width = pixmap.width();
@@ -33,31 +38,6 @@ pub fn draw_media_popup(
     let header_h = px_u32(scale, HEADER_H, 16);
     let footer_h = px_u32(scale, FOOTER_H, 14);
 
-    // 100 % opaque TUI background + 1 px crisp accent1 border (r = 0).
-    fill_rect(pixmap, 0, 0, width, height, palette.bg);
-    stroke_rect_border(pixmap, 0, 0, width, height, border_px, palette.accent1);
-
-    // Header strip.
-    fill_rect(
-        pixmap,
-        border_i,
-        border_i,
-        inner_w,
-        header_h,
-        palette.surface,
-    );
-    let div_y = border_i.saturating_add(i32::try_from(header_h).unwrap_or(26));
-    fill_rect(pixmap, border_i, div_y, inner_w, border_px, palette.border);
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        border_i.saturating_add(pad_i),
-        border_i,
-        header_h,
-        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MediaTitle),
-        palette.accent1,
-    );
-
     let right_tag = match view.player {
         Some(p) => {
             let name = if p.identity.is_empty() {
@@ -69,21 +49,22 @@ pub fn draw_media_popup(
         }
         None => "VACÍO".to_owned(),
     };
-    let tag_w = i32::try_from(text_engine.measure_line_width(&right_tag)).unwrap_or(0);
-    let tag_x = i32::try_from(width)
-        .unwrap_or(0)
-        .saturating_sub(border_i)
-        .saturating_sub(pad_i)
-        .saturating_sub(tag_w);
-    let _ = draw_text_in_band(
+    let title_bottom = paint_tui_panel(
         pixmap,
         text_engine,
-        tag_x.max(border_i),
-        border_i,
-        header_h,
-        &right_tag,
-        palette.muted,
+        TuiRect::new(0, 0, width, height),
+        evoker_core::i18n::tr(evoker_core::i18n::TextKey::MediaTitle),
+        Some(right_tag.as_str()),
+        tui,
+        border_px,
+        TuiTitleColors {
+            bg: palette.bg,
+            border: palette.accent1,
+            primary_fg: palette.accent1,
+            secondary_fg: palette.muted,
+        },
     );
+    let div_y = title_bottom.max(border_i.saturating_add(i32::try_from(header_h).unwrap_or(26)));
 
     let content_x = border_i.saturating_add(pad_i);
     let content_w = inner_w.saturating_sub(pad.saturating_mul(2));
