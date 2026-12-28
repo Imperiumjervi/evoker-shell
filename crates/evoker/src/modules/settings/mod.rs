@@ -217,6 +217,8 @@ pub enum SettingsOutcome {
     OpenMonitors,
     /// Open the dedicated `evoker:keybinds` Keybinds & Windows Manager.
     OpenKeybinds,
+    /// Preview the fullscreen TUI greeter live using the current unsaved draft config.
+    PreviewGreeter,
     /// Apply the currently selected saved profile live (preserving user secrets).
     ApplySelectedProfile,
     /// Save the current visual config + palette snapshot under `profile_name`.

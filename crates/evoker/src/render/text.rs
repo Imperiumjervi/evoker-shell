@@ -266,16 +266,25 @@ impl TextEngine {
     }
 
     fn bump_swash_cache(&mut self) {
-        const SWASH_CACHE_RESET_INTERVAL: u32 = 2048;
         self.swash_ops = self.swash_ops.saturating_add(1);
-        if self.swash_ops >= SWASH_CACHE_RESET_INTERVAL {
+        if self.swash_ops >= 2048 {
             self.swash_cache = SwashCache::new();
             self.swash_ops = 0;
         }
     }
 
-    /// Measures the shaped pixel width of `text` reusing an internal scratch `Buffer`
-    /// (avoids allocating a new `cosmic_text::Buffer` on every layout/truncation query).
+    /// Returns `true` if the loaded font face has a non-`.notdef` glyph for `ch`.
+    #[must_use]
+    pub fn has_glyph(&mut self, ch: char) -> bool {
+        let mut buf = [0u8; 4];
+        let _ = self.measure_line_width(ch.encode_utf8(&mut buf));
+        self.measure_buf
+            .layout_runs()
+            .flat_map(|r| r.glyphs.iter())
+            .any(|g| g.glyph_id != 0)
+    }
+
+    /// Measures shaped width of `text` using the internal scratch `Buffer`.
     pub fn measure_line_width(&mut self, text: &str) -> u32 {
         if text.is_empty() {
             return 0;
@@ -356,16 +365,12 @@ impl TextEngine {
                 if alpha == 0 || w == 0 || h == 0 {
                     return;
                 }
-                let Some(px_start) = origin_x.checked_add(gx) else {
-                    return;
-                };
-                let Some(py_start) = origin_y.checked_add(gy) else {
-                    return;
-                };
-                let Ok(w_i32) = i32::try_from(w) else {
-                    return;
-                };
-                let Ok(h_i32) = i32::try_from(h) else {
+                let (Some(px_start), Some(py_start), Ok(w_i32), Ok(h_i32)) = (
+                    origin_x.checked_add(gx),
+                    origin_y.checked_add(gy),
+                    i32::try_from(w),
+                    i32::try_from(h),
+                ) else {
                     return;
                 };
                 for dy in 0..h_i32 {
@@ -467,16 +472,12 @@ impl TextEngine {
                 if alpha == 0 || w == 0 || h == 0 {
                     return;
                 }
-                let Some(px_start) = origin_x.checked_add(gx) else {
-                    return;
-                };
-                let Some(py_start) = origin_y.checked_add(gy) else {
-                    return;
-                };
-                let Ok(w_i32) = i32::try_from(w) else {
-                    return;
-                };
-                let Ok(h_i32) = i32::try_from(h) else {
+                let (Some(px_start), Some(py_start), Ok(w_i32), Ok(h_i32)) = (
+                    origin_x.checked_add(gx),
+                    origin_y.checked_add(gy),
+                    i32::try_from(w),
+                    i32::try_from(h),
+                ) else {
                     return;
                 };
                 for dy in 0..h_i32 {

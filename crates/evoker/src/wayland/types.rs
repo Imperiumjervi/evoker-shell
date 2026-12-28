@@ -106,6 +106,18 @@ pub(super) struct PaletteTransition {
     pub(super) started_at: Instant,
 }
 
+/// Ephemeral fullscreen `evoker:greeter` overlay; owns a dedicated `wl_shm` `SlotPool`
+/// and optional animation/auto-close timers destroyed immediately on close (`0 MiB` residual).
+pub(super) struct GreeterOverlay {
+    pub(super) output_id: u64,
+    pub(super) requested_size: (u32, u32),
+    pub(super) surface: OutputSurface,
+    pub(super) state: crate::modules::greeter::GreeterState,
+    pub(super) info: crate::modules::greeter::GreeterInfo,
+    pub(super) tick_timer: Option<RegistrationToken>,
+    pub(super) auto_close_timer: Option<RegistrationToken>,
+}
+
 /// Ephemeral `evoker:gallery` overlay state; owns a dedicated `wl_shm` `SlotPool`
 /// (`OutputSurface::canvas`) created on open and destroyed immediately on close.
 pub(super) struct GalleryOverlay {

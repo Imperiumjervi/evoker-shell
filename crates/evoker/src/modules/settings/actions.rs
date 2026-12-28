@@ -105,6 +105,7 @@ impl SettingsState {
             (SettingsTab::Effects, i) => effects_tab::activate_effects_row(
                 &mut self.draft.effects,
                 &mut self.draft.wallpaper,
+                &mut self.draft.greeter,
                 i,
             ),
             (SettingsTab::System, i) => system_tab::activate_system_row(&mut self.draft.system, i),
@@ -295,6 +296,7 @@ impl SettingsState {
                 let (handled, changed) = effects_tab::step_effects_row(
                     &mut self.draft.effects,
                     &mut self.draft.wallpaper,
+                    &mut self.draft.greeter,
                     i,
                     dir,
                 );

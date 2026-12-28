@@ -16,6 +16,11 @@ impl WaylandState {
             return;
         }
 
+        if self.greeter.is_some() {
+            self.close_greeter();
+            return;
+        }
+
         if self.handle_themed_apps_key(event) {
             return;
         }

@@ -575,29 +575,43 @@ fn effects_bottom_padding_bars_dimmed_values_and_system_xkb_polish() {
     let scale = ScaleFactor::default();
     let bg_px = palette.bg;
 
-    // 1) `6: EFFECTS` fits cleanly at preferred_height with zero half-cut hint bleeding into footer.
+    // 1) `6: EFFECTS` (including the 10-row Greeter section) stays compact for 1366×768 and scrolls
+    //    cleanly to the final `[PREVIEW GREETER]` row without clipping or bleeding into the footer.
     let mut st = SettingsState::new(Config::default());
     let _ = st.select_tab(SettingsTab::Effects);
     let eff_h = SettingsTab::Effects.preferred_height();
+    assert!(eff_h <= 560, "6: EFFECTS must fit comfortably on 1366×768");
     let mut pixmap = Pixmap::new(SETTINGS_WIDTH, eff_h).expect("effects pixmap");
     let layout = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
     assert_eq!(layout.scroll_y, 0);
-    assert_eq!(
-        layout.max_scroll, 0,
-        "6: EFFECTS at preferred_height must include final hint + padding without clipping"
+    assert!(
+        layout.max_scroll > 0,
+        "6: EFFECTS with Greeter section should scroll inside its compact viewport"
     );
+    let last_eff_idx = SettingsTab::Effects.row_count() - 1;
+    for _ in 0..last_eff_idx {
+        let _ = st.move_down();
+    }
+    let scrolled = draw_settings(&mut pixmap, &mut text, &st, &palette, scale);
+    let last_row = scrolled
+        .regions
+        .iter()
+        .find(|r| r.target == SettingsHit::Row(last_eff_idx))
+        .expect("[PREVIEW GREETER] row must scroll into viewport");
+    assert!(last_row.y >= scrolled.viewport_top);
+    assert!(last_row.y + last_row.h as i32 <= scrolled.viewport_bottom);
     let right_x0 = (viewport::SIDEBAR_W as usize) + 8;
     let right_x1 = (SETTINGS_WIDTH as usize) - 4;
     let eff_stride = pixmap.width() as usize;
     let eff_pixels = pixmap.pixels();
-    for py in (layout.viewport_bottom - 5)..layout.viewport_bottom {
+    for py in (scrolled.viewport_bottom - 3)..scrolled.viewport_bottom {
         for px in right_x0..right_x1 {
             let p = eff_pixels[(py as usize) * eff_stride + px];
             assert_eq!(
                 (p.red(), p.green(), p.blue()),
                 (bg_px.r, bg_px.g, bg_px.b),
                 "6: EFFECTS leaked text/pixels at ({px}, {py}) above footer divider {}",
-                layout.viewport_bottom
+                scrolled.viewport_bottom
             );
         }
     }

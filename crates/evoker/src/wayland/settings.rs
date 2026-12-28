@@ -232,6 +232,12 @@ impl WaylandState {
             SettingsOutcome::OpenKeybinds => {
                 let _ = self.open_keybinds_modal();
             }
+            SettingsOutcome::PreviewGreeter => {
+                let draft_greeter = self.settings.as_ref().map(|s| s.state.draft().greeter);
+                if let Some(cfg) = draft_greeter {
+                    let _ = self.open_greeter(Some(cfg));
+                }
+            }
             SettingsOutcome::ApplySelectedProfile => {
                 self.apply_selected_settings_profile();
             }

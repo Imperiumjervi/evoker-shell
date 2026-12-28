@@ -7,6 +7,7 @@ pub mod bar_rail;
 pub mod bar_top;
 pub mod calendar_popup;
 pub mod gallery;
+pub mod greeter;
 pub mod keybinds_modal;
 pub mod launcher;
 pub mod lock;

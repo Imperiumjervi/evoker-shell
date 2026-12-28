@@ -4,15 +4,16 @@
 use evoker_core::config::{
     EFFECTS_BLUR_NOISE_MAX_PCT, EFFECTS_BLUR_NOISE_MIN_PCT, EFFECTS_BLUR_SATURATION_MAX_PCT,
     EFFECTS_BLUR_SATURATION_MIN_PCT, EFFECTS_BLUR_SATURATION_STEP_PCT, EFFECTS_OPACITY_MAX_PCT,
-    EFFECTS_OPACITY_MIN_PCT, EFFECTS_OPACITY_STEP_PCT, EffectsConfig, LIVE_FPS_MAX, LIVE_FPS_MIN,
-    LIVE_FPS_STEP, LIVE_SCALE_PCT_MAX, LIVE_SCALE_PCT_MIN, LIVE_SCALE_PCT_STEP, LiveBackend,
-    LivePauseMode, WallpaperConfig,
+    EFFECTS_OPACITY_MIN_PCT, EFFECTS_OPACITY_STEP_PCT, EffectsConfig, GREETER_DURATION_MAX_MS,
+    GREETER_DURATION_STEP_MS, GREETER_FPS_MAX, GREETER_FPS_MIN, GreeterConfig, LIVE_FPS_MAX,
+    LIVE_FPS_MIN, LIVE_FPS_STEP, LIVE_SCALE_PCT_MAX, LIVE_SCALE_PCT_MIN, LIVE_SCALE_PCT_STEP,
+    LiveBackend, LivePauseMode, WallpaperConfig,
 };
 
 use super::*;
 
-/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 5 live wallpaper).
-pub(super) const EFFECTS_ROW_COUNT: usize = 13;
+/// Number of interactive rows in the `6:EFECTOS` tab (8 effects + 5 live wallpaper + 10 greeter).
+pub(super) const EFFECTS_ROW_COUNT: usize = 23;
 
 fn step_u8_by(val: u8, dir: i32, step: u8, min: u8, max: u8) -> u8 {
     if dir > 0 {
@@ -56,6 +57,7 @@ fn live_backend_label(backend: LiveBackend) -> &'static str {
 pub(super) fn activate_effects_row(
     effects: &mut EffectsConfig,
     wallpaper: &mut WallpaperConfig,
+    greeter: &mut GreeterConfig,
     idx: usize,
 ) -> SettingsOutcome {
     match idx {
@@ -83,6 +85,35 @@ pub(super) fn activate_effects_row(
             wallpaper.live_backend = wallpaper.live_backend.next();
             SettingsOutcome::Redraw
         }
+        13 => {
+            greeter.enabled = !greeter.enabled;
+            SettingsOutcome::Redraw
+        }
+        14 => {
+            greeter.style = greeter.style.cycle(1);
+            SettingsOutcome::Redraw
+        }
+        15 => {
+            greeter.frame_style = greeter.frame_style.cycle(1);
+            SettingsOutcome::Redraw
+        }
+        16 => {
+            greeter.title_style = greeter.title_style.cycle(1);
+            SettingsOutcome::Redraw
+        }
+        17 => {
+            greeter.glyph_mode = greeter.glyph_mode.toggle();
+            SettingsOutcome::Redraw
+        }
+        19 => {
+            greeter.density = greeter.density.cycle(1);
+            SettingsOutcome::Redraw
+        }
+        21 => {
+            greeter.show_system_info = !greeter.show_system_info;
+            SettingsOutcome::Redraw
+        }
+        22 => SettingsOutcome::PreviewGreeter,
         _ => SettingsOutcome::None,
     }
 }
@@ -91,6 +122,7 @@ pub(super) fn activate_effects_row(
 pub(super) fn step_effects_row(
     effects: &mut EffectsConfig,
     wallpaper: &mut WallpaperConfig,
+    greeter: &mut GreeterConfig,
     idx: usize,
     dir: i32,
 ) -> (bool, bool) {
@@ -197,6 +229,52 @@ pub(super) fn step_effects_row(
             } else {
                 wallpaper.live_backend.prev()
             };
+            (true, true)
+        }
+        13 => {
+            greeter.enabled = !greeter.enabled;
+            (true, true)
+        }
+        14 => {
+            greeter.style = greeter.style.cycle(dir);
+            (true, true)
+        }
+        15 => {
+            greeter.frame_style = greeter.frame_style.cycle(dir);
+            (true, true)
+        }
+        16 => {
+            greeter.title_style = greeter.title_style.cycle(dir);
+            (true, true)
+        }
+        17 => {
+            greeter.glyph_mode = greeter.glyph_mode.toggle();
+            (true, true)
+        }
+        18 => {
+            let next = step_u8_by(greeter.fps, dir, 1, GREETER_FPS_MIN, GREETER_FPS_MAX);
+            let changed = next != greeter.fps;
+            greeter.fps = next;
+            (true, changed)
+        }
+        19 => {
+            greeter.density = greeter.density.cycle(dir);
+            (true, true)
+        }
+        20 => {
+            let next = step_u32(
+                greeter.duration_ms,
+                dir,
+                GREETER_DURATION_STEP_MS,
+                0,
+                GREETER_DURATION_MAX_MS,
+            );
+            let changed = next != greeter.duration_ms;
+            greeter.duration_ms = next;
+            (true, changed)
+        }
+        21 => {
+            greeter.show_system_info = !greeter.show_system_info;
             (true, true)
         }
         _ => (false, false),
@@ -428,5 +506,168 @@ pub(super) fn draw_effects_tab(
         &note,
         palette.muted,
     );
-    y.saturating_add(i32::try_from(section_h).unwrap_or(17))
+    y = y
+        .saturating_add(i32::try_from(section_h).unwrap_or(17))
+        .saturating_add(gap_i);
+
+    let _ = draw_text_in_band(
+        pixmap,
+        text_engine,
+        ctx.content_x,
+        y,
+        section_h,
+        "-- GREETER (TUI) --",
+        palette.accent1,
+    );
+    y = y.saturating_add(i32::try_from(section_h).unwrap_or(17));
+
+    let g = &draft.greeter;
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        13,
+        y,
+        "Greeter startup",
+        on_off(g.enabled),
+        sel == 13,
+        hov == Some(SettingsHit::Row(13)),
+        false,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        14,
+        y,
+        "Greeter style",
+        g.style.label(),
+        sel == 14,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        15,
+        y,
+        "Greeter frame",
+        g.frame_style.label(),
+        sel == 15,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        16,
+        y,
+        "Greeter title",
+        g.title_style.label(),
+        sel == 16,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        17,
+        y,
+        "Greeter glyphs",
+        g.glyph_mode.label(),
+        sel == 17,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    let g_fps = format!("{} FPS", g.fps);
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        18,
+        y,
+        "Greeter speed",
+        &g_fps,
+        sel == 18,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        19,
+        y,
+        "Greeter density",
+        g.density.label(),
+        sel == 19,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    let g_dur = if g.duration_ms == 0 {
+        "loop (0 ms)".to_owned()
+    } else {
+        format!("{:.1}s", f64::from(g.duration_ms) / 1000.0)
+    };
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        20,
+        y,
+        "Greeter duration",
+        &g_dur,
+        sel == 20,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        21,
+        y,
+        "Greeter sys info",
+        on_off(g.show_system_info),
+        sel == 21,
+        hov == Some(SettingsHit::Row(21)),
+        false,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        ctx,
+        22,
+        y,
+        "Greeter",
+        "[PREVIEW GREETER]",
+        sel == 22,
+        hov == Some(SettingsHit::Row(22)),
+        false,
+    );
+    y.saturating_add(row_step)
 }
