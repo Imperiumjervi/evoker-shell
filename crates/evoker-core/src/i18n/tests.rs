@@ -298,9 +298,9 @@ fn visualizer_and_polkit_keys_localize_cleanly_in_en_es_pt() {
 
 #[test]
 fn extras_bar_visualizer_i18n_and_greeter_default_enabled() {
-    assert_eq!(tr_for(ResolvedLang::En, TextKey::TabExtras), "9: EXTRAS");
-    assert_eq!(tr_for(ResolvedLang::Es, TextKey::TabExtras), "9: EXTRAS");
-    assert_eq!(tr_for(ResolvedLang::Pt, TextKey::TabExtras), "9: EXTRAS");
+    assert_eq!(tr_for(ResolvedLang::En, TextKey::TabExtras), "9:EXTRAS");
+    assert_eq!(tr_for(ResolvedLang::Es, TextKey::TabExtras), "9:EXTRAS");
+    assert_eq!(tr_for(ResolvedLang::Pt, TextKey::TabExtras), "9:EXTRAS");
 
     assert_eq!(
         tr_settings_for(ResolvedLang::En, SettingsKey::MediaVisualizerInBar),

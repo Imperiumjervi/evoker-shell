@@ -153,9 +153,9 @@ pub(super) const TEXT_TABLE_A: [[&str; 12]; 43] = [
     ],
     // HintDefault
     [
-        "1-8 TABS  CTRL+S GUARDAR",
-        "1-8 TABS  CTRL+S SAVE",
-        "1-8 ABAS  CTRL+S SALVAR",
+        "1-9 TABS  CTRL+S GUARDAR",
+        "1-9 TABS  CTRL+S SAVE",
+        "1-9 ABAS  CTRL+S SALVAR",
         "1-7 ONGL.  CTRL+S ENREG.",
         "1-7 TABS  STRG+S SPEICH.",
         "1-7 SCHEDE  CTRL+S SALVA",
