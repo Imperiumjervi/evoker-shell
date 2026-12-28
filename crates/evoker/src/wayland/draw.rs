@@ -158,6 +158,21 @@ impl WaylandState {
                             self.pinned_apps.iter().map(|p| p.label.as_str()).collect();
                         let top_zones = self.config.bars.effective_top_zones();
                         let rail_zones = self.config.bars.effective_rail_zones();
+                        let custom_left = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Top,
+                            evoker_core::config::CustomModuleSlot::Left,
+                        );
+                        let custom_center = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Top,
+                            evoker_core::config::CustomModuleSlot::Center,
+                        );
+                        let custom_right = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Top,
+                            evoker_core::config::CustomModuleSlot::Right,
+                        );
                         let top_view = bar_top::TopView {
                             modules: &self.config.bars.top,
                             zones: Some(&top_zones),
@@ -206,6 +221,10 @@ impl WaylandState {
                                 && self.config.bars.show_cam_indicator)
                                 .then(|| self.privacy.cam_chip_label())
                                 .flatten(),
+                            gaming_active: self.gaming.is_active(),
+                            custom_left: &custom_left,
+                            custom_center: &custom_center,
+                            custom_right: &custom_right,
                             hovered,
                         };
                         let gap = f32::from(self.config.bars.module_gap);
@@ -299,6 +318,21 @@ impl WaylandState {
                         let media_label = self.mpris.bar_label(30);
                         let rec_label = self.capture.rec_bar_label(Instant::now());
                         let bottom_zones = self.config.bars.effective_bottom_zones();
+                        let custom_left = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Bottom,
+                            evoker_core::config::CustomModuleSlot::Left,
+                        );
+                        let custom_center = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Bottom,
+                            evoker_core::config::CustomModuleSlot::Center,
+                        );
+                        let custom_right = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Bottom,
+                            evoker_core::config::CustomModuleSlot::Right,
+                        );
                         let layout = bar_bottom::draw(
                             &mut painter,
                             &bar_bottom::BottomView {
@@ -353,6 +387,11 @@ impl WaylandState {
                                     && self.config.bars.show_cam_indicator)
                                     .then(|| self.privacy.cam_chip_label())
                                     .flatten(),
+                                gaming_active: self.gaming.is_active()
+                                    && !self.config.bars.layout.shows_top(),
+                                custom_left: &custom_left,
+                                custom_center: &custom_center,
+                                custom_right: &custom_right,
                             },
                         );
                         let output_size = self.tracker.get(id).and_then(|o| o.logical_size);

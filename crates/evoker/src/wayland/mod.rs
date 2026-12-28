@@ -6,6 +6,7 @@ mod capture;
 pub mod clipboard;
 mod draw;
 mod gallery;
+mod gaming;
 mod greeter;
 mod http;
 mod ipc;
@@ -261,6 +262,7 @@ use crate::sources::{
     capture::{CaptureController, CaptureError, PollOutcome, rec_pid_path},
     clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
     clock::{self, ClockState},
+    custom_modules::{self, CustomModulesHandle, CustomModulesState},
     desktop_entries::{
         PinnedApp, build_launch_argv, resolve_pinned_apps, scan_desktop_entries, spawn_detached,
     },
@@ -289,6 +291,7 @@ use crate::sources::{
     weather::{WeatherFetchPlan, WeatherState, WeatherStatus, is_unset_location},
 };
 
+use self::gaming::GamingState;
 use self::popup_anchor::{PopupAnchorMap, PopupFallback, PopupTrigger};
 use self::types::*;
 pub use self::types::{Redraw, StartupContext, WaylandError};
@@ -435,6 +438,10 @@ pub struct WaylandState {
     privacy: PrivacyState,
     privacy_token: Option<RegistrationToken>,
     privacy_handle: Option<PrivacyHandle>,
+    custom_modules: CustomModulesState,
+    custom_modules_token: Option<RegistrationToken>,
+    custom_modules_handle: Option<CustomModulesHandle>,
+    gaming: GamingState,
     metrics_timer: Option<RegistrationToken>,
     wallpaper: WallpaperController,
     text_engine: TextEngine,

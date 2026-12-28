@@ -193,6 +193,20 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["bluetooth", raw] => IpcRequest::Bluetooth {
             action: parse_toggle_action("bluetooth", raw)?,
         },
+        ["gaming"] => IpcRequest::Gaming {
+            action: ToggleAction::Toggle,
+        },
+        ["gaming", raw] => IpcRequest::Gaming {
+            action: parse_toggle_action("gaming", raw)?,
+        },
+        ["custom", "refresh"] => IpcRequest::Custom {
+            action: CustomModuleAction::Refresh,
+            id: None,
+        },
+        ["custom", "refresh", id] => IpcRequest::Custom {
+            action: CustomModuleAction::Refresh,
+            id: Some((*id).to_owned()),
+        },
         ["calendar"] | ["calendar", "toggle"] => IpcRequest::Calendar {
             action: CalendarAction::Toggle,
         },

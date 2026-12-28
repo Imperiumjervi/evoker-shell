@@ -518,7 +518,7 @@ pub(super) fn draw_system_tab(
         base_ctx,
         y,
         section_h,
-        "AUDIO CONTROL & PRIVACIDAD",
+        tr_settings(SettingsKey::SysSecAudioPrivacy),
         palette,
     );
     y = y.saturating_add(sec_step);
@@ -536,7 +536,7 @@ pub(super) fn draw_system_tab(
         left_ctx,
         13,
         y,
-        "Volumen salida",
+        tr_settings(SettingsKey::SysOutputVolume),
         &out_vol_str,
         sel == 13,
         hov,
@@ -553,7 +553,7 @@ pub(super) fn draw_system_tab(
         right_ctx,
         14,
         y,
-        "Volumen mic",
+        tr_settings(SettingsKey::SysMicVolume),
         &mic_vol_str,
         sel == 14,
         hov,
@@ -561,7 +561,7 @@ pub(super) fn draw_system_tab(
     y = y.saturating_add(row_step);
 
     let out_dev = if audio.output_device.is_empty() {
-        "Sin salida".to_owned()
+        tr_settings(SettingsKey::SysNoOutput).to_owned()
     } else {
         format_cycle_value(&audio.output_device)
     };
@@ -572,14 +572,14 @@ pub(super) fn draw_system_tab(
         left_ctx,
         15,
         y,
-        "Salida audio",
+        tr_settings(SettingsKey::SysAudioOutput),
         &out_dev,
         sel == 15,
         is_row_hovered(hov, 15),
         false,
     );
     let in_dev = if audio.input_device.is_empty() {
-        "Sin entrada".to_owned()
+        tr_settings(SettingsKey::SysNoInput).to_owned()
     } else {
         format_cycle_value(&audio.input_device)
     };
@@ -590,7 +590,7 @@ pub(super) fn draw_system_tab(
         right_ctx,
         16,
         y,
-        "Entrada mic",
+        tr_settings(SettingsKey::SysMicInput),
         &in_dev,
         sel == 16,
         is_row_hovered(hov, 16),
@@ -606,7 +606,7 @@ pub(super) fn draw_system_tab(
         full_ctx,
         17,
         y,
-        "Indicadores privacidad (MIC/CAM)",
+        tr_settings(SettingsKey::SysPrivacyIndicators),
         on_off(bars.show_privacy_indicators),
         sel == 17,
         hov == Some(SettingsHit::Row(17)),
@@ -621,7 +621,7 @@ pub(super) fn draw_system_tab(
         left_ctx,
         18,
         y,
-        "Chip MIC en barra",
+        tr_settings(SettingsKey::SysMicChipBar),
         on_off(bars.show_mic_indicator),
         sel == 18,
         hov == Some(SettingsHit::Row(18)),
@@ -634,7 +634,7 @@ pub(super) fn draw_system_tab(
         right_ctx,
         19,
         y,
-        "Chip CAM en barra",
+        tr_settings(SettingsKey::SysCamChipBar),
         on_off(bars.show_cam_indicator),
         sel == 19,
         hov == Some(SettingsHit::Row(19)),

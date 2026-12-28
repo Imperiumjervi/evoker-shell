@@ -116,6 +116,7 @@ pub enum QuickActionKind {
     ToggleDnd,
     OpenNotifHistory,
     ToggleCaffeine,
+    ToggleGamingMode,
     ToggleThemeScheme,
     ToggleNightLight,
     CyclePowerProfile(PowerProfileKind),
@@ -165,6 +166,7 @@ enum QuickRow {
 pub struct QuickPanelData<'a> {
     pub dnd: bool,
     pub caffeine: bool,
+    pub gaming_active: bool,
     pub theme_scheme: PaletteScheme,
     pub theme_is_light: bool,
     pub night_light_enabled: bool,
@@ -358,8 +360,8 @@ fn build_rows(data: &QuickPanelData<'_>) -> Vec<QuickRow> {
     });
     rows.push(QuickRow::Action {
         id: "notif_history".to_owned(),
-        label: "Historial de notificaciones".to_owned(),
-        tag: Some("VER".to_owned()),
+        label: tr(TextKey::QuickNotifHistory).to_owned(),
+        tag: Some(tr(TextKey::QuickView).to_owned()),
         active: false,
         action: QuickActionKind::OpenNotifHistory,
     });
@@ -369,6 +371,13 @@ fn build_rows(data: &QuickPanelData<'_>) -> Vec<QuickRow> {
         tag: Some(if data.caffeine { "ON" } else { "OFF" }.to_owned()),
         active: data.caffeine,
         action: QuickActionKind::ToggleCaffeine,
+    });
+    rows.push(QuickRow::Action {
+        id: "gaming_mode".to_owned(),
+        label: tr(TextKey::QuickGamingMode).to_owned(),
+        tag: Some(if data.gaming_active { "ON" } else { "OFF" }.to_owned()),
+        active: data.gaming_active,
+        action: QuickActionKind::ToggleGamingMode,
     });
     let theme_tag = match (data.theme_scheme, data.theme_is_light) {
         (PaletteScheme::Auto, true) => format!("AUTO ({})", tr(TextKey::ValLight)),
@@ -430,7 +439,7 @@ fn append_wifi_rows(rows: &mut Vec<QuickRow>, snap: &WifiSnapshot, error_label: 
             format!("{} {pct}%", truncate_label(ssid, 14))
         })
     } else {
-        Some("APAGADO".to_owned())
+        Some(tr(TextKey::QuickOff).to_owned())
     };
     rows.push(QuickRow::SectionHeader {
         title: "WI-FI".to_owned(),
@@ -449,7 +458,7 @@ fn append_wifi_rows(rows: &mut Vec<QuickRow>, snap: &WifiSnapshot, error_label: 
     if snap.enabled {
         if snap.networks.is_empty() {
             rows.push(QuickRow::Info {
-                text: "Sin redes visibles".to_owned(),
+                text: tr(TextKey::QuickWifiNoNetworks).to_owned(),
             });
         } else {
             for net in snap.networks.iter().take(MAX_PANEL_WIFI_ROWS) {
@@ -458,20 +467,20 @@ fn append_wifi_rows(rows: &mut Vec<QuickRow>, snap: &WifiSnapshot, error_label: 
                 let (tag, action) = if net.active {
                     if let Some(active_path) = snap.active_connection_path.as_ref() {
                         (
-                            format!("{}% DESC.", net.strength),
+                            format!("{}% {}", net.strength, tr(TextKey::QuickDisconnectShort)),
                             QuickActionKind::WifiDisconnect {
                                 active_conn_path: active_path.clone(),
                             },
                         )
                     } else {
                         (
-                            format!("{}% ACTIVA", net.strength),
+                            format!("{}% {}", net.strength, tr(TextKey::QuickActive)),
                             QuickActionKind::OpenNmtui,
                         )
                     }
                 } else if let Some(conn_path) = net.saved_connection_path.as_ref() {
                     (
-                        format!("{}% CONEC.", net.strength),
+                        format!("{}% {}", net.strength, tr(TextKey::QuickConnectShort)),
                         QuickActionKind::WifiConnect {
                             conn_path: conn_path.clone(),
                             device_path: snap.device_path.clone(),
@@ -496,7 +505,7 @@ fn append_wifi_rows(rows: &mut Vec<QuickRow>, snap: &WifiSnapshot, error_label: 
         }
         rows.push(QuickRow::Action {
             id: "wifi:nmtui".to_owned(),
-            label: "Abrir nmtui (otra red)".to_owned(),
+            label: tr(TextKey::QuickWifiOpenNmtui).to_owned(),
             tag: Some("TERM".to_owned()),
             active: false,
             action: QuickActionKind::OpenNmtui,
@@ -514,12 +523,12 @@ fn append_bluetooth_rows(
     } else if snap.powered {
         let connected = snap.devices.iter().filter(|d| d.connected).count();
         if connected > 0 {
-            Some(format!("{connected} CONECT."))
+            Some(format!("{connected} {}", tr(TextKey::QuickConnectedShort)))
         } else {
-            Some("ACTIVO".to_owned())
+            Some(tr(TextKey::QuickActive).to_owned())
         }
     } else {
-        Some("APAGADO".to_owned())
+        Some(tr(TextKey::QuickOff).to_owned())
     };
     rows.push(QuickRow::SectionHeader {
         title: "BLUETOOTH".to_owned(),
@@ -541,7 +550,7 @@ fn append_bluetooth_rows(
     if snap.powered {
         if snap.devices.is_empty() {
             rows.push(QuickRow::Info {
-                text: "Sin dispositivos emparejados".to_owned(),
+                text: tr(TextKey::QuickBtNoDevices).to_owned(),
             });
         } else {
             for dev in snap.devices.iter().take(MAX_PANEL_BT_ROWS) {
@@ -549,14 +558,14 @@ fn append_bluetooth_rows(
                 let label = format!("{marker}{}", truncate_label(&dev.name, 20));
                 let (tag, action) = if dev.connected {
                     (
-                        "DESC.".to_owned(),
+                        tr(TextKey::QuickDisconnectShort).to_owned(),
                         QuickActionKind::BluetoothDisconnect {
                             device_path: dev.path.clone(),
                         },
                     )
                 } else {
                     (
-                        "CONEC.".to_owned(),
+                        tr(TextKey::QuickConnectShort).to_owned(),
                         QuickActionKind::BluetoothConnect {
                             device_path: dev.path.clone(),
                         },
@@ -573,7 +582,7 @@ fn append_bluetooth_rows(
         }
         rows.push(QuickRow::Action {
             id: "bt:bluetoothctl".to_owned(),
-            label: "Abrir bluetoothctl".to_owned(),
+            label: tr(TextKey::QuickBtOpenCtl).to_owned(),
             tag: Some("TERM".to_owned()),
             active: false,
             action: QuickActionKind::OpenBluetoothctl,

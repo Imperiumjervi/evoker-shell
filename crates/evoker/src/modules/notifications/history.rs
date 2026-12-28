@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 
 use crate::render::Pixmap;
 use evoker_core::config::TuiConfig;
+use evoker_core::i18n::{TextKey, tr};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
 
@@ -324,7 +325,7 @@ pub fn draw_notif_history_popup(
         pixmap,
         text,
         TuiRect::new(0, 0, w, h),
-        "NOTIFICACIONES",
+        tr(TextKey::NotifHistoryTitle),
         Some(&count_badge),
         tui,
         border_px,
@@ -347,7 +348,7 @@ pub fn draw_notif_history_popup(
     let hint_text = state
         .status_hint
         .as_deref()
-        .unwrap_or("Historial en memoria");
+        .unwrap_or_else(|| tr(TextKey::NotifHistoryInMemory));
     let _ = draw_text_in_band(pixmap, text, inner_x, y, tb_hu, hint_text, palette.muted);
 
     let clear_hov = state.hovered == Some(NotifHistoryHitTarget::ClearAll);
@@ -385,7 +386,7 @@ pub fn draw_notif_history_popup(
         clear_x + 6,
         y + 2,
         clear_hu,
-        "[CLEAR ALL]",
+        tr(TextKey::NotifHistoryClearAll),
         clear_fg,
     );
     if !history.is_empty() {
@@ -411,7 +412,7 @@ pub fn draw_notif_history_popup(
             inner_x,
             y,
             eh,
-            "Sin notificaciones recientes",
+            tr(TextKey::NotifHistoryEmpty),
             palette.muted,
         );
     } else {
@@ -523,7 +524,7 @@ pub fn draw_notif_history_popup(
         inner_x,
         footer_y,
         footer_hu,
-        "j/k nav · Enter/c copiar · d borrar · Esc",
+        tr(TextKey::NotifHistoryFooterHint),
         palette.muted,
     );
 

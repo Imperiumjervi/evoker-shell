@@ -606,120 +606,18 @@ fn draw_tab_body(
             );
             y.saturating_add(i32::try_from(ctx.row_h).unwrap_or(25))
         }
-        SettingsTab::Idle => {
-            draw_stepper_row(
-                pixmap,
-                text_engine,
-                layout,
-                ctx,
-                0,
-                y,
-                tr_settings(SettingsKey::IdleAutoLock),
-                &format_idle_timeout_label(draft.idle.lock_timeout_secs),
-                sel == 0,
-                hov,
-            );
-            y = y.saturating_add(row_step);
-
-            draw_stepper_row(
-                pixmap,
-                text_engine,
-                layout,
-                ctx,
-                1,
-                y,
-                tr_settings(SettingsKey::IdleDpms),
-                &format_idle_timeout_label(draft.idle.dpms_timeout_secs),
-                sel == 1,
-                hov,
-            );
-            y = y.saturating_add(row_step);
-
-            draw_stepper_row(
-                pixmap,
-                text_engine,
-                layout,
-                ctx,
-                2,
-                y,
-                tr_settings(SettingsKey::IdleSuspend),
-                &format_idle_timeout_label(draft.idle.suspend_timeout_secs),
-                sel == 2,
-                hov,
-            );
-            y = y.saturating_add(row_step);
-
-            let before_sleep_str = if draft.idle.lock_before_sleep {
-                "[ON]"
-            } else {
-                "[OFF]"
-            };
-            draw_key_value_row(
-                pixmap,
-                text_engine,
-                layout,
-                ctx,
-                3,
-                y,
-                tr_settings(SettingsKey::IdleLockBeforeSleep),
-                before_sleep_str,
-                sel == 3,
-                hov == Some(SettingsHit::Row(3)),
-                false,
-            );
-            y = y.saturating_add(row_step).saturating_add(gap_i);
-
-            let nl_str = if draft.night_light.enabled {
-                "[ON]"
-            } else {
-                "[OFF]"
-            };
-            draw_key_value_row(
-                pixmap,
-                text_engine,
-                layout,
-                ctx,
-                4,
-                y,
-                tr_settings(SettingsKey::IdleNightLight),
-                nl_str,
-                sel == 4,
-                hov == Some(SettingsHit::Row(4)),
-                false,
-            );
-            y = y.saturating_add(row_step);
-
-            let temp_str = format!("{} K", draft.night_light.temperature);
-            draw_stepper_row(
-                pixmap,
-                text_engine,
-                layout,
-                ctx.with_applicable(draft.night_light.enabled),
-                5,
-                y,
-                tr_settings(SettingsKey::IdleColorTemp),
-                &temp_str,
-                sel == 5,
-                hov,
-            );
-            y = y.saturating_add(row_step).saturating_add(gap_i);
-
-            let note = truncate_for_width(
-                text_engine,
-                tr_settings(SettingsKey::IdleNightLightNote),
-                ctx.content_w,
-            );
-            let _ = draw_text_in_band(
-                pixmap,
-                text_engine,
-                ctx.content_x,
-                y,
-                section_h,
-                &note,
-                palette.muted,
-            );
-            y.saturating_add(i32::try_from(section_h).unwrap_or(17))
-        }
+        SettingsTab::Idle => idle_tab::draw_idle_tab(
+            pixmap,
+            text_engine,
+            layout,
+            ctx,
+            palette,
+            state,
+            y,
+            row_step,
+            section_h,
+            gap_i,
+        ),
         SettingsTab::Effects => effects_tab::draw_effects_tab(
             pixmap,
             text_engine,

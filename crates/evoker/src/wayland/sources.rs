@@ -237,6 +237,9 @@ impl WaylandState {
         {
             self.start_privacy();
         }
+        if prev.custom_modules != self.config.bars.custom_modules {
+            self.start_custom_modules();
+        }
     }
 
     /// Re-applies configured bar layout, height, margins, and exclusive zone to live surfaces.

@@ -191,6 +191,7 @@ impl WaylandState {
         let state = QuickPanelState::from_data(&QuickPanelData {
             dnd: self.dnd,
             caffeine: self.caffeine,
+            gaming_active: self.gaming.is_active(),
             theme_scheme: self.config.palette.scheme,
             theme_is_light: self.effective_palette_is_light(),
             night_light_enabled: self.config.night_light.enabled,
@@ -249,6 +250,7 @@ impl WaylandState {
         let changed = popup.state.sync(&QuickPanelData {
             dnd: self.dnd,
             caffeine: self.caffeine,
+            gaming_active: self.gaming.is_active(),
             theme_scheme: self.config.palette.scheme,
             theme_is_light,
             night_light_enabled: self.config.night_light.enabled,
@@ -290,6 +292,10 @@ impl WaylandState {
                         evoker_core::APP_ID
                     );
                 }
+            }
+            QuickActionKind::ToggleGamingMode => {
+                let next = !self.gaming.is_active();
+                self.set_gaming_mode(next);
             }
             QuickActionKind::ToggleThemeScheme => {
                 let _ = self.toggle_palette_scheme(&mut stderr);

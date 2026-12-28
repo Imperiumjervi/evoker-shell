@@ -129,8 +129,10 @@ impl WaylandState {
             .battery
             .reading()
             .is_some_and(|r| !r.charging && r.percent <= LIVE_LOW_BATTERY_PCT);
-        let locked_or_dpms =
-            self.session_lock.is_some() || self.system_locked || self.wl_outputs.is_empty();
+        let locked_or_dpms = self.session_lock.is_some()
+            || self.system_locked
+            || self.wl_outputs.is_empty()
+            || self.gaming.pauses_live_wallpaper();
         let inputs = LivePauseInputs {
             all_outputs_occluded,
             power_saver,

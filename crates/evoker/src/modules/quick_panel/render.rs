@@ -210,7 +210,7 @@ pub fn draw_quick_panel(
         list_x,
         footer_y,
         footer_h,
-        "↑/↓ MOVER  ENTER ACCIÓN  ESC CERRAR",
+        tr(TextKey::QuickFooterHint),
         palette.muted,
     );
 

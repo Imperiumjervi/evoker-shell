@@ -329,11 +329,14 @@ pub fn draw_audio_popup(
         )
         .saturating_add(i32::try_from(border_px).unwrap_or(1));
 
+    use evoker_core::i18n::{TextKey, tr};
+
     // Row 0: Output volume.
+    let out_lbl = tr(TextKey::AudioOutput);
     let vol_label = match state.volume.percent {
-        None => "SALIDA   --".to_owned(),
-        Some(pct) if state.volume.muted => format!("SALIDA   {pct}% (MUTE)"),
-        Some(pct) => format!("SALIDA   {pct}%"),
+        None => format!("{out_lbl}   --"),
+        Some(pct) if state.volume.muted => format!("{out_lbl}   {pct}% (MUTE)"),
+        Some(pct) => format!("{out_lbl}   {pct}%"),
     };
     layout.volume_track = draw_slider_block(
         pixmap,
@@ -363,10 +366,12 @@ pub fn draw_audio_popup(
     y = y.saturating_add(block_h);
 
     // Row 1: Microphone volume (0..=150%).
+    let mic_lbl = tr(TextKey::AudioMic);
+    let unavail = tr(TextKey::AudioUnavailable);
     let mic_label = match state.mic.percent {
-        None => "MIC      NO DISPONIBLE".to_owned(),
-        Some(pct) if state.mic.muted => format!("MIC      {pct}% (MUTE)"),
-        Some(pct) => format!("MIC      {pct}%"),
+        None => format!("{mic_lbl}      {unavail}"),
+        Some(pct) if state.mic.muted => format!("{mic_lbl}      {pct}% (MUTE)"),
+        Some(pct) => format!("{mic_lbl}      {pct}%"),
     };
     layout.mic_track = draw_slider_block(
         pixmap,
@@ -399,9 +404,10 @@ pub fn draw_audio_popup(
     y = y.saturating_add(block_h);
 
     // Row 2: Brightness.
+    let bri_lbl = tr(TextKey::AudioBrightness);
     let bri_label = match state.brightness {
-        Some(pct) => format!("BRILLO   {pct}%"),
-        None => "BRILLO   NO DISPONIBLE".to_owned(),
+        Some(pct) => format!("{bri_lbl}   {pct}%"),
+        None => format!("{bri_lbl}   {unavail}"),
     };
     layout.brightness_track = draw_slider_block(
         pixmap,
@@ -446,8 +452,8 @@ pub fn draw_audio_popup(
             inner_x,
             border_px,
             focus_bar_w,
-            title: "SALIDA (OUTPUT)",
-            empty_label: "Sin salidas disponibles",
+            title: tr(TextKey::AudioSectionOutput),
+            empty_label: tr(TextKey::AudioNoOutputs),
             items: &sink_items,
             base_row: 3,
             focused_row: state.focused_row,
@@ -475,8 +481,8 @@ pub fn draw_audio_popup(
             inner_x,
             border_px,
             focus_bar_w,
-            title: "ENTRADA (INPUT)",
-            empty_label: "Sin entradas disponibles",
+            title: tr(TextKey::AudioSectionInput),
+            empty_label: tr(TextKey::AudioNoInputs),
             items: &source_items,
             base_row: 3 + state.sinks.len(),
             focused_row: state.focused_row,
@@ -509,7 +515,7 @@ pub fn draw_audio_popup(
         inner_x,
         footer_y,
         footer_hu,
-        "j/k fila · h/l ±5% · m mute · Enter disp.",
+        tr(TextKey::AudioFooterHint),
         palette.muted,
     );
 

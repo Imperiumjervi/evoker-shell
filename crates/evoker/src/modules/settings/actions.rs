@@ -98,14 +98,12 @@ impl SettingsState {
                 self.draft.capture.rec_remux_mp4 = !self.draft.capture.rec_remux_mp4;
                 SettingsOutcome::Redraw
             }
-            (SettingsTab::Idle, 3) => {
-                self.draft.idle.lock_before_sleep = !self.draft.idle.lock_before_sleep;
-                SettingsOutcome::Redraw
-            }
-            (SettingsTab::Idle, 4) => {
-                self.draft.night_light.enabled = !self.draft.night_light.enabled;
-                SettingsOutcome::Redraw
-            }
+            (SettingsTab::Idle, i) => idle_tab::activate_idle_row(
+                &mut self.draft.idle,
+                &mut self.draft.night_light,
+                &mut self.draft.gaming,
+                i,
+            ),
             (SettingsTab::Effects, i) => effects_tab::activate_effects_row(
                 &mut self.draft.effects,
                 &mut self.draft.wallpaper,
@@ -243,61 +241,18 @@ impl SettingsState {
                 self.banner = None;
                 true
             }
-            (SettingsTab::Idle, 0) => {
-                let next = step_u32(
-                    self.draft.idle.lock_timeout_secs,
+            (SettingsTab::Idle, i) => {
+                let (handled, changed) = idle_tab::step_idle_row(
+                    &mut self.draft.idle,
+                    &mut self.draft.night_light,
+                    &mut self.draft.gaming,
+                    i,
                     dir,
-                    IDLE_TIMEOUT_STEP_SECS,
-                    0,
-                    IDLE_TIMEOUT_MAX_SECS,
                 );
-                if next != self.draft.idle.lock_timeout_secs {
-                    self.draft.idle.lock_timeout_secs = next;
+                if changed {
                     self.banner = None;
                 }
-                true
-            }
-            (SettingsTab::Idle, 1) => {
-                let next = step_u32(
-                    self.draft.idle.dpms_timeout_secs,
-                    dir,
-                    IDLE_TIMEOUT_STEP_SECS,
-                    0,
-                    IDLE_TIMEOUT_MAX_SECS,
-                );
-                if next != self.draft.idle.dpms_timeout_secs {
-                    self.draft.idle.dpms_timeout_secs = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Idle, 2) => {
-                let next = step_u32(
-                    self.draft.idle.suspend_timeout_secs,
-                    dir,
-                    IDLE_TIMEOUT_STEP_SECS,
-                    0,
-                    IDLE_TIMEOUT_MAX_SECS,
-                );
-                if next != self.draft.idle.suspend_timeout_secs {
-                    self.draft.idle.suspend_timeout_secs = next;
-                    self.banner = None;
-                }
-                true
-            }
-            (SettingsTab::Idle, 5) => {
-                let next = step_u16_by(
-                    self.draft.night_light.temperature,
-                    dir,
-                    NIGHT_LIGHT_TEMP_STEP_K,
-                    NIGHT_LIGHT_TEMP_MIN_K,
-                    NIGHT_LIGHT_TEMP_MAX_K,
-                );
-                if next != self.draft.night_light.temperature {
-                    self.draft.night_light.temperature = next;
-                    self.banner = None;
-                }
-                true
+                handled
             }
             (SettingsTab::Effects, i) => {
                 let (handled, changed) = effects_tab::step_effects_row(

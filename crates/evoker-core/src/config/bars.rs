@@ -416,10 +416,10 @@ pub struct BarsConfig {
     /// Explicit Top / Center / Bottom module zones for vertical rails (`left`/`center`/`right`).
     #[serde(default, skip_serializing_if = "super::BarZoneConfig::is_empty")]
     pub rail_zones: super::BarZoneConfig,
-    /// Optional list of pinned desktop entry IDs/names rendered by [`BarModule::PinnedApps`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_apps: Vec<String>,
-    /// Optional per-layout saved bar presets automatically persisted when switching `bars.layout`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_modules: Vec<super::CustomBarModuleConfig>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub layout_presets: BTreeMap<BarLayout, BarStylePreset>,
 }
@@ -630,6 +630,7 @@ impl Default for BarsConfig {
             bottom_zones: super::BarZoneConfig::default(),
             rail_zones: super::BarZoneConfig::default(),
             pinned_apps: Vec::new(),
+            custom_modules: Vec::new(),
             layout_presets: BTreeMap::new(),
         }
     }

@@ -5,6 +5,7 @@ use super::settings_data_a::SETTINGS_TABLE_A;
 use super::settings_data_b::SETTINGS_TABLE_B;
 use super::settings_data_c::SETTINGS_TABLE_C;
 use super::settings_data_d::SETTINGS_TABLE_D;
+use super::settings_data_e::SETTINGS_TABLE_E;
 
 /// Typed translation keys for Settings tabs 2..7, enum labels, and live-preview banners.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,11 +162,51 @@ pub enum SettingsKey {
     BannerProfileUpdated = 148,
     BannerProfileExported = 149,
     BannerProfileDeleted = 150,
+    SysSecAudioPrivacy = 151,
+    SysOutputVolume = 152,
+    SysMicVolume = 153,
+    SysAudioOutput = 154,
+    SysMicInput = 155,
+    SysNoOutput = 156,
+    SysNoInput = 157,
+    SysPrivacyIndicators = 158,
+    SysMicChipBar = 159,
+    SysCamChipBar = 160,
+    BarTuiSecTitle = 161,
+    BarTuiVisibility = 162,
+    BarTuiWorkspaces = 163,
+    BarTuiShowMeters = 164,
+    BarTuiMeterLength = 165,
+    BarTuiShowLabels = 166,
+    BarTuiLauncherLabel = 167,
+    BarTuiVertPadding = 168,
+    BarTuiEdgeGap = 169,
+    TuiSecChrome = 170,
+    TuiTitleAlign = 171,
+    TuiTitleCase = 172,
+    TuiPanelGap = 173,
+    GreeterSecTitle = 174,
+    GreeterStartup = 175,
+    GreeterStyle = 176,
+    GreeterFrame = 177,
+    GreeterTitle = 178,
+    GreeterGlyphs = 179,
+    GreeterSpeed = 180,
+    GreeterDensity = 181,
+    GreeterDuration = 182,
+    GreeterSysInfo = 183,
+    GreeterPreviewBtn = 184,
+    GamingSecTitle = 185,
+    GamingActiveToggle = 186,
+    GamingEnableDnd = 187,
+    GamingHideWidgets = 188,
+    GamingPauseLive = 189,
+    GamingPerfProfile = 190,
 }
 
 impl SettingsKey {
     /// Total number of `SettingsKey` variants.
-    pub const COUNT: usize = 151;
+    pub const COUNT: usize = 191;
 
     /// All `SettingsKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -320,6 +361,46 @@ impl SettingsKey {
         Self::BannerProfileUpdated,
         Self::BannerProfileExported,
         Self::BannerProfileDeleted,
+        Self::SysSecAudioPrivacy,
+        Self::SysOutputVolume,
+        Self::SysMicVolume,
+        Self::SysAudioOutput,
+        Self::SysMicInput,
+        Self::SysNoOutput,
+        Self::SysNoInput,
+        Self::SysPrivacyIndicators,
+        Self::SysMicChipBar,
+        Self::SysCamChipBar,
+        Self::BarTuiSecTitle,
+        Self::BarTuiVisibility,
+        Self::BarTuiWorkspaces,
+        Self::BarTuiShowMeters,
+        Self::BarTuiMeterLength,
+        Self::BarTuiShowLabels,
+        Self::BarTuiLauncherLabel,
+        Self::BarTuiVertPadding,
+        Self::BarTuiEdgeGap,
+        Self::TuiSecChrome,
+        Self::TuiTitleAlign,
+        Self::TuiTitleCase,
+        Self::TuiPanelGap,
+        Self::GreeterSecTitle,
+        Self::GreeterStartup,
+        Self::GreeterStyle,
+        Self::GreeterFrame,
+        Self::GreeterTitle,
+        Self::GreeterGlyphs,
+        Self::GreeterSpeed,
+        Self::GreeterDensity,
+        Self::GreeterDuration,
+        Self::GreeterSysInfo,
+        Self::GreeterPreviewBtn,
+        Self::GamingSecTitle,
+        Self::GamingActiveToggle,
+        Self::GamingEnableDnd,
+        Self::GamingHideWidgets,
+        Self::GamingPauseLive,
+        Self::GamingPerfProfile,
     ];
 }
 
@@ -328,6 +409,7 @@ const _: () = assert!(
         + SETTINGS_TABLE_B.len()
         + SETTINGS_TABLE_C.len()
         + SETTINGS_TABLE_D.len()
+        + SETTINGS_TABLE_E.len()
         == SettingsKey::COUNT
 );
 
@@ -345,13 +427,16 @@ pub const fn tr_settings_for(lang: ResolvedLang, key: SettingsKey) -> &'static s
     let a = SETTINGS_TABLE_A.len();
     let b = SETTINGS_TABLE_B.len();
     let c = SETTINGS_TABLE_C.len();
+    let d = SETTINGS_TABLE_D.len();
     if idx < a {
         SETTINGS_TABLE_A[idx][lang_idx]
     } else if idx < a + b {
         SETTINGS_TABLE_B[idx - a][lang_idx]
     } else if idx < a + b + c {
         SETTINGS_TABLE_C[idx - a - b][lang_idx]
-    } else {
+    } else if idx < a + b + c + d {
         SETTINGS_TABLE_D[idx - a - b - c][lang_idx]
+    } else {
+        SETTINGS_TABLE_E[idx - a - b - c - d][lang_idx]
     }
 }

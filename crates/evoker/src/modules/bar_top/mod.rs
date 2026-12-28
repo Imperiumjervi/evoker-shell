@@ -19,6 +19,7 @@ use self::cells::{
 use super::bar_common::{AccentEdge, Painter};
 use super::bar_tui::{BarTuiStyle, ZoneSide, resolve_launcher_label, workspace_display_label};
 use crate::sources::audio::VOLUME_UNAVAILABLE_LABEL;
+use crate::sources::custom_modules::CustomBarChip;
 use crate::sources::niri::{AppView, WorkspaceView};
 use crate::sources::tray::{TRAY_MAX_VISIBLE, TrayItem};
 
@@ -51,6 +52,10 @@ pub enum TopHitTarget {
     QuickPanel,
     /// Compact power button opening `evoker:power`.
     Power,
+    /// Discrete `GAME` chip shown only while Gaming Mode is active (click to deactivate).
+    GamingChip,
+    /// User-defined script module (`[[bars.custom_modules]]`) by config index.
+    CustomModule(usize),
 }
 
 /// Strips the leading date token from `"DD/MM HH:MM"` when `show_date` is `false`.
@@ -163,6 +168,12 @@ pub struct TopView<'a> {
     pub mic_capturing: bool,
     /// Optional active camera privacy chip (`● CAM`).
     pub cam_chip: Option<&'a str>,
+    /// `true` while Gaming Mode is active (shows discrete clickable `GAME` chip).
+    pub gaming_active: bool,
+    /// Active custom modules targeting top bar slots.
+    pub custom_left: &'a [CustomBarChip<'a>],
+    pub custom_center: &'a [CustomBarChip<'a>],
+    pub custom_right: &'a [CustomBarChip<'a>],
     pub hovered: Option<TopHitTarget>,
 }
 
@@ -583,7 +594,7 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         }
     };
 
-    let left = build_top_zone_items(
+    let mut left = build_top_zone_items(
         p,
         view,
         &zones.left,
@@ -593,7 +604,15 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         disabled_fg,
         use_separators,
     );
-    let center = build_top_zone_items(
+    append_top_custom_chips(
+        &mut left,
+        view.custom_left,
+        view.hovered,
+        &palette,
+        hover_bg,
+        use_separators,
+    );
+    let mut center = build_top_zone_items(
         p,
         view,
         &zones.center,
@@ -603,7 +622,15 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         disabled_fg,
         use_separators,
     );
-    let right = build_top_zone_items(
+    append_top_custom_chips(
+        &mut center,
+        view.custom_center,
+        view.hovered,
+        &palette,
+        hover_bg,
+        use_separators,
+    );
+    let mut right = build_top_zone_items(
         p,
         view,
         &zones.right,
@@ -613,6 +640,30 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         disabled_fg,
         use_separators,
     );
+    append_top_custom_chips(
+        &mut right,
+        view.custom_right,
+        view.hovered,
+        &palette,
+        hover_bg,
+        use_separators,
+    );
+    if view.gaming_active {
+        let hovered = view.hovered == Some(TopHitTarget::GamingChip);
+        let style = FlushStyle {
+            fill: Some(if hovered { hover_bg } else { palette.surface }),
+            fg: palette.accent1,
+            accent: Some((AccentEdge::Bottom, palette.accent1)),
+        };
+        push_group(
+            &mut right,
+            vec![(
+                BarCell::Text("GAME".to_owned(), 0, style),
+                Some(TopHitTarget::GamingChip),
+            )],
+            use_separators,
+        );
+    }
 
     let (_, left_widths) =
         measure_group_row_widths(p, &left, gap, view.tui.appearance, view.tui.separator);
@@ -693,6 +744,38 @@ pub fn draw(p: &mut Painter<'_>, view: &TopView<'_>) -> TopLayout {
         );
     }
     layout
+}
+
+fn append_top_custom_chips<'a>(
+    out: &mut Vec<ZoneItem<'a>>,
+    chips: &[CustomBarChip<'a>],
+    hovered: Option<TopHitTarget>,
+    palette: &Palette,
+    hover_bg: evoker_core::palette::Rgb,
+    use_separators: bool,
+) {
+    for chip in chips {
+        let target = TopHitTarget::CustomModule(chip.index);
+        let is_hov = hovered == Some(target);
+        let style = if is_hov && chip.clickable {
+            FlushStyle {
+                fill: Some(hover_bg),
+                fg: palette.accent1,
+                accent: Some((AccentEdge::Bottom, palette.accent1)),
+            }
+        } else {
+            FlushStyle {
+                fill: None,
+                fg: palette.fg,
+                accent: None,
+            }
+        };
+        push_group(
+            out,
+            vec![(BarCell::Text(chip.text.to_owned(), 0, style), Some(target))],
+            use_separators,
+        );
+    }
 }
 
 #[cfg(test)]

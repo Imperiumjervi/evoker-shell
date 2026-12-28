@@ -169,6 +169,18 @@ impl WaylandState {
                             let _ = self.handle_power_ipc(PowerAction::Toggle);
                             None
                         }
+                        Some(TopHitTarget::GamingChip) => {
+                            self.set_gaming_mode(false);
+                            None
+                        }
+                        Some(TopHitTarget::CustomModule(idx)) => {
+                            if let Some(cfg) = self.config.bars.custom_modules.get(idx)
+                                && let Some(ref handle) = self.custom_modules_handle
+                            {
+                                handle.trigger_click(&cfg.id, false);
+                            }
+                            None
+                        }
                         None => None,
                     };
                     if let Some(action) = action
@@ -223,6 +235,13 @@ impl WaylandState {
                         }
                         Some(TopHitTarget::Mic | TopHitTarget::Volume) => {
                             let _ = self.handle_audio_ipc(AudioAction::Toggle);
+                        }
+                        Some(TopHitTarget::CustomModule(idx)) => {
+                            if let Some(cfg) = self.config.bars.custom_modules.get(idx)
+                                && let Some(ref handle) = self.custom_modules_handle
+                            {
+                                handle.trigger_click(&cfg.id, true);
+                            }
                         }
                         _ => {}
                     }
@@ -293,6 +312,26 @@ impl WaylandState {
                         (BTN_LEFT, Some(BottomHitTarget::Mic)) => {
                             if let Some(ref audio) = self.audio_handle {
                                 audio.toggle_mic_mute();
+                            }
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::GamingChip)) => {
+                            self.set_gaming_mode(false);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::CustomModule(idx))) => {
+                            if let Some(cfg) = self.config.bars.custom_modules.get(idx)
+                                && let Some(ref handle) = self.custom_modules_handle
+                            {
+                                handle.trigger_click(&cfg.id, false);
+                            }
+                            None
+                        }
+                        (BTN_RIGHT, Some(BottomHitTarget::CustomModule(idx))) => {
+                            if let Some(cfg) = self.config.bars.custom_modules.get(idx)
+                                && let Some(ref handle) = self.custom_modules_handle
+                            {
+                                handle.trigger_click(&cfg.id, true);
                             }
                             None
                         }

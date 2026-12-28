@@ -11,6 +11,7 @@ pub mod cache;
 pub mod capture;
 pub mod clipboard_history;
 pub mod clock;
+pub mod custom_modules;
 pub mod desktop_entries;
 pub mod effects;
 pub mod gallery_preview;
