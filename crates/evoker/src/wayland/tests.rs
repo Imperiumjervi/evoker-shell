@@ -246,6 +246,85 @@ fn compute_bar_geometry_covers_all_seven_layouts() {
 }
 
 #[test]
+fn cold_start_compact_edge_mode_resolves_77pct_on_1366_after_unknown_initial_width() {
+    use evoker_core::config::{BarAppearanceMode, BarLayout, BarsConfig};
+    use smithay_client_toolkit::shell::wlr_layer::Anchor;
+
+    use super::output::{OutputAction, OutputTracker, ScaleFactor};
+    use super::sources::compute_bar_geometry_for_mode;
+    use crate::modules::bar_common::BarKind;
+    use crate::modules::bar_tui::BarSurfaceMode;
+
+    let bars = BarsConfig {
+        layout: BarLayout::Compact,
+        compact_width_pct: 77,
+        appearance_mode: BarAppearanceMode::Edge,
+        margin_x: 16,
+        margin_y: 0,
+        ..BarsConfig::default()
+    };
+
+    // 1. Cold start before wl_output/xdg_output reports logical dimensions (None and Some(0)).
+    let mut tracker = OutputTracker::new();
+    let initial = tracker.on_output_added(
+        1,
+        Some("eDP-1".to_owned()),
+        ScaleFactor::from_integer(1),
+        None,
+    );
+    assert!(matches!(initial, OutputAction::CreateSurface { id: 1, .. }));
+    let cold_none =
+        compute_bar_geometry_for_mode(&bars, BarKind::Top, None, BarSurfaceMode::Visible);
+    let cold_zero =
+        compute_bar_geometry_for_mode(&bars, BarKind::Top, Some(0), BarSurfaceMode::Visible);
+    assert_eq!(cold_none, cold_zero);
+    assert!(!(cold_none.anchor.contains(Anchor::LEFT) && cold_none.anchor.contains(Anchor::RIGHT)));
+
+    // 2. Output dimensions arrive via duplicate new_output/register_output (1366x768).
+    let prev_size = tracker.get(1).and_then(|o| o.logical_size);
+    let updated = tracker.on_output_added(
+        1,
+        Some("eDP-1".to_owned()),
+        ScaleFactor::from_integer(1),
+        Some((1366, 768)),
+    );
+    assert!(matches!(updated, OutputAction::RedrawSurface { id: 1, .. }));
+    let resolved_w = tracker.get(1).and_then(|o| o.logical_size.map(|(w, _)| w));
+    assert_ne!(prev_size, Some((1366, 768)));
+    assert_eq!(resolved_w, Some(1366));
+
+    // 3. Final geometry must match live-update [SAVE & APPLY] identically: no LEFT|RIGHT, 77% of 1366.
+    let expected_w = (1366_u32 * 77) / 100; // 1051 px
+    for kind in BarKind::ALL {
+        let final_geom =
+            compute_bar_geometry_for_mode(&bars, kind, resolved_w, BarSurfaceMode::Visible);
+        assert!(
+            !(final_geom.anchor.contains(Anchor::LEFT)
+                && final_geom.anchor.contains(Anchor::RIGHT)),
+            "Compact bar must never anchor LEFT and RIGHT simultaneously"
+        );
+        assert_eq!(final_geom.size.0, expected_w);
+        assert_eq!(final_geom.size.1, u32::from(bars.height));
+        assert_eq!(final_geom.exclusive_zone, i32::from(bars.height));
+        assert_eq!(final_geom.margin, (0, 0, 0, 0));
+    }
+
+    // 4. Subsequent wl_output update (e.g. hotplug/mode change) keeps the same invariant.
+    let mut tracker2 = OutputTracker::new();
+    let _ = tracker2.on_output_added(
+        2,
+        Some("eDP-1".to_owned()),
+        ScaleFactor::from_integer(1),
+        None,
+    );
+    let _ = tracker2.on_wl_output_updated(2, Some("eDP-1".to_owned()), 1, Some((1366, 768)));
+    let w2 = tracker2.get(2).and_then(|o| o.logical_size.map(|(w, _)| w));
+    let top_geom = compute_bar_geometry_for_mode(&bars, BarKind::Top, w2, BarSurfaceMode::Visible);
+    assert_eq!(top_geom.anchor, Anchor::TOP);
+    assert_eq!(top_geom.size.0, expected_w);
+}
+
+#[test]
 fn bars_geometry_changed_distinguishes_in_place_module_reload_from_geometry_rebuilds() {
     use evoker_core::config::{BarLayout, BarModule, BarStyle, BarsConfig};
 

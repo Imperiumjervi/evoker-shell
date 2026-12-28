@@ -174,8 +174,19 @@ pub(crate) fn compute_bar_geometry_for_mode(
     geom
 }
 
+/// Applies a computed [`BarSurfaceGeometry`] (anchors, margins, size, exclusive zone) to a
+/// `wlr-layer-shell` surface and commits it so cold startup, output updates, and live reloads
+/// share one identical configuration path.
+pub(crate) fn apply_bar_geometry_to_layer(layer: &LayerSurface, geom: BarSurfaceGeometry) {
+    layer.set_anchor(geom.anchor);
+    layer.set_margin(geom.margin.0, geom.margin.1, geom.margin.2, geom.margin.3);
+    layer.set_size(geom.size.0, geom.size.1);
+    layer.set_exclusive_zone(geom.exclusive_zone);
+    layer.commit();
+}
+
 fn compact_bar_width(output_logical_w: Option<u32>, width_pct: u16) -> u32 {
-    let out_w = output_logical_w.unwrap_or(1920);
+    let out_w = output_logical_w.filter(|&w| w > 0).unwrap_or(1920);
     let max_fit = out_w.saturating_sub(24).max(320);
     let pct = u32::from(width_pct.clamp(40, 100));
     let target = (out_w.saturating_mul(pct)) / 100;

@@ -1,7 +1,8 @@
 //! Bar creation and event source wiring (niri, clock, D-Bus, audio, metrics).
 
 pub(crate) use super::bar_geometry::{
-    bars_geometry_changed, compute_bar_geometry, compute_bar_geometry_for_mode,
+    apply_bar_geometry_to_layer, bars_geometry_changed, compute_bar_geometry,
+    compute_bar_geometry_for_mode,
 };
 use super::*;
 
@@ -160,15 +161,7 @@ impl WaylandState {
                             );
                             if let Some(entry) = self.surfaces.get_mut(&(id, kind)) {
                                 if let Some(ref layer) = entry.layer {
-                                    layer.set_margin(
-                                        geom.margin.0,
-                                        geom.margin.1,
-                                        geom.margin.2,
-                                        geom.margin.3,
-                                    );
-                                    layer.set_size(geom.size.0, geom.size.1);
-                                    layer.set_exclusive_zone(geom.exclusive_zone);
-                                    layer.commit();
+                                    apply_bar_geometry_to_layer(layer, geom);
                                 }
                                 entry.redraw.mark_dirty();
                             }
@@ -255,18 +248,25 @@ impl WaylandState {
         let _ = self.sync_bar_surfaces();
     }
 
-    /// Updates `BarLayout::Compact` surface widths once `wl_output`/`xdg_output` reports the real
-    /// logical output width (avoiding the 1920px startup fallback on narrower displays).
-    pub(super) fn sync_compact_bar_sizes_for_output(&mut self, id: u64, logical_w: Option<u32>) {
-        if self.config.bars.layout != BarLayout::Compact {
-            return;
-        }
+    /// Re-applies full layer-shell bar geometry (anchors, margins, size, exclusive zone) for one
+    /// output once `wl_output`/`xdg_output` reports its real logical dimensions.
+    pub(super) fn reconfigure_bar_surfaces_for_output(&mut self, id: u64) {
+        let logical_w = self
+            .tracker
+            .get(id)
+            .and_then(|o| o.logical_size.map(|(w, _)| w));
         for kind in BarKind::ALL {
+            if !self.layout_shows_bar(kind) {
+                continue;
+            }
+            let mode = self.bar_surface_mode(id, kind);
+            if mode == crate::modules::bar_tui::BarSurfaceMode::Hidden {
+                continue;
+            }
             if let Some(entry) = self.surfaces.get_mut(&(id, kind)) {
-                let geom = compute_bar_geometry(&self.config.bars, kind, logical_w);
+                let geom = compute_bar_geometry_for_mode(&self.config.bars, kind, logical_w, mode);
                 if let Some(ref layer) = entry.layer {
-                    layer.set_size(geom.size.0, geom.size.1);
-                    layer.commit();
+                    apply_bar_geometry_to_layer(layer, geom);
                 }
                 entry.redraw.mark_dirty();
             }
@@ -312,12 +312,8 @@ impl WaylandState {
             Some(evoker_core::namespace(kind.surface_name())),
             Some(&output),
         );
-        layer.set_anchor(geom.anchor);
-        layer.set_margin(geom.margin.0, geom.margin.1, geom.margin.2, geom.margin.3);
-        layer.set_size(geom.size.0, geom.size.1);
-        layer.set_exclusive_zone(geom.exclusive_zone);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-        layer.commit();
+        apply_bar_geometry_to_layer(&layer, geom);
 
         self.surfaces.insert(
             (id, kind),

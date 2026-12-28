@@ -9,12 +9,21 @@ impl WaylandState {
     ) -> (Option<String>, i32, Option<(u32, u32)>) {
         match self.output_state.info(output) {
             Some(info) => {
-                let logical_size = info.logical_size.and_then(|(w, h)| {
-                    match (u32::try_from(w), u32::try_from(h)) {
+                let scale = info.scale_factor.max(1);
+                let logical_size = info
+                    .logical_size
+                    .and_then(|(w, h)| match (u32::try_from(w), u32::try_from(h)) {
                         (Ok(uw), Ok(uh)) if uw > 0 && uh > 0 => Some((uw, uh)),
                         _ => None,
-                    }
-                });
+                    })
+                    .or_else(|| {
+                        info.modes.iter().find(|m| m.current).and_then(|m| {
+                            let (w, h) = m.dimensions;
+                            let lw = u32::try_from(w / scale).ok()?;
+                            let lh = u32::try_from(h / scale).ok()?;
+                            (lw > 0 && lh > 0).then_some((lw, lh))
+                        })
+                    });
                 (info.name, info.scale_factor, logical_size)
             }
             None => (None, 1, None),
@@ -32,6 +41,7 @@ impl WaylandState {
             assigned
         };
 
+        let prev_size = self.tracker.get(id).and_then(|o| o.logical_size);
         let (name, scale_factor, logical_size) = self.extract_output_metadata(output);
         let initial_scale = ScaleFactor::from_integer(scale_factor);
         let action = self
@@ -88,7 +98,12 @@ impl WaylandState {
                 self.maybe_lock_on_startup();
                 self.maybe_show_greeter_on_startup();
             }
-            other => self.apply_action(other),
+            other => {
+                self.apply_action(other);
+                if prev_size != logical_size {
+                    self.reconfigure_bar_surfaces_for_output(id);
+                }
+            }
         }
         self.on_niri_state_changed();
     }
@@ -247,8 +262,8 @@ impl OutputHandler for WaylandState {
             .tracker
             .on_wl_output_updated(id, name, scale_factor, logical_size);
         self.apply_action(action);
-        if prev_size != logical_size && self.config.bars.layout == BarLayout::Compact {
-            self.sync_compact_bar_sizes_for_output(id, logical_size.map(|(w, _)| w));
+        if prev_size != logical_size {
+            self.reconfigure_bar_surfaces_for_output(id);
         }
     }
 
