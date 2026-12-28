@@ -489,6 +489,7 @@ impl Config {
             });
         }
 
+        self.greeter.validate()?;
         self.system.validate()?;
         self.ai.validate()?;
 

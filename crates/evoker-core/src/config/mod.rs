@@ -486,6 +486,7 @@ pub struct Config {
     pub idle: IdleConfig,
     pub night_light: NightLightConfig,
     pub effects: EffectsConfig,
+    pub greeter: GreeterConfig,
     pub system: SystemConfig,
     pub ai: AiConfig,
 }
@@ -493,6 +494,7 @@ pub struct Config {
 mod ai;
 mod bar_zones;
 mod effects;
+mod greeter;
 mod paths;
 mod persistence;
 mod profiles;
@@ -506,6 +508,7 @@ mod wallpaper;
 pub use self::ai::*;
 pub use self::bar_zones::*;
 pub use self::effects::*;
+pub use self::greeter::*;
 pub use self::profiles::*;
 pub use self::system::*;
 pub use self::wallpaper::*;

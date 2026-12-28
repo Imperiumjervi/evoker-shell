@@ -82,6 +82,7 @@ impl WaylandState {
                     }
                 }
                 self.maybe_lock_on_startup();
+                self.maybe_show_greeter_on_startup();
             }
             other => self.apply_action(other),
         }

@@ -5,6 +5,7 @@ mod capture;
 pub mod clipboard;
 mod draw;
 mod gallery;
+mod greeter;
 mod http;
 mod ipc;
 mod keyboard;
@@ -324,6 +325,7 @@ pub struct WaylandState {
     clipboard_read_buf: Option<PipeReadBuffer>,
     gallery: Option<GalleryOverlay>,
     gallery_generation: u64,
+    greeter: Option<GreeterOverlay>,
     launcher: Option<LauncherOverlay>,
     osd: Option<OsdOverlay>,
     power_profiles: PowerProfilesState,
@@ -383,6 +385,7 @@ pub struct WaylandState {
     widget_bg_token: Option<RegistrationToken>,
     widgets_initial_opened: bool,
     startup_lock_checked: bool,
+    startup_greeter_checked: bool,
     capture: CaptureController,
     rec_timer: Option<RegistrationToken>,
     weather: WeatherState,

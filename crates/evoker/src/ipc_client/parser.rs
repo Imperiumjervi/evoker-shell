@@ -328,6 +328,18 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["keybinds", "status"] => IpcRequest::Keybinds {
             action: SettingsAction::Status,
         },
+        ["greeter"] | ["greeter", "toggle"] => IpcRequest::Greeter {
+            action: SettingsAction::Toggle,
+        },
+        ["greeter", "open"] => IpcRequest::Greeter {
+            action: SettingsAction::Open,
+        },
+        ["greeter", "close"] => IpcRequest::Greeter {
+            action: SettingsAction::Close,
+        },
+        ["greeter", "status"] => IpcRequest::Greeter {
+            action: SettingsAction::Status,
+        },
         ["night-light"]
         | ["night-light", "toggle"]
         | ["night_light"]

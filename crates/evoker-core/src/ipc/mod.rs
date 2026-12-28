@@ -403,6 +403,9 @@ pub enum IpcRequest {
     Keybinds {
         action: SettingsAction,
     },
+    Greeter {
+        action: SettingsAction,
+    },
     NightLight {
         action: NightLightAction,
     },

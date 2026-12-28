@@ -16,6 +16,17 @@ impl WaylandState {
         }
         let surface = &event.surface;
 
+        if self
+            .greeter
+            .as_ref()
+            .is_some_and(|g| g.surface.matches_wl_surface(surface))
+        {
+            if matches!(event.kind, PointerEventKind::Press { .. }) {
+                self.close_greeter();
+            }
+            return;
+        }
+
         if self.handle_pointer_on_overlays(event) {
             return;
         }

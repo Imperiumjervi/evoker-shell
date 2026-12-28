@@ -141,6 +141,7 @@ impl WaylandState {
             clipboard_read_buf: None,
             gallery: None,
             gallery_generation: 0,
+            greeter: None,
             launcher: None,
             osd: None,
             power_profiles: PowerProfilesState::default(),
@@ -203,6 +204,7 @@ impl WaylandState {
             widget_bg_token: None,
             widgets_initial_opened: false,
             startup_lock_checked: false,
+            startup_greeter_checked: false,
             capture,
             rec_timer: None,
             weather,
@@ -282,6 +284,7 @@ impl WaylandState {
         self.sync_metrics_timer();
         self.sync_rec_timer();
         self.maybe_lock_on_startup();
+        self.maybe_show_greeter_on_startup();
     }
 
     pub fn should_exit(&self) -> bool {
@@ -311,6 +314,7 @@ impl WaylandState {
         self.close_all_widgets();
         self.close_launcher();
         self.close_gallery();
+        self.close_greeter();
         remove_caffeine_marker(&self.caffeine_marker_path());
         self.caffeine = false;
         self.cancel_rec_timer();

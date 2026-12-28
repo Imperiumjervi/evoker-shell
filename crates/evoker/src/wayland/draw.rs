@@ -332,6 +332,7 @@ impl WaylandState {
         self.draw_widgets_if_dirty()?;
         self.draw_osd_if_dirty()?;
         self.draw_notifications_if_dirty()?;
+        self.draw_greeter_if_dirty()?;
         self.draw_session_lock_if_dirty()?;
         Ok(())
     }

@@ -31,6 +31,7 @@ macro_rules! for_each_overlay_ref {
         if let Some(ref $slot) = $self.lyrics_widget.surface $body
         if let Some(ref $slot) = $self.launcher $body
         if let Some(ref $slot) = $self.gallery $body
+        if let Some(ref $slot) = $self.greeter $body
     };
 }
 
@@ -62,6 +63,7 @@ macro_rules! for_each_overlay_mut {
         if let Some(ref mut $slot) = $self.lyrics_widget.surface $body
         if let Some(ref mut $slot) = $self.launcher $body
         if let Some(ref mut $slot) = $self.gallery $body
+        if let Some(ref mut $slot) = $self.greeter $body
     };
 }
 
@@ -217,6 +219,14 @@ impl WaylandState {
             .is_some_and(|s| s.surface.matches_wl_surface(wl_surface))
         {
             self.close_gallery();
+            return true;
+        }
+        if self
+            .greeter
+            .as_ref()
+            .is_some_and(|s| s.surface.matches_wl_surface(wl_surface))
+        {
+            self.close_greeter();
             return true;
         }
         for kind in WidgetKind::ALL {
@@ -396,6 +406,13 @@ impl WaylandState {
         {
             self.close_gallery();
         }
+        if self
+            .greeter
+            .as_ref()
+            .is_some_and(|s| s.output_id == output_id)
+        {
+            self.close_greeter();
+        }
         for kind in WidgetKind::ALL {
             if self.widget_output_id(kind) == Some(output_id) {
                 self.hide_widget(kind);
@@ -427,6 +444,7 @@ impl WaylandState {
 
     /// Closes every transient overlay/popup/modal (used before locking the session).
     pub(super) fn close_all_overlays(&mut self) {
+        self.close_greeter();
         self.close_launcher();
         self.close_gallery();
         self.close_power_menu();

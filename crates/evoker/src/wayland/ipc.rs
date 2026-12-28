@@ -93,6 +93,7 @@ impl WaylandState {
             IpcRequest::ThemedApps { action } => self.handle_themed_apps_ipc(action),
             IpcRequest::Monitors { action } => self.handle_monitors_ipc(action),
             IpcRequest::Keybinds { action } => self.handle_keybinds_ipc(action),
+            IpcRequest::Greeter { action } => self.handle_greeter_ipc(action),
             IpcRequest::NightLight { action } => self.handle_night_light_ipc(action, stderr),
             IpcRequest::Lock => match self.start_session_lock(stderr) {
                 Ok(()) => IpcResponse::ok(),
