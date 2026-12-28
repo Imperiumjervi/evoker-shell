@@ -312,6 +312,8 @@ pub fn apply_profile_to_config(
     merged.general.font_primary = profile.general.font_primary.clone();
     merged.general.font_size = profile.general.font_size;
     merged.general.animations = profile.general.animations;
+    merged.general.active_profile =
+        (!profile.meta.name.trim().is_empty()).then(|| profile.meta.name.trim().to_owned());
 
     merged.palette.mode = profile.palette.mode;
     merged.palette.scheme = profile.palette.scheme;

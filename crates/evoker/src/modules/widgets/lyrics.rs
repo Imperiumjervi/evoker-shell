@@ -152,11 +152,31 @@ pub fn draw_lyrics_widget(
         }
         status => {
             let msg = match status {
-                LyricsStatus::Loading { .. } => "Buscando letras...",
-                LyricsStatus::Offline => "Sin conexión (LRCLIB)",
-                LyricsStatus::Disabled => "Letras desactivadas",
-                LyricsStatus::NotFound => "Letra no disponible",
-                _ => "Sin reproducción",
+                LyricsStatus::Loading { .. } => evoker_core::i18n::tr_es_en_pt(
+                    "Buscando letras...",
+                    "Searching lyrics...",
+                    "Buscando letras...",
+                ),
+                LyricsStatus::Offline => evoker_core::i18n::tr_es_en_pt(
+                    "Sin conexión (LRCLIB)",
+                    "Offline (LRCLIB)",
+                    "Sem conexão (LRCLIB)",
+                ),
+                LyricsStatus::Disabled => evoker_core::i18n::tr_es_en_pt(
+                    "Letras desactivadas",
+                    "Lyrics disabled",
+                    "Letras desativadas",
+                ),
+                LyricsStatus::NotFound => evoker_core::i18n::tr_es_en_pt(
+                    "Letra no disponible",
+                    "Lyrics unavailable",
+                    "Letra indisponível",
+                ),
+                _ => evoker_core::i18n::tr_es_en_pt(
+                    "Sin reproducción",
+                    "Nothing playing",
+                    "Nada tocando",
+                ),
             };
             let fg = if view.hovered == Some(LyricsWidgetHitTarget::OpenLyricsPopup) {
                 palette.accent1

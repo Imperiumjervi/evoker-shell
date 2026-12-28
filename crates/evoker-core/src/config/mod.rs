@@ -237,6 +237,9 @@ pub struct GeneralConfig {
     pub animations: AnimationsMode,
     pub terminal: String,
     pub lock_on_startup: bool,
+    /// Optional slug of the last applied visual profile (`8: PROFILES` / `evoker profile apply`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_profile: Option<String>,
 }
 
 impl Default for GeneralConfig {
@@ -248,6 +251,7 @@ impl Default for GeneralConfig {
             animations: AnimationsMode::Short,
             terminal: "alacritty".to_owned(),
             lock_on_startup: false,
+            active_profile: None,
         }
     }
 }

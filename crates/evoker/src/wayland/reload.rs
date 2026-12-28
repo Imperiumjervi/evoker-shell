@@ -5,13 +5,22 @@ use crate::modules::themed_apps::sync_active_optin_apps;
 
 impl WaylandState {
     pub(super) fn handle_reload(&mut self, stderr: &mut dyn io::Write) -> IpcResponse {
-        self.reload_config_inner(stderr, true)
+        self.reload_config_full(stderr, true, true)
     }
 
     pub(super) fn reload_config_inner(
         &mut self,
         stderr: &mut dyn io::Write,
         sync_idle_if_changed: bool,
+    ) -> IpcResponse {
+        self.reload_config_full(stderr, sync_idle_if_changed, false)
+    }
+
+    pub(super) fn reload_config_full(
+        &mut self,
+        stderr: &mut dyn io::Write,
+        sync_idle_if_changed: bool,
+        force_rebuild_bars: bool,
     ) -> IpcResponse {
         let new_cfg = match self.paths.as_ref().map(EvokerPaths::config_file) {
             Some(cfg_file) if cfg_file.is_file() => match Config::from_file(&cfg_file) {
@@ -28,31 +37,39 @@ impl WaylandState {
             _ => Config::default(),
         };
 
-        // Validate and decode any new `wallpaper.current` BEFORE mutating live state so
-        // an invalid wallpaper path never leaves `self.config` half-applied without redraw.
+        // Decode any new `wallpaper.current` without letting a missing/unreadable wallpaper
+        // abort reloading bars, profiles, palette, or language from disk.
         let configured_wp = new_cfg.wallpaper.current.trim().to_owned();
         let pending_wp = if configured_wp.is_empty() {
             None
         } else {
-            let expanded = match expand_tilde(&configured_wp, self.home_dir.as_deref()) {
-                Ok(p) => p,
-                Err(err) => return IpcResponse::error(err.to_string()),
-            };
-            let resolved = std::fs::canonicalize(&expanded).unwrap_or(expanded);
-            if self.wallpaper.current_path() != Some(resolved.as_path()) {
-                match decode_image(&resolved) {
-                    Ok(decoded) => Some((resolved, decoded)),
-                    Err(err) => {
-                        let _ = writeln!(
-                            stderr,
-                            "{}: warning: reload failed decoding `wallpaper.current`: {err}",
-                            evoker_core::APP_ID
-                        );
-                        return IpcResponse::error(err.to_string());
+            match expand_tilde(&configured_wp, self.home_dir.as_deref()) {
+                Ok(expanded) => {
+                    let resolved = std::fs::canonicalize(&expanded).unwrap_or(expanded);
+                    if self.wallpaper.current_path() != Some(resolved.as_path()) {
+                        match decode_image(&resolved) {
+                            Ok(decoded) => Some((resolved, decoded)),
+                            Err(err) => {
+                                let _ = writeln!(
+                                    stderr,
+                                    "{}: warning: reload failed decoding `wallpaper.current`: {err}",
+                                    evoker_core::APP_ID
+                                );
+                                None
+                            }
+                        }
+                    } else {
+                        None
                     }
                 }
-            } else {
-                None
+                Err(err) => {
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: reload invalid `wallpaper.current`: {err}",
+                        evoker_core::APP_ID
+                    );
+                    None
+                }
             }
         };
 
@@ -78,8 +95,14 @@ impl WaylandState {
         ) {
             self.sync_open_launcher_clipboard();
         }
-        self.apply_bars_update(&prev_bars);
-        self.sync_metrics_timer();
+        if force_rebuild_bars {
+            self.bar_visibility = BarVisibility::new(self.config.bars.always_visible);
+            self.apply_bar_geometry();
+            self.sync_metrics_timer();
+        } else {
+            self.apply_bars_update(&prev_bars);
+            self.sync_metrics_timer();
+        }
         if self.config.general.animations == AnimationsMode::Off {
             self.cancel_crossfade_timer();
             self.wallpaper.finish_crossfade();
@@ -249,9 +272,16 @@ impl WaylandState {
             ) {
                 Ok(true) => self.schedule_crossfade_timer(),
                 Ok(false) => self.cancel_crossfade_timer(),
-                Err(err) => return IpcResponse::error(err.to_string()),
+                Err(err) => {
+                    let _ = writeln!(
+                        stderr,
+                        "{}: warning: reload failed applying wallpaper: {err}",
+                        evoker_core::APP_ID
+                    );
+                }
             }
         }
+        self.sync_live_wallpaper(stderr);
 
         self.refresh_pinned_apps_cache();
         if let Ok(next_palette) = self.resolve_active_palette() {

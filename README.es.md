@@ -234,7 +234,7 @@ curl -fsSLO "$base/evoker-$tag-linux-x86_64.tar.gz"
 curl -fsSLO "$base/SHA256SUMS.txt"
 sha256sum -c --ignore-missing SHA256SUMS.txt
 tar -xzf "evoker-$tag-linux-x86_64.tar.gz"
-install -Dm755 evoker "$HOME/.local/bin/evoker"
+install -Dm755 "evoker-$tag-linux-x86_64/evoker" "$HOME/.local/bin/evoker"
 evoker --version
 ```
 

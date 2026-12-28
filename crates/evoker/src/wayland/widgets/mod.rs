@@ -1,6 +1,7 @@
 //! Desktop TUI widgets (`Layer::Bottom`) drawing, layout bounds, creation, and dragging.
 
 mod ai;
+mod drag;
 mod lyrics;
 mod pointer;
 mod timers;
@@ -73,6 +74,31 @@ impl WaylandState {
                     );
                 },
             )?;
+        }
+        if self
+            .now_playing_widget
+            .as_ref()
+            .is_some_and(|w| w.surface.redraw.is_dirty())
+        {
+            let now = Instant::now();
+            let resumed_after_gap = self
+                .last_media_draw
+                .is_some_and(|prev| now.saturating_duration_since(prev) > Duration::from_secs(2));
+            self.last_media_draw = Some(now);
+            if let Some(p) = self
+                .mpris
+                .active_player()
+                .filter(|p| p.status == PlaybackStatus::Playing)
+            {
+                let reached_end = p
+                    .metadata
+                    .length_us
+                    .is_some_and(|len| len > 0 && p.extrapolated_position_us(now) >= len);
+                if resumed_after_gap || reached_end {
+                    let bus_name = p.bus_name.clone();
+                    self.request_mpris_position_refresh(bus_name, now, false);
+                }
+            }
         }
         if let Some(ref mut w) = self.now_playing_widget
             && w.surface.redraw.is_dirty()
@@ -651,146 +677,5 @@ impl WaylandState {
         }
         self.cancel_pomodoro_timer();
         self.cancel_now_playing_timer();
-    }
-
-    fn widget_layer(&self, kind: WidgetKind) -> Option<&LayerSurface> {
-        match kind {
-            WidgetKind::Pomodoro => self
-                .pomodoro_widget
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::Notes => self
-                .notes_widget
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::Ping => self
-                .ping_widget
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::NowPlaying => self
-                .now_playing_widget
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::Clock => self
-                .clock_widget
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::System => self
-                .system_widget
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::Weather => self
-                .weather_widget
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::Calendar => self
-                .calendar_widget
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::Clipboard => self
-                .clipboard_widget
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::Ai => self
-                .ai_widget
-                .surface
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-            WidgetKind::Lyrics => self
-                .lyrics_widget
-                .surface
-                .as_ref()
-                .and_then(|s| s.surface.layer.as_ref()),
-        }
-    }
-
-    pub(super) fn begin_widget_drag(&mut self, kind: WidgetKind, grab_x: f64, grab_y: f64) {
-        if let Some(output_id) = self.widget_output_id(kind) {
-            let start_pos = self.resolved_widget_pos(kind, output_id);
-            let rel = !self.relative_pointers.is_empty();
-            self.widget_drag = Some(WidgetDragState::begin_with_relative(
-                kind, start_pos, grab_x, grab_y, rel,
-            ));
-        }
-    }
-
-    pub(super) fn on_widget_drag_frame(&mut self, surface: &wl_surface::WlSurface) -> bool {
-        let Some(kind) = self.widget_drag.map(|d| d.kind) else {
-            return false;
-        };
-        if self
-            .widget_layer(kind)
-            .is_some_and(|layer| layer.wl_surface() == surface)
-        {
-            if let Some(drag) = self.widget_drag.as_mut() {
-                drag.on_frame();
-            }
-            return true;
-        }
-        false
-    }
-
-    fn commit_widget_drag_pos(&mut self, kind: WidgetKind, pos: WidgetPosition, need_frame: bool) {
-        self.widgets_layout.set(kind, pos);
-        if let Some(layer) = self.widget_layer(kind) {
-            layer.set_margin(pos.y, 0, 0, pos.x);
-            let wl_surface = layer.wl_surface();
-            if need_frame {
-                wl_surface.frame(&self.qh, FrameCallbackData(wl_surface.clone()));
-            }
-            wl_surface.commit();
-        }
-    }
-
-    pub(super) fn handle_widget_drag_relative_motion(&mut self, dx: f64, dy: f64) {
-        let Some(kind) = self.widget_drag.map(|d| d.kind) else {
-            return;
-        };
-        let Some(output_id) = self.widget_output_id(kind) else {
-            return;
-        };
-        let bounds = self.widget_output_bounds(output_id);
-        let (w, h) = Self::widget_size(kind);
-        if let Some(next_pos) = self
-            .widget_drag
-            .as_mut()
-            .and_then(|drag| drag.on_relative_motion(dx, dy, w, h, bounds))
-        {
-            self.commit_widget_drag_pos(kind, next_pos, false);
-        }
-    }
-
-    pub(super) fn handle_widget_drag_motion(
-        &mut self,
-        kind: WidgetKind,
-        cur_x: f64,
-        cur_y: f64,
-    ) -> bool {
-        if !self.widget_drag.is_some_and(|d| d.kind == kind) {
-            return false;
-        }
-        let Some(output_id) = self.widget_output_id(kind) else {
-            return true;
-        };
-        let bounds = self.widget_output_bounds(output_id);
-        let (w, h) = Self::widget_size(kind);
-        if let Some(next_pos) = self
-            .widget_drag
-            .as_mut()
-            .and_then(|drag| drag.on_motion(cur_x, cur_y, w, h, bounds, Instant::now()))
-        {
-            self.commit_widget_drag_pos(kind, next_pos, true);
-        }
-        true
-    }
-
-    pub(super) fn finish_widget_drag(&mut self) {
-        if self.widget_drag.take().is_some()
-            && let Some(ref paths) = self.paths
-        {
-            let _ = self
-                .widgets_layout
-                .save_atomic(&paths.widgets_layout_file());
-        }
     }
 }

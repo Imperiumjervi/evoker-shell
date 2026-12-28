@@ -404,7 +404,11 @@ impl MonitorsState {
             m.y = 0;
             cursor_x = cursor_x.saturating_add(w);
         }
-        self.set_status("Monitores alineados horizontalmente");
+        self.set_status(evoker_core::i18n::tr_es_en_pt(
+            "Monitores alineados horizontalmente",
+            "Monitors aligned horizontally",
+            "Monitores alinhados horizontalmente",
+        ));
     }
 
     /// Shifts all monitors so `min_x == 0` and `min_y == 0`.
