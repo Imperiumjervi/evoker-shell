@@ -1,7 +1,10 @@
 use calloop::EventLoop;
 use calloop::channel::{Event, Sender};
 
-use super::{AudioEvent, AudioHandle, AudioSink, AudioSource, AudioState, VolumeState, spawn_with};
+use super::{
+    AudioEvent, AudioHandle, AudioInput, AudioSink, AudioSource, AudioState,
+    MAX_MIC_VOLUME_PERCENT, VolumeState, apply_bounded_volume_delta, spawn_with,
+};
 
 struct MockAudioSource {
     events: Vec<AudioEvent>,
@@ -93,6 +96,8 @@ fn mock_audio_source_delivers_events_and_deduplicates_redraws() {
                 AudioEvent::Sinks(sinks) => {
                     let _ = state.0.update_sinks(sinks);
                 }
+                AudioEvent::MicVolume(_) | AudioEvent::Sources(_) | AudioEvent::MicCapturing(_) => {
+                }
             }
         }
     });
@@ -153,5 +158,31 @@ fn volume_delta_clamps_and_control_handle_dispatches_commands() {
             AudioCommand::SetDefaultSink("sink.1".to_owned()),
             AudioCommand::RefreshSinks,
         ]
+    );
+}
+
+#[test]
+fn audio_state_tracks_mic_sources_and_capturing() {
+    let mut state = AudioState::default();
+    assert!(state.update_mic(VolumeState {
+        percent: Some(125),
+        muted: false,
+    }));
+    assert_eq!(state.mic_volume().percent, Some(125));
+    assert!(!state.update_mic(VolumeState {
+        percent: Some(125),
+        muted: false,
+    }));
+    assert!(state.update_sources(vec![AudioInput {
+        name: "src.usb".to_owned(),
+        description: "USB Mic".to_owned(),
+        is_default: true,
+    }]));
+    assert_eq!(state.sources().len(), 1);
+    assert!(state.update_mic_capturing(true));
+    assert!(state.mic_capturing());
+    assert_eq!(
+        apply_bounded_volume_delta(145, 10, MAX_MIC_VOLUME_PERCENT),
+        150
     );
 }

@@ -171,6 +171,10 @@ impl BarLayout {
 /// Maximum number of modules allowed in `bars.top` or `bars.bottom`.
 pub const BAR_MODULES_MAX: usize = 32;
 
+const fn default_true() -> bool {
+    true
+}
+
 /// Maximum number of pinned desktop apps allowed in `bars.pinned_apps`.
 pub const BAR_PINNED_APPS_MAX: usize = 12;
 
@@ -385,6 +389,12 @@ pub struct BarsConfig {
     pub compact_width_pct: u16,
     pub show_date: bool,
     pub rail_compact: bool,
+    #[serde(default = "default_true")]
+    pub show_privacy_indicators: bool,
+    #[serde(default = "default_true")]
+    pub show_mic_indicator: bool,
+    #[serde(default = "default_true")]
+    pub show_cam_indicator: bool,
     pub appearance_mode: super::BarAppearanceMode,
     pub separator_style: super::BarSeparatorStyle,
     pub visibility: super::BarVisibilityMode,
@@ -406,10 +416,10 @@ pub struct BarsConfig {
     /// Explicit Top / Center / Bottom module zones for vertical rails (`left`/`center`/`right`).
     #[serde(default, skip_serializing_if = "super::BarZoneConfig::is_empty")]
     pub rail_zones: super::BarZoneConfig,
-    /// Optional list of pinned desktop entry IDs/names rendered by [`BarModule::PinnedApps`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_apps: Vec<String>,
-    /// Optional per-layout saved bar presets automatically persisted when switching `bars.layout`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_modules: Vec<super::CustomBarModuleConfig>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub layout_presets: BTreeMap<BarLayout, BarStylePreset>,
 }
@@ -593,6 +603,9 @@ impl Default for BarsConfig {
             compact_width_pct: BAR_COMPACT_WIDTH_PCT_DEFAULT,
             show_date: true,
             rail_compact: false,
+            show_privacy_indicators: true,
+            show_mic_indicator: true,
+            show_cam_indicator: true,
             appearance_mode: super::BarAppearanceMode::Edge,
             separator_style: super::BarSeparatorStyle::Line,
             visibility: super::BarVisibilityMode::Always,
@@ -617,6 +630,7 @@ impl Default for BarsConfig {
             bottom_zones: super::BarZoneConfig::default(),
             rail_zones: super::BarZoneConfig::default(),
             pinned_apps: Vec::new(),
+            custom_modules: Vec::new(),
             layout_presets: BTreeMap::new(),
         }
     }

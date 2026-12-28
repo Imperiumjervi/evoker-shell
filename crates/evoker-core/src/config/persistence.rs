@@ -194,6 +194,7 @@ impl Config {
         for app in &self.bars.pinned_apps {
             validate_non_empty_field("bars.pinned_apps", app)?;
         }
+        validate_custom_bar_modules(&self.bars.custom_modules)?;
         for preset in self.bars.layout_presets.values() {
             validate_bar_preset_ranges(preset)?;
         }

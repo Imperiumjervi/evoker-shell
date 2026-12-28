@@ -126,3 +126,85 @@ fn settings_tabs_catalog_is_populated_and_localized_across_all_12_languages() {
         "Verrouillage auto"
     );
 }
+
+#[test]
+fn audio_privacy_and_gaming_keys_have_no_spanish_in_english_and_localize_es_pt() {
+    let settings_keys = [
+        SettingsKey::SysSecAudioPrivacy,
+        SettingsKey::SysOutputVolume,
+        SettingsKey::SysMicVolume,
+        SettingsKey::SysAudioOutput,
+        SettingsKey::SysMicInput,
+        SettingsKey::SysPrivacyIndicators,
+        SettingsKey::SysMicChipBar,
+        SettingsKey::SysCamChipBar,
+        SettingsKey::GamingSecTitle,
+        SettingsKey::GamingActiveToggle,
+        SettingsKey::GamingEnableDnd,
+        SettingsKey::GamingHideWidgets,
+        SettingsKey::GamingPauseLive,
+        SettingsKey::GamingPerfProfile,
+    ];
+    let spanish_markers = [
+        "PRIVACIDAD",
+        "Volumen",
+        "Salida",
+        "Entrada",
+        "Indicadores",
+        "en barra",
+        "MODO GAMING",
+        "Activar",
+        "Ocultar",
+        "Pausar",
+        "Perfil",
+    ];
+    for key in settings_keys {
+        let en = tr_settings_for(ResolvedLang::En, key);
+        for marker in spanish_markers {
+            assert!(
+                !en.contains(marker),
+                "SettingsKey::{key:?} in En contains Spanish `{marker}`: `{en}`"
+            );
+        }
+    }
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::SysSecAudioPrivacy),
+        "AUDIO CONTROL & PRIVACY"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Es, SettingsKey::SysSecAudioPrivacy),
+        "CONTROL DE AUDIO Y PRIVACIDAD"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Pt, SettingsKey::SysSecAudioPrivacy),
+        "CONTROLE DE ÁUDIO E PRIVACIDADE"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::En, SettingsKey::GamingEnableDnd),
+        "Enable Do Not Disturb"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Es, SettingsKey::GamingEnableDnd),
+        "Activar No Molestar"
+    );
+    assert_eq!(
+        tr_settings_for(ResolvedLang::Pt, SettingsKey::GamingEnableDnd),
+        "Ativar Não Perturbe"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::En, TextKey::QuickGamingMode),
+        "Gaming mode"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::Es, TextKey::QuickGamingMode),
+        "Modo Gaming"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::Pt, TextKey::AudioSectionOutput),
+        "SAÍDA (OUTPUT)"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::En, TextKey::NotifHistoryTitle),
+        "NOTIFICATIONS"
+    );
+}

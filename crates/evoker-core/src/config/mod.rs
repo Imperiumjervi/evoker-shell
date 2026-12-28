@@ -490,12 +490,16 @@ pub struct Config {
     pub tui: TuiConfig,
     pub system: SystemConfig,
     pub ai: AiConfig,
+    #[serde(default)]
+    pub gaming: GamingConfig,
 }
 
 mod ai;
+mod bar_custom;
 mod bar_tui;
 mod bar_zones;
 mod effects;
+mod gaming;
 mod greeter;
 mod paths;
 mod persistence;
@@ -509,9 +513,11 @@ mod tui;
 mod wallpaper;
 
 pub use self::ai::*;
+pub use self::bar_custom::*;
 pub use self::bar_tui::*;
 pub use self::bar_zones::*;
 pub use self::effects::*;
+pub use self::gaming::*;
 pub use self::greeter::*;
 pub use self::profiles::*;
 pub use self::system::*;

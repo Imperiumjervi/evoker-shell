@@ -61,11 +61,21 @@ impl WaylandState {
             .active_overlay_output()
             .ok_or_else(|| "no active Wayland output available for tray popup".to_owned())?;
         let requested_size = (TRAY_POPUP_WIDTH, state.logical_height());
+        let placement = self.resolve_popup_placement(
+            output_id,
+            PopupTrigger::Tray,
+            requested_size,
+            TRAY_POPUP_TOP_GAP,
+            PopupFallback::TopRight {
+                top_margin: self.tray_popup_top_margin(),
+                right_margin: TRAY_POPUP_RIGHT_MARGIN,
+            },
+        );
         let surface = self.create_overlay_surface(
             output_id,
             "tray",
-            Anchor::TOP | Anchor::RIGHT,
-            (self.tray_popup_top_margin(), TRAY_POPUP_RIGHT_MARGIN, 0, 0),
+            placement.anchor,
+            placement.margin,
             requested_size,
         )?;
         self.tray_popup = Some(TrayPopupOverlay {

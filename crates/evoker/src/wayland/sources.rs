@@ -232,6 +232,14 @@ impl WaylandState {
         if !prev_metrics && next_metrics {
             self.sync_metrics_timer();
         }
+        if prev.show_privacy_indicators != self.config.bars.show_privacy_indicators
+            || prev.show_cam_indicator != self.config.bars.show_cam_indicator
+        {
+            self.start_privacy();
+        }
+        if prev.custom_modules != self.config.bars.custom_modules {
+            self.start_custom_modules();
+        }
     }
 
     /// Re-applies configured bar layout, height, margins, and exclusive zone to live surfaces.
@@ -607,6 +615,40 @@ impl WaylandState {
         }
     }
 
+    pub(super) fn start_privacy(&mut self) {
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Some(token) = self.privacy_token.take() {
+            handle.remove(token);
+        }
+        if let Some(mut prev) = self.privacy_handle.take() {
+            prev.shutdown();
+        }
+        if !(self.config.bars.show_privacy_indicators && self.config.bars.show_cam_indicator) {
+            self.privacy.cam_active = false;
+            return;
+        }
+        let (rx, privacy_handle) = privacy::spawn_camera_watcher();
+        match handle.insert_source(rx, |event, (), state| {
+            if let ChannelEvent::Msg(PrivacyEvent::CameraActive(active)) = event
+                && state.privacy.cam_active != active
+            {
+                state.privacy.cam_active = active;
+                state.mark_bars_dirty();
+            }
+        }) {
+            Ok(token) => {
+                self.privacy_token = Some(token);
+                self.privacy_handle = Some(privacy_handle);
+            }
+            Err(_) => {
+                let mut privacy_handle = privacy_handle;
+                privacy_handle.shutdown();
+            }
+        }
+    }
+
     pub(super) fn on_audio_event(&mut self, event: AudioEvent) {
         match event {
             AudioEvent::Volume(vol) => {
@@ -617,6 +659,7 @@ impl WaylandState {
                     }
                 }
                 self.sync_audio_popup();
+                self.sync_settings_audio_snapshot();
                 let prev = self.last_audio_volume.replace(vol);
                 if let Some(osd_content) = audio_change_to_osd(prev, vol) {
                     let _ = self.show_osd(osd_content);
@@ -625,6 +668,29 @@ impl WaylandState {
             AudioEvent::Sinks(sinks) => {
                 if self.audio.update_sinks(sinks) {
                     self.sync_audio_popup();
+                    self.sync_settings_audio_snapshot();
+                }
+            }
+            AudioEvent::MicVolume(mic) => {
+                let changed = self.audio.update_mic(mic);
+                self.privacy.mic_available = mic.percent.is_some();
+                self.privacy.mic_muted = mic.muted;
+                if changed {
+                    self.mark_bars_dirty();
+                }
+                self.sync_audio_popup();
+                self.sync_settings_audio_snapshot();
+            }
+            AudioEvent::Sources(sources) => {
+                if self.audio.update_sources(sources) {
+                    self.sync_audio_popup();
+                    self.sync_settings_audio_snapshot();
+                }
+            }
+            AudioEvent::MicCapturing(capturing) => {
+                if self.audio.update_mic_capturing(capturing) {
+                    self.privacy.mic_capturing = capturing;
+                    self.mark_bars_dirty();
                 }
             }
         }

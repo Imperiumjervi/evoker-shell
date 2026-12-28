@@ -158,6 +158,21 @@ impl WaylandState {
                             self.pinned_apps.iter().map(|p| p.label.as_str()).collect();
                         let top_zones = self.config.bars.effective_top_zones();
                         let rail_zones = self.config.bars.effective_rail_zones();
+                        let custom_left = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Top,
+                            evoker_core::config::CustomModuleSlot::Left,
+                        );
+                        let custom_center = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Top,
+                            evoker_core::config::CustomModuleSlot::Center,
+                        );
+                        let custom_right = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Top,
+                            evoker_core::config::CustomModuleSlot::Right,
+                        );
                         let top_view = bar_top::TopView {
                             modules: &self.config.bars.top,
                             zones: Some(&top_zones),
@@ -196,6 +211,20 @@ impl WaylandState {
                             metrics_open: self.metrics_popup.is_some(),
                             volume: self.audio.label(),
                             audio_open: self.audio_popup.is_some(),
+                            mic_chip: (self.config.bars.show_privacy_indicators
+                                && self.config.bars.show_mic_indicator)
+                                .then(|| self.privacy.mic_chip_label())
+                                .flatten(),
+                            mic_muted: self.privacy.mic_muted,
+                            mic_capturing: self.privacy.mic_capturing,
+                            cam_chip: (self.config.bars.show_privacy_indicators
+                                && self.config.bars.show_cam_indicator)
+                                .then(|| self.privacy.cam_chip_label())
+                                .flatten(),
+                            gaming_active: self.gaming.is_active(),
+                            custom_left: &custom_left,
+                            custom_center: &custom_center,
+                            custom_right: &custom_right,
                             hovered,
                         };
                         let gap = f32::from(self.config.bars.module_gap);
@@ -255,6 +284,15 @@ impl WaylandState {
                             painter.set_border_width(border_width);
                             bar_top::draw(&mut painter, &top_view)
                         };
+                        let output_size = self.tracker.get(id).and_then(|o| o.logical_size);
+                        self.popup_anchors.record_top_layout(
+                            id,
+                            &self.config.bars,
+                            (logical_w, logical_h),
+                            output_size,
+                            render_scale,
+                            &layout,
+                        );
                         self.bar_top_layouts.insert(id, layout);
                     }
                     BarKind::Bottom => {
@@ -280,6 +318,21 @@ impl WaylandState {
                         let media_label = self.mpris.bar_label(30);
                         let rec_label = self.capture.rec_bar_label(Instant::now());
                         let bottom_zones = self.config.bars.effective_bottom_zones();
+                        let custom_left = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Bottom,
+                            evoker_core::config::CustomModuleSlot::Left,
+                        );
+                        let custom_center = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Bottom,
+                            evoker_core::config::CustomModuleSlot::Center,
+                        );
+                        let custom_right = self.custom_modules.chips_for(
+                            &self.config.bars.custom_modules,
+                            evoker_core::config::CustomModuleBar::Bottom,
+                            evoker_core::config::CustomModuleSlot::Right,
+                        );
                         let layout = bar_bottom::draw(
                             &mut painter,
                             &bar_bottom::BottomView {
@@ -324,7 +377,31 @@ impl WaylandState {
                                 caffeine_active: self.caffeine,
                                 quick_panel_open: self.quick_panel.is_some(),
                                 power_open: self.power_menu.is_some(),
+                                mic_chip: (self.config.bars.show_privacy_indicators
+                                    && self.config.bars.show_mic_indicator)
+                                    .then(|| self.privacy.mic_chip_label())
+                                    .flatten(),
+                                mic_muted: self.privacy.mic_muted,
+                                mic_capturing: self.privacy.mic_capturing,
+                                cam_chip: (self.config.bars.show_privacy_indicators
+                                    && self.config.bars.show_cam_indicator)
+                                    .then(|| self.privacy.cam_chip_label())
+                                    .flatten(),
+                                gaming_active: self.gaming.is_active()
+                                    && !self.config.bars.layout.shows_top(),
+                                custom_left: &custom_left,
+                                custom_center: &custom_center,
+                                custom_right: &custom_right,
                             },
+                        );
+                        let output_size = self.tracker.get(id).and_then(|o| o.logical_size);
+                        self.popup_anchors.record_bottom_layout(
+                            id,
+                            &self.config.bars,
+                            (logical_w, logical_h),
+                            output_size,
+                            render_scale,
+                            &layout,
                         );
                         self.bar_bottom_layouts.insert(id, layout);
                     }
@@ -354,6 +431,7 @@ impl WaylandState {
         self.draw_metrics_popup_if_dirty()?;
         self.draw_widgets_if_dirty()?;
         self.draw_osd_if_dirty()?;
+        self.draw_notif_history_if_dirty()?;
         self.draw_notifications_if_dirty()?;
         self.draw_greeter_if_dirty()?;
         self.draw_session_lock_if_dirty()?;

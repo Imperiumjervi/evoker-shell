@@ -6,6 +6,7 @@ mod capture;
 pub mod clipboard;
 mod draw;
 mod gallery;
+mod gaming;
 mod greeter;
 mod http;
 mod ipc;
@@ -23,6 +24,7 @@ mod outputs;
 mod overlay_slots;
 mod pointer;
 mod pointer_overlays;
+mod popup_anchor;
 mod popups;
 mod power;
 mod protocol;
@@ -156,7 +158,7 @@ use self::shm::{ShmCanvas, ShmError};
 use crate::modules::audio_popup::{
     AUDIO_POPUP_BOTTOM_GAP, AUDIO_POPUP_RIGHT_MARGIN, AUDIO_POPUP_WIDTH, AudioDragTarget,
     AudioHitTarget, AudioPopupLayout, AudioPopupState, SLIDER_STEP_PERCENT, apply_brightness_delta,
-    apply_system_brightness_percent, draw_audio_popup, slider_percent_at,
+    apply_system_brightness_percent, draw_audio_popup, slider_percent_at, slider_percent_at_max,
 };
 use crate::modules::bar_common::{BarKind, BarVisibility, Painter};
 use crate::modules::calendar_popup::{
@@ -188,8 +190,10 @@ use crate::modules::metrics_popup::{
     MetricsPopupLayout, MetricsPopupState, draw_metrics_popup,
 };
 use crate::modules::notifications::{
-    NOTIF_RIGHT_MARGIN, NOTIF_TOP_MARGIN_GAP, NotificationHitTarget, NotificationLayout,
-    NotificationStack, draw_notifications,
+    NOTIF_HISTORY_RIGHT_MARGIN, NOTIF_HISTORY_TOP_GAP, NOTIF_HISTORY_WIDTH, NOTIF_RIGHT_MARGIN,
+    NOTIF_TOP_MARGIN_GAP, NotifHistoryHitTarget, NotifHistoryLayout, NotifHistoryPopupState,
+    NotificationHistory, NotificationHitTarget, NotificationLayout, NotificationStack,
+    copy_text_with_wl_copy, draw_notif_history_popup, draw_notifications,
 };
 use crate::modules::osd::{
     OSD_AUTO_HIDE_DURATION, OSD_HEIGHT, OSD_TOP_MARGIN_GAP, OSD_WIDTH, OsdContent, OsdState,
@@ -247,7 +251,10 @@ use crate::render::{
     new_opaque_pixmap,
 };
 use crate::sources::{
-    audio::{self, AudioEvent, AudioHandle, AudioState, VOLUME_SCROLL_STEP_PERCENT, VolumeState},
+    audio::{
+        self, AudioEvent, AudioHandle, AudioState, MAX_MIC_VOLUME_PERCENT,
+        VOLUME_SCROLL_STEP_PERCENT, VolumeState,
+    },
     battery::{self, BatteryState},
     bluez::BluetoothState,
     brightness,
@@ -255,6 +262,7 @@ use crate::sources::{
     capture::{CaptureController, CaptureError, PollOutcome, rec_pid_path},
     clipboard_history::{CLIPBOARD_PIPE_TIMEOUT, ClipboardHistory, PipeReadBuffer, PipeReadStep},
     clock::{self, ClockState},
+    custom_modules::{self, CustomModulesHandle, CustomModulesState},
     desktop_entries::{
         PinnedApp, build_launch_argv, resolve_pinned_apps, scan_desktop_entries, spawn_detached,
     },
@@ -275,6 +283,7 @@ use crate::sources::{
     notifications::{CloseReason, NotificationCommand, NotificationEvent, should_show_toast},
     pam_auth::{PamAuthEvent, PamAuthWorker, current_hostname, current_username},
     power_profiles::{PowerProfilesState, PowerProfilesStatus, profile_change_to_osd},
+    privacy::{self, PrivacyEvent, PrivacyHandle, PrivacyState},
     session_bus::{self, SessionBusCommand, SessionBusEvent, SessionBusHandle},
     system_bus::{self, SystemBusCommand, SystemBusEvent, SystemBusHandle},
     thumbs::{ThumbLoader, ThumbReady, scan_wallpapers, trim_allocator_heap},
@@ -282,6 +291,8 @@ use crate::sources::{
     weather::{WeatherFetchPlan, WeatherState, WeatherStatus, is_unset_location},
 };
 
+use self::gaming::GamingState;
+use self::popup_anchor::{PopupAnchorMap, PopupFallback, PopupTrigger};
 use self::types::*;
 pub use self::types::{Redraw, StartupContext, WaylandError};
 
@@ -311,6 +322,7 @@ pub struct WaylandState {
     pinned_apps: Vec<PinnedApp>,
     bar_bottom_layouts: HashMap<u64, BottomLayout>,
     bar_bottom_hover: HashMap<u64, BottomHitTarget>,
+    popup_anchors: PopupAnchorMap,
     wl_outputs: HashMap<u64, wl_output::WlOutput>,
     keyboards: HashMap<ObjectId, wl_keyboard::WlKeyboard>,
     pointers: HashMap<ObjectId, wl_pointer::WlPointer>,
@@ -400,6 +412,8 @@ pub struct WaylandState {
     pending_http: HashMap<u64, PendingHttpKind>,
     notifications: Option<NotificationsOverlay>,
     notification_stack: NotificationStack,
+    notif_history: NotificationHistory,
+    notif_history_popup: Option<NotifHistoryOverlay>,
     notification_timer: Option<RegistrationToken>,
     session_lock: Option<SessionLockSession>,
     live_wp: live_wallpaper::LiveWpState,
@@ -421,6 +435,13 @@ pub struct WaylandState {
     session_bus_handle: Option<SessionBusHandle>,
     audio_token: Option<RegistrationToken>,
     audio_handle: Option<AudioHandle>,
+    privacy: PrivacyState,
+    privacy_token: Option<RegistrationToken>,
+    privacy_handle: Option<PrivacyHandle>,
+    custom_modules: CustomModulesState,
+    custom_modules_token: Option<RegistrationToken>,
+    custom_modules_handle: Option<CustomModulesHandle>,
+    gaming: GamingState,
     metrics_timer: Option<RegistrationToken>,
     wallpaper: WallpaperController,
     text_engine: TextEngine,

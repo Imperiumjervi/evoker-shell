@@ -126,6 +126,7 @@ impl WaylandState {
             pinned_apps,
             bar_bottom_layouts: HashMap::new(),
             bar_bottom_hover: HashMap::new(),
+            popup_anchors: PopupAnchorMap::default(),
             wl_outputs: HashMap::new(),
             keyboards: HashMap::new(),
             pointers: HashMap::new(),
@@ -218,6 +219,8 @@ impl WaylandState {
             pending_http: HashMap::new(),
             notifications: None,
             notification_stack: NotificationStack::new(),
+            notif_history: NotificationHistory::default(),
+            notif_history_popup: None,
             notification_timer: None,
             session_lock: None,
             live_wp: live_wallpaper::LiveWpState::default(),
@@ -239,6 +242,13 @@ impl WaylandState {
             session_bus_handle: None,
             audio_token: None,
             audio_handle: None,
+            privacy: PrivacyState::default(),
+            privacy_token: None,
+            privacy_handle: None,
+            custom_modules: CustomModulesState::default(),
+            custom_modules_token: None,
+            custom_modules_handle: None,
+            gaming: GamingState::default(),
             metrics_timer: None,
             wallpaper: WallpaperController::new(ctx.initial_wallpaper),
             text_engine: ctx.text_engine,
@@ -286,10 +296,48 @@ impl WaylandState {
         self.start_system_bus();
         self.start_session_bus();
         self.start_audio();
+        self.start_privacy();
+        self.start_custom_modules();
         self.sync_metrics_timer();
         self.sync_rec_timer();
         self.maybe_lock_on_startup();
         self.maybe_show_greeter_on_startup();
+    }
+
+    pub(super) fn start_custom_modules(&mut self) {
+        let Some(handle) = self.loop_handle.clone() else {
+            return;
+        };
+        if let Some(token) = self.custom_modules_token.take() {
+            handle.remove(token);
+        }
+        if let Some(mut prev) = self.custom_modules_handle.take() {
+            prev.shutdown();
+        }
+        self.custom_modules
+            .retain_configs(&self.config.bars.custom_modules);
+        let Some((rx, mod_handle)) =
+            custom_modules::spawn_custom_modules(&self.config.bars.custom_modules)
+        else {
+            self.custom_modules.clear();
+            return;
+        };
+        match handle.insert_source(rx, |event, (), state| {
+            if let ChannelEvent::Msg(ev) = event
+                && state.custom_modules.apply_event(ev)
+            {
+                state.mark_bars_dirty();
+            }
+        }) {
+            Ok(token) => {
+                self.custom_modules_token = Some(token);
+                self.custom_modules_handle = Some(mod_handle);
+            }
+            Err(_) => {
+                let mut mod_handle = mod_handle;
+                mod_handle.shutdown();
+            }
+        }
     }
 
     pub fn should_exit(&self) -> bool {
@@ -305,6 +353,7 @@ impl WaylandState {
         self.teardown_session_lock(false);
         self.stop_live_wallpaper(false);
         self.close_notifications_surface();
+        self.close_notif_history_popup();
         self.close_osd();
         self.close_tray_popup();
         self.close_power_popup();
@@ -331,6 +380,12 @@ impl WaylandState {
         }
         for (_, ptr) in self.pointers.drain() {
             ptr.release();
+        }
+        if let Some(mut handle) = self.privacy_handle.take() {
+            handle.shutdown();
+        }
+        if let Some(mut handle) = self.custom_modules_handle.take() {
+            handle.shutdown();
         }
         self.bar_top_layouts.clear();
         self.bar_top_hover.clear();

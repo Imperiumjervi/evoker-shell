@@ -95,6 +95,15 @@ impl WaylandState {
             IpcRequest::Keybinds { action } => self.handle_keybinds_ipc(action),
             IpcRequest::Greeter { action } => self.handle_greeter_ipc(action),
             IpcRequest::NightLight { action } => self.handle_night_light_ipc(action, stderr),
+            IpcRequest::Custom { action, id } => match action {
+                CustomModuleAction::Refresh => {
+                    if let Some(ref handle) = self.custom_modules_handle {
+                        handle.refresh(id.as_deref());
+                    }
+                    IpcResponse::ok()
+                }
+            },
+            IpcRequest::Gaming { action } => self.handle_gaming_ipc(action),
             IpcRequest::Lock => match self.start_session_lock(stderr) {
                 Ok(()) => IpcResponse::ok(),
                 Err(err) => IpcResponse::error(err),

@@ -2,15 +2,36 @@
 //! (Niri system toggle, links to `evoker:monitors` & `evoker:keybinds`, mouse/touchpad, and keyboard).
 
 use evoker_core::config::{
-    KEYBOARD_REPEAT_DELAY_MAX_MS, KEYBOARD_REPEAT_DELAY_MIN_MS, KEYBOARD_REPEAT_DELAY_STEP_MS,
-    KEYBOARD_REPEAT_RATE_MAX, KEYBOARD_REPEAT_RATE_MIN, KEYBOARD_REPEAT_RATE_STEP,
-    POINTER_SPEED_PCT_MAX, POINTER_SPEED_PCT_MIN, POINTER_SPEED_PCT_STEP, SystemConfig,
+    BarsConfig, KEYBOARD_REPEAT_DELAY_MAX_MS, KEYBOARD_REPEAT_DELAY_MIN_MS,
+    KEYBOARD_REPEAT_DELAY_STEP_MS, KEYBOARD_REPEAT_RATE_MAX, KEYBOARD_REPEAT_RATE_MIN,
+    KEYBOARD_REPEAT_RATE_STEP, POINTER_SPEED_PCT_MAX, POINTER_SPEED_PCT_MIN,
+    POINTER_SPEED_PCT_STEP, SystemConfig,
 };
 
 use super::*;
 
 /// Total interactive rows in `7:SISTEMA`.
-pub(super) const SYSTEM_ROW_COUNT: usize = 13;
+pub(super) const SYSTEM_ROW_COUNT: usize = 20;
+
+/// Returns a live audio control action when stepping rows `13..=16` on `7:SISTEMA`.
+#[must_use]
+pub(super) const fn step_system_audio_action(
+    tab: SettingsTab,
+    idx: usize,
+    dir: i32,
+) -> Option<SettingsAudioAction> {
+    if !matches!(tab, SettingsTab::System) {
+        return None;
+    }
+    let delta = if dir >= 0 { 5 } else { -5 };
+    match idx {
+        13 => Some(SettingsAudioAction::AdjustOutput(delta)),
+        14 => Some(SettingsAudioAction::AdjustMic(delta)),
+        15 => Some(SettingsAudioAction::CycleOutput(dir)),
+        16 => Some(SettingsAudioAction::CycleInput(dir)),
+        _ => None,
+    }
+}
 
 /// Returns `true` when row `idx` on `7:SISTEMA` edits an inline text field.
 #[must_use]
@@ -27,7 +48,11 @@ pub(super) fn system_text_mut(sys: &mut SystemConfig, idx: usize) -> Option<&mut
 }
 
 /// Handles Enter / Space / click activation for row `idx` on `7:SISTEMA`.
-pub(super) fn activate_system_row(sys: &mut SystemConfig, idx: usize) -> SettingsOutcome {
+pub(super) fn activate_system_row(
+    sys: &mut SystemConfig,
+    bars: &mut BarsConfig,
+    idx: usize,
+) -> SettingsOutcome {
     match idx {
         0 => {
             sys.enabled = !sys.enabled;
@@ -53,6 +78,22 @@ pub(super) fn activate_system_row(sys: &mut SystemConfig, idx: usize) -> Setting
         }
         9 => {
             sys.touchpad_natural_scroll = !sys.touchpad_natural_scroll;
+            SettingsOutcome::Redraw
+        }
+        13 => SettingsOutcome::AudioAction(SettingsAudioAction::ToggleOutputMute),
+        14 => SettingsOutcome::AudioAction(SettingsAudioAction::ToggleMicMute),
+        15 => SettingsOutcome::AudioAction(SettingsAudioAction::CycleOutput(1)),
+        16 => SettingsOutcome::AudioAction(SettingsAudioAction::CycleInput(1)),
+        17 => {
+            bars.show_privacy_indicators = !bars.show_privacy_indicators;
+            SettingsOutcome::Redraw
+        }
+        18 => {
+            bars.show_mic_indicator = !bars.show_mic_indicator;
+            SettingsOutcome::Redraw
+        }
+        19 => {
+            bars.show_cam_indicator = !bars.show_cam_indicator;
             SettingsOutcome::Redraw
         }
         _ => SettingsOutcome::None,
@@ -82,7 +123,12 @@ fn step_i16(cur: i16, dir: i32, step: i16, min: i16, max: i16) -> i16 {
 }
 
 /// Handles Left/Right or `-`/`+` stepping for row `idx` on `7:SISTEMA`.
-pub(super) fn step_system_row(sys: &mut SystemConfig, idx: usize, dir: i32) -> bool {
+pub(super) fn step_system_row(
+    sys: &mut SystemConfig,
+    bars: &mut BarsConfig,
+    idx: usize,
+    dir: i32,
+) -> bool {
     match idx {
         0 => {
             sys.enabled = !sys.enabled;
@@ -150,6 +196,18 @@ pub(super) fn step_system_row(sys: &mut SystemConfig, idx: usize, dir: i32) -> b
                 KEYBOARD_REPEAT_RATE_MIN,
                 KEYBOARD_REPEAT_RATE_MAX,
             );
+            true
+        }
+        17 => {
+            bars.show_privacy_indicators = !bars.show_privacy_indicators;
+            true
+        }
+        18 => {
+            bars.show_mic_indicator = !bars.show_mic_indicator;
+            true
+        }
+        19 => {
+            bars.show_cam_indicator = !bars.show_cam_indicator;
             true
         }
         _ => false,
@@ -450,6 +508,137 @@ pub(super) fn draw_system_tab(
         &rate_str,
         sel == 12,
         hov,
+    );
+    y = y.saturating_add(row_step).saturating_add(sec_gap);
+
+    // Section 4: Audio Control & Privacy Indicators
+    let _ = draw_section_header(
+        pixmap,
+        text_engine,
+        base_ctx,
+        y,
+        section_h,
+        tr_settings(SettingsKey::SysSecAudioPrivacy),
+        palette,
+    );
+    y = y.saturating_add(sec_step);
+
+    let audio = state.audio_snapshot();
+    let out_vol_str = match audio.output_percent {
+        None => "--".to_owned(),
+        Some(p) if audio.output_muted => format!("{p}% MUTE"),
+        Some(p) => format!("{p}%"),
+    };
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        left_ctx,
+        13,
+        y,
+        tr_settings(SettingsKey::SysOutputVolume),
+        &out_vol_str,
+        sel == 13,
+        hov,
+    );
+    let mic_vol_str = match audio.mic_percent {
+        None => "--".to_owned(),
+        Some(p) if audio.mic_muted => format!("{p}% MUTE"),
+        Some(p) => format!("{p}%"),
+    };
+    draw_stepper_row(
+        pixmap,
+        text_engine,
+        layout,
+        right_ctx,
+        14,
+        y,
+        tr_settings(SettingsKey::SysMicVolume),
+        &mic_vol_str,
+        sel == 14,
+        hov,
+    );
+    y = y.saturating_add(row_step);
+
+    let out_dev = if audio.output_device.is_empty() {
+        tr_settings(SettingsKey::SysNoOutput).to_owned()
+    } else {
+        format_cycle_value(&audio.output_device)
+    };
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        left_ctx,
+        15,
+        y,
+        tr_settings(SettingsKey::SysAudioOutput),
+        &out_dev,
+        sel == 15,
+        is_row_hovered(hov, 15),
+        false,
+    );
+    let in_dev = if audio.input_device.is_empty() {
+        tr_settings(SettingsKey::SysNoInput).to_owned()
+    } else {
+        format_cycle_value(&audio.input_device)
+    };
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        right_ctx,
+        16,
+        y,
+        tr_settings(SettingsKey::SysMicInput),
+        &in_dev,
+        sel == 16,
+        is_row_hovered(hov, 16),
+        false,
+    );
+    y = y.saturating_add(row_step);
+
+    let bars = &state.draft().bars;
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        full_ctx,
+        17,
+        y,
+        tr_settings(SettingsKey::SysPrivacyIndicators),
+        on_off(bars.show_privacy_indicators),
+        sel == 17,
+        hov == Some(SettingsHit::Row(17)),
+        false,
+    );
+    y = y.saturating_add(row_step);
+
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        left_ctx,
+        18,
+        y,
+        tr_settings(SettingsKey::SysMicChipBar),
+        on_off(bars.show_mic_indicator),
+        sel == 18,
+        hov == Some(SettingsHit::Row(18)),
+        false,
+    );
+    draw_key_value_row(
+        pixmap,
+        text_engine,
+        layout,
+        right_ctx,
+        19,
+        y,
+        tr_settings(SettingsKey::SysCamChipBar),
+        on_off(bars.show_cam_indicator),
+        sel == 19,
+        hov == Some(SettingsHit::Row(19)),
+        false,
     );
     y.saturating_add(i32::try_from(row_h).unwrap_or(26))
 }

@@ -99,6 +99,7 @@ impl WaylandState {
         self.close_calendar_popup();
         self.close_audio_popup();
         self.close_metrics_popup();
+        self.close_notif_history_popup();
     }
 
     pub(super) fn calendar_popup_top_margin(&self) -> i32 {
@@ -199,16 +200,21 @@ impl WaylandState {
         let state =
             CalendarPopupState::new(Self::today_local_date(), self.config.calendar.first_weekday);
         let requested_size = (CALENDAR_POPUP_WIDTH, CALENDAR_POPUP_HEIGHT);
+        let placement = self.resolve_popup_placement(
+            output_id,
+            PopupTrigger::Clock,
+            requested_size,
+            CALENDAR_POPUP_TOP_GAP,
+            PopupFallback::TopRight {
+                top_margin: self.calendar_popup_top_margin(),
+                right_margin: CALENDAR_POPUP_RIGHT_MARGIN,
+            },
+        );
         let surface = self.create_overlay_surface(
             output_id,
             "calendar",
-            Anchor::TOP | Anchor::RIGHT,
-            (
-                self.calendar_popup_top_margin(),
-                CALENDAR_POPUP_RIGHT_MARGIN,
-                0,
-                0,
-            ),
+            placement.anchor,
+            placement.margin,
             requested_size,
         )?;
         self.calendar_popup = Some(CalendarOverlay {
@@ -265,19 +271,29 @@ impl WaylandState {
             .active_overlay_output()
             .ok_or_else(|| "no active Wayland output available for audio popup".to_owned())?;
         let brightness = brightness::read_system_brightness().map(|r| r.percent);
-        let state =
-            AudioPopupState::new(self.audio.volume(), brightness, self.audio.sinks().to_vec());
+        let state = AudioPopupState::new(
+            self.audio.volume(),
+            self.audio.mic_volume(),
+            brightness,
+            self.audio.sinks().to_vec(),
+            self.audio.sources().to_vec(),
+        );
         let requested_size = (AUDIO_POPUP_WIDTH, state.logical_height());
+        let placement = self.resolve_popup_placement(
+            output_id,
+            PopupTrigger::Audio,
+            requested_size,
+            AUDIO_POPUP_BOTTOM_GAP,
+            PopupFallback::BottomRight {
+                bottom_margin: self.audio_popup_bottom_margin(),
+                right_margin: AUDIO_POPUP_RIGHT_MARGIN,
+            },
+        );
         let surface = self.create_overlay_surface(
             output_id,
             "audio",
-            Anchor::BOTTOM | Anchor::RIGHT,
-            (
-                0,
-                AUDIO_POPUP_RIGHT_MARGIN,
-                self.audio_popup_bottom_margin(),
-                0,
-            ),
+            placement.anchor,
+            placement.margin,
             requested_size,
         )?;
         self.audio_popup = Some(AudioOverlay {
@@ -304,10 +320,12 @@ impl WaylandState {
         let Some(ref mut popup) = self.audio_popup else {
             return;
         };
-        if !popup
-            .state
-            .sync_audio(self.audio.volume(), self.audio.sinks())
-        {
+        if !popup.state.sync_audio(
+            self.audio.volume(),
+            self.audio.mic_volume(),
+            self.audio.sinks(),
+            self.audio.sources(),
+        ) {
             return;
         }
         let next_size = (AUDIO_POPUP_WIDTH, popup.state.logical_height());
@@ -319,6 +337,89 @@ impl WaylandState {
             }
         }
         popup.surface.redraw.mark_dirty();
+    }
+
+    pub(super) fn build_settings_audio_snapshot(
+        &self,
+    ) -> crate::modules::settings::SettingsAudioSnapshot {
+        let out_dev = self
+            .audio
+            .sinks()
+            .iter()
+            .find(|s| s.is_default)
+            .or_else(|| self.audio.sinks().first())
+            .map(|s| s.description.clone())
+            .unwrap_or_default();
+        let in_dev = self
+            .audio
+            .sources()
+            .iter()
+            .find(|s| s.is_default)
+            .or_else(|| self.audio.sources().first())
+            .map(|s| s.description.clone())
+            .unwrap_or_default();
+        crate::modules::settings::SettingsAudioSnapshot {
+            output_percent: self.audio.volume().percent,
+            output_muted: self.audio.volume().muted,
+            mic_percent: self.audio.mic_volume().percent,
+            mic_muted: self.audio.mic_volume().muted,
+            output_device: out_dev,
+            input_device: in_dev,
+        }
+    }
+
+    pub(super) fn sync_settings_audio_snapshot(&mut self) {
+        if self.settings.is_none() {
+            return;
+        }
+        let snap = self.build_settings_audio_snapshot();
+        if let Some(ref mut settings) = self.settings
+            && settings.state.set_audio_snapshot(snap)
+        {
+            settings.surface.redraw.mark_dirty();
+        }
+    }
+
+    pub(super) fn apply_settings_audio_action(
+        &mut self,
+        act: crate::modules::settings::SettingsAudioAction,
+    ) {
+        use crate::modules::settings::SettingsAudioAction;
+        let Some(ref audio) = self.audio_handle else {
+            return;
+        };
+        match act {
+            SettingsAudioAction::AdjustOutput(d) => audio.adjust_volume(d),
+            SettingsAudioAction::ToggleOutputMute => audio.toggle_mute(),
+            SettingsAudioAction::AdjustMic(d) => audio.adjust_mic_volume(d),
+            SettingsAudioAction::ToggleMicMute => audio.toggle_mic_mute(),
+            SettingsAudioAction::CycleOutput(dir) => {
+                let sinks = self.audio.sinks();
+                if sinks.is_empty() {
+                    return;
+                }
+                let cur = sinks.iter().position(|s| s.is_default).unwrap_or(0);
+                let next = if dir >= 0 {
+                    (cur + 1) % sinks.len()
+                } else {
+                    (cur + sinks.len() - 1) % sinks.len()
+                };
+                audio.set_default_sink(sinks[next].name.clone());
+            }
+            SettingsAudioAction::CycleInput(dir) => {
+                let sources = self.audio.sources();
+                if sources.is_empty() {
+                    return;
+                }
+                let cur = sources.iter().position(|s| s.is_default).unwrap_or(0);
+                let next = if dir >= 0 {
+                    (cur + 1) % sources.len()
+                } else {
+                    (cur + sources.len() - 1) % sources.len()
+                };
+                audio.set_default_source(sources[next].name.clone());
+            }
+        }
     }
 
     pub(super) fn handle_metrics_ipc(&mut self, action: MetricsAction) -> IpcResponse {
@@ -361,16 +462,21 @@ impl WaylandState {
             .sample_system(battery::read_system_sysfs_battery());
         let state = MetricsPopupState::new(initial);
         let requested_size = (METRICS_POPUP_WIDTH, state.logical_height());
+        let placement = self.resolve_popup_placement(
+            output_id,
+            PopupTrigger::Metrics,
+            requested_size,
+            METRICS_POPUP_BOTTOM_GAP,
+            PopupFallback::BottomLeft {
+                bottom_margin: self.metrics_popup_bottom_margin(),
+                left_margin: METRICS_POPUP_LEFT_MARGIN,
+            },
+        );
         let surface = self.create_overlay_surface(
             output_id,
             "metrics",
-            Anchor::BOTTOM | Anchor::LEFT,
-            (
-                0,
-                0,
-                self.metrics_popup_bottom_margin(),
-                METRICS_POPUP_LEFT_MARGIN,
-            ),
+            placement.anchor,
+            placement.margin,
             requested_size,
         )?;
         self.metrics_popup = Some(MetricsOverlay {

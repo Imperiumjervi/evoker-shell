@@ -8,6 +8,67 @@ impl WaylandState {
         let surface = &event.surface;
 
         if self
+            .notif_history_popup
+            .as_ref()
+            .is_some_and(|p| p.surface.matches_wl_surface(surface))
+        {
+            match event.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
+                    if let Some(ref mut popup) = self.notif_history_popup {
+                        let (px, py) =
+                            logical_to_physical_point(popup.surface.render_scale(), event.position);
+                        let target = popup.layout.hit_test(px, py);
+                        if popup.state.set_hovered(target) {
+                            popup.surface.redraw.mark_dirty();
+                        }
+                    }
+                }
+                PointerEventKind::Leave { .. } => {
+                    if let Some(ref mut popup) = self.notif_history_popup
+                        && popup.state.set_hovered(None)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    let hit = self.notif_history_popup.as_ref().and_then(|p| {
+                        let (px, py) =
+                            logical_to_physical_point(p.surface.render_scale(), event.position);
+                        p.layout.hit_test(px, py)
+                    });
+                    match hit {
+                        Some(NotifHistoryHitTarget::Entry(idx)) => {
+                            if let Some(ref mut popup) = self.notif_history_popup {
+                                popup.state.selected = idx;
+                                popup.surface.redraw.mark_dirty();
+                            }
+                            self.copy_selected_notif_history(idx);
+                        }
+                        Some(NotifHistoryHitTarget::Dismiss(idx)) => {
+                            self.dismiss_notif_history_entry(idx);
+                        }
+                        Some(NotifHistoryHitTarget::ClearAll) => {
+                            self.clear_notif_history();
+                        }
+                        None => {}
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let step = axis_step(vertical.discrete, vertical.absolute);
+                    let len = self.notif_history.len();
+                    if step != 0
+                        && let Some(ref mut popup) = self.notif_history_popup
+                        && popup.state.scroll_by(i32::from(step), len)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
+
+        if self
             .notifications
             .as_ref()
             .is_some_and(|n| n.surface.matches_wl_surface(surface))
@@ -167,18 +228,31 @@ impl WaylandState {
                         (
                             p.state.dragging,
                             p.layout.volume_track,
+                            p.layout.mic_track,
                             p.layout.brightness_track,
                             px,
                             py,
                         )
                     });
-                    if let Some((dragging, vol_track, bri_track, px, py)) = drag {
+                    if let Some((dragging, vol_track, mic_track, bri_track, px, py)) = drag {
                         match dragging {
                             Some(AudioDragTarget::Volume) => {
                                 if let Some((tx, tw)) = vol_track
                                     && let Some(ref audio) = self.audio_handle
                                 {
                                     audio.set_volume(slider_percent_at(tx, tw, px));
+                                }
+                            }
+                            Some(AudioDragTarget::Mic) => {
+                                if let Some((tx, tw)) = mic_track
+                                    && let Some(ref audio) = self.audio_handle
+                                {
+                                    audio.set_mic_volume(slider_percent_at_max(
+                                        tx,
+                                        tw,
+                                        px,
+                                        MAX_MIC_VOLUME_PERCENT,
+                                    ));
                                 }
                             }
                             Some(AudioDragTarget::Brightness) => {
@@ -223,11 +297,12 @@ impl WaylandState {
                         (
                             p.layout.hit_test(px, py),
                             p.layout.volume_track,
+                            p.layout.mic_track,
                             p.layout.brightness_track,
                             px,
                         )
                     });
-                    if let Some((hit, vol_track, bri_track, px)) = info {
+                    if let Some((hit, vol_track, mic_track, bri_track, px)) = info {
                         match hit {
                             Some(AudioHitTarget::VolumeSlider) => {
                                 if let Some(ref mut popup) = self.audio_popup {
@@ -246,9 +321,31 @@ impl WaylandState {
                                     audio.toggle_mute();
                                 }
                             }
-                            Some(AudioHitTarget::BrightnessSlider) => {
+                            Some(AudioHitTarget::MicSlider) => {
                                 if let Some(ref mut popup) = self.audio_popup {
                                     popup.state.focused_row = 1;
+                                    popup.state.dragging = Some(AudioDragTarget::Mic);
+                                    popup.surface.redraw.mark_dirty();
+                                }
+                                if let Some((tx, tw)) = mic_track
+                                    && let Some(ref audio) = self.audio_handle
+                                {
+                                    audio.set_mic_volume(slider_percent_at_max(
+                                        tx,
+                                        tw,
+                                        px,
+                                        MAX_MIC_VOLUME_PERCENT,
+                                    ));
+                                }
+                            }
+                            Some(AudioHitTarget::MicMuteButton) => {
+                                if let Some(ref audio) = self.audio_handle {
+                                    audio.toggle_mic_mute();
+                                }
+                            }
+                            Some(AudioHitTarget::BrightnessSlider) => {
+                                if let Some(ref mut popup) = self.audio_popup {
+                                    popup.state.focused_row = 2;
                                     popup.state.dragging = Some(AudioDragTarget::Brightness);
                                 }
                                 if let Some((tx, tw)) = bri_track {
@@ -268,13 +365,29 @@ impl WaylandState {
                                     .and_then(|p| p.state.sinks.get(idx))
                                     .map(|s| s.name.clone());
                                 if let Some(ref mut popup) = self.audio_popup {
-                                    popup.state.focused_row = 2 + idx;
+                                    popup.state.focused_row = 3 + idx;
                                     popup.surface.redraw.mark_dirty();
                                 }
                                 if let Some(name) = sink_name
                                     && let Some(ref audio) = self.audio_handle
                                 {
                                     audio.set_default_sink(name);
+                                }
+                            }
+                            Some(AudioHitTarget::Source(idx)) => {
+                                let source_name = self
+                                    .audio_popup
+                                    .as_ref()
+                                    .and_then(|p| p.state.sources.get(idx))
+                                    .map(|s| s.name.clone());
+                                if let Some(ref mut popup) = self.audio_popup {
+                                    popup.state.focused_row = 3 + popup.state.sinks.len() + idx;
+                                    popup.surface.redraw.mark_dirty();
+                                }
+                                if let Some(name) = source_name
+                                    && let Some(ref audio) = self.audio_handle
+                                {
+                                    audio.set_default_source(name);
                                 }
                             }
                             None => {}
@@ -295,6 +408,11 @@ impl WaylandState {
                             -SLIDER_STEP_PERCENT
                         };
                         match hit {
+                            Some(AudioHitTarget::MicSlider | AudioHitTarget::MicMuteButton) => {
+                                if let Some(ref audio) = self.audio_handle {
+                                    audio.adjust_mic_volume(delta);
+                                }
+                            }
                             Some(AudioHitTarget::BrightnessSlider) => {
                                 if let Some(cur) =
                                     self.audio_popup.as_ref().and_then(|p| p.state.brightness)

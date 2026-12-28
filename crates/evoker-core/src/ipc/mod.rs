@@ -96,6 +96,7 @@ pub enum PowerProfileKind {
 #[serde(rename_all = "snake_case")]
 pub enum NotificationsAction {
     Clear,
+    History,
 }
 
 /// Action for the `power_profile` IPC command.
@@ -298,6 +299,13 @@ pub enum PaletteProfileAction {
     Status,
 }
 
+/// Action for `evoker ctl custom refresh [id]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomModuleAction {
+    Refresh,
+}
+
 /// Typed IPC requests matching Section 3.2 of the Etapa 1 specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
@@ -411,6 +419,14 @@ pub enum IpcRequest {
     NightLight {
         action: NightLightAction,
     },
+    Custom {
+        action: CustomModuleAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+    Gaming {
+        action: ToggleAction,
+    },
     Lock,
 }
 
@@ -493,6 +509,11 @@ impl IpcRequest {
                 Err(IpcError::InvalidRequest(format!(
                     "night_light temperature must be within {NIGHT_LIGHT_TEMP_MIN_K}..={NIGHT_LIGHT_TEMP_MAX_K}"
                 )))
+            }
+            Self::Custom { id: Some(id), .. } if id.trim().is_empty() || id.contains('\0') => {
+                Err(IpcError::InvalidRequest(
+                    "custom refresh id must be non-empty and contain no NUL bytes".to_owned(),
+                ))
             }
             _ => Ok(()),
         }

@@ -14,8 +14,8 @@ use libpulse_binding::mainloop::threaded::Mainloop;
 use libpulse_binding::volume::Volume;
 
 use super::{
-    AudioCommand, AudioEvent, AudioHandle, AudioSink, MAX_SCROLL_VOLUME_PERCENT, VolumeState,
-    apply_volume_delta,
+    AudioCommand, AudioEvent, AudioHandle, AudioInput, AudioSink, MAX_MIC_VOLUME_PERCENT,
+    MAX_SCROLL_VOLUME_PERCENT, VolumeState, apply_bounded_volume_delta, apply_volume_delta,
 };
 
 const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
@@ -69,28 +69,44 @@ pub(super) fn spawn_pulse_thread(tx: Sender<AudioEvent>) -> AudioHandle {
     )
 }
 
+struct PulseDedupState {
+    last_sent: Arc<Mutex<Option<VolumeState>>>,
+    last_sinks: Arc<Mutex<Option<Vec<AudioSink>>>>,
+    default_sink_name: Arc<Mutex<Option<String>>>,
+    last_mic: Arc<Mutex<Option<VolumeState>>>,
+    last_sources: Arc<Mutex<Option<Vec<AudioInput>>>>,
+    default_source_name: Arc<Mutex<Option<String>>>,
+    real_source_indices: Arc<Mutex<Vec<u32>>>,
+    last_mic_capturing: Arc<Mutex<Option<bool>>>,
+}
+
+impl Default for PulseDedupState {
+    fn default() -> Self {
+        Self {
+            last_sent: Arc::new(Mutex::new(None)),
+            last_sinks: Arc::new(Mutex::new(None)),
+            default_sink_name: Arc::new(Mutex::new(None)),
+            last_mic: Arc::new(Mutex::new(None)),
+            last_sources: Arc::new(Mutex::new(None)),
+            default_source_name: Arc::new(Mutex::new(None)),
+            real_source_indices: Arc::new(Mutex::new(Vec::new())),
+            last_mic_capturing: Arc::new(Mutex::new(None)),
+        }
+    }
+}
+
 fn run_supervisor(
     tx: Sender<AudioEvent>,
     ctrl_tx: mpsc::Sender<ControlMsg>,
     ctrl_rx: mpsc::Receiver<ControlMsg>,
     stopped: Arc<AtomicBool>,
 ) {
-    let last_sent = Arc::new(Mutex::new(None::<VolumeState>));
-    let last_sinks = Arc::new(Mutex::new(None::<Vec<AudioSink>>));
-    let default_sink_name = Arc::new(Mutex::new(None::<String>));
+    let dedup = PulseDedupState::default();
     let mut backoff = BACKOFF_INITIAL;
     let mut warned = false;
 
     while !stopped.load(Ordering::Acquire) {
-        let outcome = run_single_session(
-            &tx,
-            &ctrl_tx,
-            &ctrl_rx,
-            &stopped,
-            &last_sent,
-            &last_sinks,
-            &default_sink_name,
-        );
+        let outcome = run_single_session(&tx, &ctrl_tx, &ctrl_rx, &stopped, &dedup);
         if outcome.shutdown || stopped.load(Ordering::Acquire) {
             break;
         }
@@ -98,8 +114,11 @@ fn run_supervisor(
             backoff = BACKOFF_INITIAL;
             warned = false;
         }
-        send_dedup(&tx, &last_sent, VolumeState::unavailable());
-        send_sinks_dedup(&tx, &last_sinks, Vec::new());
+        send_dedup(&tx, &dedup.last_sent, VolumeState::unavailable());
+        send_sinks_dedup(&tx, &dedup.last_sinks, Vec::new());
+        send_mic_dedup(&tx, &dedup.last_mic, VolumeState::unavailable());
+        send_sources_dedup(&tx, &dedup.last_sources, Vec::new());
+        send_capturing_dedup(&tx, &dedup.last_mic_capturing, false);
         if !warned {
             warned = true;
             let _ = writeln!(
@@ -127,9 +146,7 @@ fn run_single_session(
     ctrl_tx: &mpsc::Sender<ControlMsg>,
     ctrl_rx: &mpsc::Receiver<ControlMsg>,
     stopped: &Arc<AtomicBool>,
-    last_sent: &Arc<Mutex<Option<VolumeState>>>,
-    last_sinks: &Arc<Mutex<Option<Vec<AudioSink>>>>,
-    default_sink_name: &Arc<Mutex<Option<String>>>,
+    dedup: &PulseDedupState,
 ) -> SessionOutcome {
     let Some(mut mainloop) = Mainloop::new() else {
         return SessionOutcome {
@@ -192,15 +209,27 @@ fn run_single_session(
                             let sub_tx = ctrl_tx.clone();
                             context.set_subscribe_callback(Some(Box::new(
                                 move |facility, _op, _idx| {
-                                    if matches!(facility, Some(Facility::Sink | Facility::Server)) {
+                                    if matches!(
+                                        facility,
+                                        Some(
+                                            Facility::Sink
+                                                | Facility::Source
+                                                | Facility::SourceOutput
+                                                | Facility::Server
+                                        )
+                                    ) {
                                         let _ = sub_tx.send(ControlMsg::Resync);
                                     }
                                 },
                             )));
-                            context
-                                .subscribe(InterestMaskSet::SINK | InterestMaskSet::SERVER, |_| {});
-                            query_default_sink(&context, tx, last_sent, default_sink_name);
-                            query_sinks(&context, tx, last_sinks, default_sink_name);
+                            context.subscribe(
+                                InterestMaskSet::SINK
+                                    | InterestMaskSet::SOURCE
+                                    | InterestMaskSet::SOURCE_OUTPUT
+                                    | InterestMaskSet::SERVER,
+                                |_| {},
+                            );
+                            resync_all(&context, tx, dedup);
                         }
                         mainloop.unlock();
                     }
@@ -216,8 +245,7 @@ fn run_single_session(
             ControlMsg::Resync => {
                 mainloop.lock();
                 if context.get_state() == ContextState::Ready {
-                    query_default_sink(&context, tx, last_sent, default_sink_name);
-                    query_sinks(&context, tx, last_sinks, default_sink_name);
+                    resync_all(&context, tx, dedup);
                 }
                 mainloop.unlock();
             }
@@ -226,13 +254,19 @@ fn run_single_session(
                 if context.get_state() == ContextState::Ready {
                     match cmd {
                         AudioCommand::RefreshSinks => {
-                            query_default_sink(&context, tx, last_sent, default_sink_name);
-                            query_sinks(&context, tx, last_sinks, default_sink_name);
+                            resync_all(&context, tx, dedup);
                         }
                         AudioCommand::SetDefaultSink(ref sink_name) => {
                             let _ = context.set_default_sink(sink_name, |_| {});
                             let _ = ctrl_tx.send(ControlMsg::Resync);
                         }
+                        AudioCommand::SetDefaultSource(ref source_name) => {
+                            let _ = context.set_default_source(source_name, |_| {});
+                            let _ = ctrl_tx.send(ControlMsg::Resync);
+                        }
+                        AudioCommand::AdjustMicVolume(_)
+                        | AudioCommand::SetMicVolume(_)
+                        | AudioCommand::ToggleMicMute => apply_source_command(&context, cmd),
                         other => apply_sink_command(&context, other),
                     }
                 }
@@ -357,9 +391,223 @@ fn apply_sink_command(context: &Context, cmd: AudioCommand) {
                 next_vol.set(next_vol.len(), percent_to_volume(clamped));
                 let _ = setter.set_sink_volume_by_index(info.index, &next_vol, None);
             }
-            AudioCommand::SetDefaultSink(_) | AudioCommand::RefreshSinks => {}
+            AudioCommand::SetDefaultSink(_)
+            | AudioCommand::RefreshSinks
+            | AudioCommand::AdjustMicVolume(_)
+            | AudioCommand::SetMicVolume(_)
+            | AudioCommand::ToggleMicMute
+            | AudioCommand::SetDefaultSource(_) => {}
         }
     });
+}
+
+fn resync_all(context: &Context, tx: &Sender<AudioEvent>, dedup: &PulseDedupState) {
+    query_default_sink(context, tx, &dedup.last_sent, &dedup.default_sink_name);
+    query_sinks(context, tx, &dedup.last_sinks, &dedup.default_sink_name);
+    query_default_source(context, tx, &dedup.last_mic, &dedup.default_source_name);
+    query_sources(
+        context,
+        tx,
+        &dedup.last_sources,
+        &dedup.default_source_name,
+        &dedup.real_source_indices,
+    );
+    query_source_outputs(
+        context,
+        tx,
+        &dedup.real_source_indices,
+        &dedup.last_mic_capturing,
+    );
+}
+
+fn query_default_source(
+    context: &Context,
+    tx: &Sender<AudioEvent>,
+    last_mic: &Arc<Mutex<Option<VolumeState>>>,
+    default_source_name: &Arc<Mutex<Option<String>>>,
+) {
+    let tx_cb = tx.clone();
+    let last_cb = Arc::clone(last_mic);
+    let def_cb = Arc::clone(default_source_name);
+    let introspector = context.introspect();
+    let _ = introspector.get_source_info_by_name("@DEFAULT_SOURCE@", move |result| match result {
+        ListResult::Item(info) => {
+            if let Ok(mut guard) = def_cb.lock() {
+                *guard = info.name.as_deref().map(str::to_owned);
+            }
+            let percent = volume_to_percent(info.volume.avg()).min(MAX_MIC_VOLUME_PERCENT);
+            send_mic_dedup(
+                &tx_cb,
+                &last_cb,
+                VolumeState {
+                    percent: Some(percent),
+                    muted: info.mute,
+                },
+            );
+        }
+        ListResult::Error => {
+            if let Ok(mut guard) = def_cb.lock() {
+                *guard = None;
+            }
+            send_mic_dedup(&tx_cb, &last_cb, VolumeState::unavailable());
+        }
+        ListResult::End => {}
+    });
+}
+
+fn query_sources(
+    context: &Context,
+    tx: &Sender<AudioEvent>,
+    last_sources: &Arc<Mutex<Option<Vec<AudioInput>>>>,
+    default_source_name: &Arc<Mutex<Option<String>>>,
+    real_source_indices: &Arc<Mutex<Vec<u32>>>,
+) {
+    let tx_cb = tx.clone();
+    let last_cb = Arc::clone(last_sources);
+    let def_cb = Arc::clone(default_source_name);
+    let idx_cb = Arc::clone(real_source_indices);
+    let collected: Arc<Mutex<Vec<(u32, String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let introspector = context.introspect();
+    let _ = introspector.get_source_info_list(move |result| match result {
+        ListResult::Item(info) => {
+            if info.monitor_of_sink.is_some() {
+                return;
+            }
+            let Some(name) = info.name.as_deref().filter(|s| !s.is_empty()) else {
+                return;
+            };
+            let description = info
+                .description
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(name)
+                .trim()
+                .to_owned();
+            if let Ok(mut guard) = collected.lock() {
+                guard.push((info.index, name.to_owned(), description));
+            }
+        }
+        ListResult::End => {
+            let default_name = def_cb.lock().ok().and_then(|g| g.clone());
+            let raw = collected.lock().map(|g| g.clone()).unwrap_or_default();
+            if let Ok(mut indices) = idx_cb.lock() {
+                indices.clear();
+                indices.extend(raw.iter().map(|(idx, _, _)| *idx));
+            }
+            let sources: Vec<AudioInput> = raw
+                .into_iter()
+                .map(|(_, name, description)| AudioInput {
+                    is_default: default_name.as_deref() == Some(name.as_str()),
+                    name,
+                    description,
+                })
+                .collect();
+            send_sources_dedup(&tx_cb, &last_cb, sources);
+        }
+        ListResult::Error => {
+            send_sources_dedup(&tx_cb, &last_cb, Vec::new());
+        }
+    });
+}
+
+fn query_source_outputs(
+    context: &Context,
+    tx: &Sender<AudioEvent>,
+    real_source_indices: &Arc<Mutex<Vec<u32>>>,
+    last_capturing: &Arc<Mutex<Option<bool>>>,
+) {
+    let tx_cb = tx.clone();
+    let idx_cb = Arc::clone(real_source_indices);
+    let last_cb = Arc::clone(last_capturing);
+    let active = Arc::new(AtomicBool::new(false));
+    let introspector = context.introspect();
+    let _ = introspector.get_source_output_info_list(move |result| match result {
+        ListResult::Item(info) => {
+            if info.corked {
+                return;
+            }
+            let is_real_mic = idx_cb
+                .lock()
+                .map(|g| g.is_empty() || g.contains(&info.source))
+                .unwrap_or(true);
+            if is_real_mic {
+                active.store(true, Ordering::Relaxed);
+            }
+        }
+        ListResult::End => {
+            send_capturing_dedup(&tx_cb, &last_cb, active.load(Ordering::Relaxed));
+        }
+        ListResult::Error => {
+            send_capturing_dedup(&tx_cb, &last_cb, false);
+        }
+    });
+}
+
+fn apply_source_command(context: &Context, cmd: AudioCommand) {
+    let introspector = context.introspect();
+    let mut setter = context.introspect();
+    let _ = introspector.get_source_info_by_name("@DEFAULT_SOURCE@", move |result| {
+        let ListResult::Item(info) = result else {
+            return;
+        };
+        match cmd {
+            AudioCommand::ToggleMicMute => {
+                let _ = setter.set_source_mute_by_index(info.index, !info.mute, None);
+            }
+            AudioCommand::AdjustMicVolume(delta) => {
+                let cur = volume_to_percent(info.volume.avg()).min(MAX_MIC_VOLUME_PERCENT);
+                let next_pct = apply_bounded_volume_delta(cur, delta, MAX_MIC_VOLUME_PERCENT);
+                let mut next_vol = info.volume;
+                next_vol.set(next_vol.len(), percent_to_volume(next_pct));
+                let _ = setter.set_source_volume_by_index(info.index, &next_vol, None);
+            }
+            AudioCommand::SetMicVolume(pct) => {
+                let clamped = pct.min(MAX_MIC_VOLUME_PERCENT);
+                let mut next_vol = info.volume;
+                next_vol.set(next_vol.len(), percent_to_volume(clamped));
+                let _ = setter.set_source_volume_by_index(info.index, &next_vol, None);
+            }
+            _ => {}
+        }
+    });
+}
+
+fn send_mic_dedup(
+    tx: &Sender<AudioEvent>,
+    last: &Arc<Mutex<Option<VolumeState>>>,
+    next: VolumeState,
+) {
+    if let Ok(mut guard) = last.lock() {
+        if *guard == Some(next) {
+            return;
+        }
+        *guard = Some(next);
+    }
+    let _ = tx.send(AudioEvent::MicVolume(next));
+}
+
+fn send_sources_dedup(
+    tx: &Sender<AudioEvent>,
+    last: &Arc<Mutex<Option<Vec<AudioInput>>>>,
+    next: Vec<AudioInput>,
+) {
+    if let Ok(mut guard) = last.lock() {
+        if guard.as_ref() == Some(&next) {
+            return;
+        }
+        *guard = Some(next.clone());
+    }
+    let _ = tx.send(AudioEvent::Sources(next));
+}
+
+fn send_capturing_dedup(tx: &Sender<AudioEvent>, last: &Arc<Mutex<Option<bool>>>, next: bool) {
+    if let Ok(mut guard) = last.lock() {
+        if *guard == Some(next) {
+            return;
+        }
+        *guard = Some(next);
+    }
+    let _ = tx.send(AudioEvent::MicCapturing(next));
 }
 
 fn percent_to_volume(percent: u8) -> Volume {

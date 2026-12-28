@@ -96,6 +96,7 @@ impl WaylandState {
                     }
                 }
                 PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                    self.record_bar_click_anchor(output_id, BarKind::Top, scale, px, py);
                     let target = self
                         .bar_top_layouts
                         .get(&output_id)
@@ -150,6 +151,12 @@ impl WaylandState {
                             let _ = self.handle_audio_ipc(AudioAction::Toggle);
                             None
                         }
+                        Some(TopHitTarget::Mic) => {
+                            if let Some(ref audio) = self.audio_handle {
+                                audio.toggle_mic_mute();
+                            }
+                            None
+                        }
                         Some(TopHitTarget::PowerProfile) => {
                             let _ = self.handle_power_profile_ipc(PowerProfileAction::Toggle, None);
                             None
@@ -160,6 +167,18 @@ impl WaylandState {
                         }
                         Some(TopHitTarget::Power) => {
                             let _ = self.handle_power_ipc(PowerAction::Toggle);
+                            None
+                        }
+                        Some(TopHitTarget::GamingChip) => {
+                            self.set_gaming_mode(false);
+                            None
+                        }
+                        Some(TopHitTarget::CustomModule(idx)) => {
+                            if let Some(cfg) = self.config.bars.custom_modules.get(idx)
+                                && let Some(ref handle) = self.custom_modules_handle
+                            {
+                                handle.trigger_click(&cfg.id, false);
+                            }
                             None
                         }
                         None => None,
@@ -202,6 +221,7 @@ impl WaylandState {
                     }
                 }
                 PointerEventKind::Press { button, .. } if button == BTN_RIGHT => {
+                    self.record_bar_click_anchor(output_id, BarKind::Top, scale, px, py);
                     let target = self
                         .bar_top_layouts
                         .get(&output_id)
@@ -212,6 +232,16 @@ impl WaylandState {
                         }
                         Some(TopHitTarget::TrayOverflow) => {
                             self.toggle_tray_hidden_popup();
+                        }
+                        Some(TopHitTarget::Mic | TopHitTarget::Volume) => {
+                            let _ = self.handle_audio_ipc(AudioAction::Toggle);
+                        }
+                        Some(TopHitTarget::CustomModule(idx)) => {
+                            if let Some(cfg) = self.config.bars.custom_modules.get(idx)
+                                && let Some(ref handle) = self.custom_modules_handle
+                            {
+                                handle.trigger_click(&cfg.id, true);
+                            }
                         }
                         _ => {}
                     }
@@ -247,6 +277,7 @@ impl WaylandState {
                     }
                 }
                 PointerEventKind::Press { button, .. } => {
+                    self.record_bar_click_anchor(output_id, BarKind::Bottom, scale, px, py);
                     let target = self
                         .bar_bottom_layouts
                         .get(&output_id)
@@ -274,7 +305,37 @@ impl WaylandState {
                             let _ = self.handle_rec_ipc(RecAction::Toggle, &mut stderr);
                             None
                         }
-                        (BTN_LEFT, Some(BottomHitTarget::Volume)) => {
+                        (BTN_LEFT | BTN_RIGHT, Some(BottomHitTarget::Volume)) => {
+                            let _ = self.handle_audio_ipc(AudioAction::Toggle);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::Mic)) => {
+                            if let Some(ref audio) = self.audio_handle {
+                                audio.toggle_mic_mute();
+                            }
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::GamingChip)) => {
+                            self.set_gaming_mode(false);
+                            None
+                        }
+                        (BTN_LEFT, Some(BottomHitTarget::CustomModule(idx))) => {
+                            if let Some(cfg) = self.config.bars.custom_modules.get(idx)
+                                && let Some(ref handle) = self.custom_modules_handle
+                            {
+                                handle.trigger_click(&cfg.id, false);
+                            }
+                            None
+                        }
+                        (BTN_RIGHT, Some(BottomHitTarget::CustomModule(idx))) => {
+                            if let Some(cfg) = self.config.bars.custom_modules.get(idx)
+                                && let Some(ref handle) = self.custom_modules_handle
+                            {
+                                handle.trigger_click(&cfg.id, true);
+                            }
+                            None
+                        }
+                        (BTN_RIGHT, Some(BottomHitTarget::Mic)) => {
                             let _ = self.handle_audio_ipc(AudioAction::Toggle);
                             None
                         }

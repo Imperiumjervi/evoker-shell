@@ -323,6 +323,11 @@ impl WaylandState {
                             }
                         }
                         Some(1) => {
+                            if let Some(ref audio) = self.audio_handle {
+                                audio.adjust_mic_volume(-SLIDER_STEP_PERCENT);
+                            }
+                        }
+                        Some(2) => {
                             if let Some(cur) =
                                 self.audio_popup.as_ref().and_then(|p| p.state.brightness)
                             {
@@ -347,6 +352,11 @@ impl WaylandState {
                             }
                         }
                         Some(1) => {
+                            if let Some(ref audio) = self.audio_handle {
+                                audio.adjust_mic_volume(SLIDER_STEP_PERCENT);
+                            }
+                        }
+                        Some(2) => {
                             if let Some(cur) =
                                 self.audio_popup.as_ref().and_then(|p| p.state.brightness)
                             {
@@ -363,8 +373,13 @@ impl WaylandState {
                     }
                 }
                 Keysym::m | Keysym::M => {
+                    let row = self.audio_popup.as_ref().map(|p| p.state.focused_row);
                     if let Some(ref audio) = self.audio_handle {
-                        audio.toggle_mute();
+                        if row == Some(1) {
+                            audio.toggle_mic_mute();
+                        } else {
+                            audio.toggle_mute();
+                        }
                     }
                 }
                 Keysym::Return | Keysym::KP_Enter | Keysym::space => {
@@ -373,6 +388,10 @@ impl WaylandState {
                         if let Some(ref audio) = self.audio_handle {
                             audio.toggle_mute();
                         }
+                    } else if row == Some(1) {
+                        if let Some(ref audio) = self.audio_handle {
+                            audio.toggle_mic_mute();
+                        }
                     } else if let Some(sink_name) = self
                         .audio_popup
                         .as_ref()
@@ -380,6 +399,46 @@ impl WaylandState {
                         && let Some(ref audio) = self.audio_handle
                     {
                         audio.set_default_sink(sink_name);
+                    } else if let Some(source_name) = self
+                        .audio_popup
+                        .as_ref()
+                        .and_then(|p| p.state.focused_source_name().map(str::to_owned))
+                        && let Some(ref audio) = self.audio_handle
+                    {
+                        audio.set_default_source(source_name);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if self.notif_history_popup.is_some() {
+            let len = self.notif_history.len();
+            match event.keysym {
+                Keysym::Escape => self.close_notif_history_popup(),
+                Keysym::Up | Keysym::k => {
+                    if let Some(ref mut popup) = self.notif_history_popup
+                        && popup.state.move_up(len)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Down | Keysym::j => {
+                    if let Some(ref mut popup) = self.notif_history_popup
+                        && popup.state.move_down(len)
+                    {
+                        popup.surface.redraw.mark_dirty();
+                    }
+                }
+                Keysym::Return | Keysym::KP_Enter | Keysym::c | Keysym::C => {
+                    if let Some(idx) = self.notif_history_popup.as_ref().map(|p| p.state.selected) {
+                        self.copy_selected_notif_history(idx);
+                    }
+                }
+                Keysym::d | Keysym::D | Keysym::Delete => {
+                    if let Some(idx) = self.notif_history_popup.as_ref().map(|p| p.state.selected) {
+                        self.dismiss_notif_history_entry(idx);
                     }
                 }
                 _ => {}

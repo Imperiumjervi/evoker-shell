@@ -4,6 +4,7 @@ use super::ResolvedLang;
 use super::catalog_data_a::TEXT_TABLE_A;
 use super::catalog_data_b::TEXT_TABLE_B;
 use super::catalog_data_c::TEXT_TABLE_C;
+use super::catalog_data_d::TEXT_TABLE_D;
 
 /// Typed UI translation keys. Every key has an explicit entry for all 12 languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,11 +140,38 @@ pub enum TextKey {
     GalleryFilterGifs = 127,
     GalleryFilterLive = 128,
     GalleryFilterFav = 129,
+    AudioOutput = 130,
+    AudioMic = 131,
+    AudioBrightness = 132,
+    AudioUnavailable = 133,
+    AudioSectionOutput = 134,
+    AudioSectionInput = 135,
+    AudioNoOutputs = 136,
+    AudioNoInputs = 137,
+    AudioFooterHint = 138,
+    NotifHistoryTitle = 139,
+    NotifHistoryInMemory = 140,
+    NotifHistoryClearAll = 141,
+    NotifHistoryEmpty = 142,
+    NotifHistoryFooterHint = 143,
+    QuickNotifHistory = 144,
+    QuickView = 145,
+    QuickGamingMode = 146,
+    QuickFooterHint = 147,
+    QuickOff = 148,
+    QuickActive = 149,
+    QuickWifiNoNetworks = 150,
+    QuickWifiOpenNmtui = 151,
+    QuickBtNoDevices = 152,
+    QuickBtOpenCtl = 153,
+    QuickDisconnectShort = 154,
+    QuickConnectShort = 155,
+    QuickConnectedShort = 156,
 }
 
 impl TextKey {
     /// Total number of `TextKey` variants.
-    pub const COUNT: usize = 130;
+    pub const COUNT: usize = 157;
 
     /// All `TextKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -277,22 +305,56 @@ impl TextKey {
         Self::GalleryFilterGifs,
         Self::GalleryFilterLive,
         Self::GalleryFilterFav,
+        Self::AudioOutput,
+        Self::AudioMic,
+        Self::AudioBrightness,
+        Self::AudioUnavailable,
+        Self::AudioSectionOutput,
+        Self::AudioSectionInput,
+        Self::AudioNoOutputs,
+        Self::AudioNoInputs,
+        Self::AudioFooterHint,
+        Self::NotifHistoryTitle,
+        Self::NotifHistoryInMemory,
+        Self::NotifHistoryClearAll,
+        Self::NotifHistoryEmpty,
+        Self::NotifHistoryFooterHint,
+        Self::QuickNotifHistory,
+        Self::QuickView,
+        Self::QuickGamingMode,
+        Self::QuickFooterHint,
+        Self::QuickOff,
+        Self::QuickActive,
+        Self::QuickWifiNoNetworks,
+        Self::QuickWifiOpenNmtui,
+        Self::QuickBtNoDevices,
+        Self::QuickBtOpenCtl,
+        Self::QuickDisconnectShort,
+        Self::QuickConnectShort,
+        Self::QuickConnectedShort,
     ];
 }
 
-const _: () =
-    assert!(TEXT_TABLE_A.len() + TEXT_TABLE_B.len() + TEXT_TABLE_C.len() == TextKey::COUNT);
+const _: () = assert!(
+    TEXT_TABLE_A.len() + TEXT_TABLE_B.len() + TEXT_TABLE_C.len() + TEXT_TABLE_D.len()
+        == TextKey::COUNT
+);
 
 /// Returns the static translation for `key` in `lang` (`O(1)` flat table lookup, zero `_ => ""`).
 #[must_use]
 pub const fn tr_for(lang: ResolvedLang, key: TextKey) -> &'static str {
     let idx = key as usize;
     let lang_idx = lang as usize;
-    if idx < TEXT_TABLE_A.len() {
+    let a = TEXT_TABLE_A.len();
+    let b = TEXT_TABLE_B.len();
+    let c = TEXT_TABLE_C.len();
+    if idx < a {
         TEXT_TABLE_A[idx][lang_idx]
-    } else if idx < TEXT_TABLE_A.len() + TEXT_TABLE_B.len() {
-        TEXT_TABLE_B[idx - TEXT_TABLE_A.len()][lang_idx]
+    } else if idx < a + b {
+        TEXT_TABLE_B[idx - a][lang_idx]
+    } else if idx < a + b + c {
+        TEXT_TABLE_C[idx - a - b][lang_idx]
     } else {
-        TEXT_TABLE_C[idx - TEXT_TABLE_A.len() - TEXT_TABLE_B.len()][lang_idx]
+        TEXT_TABLE_D[idx - a - b - c][lang_idx]
     }
 }

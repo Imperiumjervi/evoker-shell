@@ -12,6 +12,9 @@ pub const VOLUME_SCROLL_STEP_PERCENT: i8 = 5;
 #[cfg(any(feature = "audio", test))]
 pub const MAX_SCROLL_VOLUME_PERCENT: u8 = 100;
 
+/// Upper bound for microphone input gain (`0..=150%`).
+pub const MAX_MIC_VOLUME_PERCENT: u8 = 150;
+
 /// Control command sent to the active [`AudioSource`] backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioCommand {
@@ -23,13 +26,29 @@ pub enum AudioCommand {
     ToggleMute,
     /// Switches the PulseAudio/PipeWire default output sink by internal sink name.
     SetDefaultSink(String),
-    /// Re-queries the list of available output sinks.
+    /// Adjusts default microphone volume by `delta_percent` (`0..=150%`).
+    AdjustMicVolume(i8),
+    /// Sets default microphone volume directly (`0..=150%`).
+    SetMicVolume(u8),
+    /// Toggles mute on the default microphone (`@DEFAULT_SOURCE@`).
+    ToggleMicMute,
+    /// Switches the PulseAudio/PipeWire default input source by internal source name.
+    SetDefaultSource(String),
+    /// Re-queries the list of available output sinks and input sources.
     RefreshSinks,
 }
 
 /// Output sink reported by PulseAudio / `pipewire-pulse`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioSink {
+    pub name: String,
+    pub description: String,
+    pub is_default: bool,
+}
+
+/// Input source (microphone) reported by PulseAudio / `pipewire-pulse`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioInput {
     pub name: String,
     pub description: String,
     pub is_default: bool,
@@ -42,15 +61,27 @@ pub enum AudioEvent {
     Volume(VolumeState),
     /// Updated list of available output sinks.
     Sinks(Vec<AudioSink>),
+    /// Updated default microphone volume / mute state.
+    MicVolume(VolumeState),
+    /// Updated list of available input sources (non-monitor).
+    Sources(Vec<AudioInput>),
+    /// Whether any client stream is actively capturing from a microphone.
+    MicCapturing(bool),
+}
+
+/// Applies a signed percentage delta to `current_percent`, clamping to `[0, max(max_pct, current)]`.
+#[must_use]
+pub fn apply_bounded_volume_delta(current_percent: u8, delta_percent: i8, max_pct: u8) -> u8 {
+    let ceiling = i16::from(current_percent.max(max_pct));
+    let next = (i16::from(current_percent) + i16::from(delta_percent)).clamp(0, ceiling);
+    u8::try_from(next).unwrap_or(0)
 }
 
 /// Applies a signed percentage delta to `current_percent`, clamping to `[0, max(100, current)]`.
 #[cfg(any(feature = "audio", test))]
 #[must_use]
 pub fn apply_volume_delta(current_percent: u8, delta_percent: i8) -> u8 {
-    let ceiling = i16::from(current_percent.max(MAX_SCROLL_VOLUME_PERCENT));
-    let next = (i16::from(current_percent) + i16::from(delta_percent)).clamp(0, ceiling);
-    u8::try_from(next).unwrap_or(0)
+    apply_bounded_volume_delta(current_percent, delta_percent, MAX_SCROLL_VOLUME_PERCENT)
 }
 
 /// Normalized volume state for the default output sink.
@@ -81,12 +112,15 @@ impl VolumeState {
     }
 }
 
-/// Deduplicated volume and sink state cached for `bar_bottom` and `evoker:audio`.
+/// Deduplicated volume, microphone, and device state cached for bars, `evoker:audio`, and settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioState {
     state: VolumeState,
     label: String,
     sinks: Vec<AudioSink>,
+    mic: VolumeState,
+    sources: Vec<AudioInput>,
+    mic_capturing: bool,
 }
 
 impl Default for AudioState {
@@ -95,6 +129,9 @@ impl Default for AudioState {
             state: VolumeState::unavailable(),
             label: VOLUME_UNAVAILABLE_LABEL.to_owned(),
             sinks: Vec::new(),
+            mic: VolumeState::unavailable(),
+            sources: Vec::new(),
+            mic_capturing: false,
         }
     }
 }
@@ -123,16 +160,62 @@ impl AudioState {
         true
     }
 
+    /// Updates default microphone volume/mute state; returns `true` on change.
+    pub fn update_mic(&mut self, next: VolumeState) -> bool {
+        if self.mic == next {
+            return false;
+        }
+        self.mic = next;
+        true
+    }
+
+    /// Replaces the cached input source list; returns `true` when the list changed.
+    pub fn update_sources(&mut self, next: Vec<AudioInput>) -> bool {
+        if self.sources == next {
+            return false;
+        }
+        self.sources = next;
+        true
+    }
+
+    /// Updates whether any app is actively capturing audio from a microphone.
+    pub fn update_mic_capturing(&mut self, capturing: bool) -> bool {
+        if self.mic_capturing == capturing {
+            return false;
+        }
+        self.mic_capturing = capturing;
+        true
+    }
+
     /// Current normalized default sink volume state.
     #[must_use]
     pub const fn volume(&self) -> VolumeState {
         self.state
     }
 
+    /// Current normalized default microphone volume state.
+    #[must_use]
+    pub const fn mic_volume(&self) -> VolumeState {
+        self.mic
+    }
+
     /// Available output sinks reported by the audio server.
     #[must_use]
     pub fn sinks(&self) -> &[AudioSink] {
         &self.sinks
+    }
+
+    /// Available input sources (microphones) reported by the audio server.
+    #[must_use]
+    pub fn sources(&self) -> &[AudioInput] {
+        &self.sources
+    }
+
+    /// Returns `true` when at least one active stream is capturing from a microphone.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn mic_capturing(&self) -> bool {
+        self.mic_capturing
     }
 
     /// Current formatted volume label.
@@ -198,7 +281,29 @@ impl AudioHandle {
         self.send(AudioCommand::SetDefaultSink(name.into()));
     }
 
-    /// Requests a fresh sink list from the audio server.
+    /// Adjusts default microphone volume by `delta_percent` (`0..=150%`).
+    pub fn adjust_mic_volume(&self, delta_percent: i8) {
+        self.send(AudioCommand::AdjustMicVolume(delta_percent));
+    }
+
+    /// Sets default microphone volume directly to `percent` (`0..=150`).
+    pub fn set_mic_volume(&self, percent: u8) {
+        self.send(AudioCommand::SetMicVolume(
+            percent.min(MAX_MIC_VOLUME_PERCENT),
+        ));
+    }
+
+    /// Toggles mute on the default microphone.
+    pub fn toggle_mic_mute(&self) {
+        self.send(AudioCommand::ToggleMicMute);
+    }
+
+    /// Switches the default input source (microphone) to `name`.
+    pub fn set_default_source(&self, name: impl Into<String>) {
+        self.send(AudioCommand::SetDefaultSource(name.into()));
+    }
+
+    /// Requests a fresh sink and source list from the audio server.
     pub fn refresh_sinks(&self) {
         self.send(AudioCommand::RefreshSinks);
     }

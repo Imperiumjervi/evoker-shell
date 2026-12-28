@@ -8,11 +8,10 @@
 use crate::render::Pixmap;
 use evoker_core::config::{
     AnimationsMode, BarAppearanceMode, BarLayout, BarModule, BarSeparatorStyle, BarStyle,
-    BarTarget, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, IDLE_TIMEOUT_MAX_SECS, IDLE_TIMEOUT_STEP_SECS,
-    NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K, NIGHT_LIGHT_TEMP_STEP_K, PaletteMode,
-    RecAudioMode, TuiFrameStyle, TuiTitleStyle, WIDGET_PING_INTERVAL_MAX_MS,
-    WIDGET_PING_INTERVAL_MIN_MS, WIDGET_POMODORO_BREAK_MAX, WIDGET_POMODORO_BREAK_MIN,
-    WIDGET_POMODORO_WORK_MAX, WIDGET_POMODORO_WORK_MIN, WidgetKind,
+    BarTarget, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, PaletteMode, RecAudioMode, TuiFrameStyle,
+    TuiTitleStyle, WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS,
+    WIDGET_POMODORO_BREAK_MAX, WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX,
+    WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
 use evoker_core::i18n::{SettingsKey, TextKey, tr, tr_settings};
 use evoker_core::palette::{Palette, PaletteProfile, PaletteScheme};
@@ -123,9 +122,7 @@ impl SettingsTab {
             Self::Widgets => WidgetKind::ALL.len() + 7,
             // rec_dir, rec_audio, rec_remux_mp4
             Self::Capture => 3,
-            // lock_timeout_secs, dpms_timeout_secs, suspend_timeout_secs, lock_before_sleep,
-            // night_light.enabled, night_light.temperature
-            Self::Idle => 6,
+            Self::Idle => idle_tab::IDLE_ROW_COUNT,
             // bars/popups/widgets opacity, preserve_text, compositor_blur, xray, noise, saturation, live wp
             Self::Effects => effects_tab::EFFECTS_ROW_COUNT,
             // Niri monitors, mouse/touchpad, keyboard XKB/repeat, and shortcuts
@@ -143,7 +140,7 @@ impl SettingsTab {
             Self::Bars => 572,
             Self::Widgets => 520,
             Self::Capture => 372,
-            Self::Idle => 404,
+            Self::Idle => 520,
             Self::Effects => 532,
             Self::System => 528,
             Self::Profiles => 540,
@@ -216,26 +213,44 @@ pub enum SettingsOutcome {
     SaveAndApply,
     /// Trigger live palette refresh.
     RefreshPalette,
-    /// Open the dedicated `evoker:apps` (`Apps tematizadas`) modal.
+    /// Open `evoker:apps`.
     OpenThemedApps,
-    /// Open the dedicated `evoker:monitors` visual drag-and-drop Monitor Manager.
+    /// Open `evoker:monitors`.
     OpenMonitors,
-    /// Open the dedicated `evoker:keybinds` Keybinds & Windows Manager.
+    /// Open `evoker:keybinds`.
     OpenKeybinds,
-    /// Preview the fullscreen TUI greeter live using the current unsaved draft config.
+    /// Preview fullscreen TUI greeter live.
     PreviewGreeter,
-    /// Apply the currently selected saved profile live (preserving user secrets).
     ApplySelectedProfile,
-    /// Save the current visual config + palette snapshot under `profile_name`.
     SaveCurrentProfile,
-    /// Overwrite the currently selected saved profile with current visual adjustments.
     UpdateSelectedProfile,
-    /// Export the currently selected saved profile to `.evoker-rice.tar.gz`.
     ExportSelectedProfile,
-    /// Delete the currently selected saved profile.
     DeleteSelectedProfile,
-    /// Close the modal.
+    AudioAction(SettingsAudioAction),
+    ToggleGamingMode,
     Close,
+}
+
+/// Live audio control actions dispatched from `7: SYSTEM`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsAudioAction {
+    AdjustOutput(i8),
+    ToggleOutputMute,
+    CycleOutput(i32),
+    AdjustMic(i8),
+    ToggleMicMute,
+    CycleInput(i32),
+}
+
+/// Read-only live audio snapshot displayed in `7: SYSTEM`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SettingsAudioSnapshot {
+    pub output_percent: Option<u8>,
+    pub output_muted: bool,
+    pub mic_percent: Option<u8>,
+    pub mic_muted: bool,
+    pub output_device: String,
+    pub input_device: String,
 }
 
 /// Pure state machine of `evoker:settings`.
@@ -253,6 +268,8 @@ pub struct SettingsState {
     profile_name: String,
     export_with_wallpaper: bool,
     bars_target: BarTarget,
+    audio: SettingsAudioSnapshot,
+    gaming_active: bool,
     scroll_y: i32,
     max_scroll: i32,
     follow_selected: bool,
@@ -275,6 +292,8 @@ impl SettingsState {
             profile_name: String::new(),
             export_with_wallpaper: false,
             bars_target,
+            audio: SettingsAudioSnapshot::default(),
+            gaming_active: false,
             scroll_y: 0,
             max_scroll: 0,
             follow_selected: true,
@@ -284,6 +303,28 @@ impl SettingsState {
     #[must_use]
     pub const fn bars_target(&self) -> BarTarget {
         self.bars_target
+    }
+
+    #[must_use]
+    pub fn audio_snapshot(&self) -> &SettingsAudioSnapshot {
+        &self.audio
+    }
+
+    pub fn set_audio_snapshot(&mut self, snap: SettingsAudioSnapshot) -> bool {
+        if self.audio == snap {
+            return false;
+        }
+        self.audio = snap;
+        true
+    }
+
+    #[must_use]
+    pub const fn gaming_active(&self) -> bool {
+        self.gaming_active
+    }
+
+    pub fn set_gaming_active(&mut self, active: bool) {
+        self.gaming_active = active;
     }
 
     #[must_use]
@@ -483,6 +524,9 @@ impl SettingsState {
         if self.editing_text {
             return SettingsOutcome::None;
         }
+        if let Some(act) = system_tab::step_system_audio_action(self.tab, self.selected, -1) {
+            return SettingsOutcome::AudioAction(act);
+        }
         if self.step_row(self.selected, -1) {
             return SettingsOutcome::Redraw;
         }
@@ -493,6 +537,9 @@ impl SettingsState {
     pub fn press_right(&mut self) -> SettingsOutcome {
         if self.editing_text {
             return SettingsOutcome::None;
+        }
+        if let Some(act) = system_tab::step_system_audio_action(self.tab, self.selected, 1) {
+            return SettingsOutcome::AudioAction(act);
         }
         if self.step_row(self.selected, 1) {
             return SettingsOutcome::Redraw;
@@ -605,6 +652,9 @@ impl SettingsState {
                 }
                 self.selected = idx;
                 self.editing_text = false;
+                if let Some(act) = system_tab::step_system_audio_action(self.tab, idx, -1) {
+                    return SettingsOutcome::AudioAction(act);
+                }
                 if self.step_row(idx, -1) {
                     SettingsOutcome::Redraw
                 } else {
@@ -617,6 +667,9 @@ impl SettingsState {
                 }
                 self.selected = idx;
                 self.editing_text = false;
+                if let Some(act) = system_tab::step_system_audio_action(self.tab, idx, 1) {
+                    return SettingsOutcome::AudioAction(act);
+                }
                 if self.step_row(idx, 1) {
                     SettingsOutcome::Redraw
                 } else {
@@ -728,6 +781,7 @@ use self::bars_tab::draw_bars_tab;
 
 mod controls;
 mod effects_tab;
+mod idle_tab;
 mod profiles_tab;
 mod render;
 mod system_tab;

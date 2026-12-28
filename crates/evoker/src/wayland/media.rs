@@ -189,11 +189,20 @@ impl WaylandState {
             .active_overlay_output()
             .ok_or_else(|| "no active Wayland output available for media popup".to_owned())?;
         let requested_size = (MEDIA_POPUP_WIDTH, MEDIA_POPUP_HEIGHT);
+        let placement = self.resolve_popup_placement(
+            output_id,
+            PopupTrigger::Media,
+            requested_size,
+            MEDIA_POPUP_BOTTOM_GAP,
+            PopupFallback::BottomCenter {
+                bottom_margin: self.media_popup_bottom_margin(),
+            },
+        );
         let surface = self.create_overlay_surface(
             output_id,
             "media",
-            Anchor::BOTTOM,
-            (0, 0, self.media_popup_bottom_margin(), 0),
+            placement.anchor,
+            placement.margin,
             requested_size,
         )?;
         let mask =
@@ -402,11 +411,20 @@ impl WaylandState {
             .active_overlay_output()
             .ok_or_else(|| "no active Wayland output available for lyrics popup".to_owned())?;
         let requested_size = (LYRICS_POPUP_WIDTH, LYRICS_POPUP_HEIGHT);
+        let placement = self.resolve_popup_placement(
+            output_id,
+            PopupTrigger::Media,
+            requested_size,
+            LYRICS_POPUP_BOTTOM_GAP,
+            PopupFallback::BottomCenter {
+                bottom_margin: self.lyrics_popup_bottom_margin(),
+            },
+        );
         let surface = self.create_overlay_surface(
             output_id,
             "lyrics",
-            Anchor::BOTTOM,
-            (0, 0, self.lyrics_popup_bottom_margin(), 0),
+            placement.anchor,
+            placement.margin,
             requested_size,
         )?;
         self.lyrics_popup = Some(LyricsPopupOverlay {

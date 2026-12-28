@@ -16,11 +16,13 @@ mod catalog;
 mod catalog_data_a;
 mod catalog_data_b;
 mod catalog_data_c;
+mod catalog_data_d;
 mod settings_catalog;
 mod settings_data_a;
 mod settings_data_b;
 mod settings_data_c;
 mod settings_data_d;
+mod settings_data_e;
 #[cfg(test)]
 mod tests;
 

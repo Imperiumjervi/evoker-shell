@@ -87,6 +87,17 @@ impl WaylandState {
                 self.close_notifications_surface();
                 IpcResponse::ok()
             }
+            NotificationsAction::History => {
+                if self.notif_history_popup.is_some() {
+                    self.close_notif_history_popup();
+                    IpcResponse::visible(false)
+                } else {
+                    match self.open_notif_history_popup() {
+                        Ok(()) => IpcResponse::visible(true),
+                        Err(err) => IpcResponse::error(err),
+                    }
+                }
+            }
         }
     }
 
@@ -100,6 +111,16 @@ impl WaylandState {
         let now = Instant::now();
         match event {
             NotificationEvent::Notify(incoming) => {
+                let now_dt = crate::sources::clock::LocalDateTime::now();
+                let ts = format!("{:02}:{:02}", now_dt.hour, now_dt.minute);
+                self.notif_history.push(
+                    incoming.app_name.clone(),
+                    incoming.summary.clone(),
+                    incoming.body.clone(),
+                    incoming.urgency,
+                    ts,
+                );
+                self.sync_notif_history_popup();
                 if !should_show_toast(
                     incoming.urgency,
                     self.dnd,
@@ -278,5 +299,148 @@ impl WaylandState {
     /// `LayerSurface`, `WpViewport`, `WpFractionalScaleV1`, and `Pixmap`.
     pub(super) fn close_notifications_surface(&mut self) {
         let _ = self.notifications.take();
+    }
+
+    pub(super) fn draw_notif_history_if_dirty(&mut self) -> Result<(), WaylandError> {
+        let opacity = self.popups_opacity();
+        let tui = self.config.tui;
+        let Some(ref mut popup) = self.notif_history_popup else {
+            return Ok(());
+        };
+        if !popup.surface.redraw.is_dirty() {
+            return Ok(());
+        }
+        let history = &self.notif_history;
+        let state = &popup.state;
+        Self::paint_overlay_surface(
+            &self.compositor,
+            &mut popup.surface,
+            self.palette.bg,
+            opacity,
+            |pixmap, scale| {
+                popup.layout = draw_notif_history_popup(
+                    pixmap,
+                    &mut self.text_engine,
+                    history,
+                    state,
+                    &self.palette,
+                    scale,
+                    &tui,
+                );
+            },
+        )
+    }
+
+    pub(super) fn open_notif_history_popup(&mut self) -> Result<(), String> {
+        self.close_launcher();
+        self.close_gallery();
+        self.close_tray_popup();
+        self.close_power_popup();
+        self.close_quick_panel();
+        self.close_power_menu();
+        self.close_settings();
+        self.close_themed_apps();
+        self.close_system_modals();
+        self.close_media_popup();
+        self.close_lyrics_popup();
+        self.close_t20_t25_popups();
+        self.close_notif_history_popup();
+
+        let output_id = self.tracker.active_overlay_output().ok_or_else(|| {
+            "no active Wayland output available for notification history".to_owned()
+        })?;
+        let requested_size = (
+            NOTIF_HISTORY_WIDTH,
+            NotifHistoryPopupState::logical_height(self.notif_history.len()),
+        );
+        let fallback = PopupFallback::TopRight {
+            top_margin: self
+                .effective_top_bar_inset()
+                .saturating_add(NOTIF_HISTORY_TOP_GAP),
+            right_margin: NOTIF_HISTORY_RIGHT_MARGIN,
+        };
+        let trigger = if self
+            .popup_anchors
+            .resolve(output_id, PopupTrigger::Notifications)
+            .is_some()
+        {
+            PopupTrigger::Notifications
+        } else {
+            PopupTrigger::QuickPanel
+        };
+        let placement = self.resolve_popup_placement(
+            output_id,
+            trigger,
+            requested_size,
+            NOTIF_HISTORY_TOP_GAP,
+            fallback,
+        );
+        let surface = self.create_overlay_surface(
+            output_id,
+            "notif-history",
+            placement.anchor,
+            placement.margin,
+            requested_size,
+        )?;
+        self.notif_history_popup = Some(NotifHistoryOverlay {
+            output_id,
+            requested_size,
+            surface,
+            state: NotifHistoryPopupState::default(),
+            layout: NotifHistoryLayout::default(),
+        });
+        self.mark_all_bars_dirty();
+        Ok(())
+    }
+
+    pub(super) fn close_notif_history_popup(&mut self) {
+        if self.notif_history_popup.take().is_some() {
+            self.mark_all_bars_dirty();
+        }
+    }
+
+    pub(super) fn sync_notif_history_popup(&mut self) {
+        let len = self.notif_history.len();
+        let Some(ref mut popup) = self.notif_history_popup else {
+            return;
+        };
+        popup.state.clamp(len);
+        let next_size = (
+            NOTIF_HISTORY_WIDTH,
+            NotifHistoryPopupState::logical_height(len),
+        );
+        if popup.requested_size != next_size {
+            popup.requested_size = next_size;
+            if let Some(ref layer) = popup.surface.layer {
+                layer.set_size(next_size.0, next_size.1);
+                layer.commit();
+            }
+        }
+        popup.surface.redraw.mark_dirty();
+    }
+
+    pub(super) fn copy_selected_notif_history(&mut self, index: usize) {
+        if let Some(text) = self.notif_history.copy_text(index) {
+            let copied = copy_text_with_wl_copy(&text);
+            if let Some(ref mut popup) = self.notif_history_popup {
+                popup.state.status_hint = Some(if copied {
+                    "Copiado al portapapeles".to_owned()
+                } else {
+                    "wl-copy no disponible".to_owned()
+                });
+                popup.surface.redraw.mark_dirty();
+            }
+        }
+    }
+
+    pub(super) fn dismiss_notif_history_entry(&mut self, index: usize) {
+        if self.notif_history.remove(index) {
+            self.sync_notif_history_popup();
+        }
+    }
+
+    pub(super) fn clear_notif_history(&mut self) {
+        self.notif_history.clear_all();
+        self.sync_notif_history_popup();
     }
 }

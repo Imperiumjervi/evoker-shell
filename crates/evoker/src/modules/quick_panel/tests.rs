@@ -41,6 +41,7 @@ fn hides_unavailable_sections_cleanly() {
     let state = QuickPanelState::from_data(&QuickPanelData {
         dnd: false,
         caffeine: false,
+        gaming_active: false,
         theme_scheme: PaletteScheme::Auto,
         theme_is_light: false,
         night_light_enabled: false,
@@ -52,8 +53,8 @@ fn hides_unavailable_sections_cleanly() {
 
     assert!(!state.has_section("WI-FI"));
     assert!(!state.has_section("BLUETOOTH"));
-    // DND, Caffeine, Light/Dark theme, and Night Light toggles are always present.
-    assert_eq!(state.action_count(), 4);
+    // DND, Notification History, Caffeine, Gaming Mode, Light/Dark theme, and Night Light toggles are always present.
+    assert_eq!(state.action_count(), 6);
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleDnd));
 }
 
@@ -110,6 +111,7 @@ fn keyboard_navigation_and_pointer_hit_testing_and_opaque_render() {
     let mut state = QuickPanelState::from_data(&QuickPanelData {
         dnd: true,
         caffeine: false,
+        gaming_active: false,
         theme_scheme: PaletteScheme::Dark,
         theme_is_light: false,
         night_light_enabled: true,
@@ -124,7 +126,11 @@ fn keyboard_navigation_and_pointer_hit_testing_and_opaque_render() {
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleDnd));
 
     assert!(state.move_down());
+    assert_eq!(state.activate(), Some(QuickActionKind::OpenNotifHistory));
+    assert!(state.move_down());
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleCaffeine));
+    assert!(state.move_down());
+    assert_eq!(state.activate(), Some(QuickActionKind::ToggleGamingMode));
     assert!(state.move_down());
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleThemeScheme));
     assert!(state.move_down());
@@ -140,6 +146,8 @@ fn keyboard_navigation_and_pointer_hit_testing_and_opaque_render() {
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleNightLight));
     assert!(state.move_up());
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleThemeScheme));
+    assert!(state.move_up());
+    assert_eq!(state.activate(), Some(QuickActionKind::ToggleGamingMode));
     assert!(state.move_up());
     assert_eq!(state.activate(), Some(QuickActionKind::ToggleCaffeine));
 
