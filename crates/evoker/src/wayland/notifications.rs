@@ -49,6 +49,7 @@ impl WaylandState {
             notif.surface.pixmap =
                 Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
         }
+        let lang = evoker_core::i18n::resolve_language(self.config.general.language);
         if let Some(ref mut pixmap) = notif.surface.pixmap {
             notif.layout = draw_notifications(
                 pixmap,
@@ -57,6 +58,7 @@ impl WaylandState {
                 &self.palette,
                 render_scale,
                 &self.config.tui,
+                lang,
             );
             notif.surface.canvas.paint_pixmap_alpha(
                 wl_surface,
@@ -305,6 +307,7 @@ impl WaylandState {
     pub(super) fn draw_notif_history_if_dirty(&mut self) -> Result<(), WaylandError> {
         let opacity = self.popups_opacity();
         let tui = self.config.tui;
+        let lang = evoker_core::i18n::resolve_language(self.config.general.language);
         let Some(ref mut popup) = self.notif_history_popup else {
             return Ok(());
         };
@@ -327,6 +330,7 @@ impl WaylandState {
                     &self.palette,
                     scale,
                     &tui,
+                    lang,
                 );
             },
         )
@@ -423,12 +427,19 @@ impl WaylandState {
     pub(super) fn copy_selected_notif_history(&mut self, index: usize) {
         if let Some(text) = self.notif_history.copy_text(index) {
             let copied = copy_text_with_wl_copy(&text);
+            let lang = evoker_core::i18n::resolve_language(self.config.general.language);
             if let Some(ref mut popup) = self.notif_history_popup {
-                popup.state.status_hint = Some(if copied {
-                    "Copiado al portapapeles".to_owned()
-                } else {
-                    "wl-copy no disponible".to_owned()
-                });
+                popup.state.status_hint = Some(
+                    evoker_core::i18n::tr_for(
+                        lang,
+                        if copied {
+                            evoker_core::i18n::TextKey::NotifCopied
+                        } else {
+                            evoker_core::i18n::TextKey::NotifWlCopyUnavailable
+                        },
+                    )
+                    .to_owned(),
+                );
                 popup.surface.redraw.mark_dirty();
             }
         }

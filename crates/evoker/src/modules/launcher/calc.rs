@@ -3,14 +3,62 @@
 //! Supports `+`, `-`, `*`, `/`, `%`, `^` (right-associative), unary `+/-`, parentheses `()`,
 //! decimals, constants (`pi`, `e`), and basic functions (`sqrt(...)`, `abs(...)`). Never panics.
 
+use evoker_core::i18n::{ResolvedLang, TextKey, tr_for};
+
 const MAX_DEPTH: usize = 64;
+
+/// Typed calculator evaluation error mapped to localized [`TextKey`] messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalcError {
+    InvalidExpr,
+    OutOfRange,
+    TooDeep,
+    DivZero,
+    ModZero,
+    UndefPower,
+    MissingParen,
+    Incomplete,
+    InvalidChar,
+    InvalidNumber,
+    InvalidIdent,
+    NegativeSqrt,
+    UnknownFn,
+    UnknownConst,
+}
+
+impl CalcError {
+    #[must_use]
+    pub const fn text_key(self) -> TextKey {
+        match self {
+            Self::InvalidExpr => TextKey::CalcErrInvalidExpr,
+            Self::OutOfRange => TextKey::CalcErrOutOfRange,
+            Self::TooDeep => TextKey::CalcErrTooDeep,
+            Self::DivZero => TextKey::CalcErrDivZero,
+            Self::ModZero => TextKey::CalcErrModZero,
+            Self::UndefPower => TextKey::CalcErrUndefPower,
+            Self::MissingParen => TextKey::CalcErrMissingParen,
+            Self::Incomplete => TextKey::CalcErrIncomplete,
+            Self::InvalidChar => TextKey::CalcErrInvalidChar,
+            Self::InvalidNumber => TextKey::CalcErrInvalidNumber,
+            Self::InvalidIdent => TextKey::CalcErrInvalidIdent,
+            Self::NegativeSqrt => TextKey::CalcErrNegativeSqrt,
+            Self::UnknownFn => TextKey::CalcErrUnknownFn,
+            Self::UnknownConst => TextKey::CalcErrUnknownConst,
+        }
+    }
+
+    #[must_use]
+    pub const fn message(self, lang: ResolvedLang) -> &'static str {
+        tr_for(lang, self.text_key())
+    }
+}
 
 /// Evaluation result rendered live inside `evoker:launcher` when query starts with `=`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CalcOutcome {
     Empty,
     Value(String),
-    Error(&'static str),
+    Error(CalcError),
 }
 
 /// Evaluates `expr` (the slice after `=`) into a formatted string or user-facing error.
@@ -25,14 +73,14 @@ pub fn eval_expression(expr: &str) -> CalcOutcome {
         Ok(val) => {
             parser.skip_ws();
             if parser.peek().is_some() {
-                return CalcOutcome::Error("Expresión inválida");
+                return CalcOutcome::Error(CalcError::InvalidExpr);
             }
             if !val.is_finite() {
-                return CalcOutcome::Error("Resultado fuera de rango");
+                return CalcOutcome::Error(CalcError::OutOfRange);
             }
             CalcOutcome::Value(format_calc_number(val))
         }
-        Err(msg) => CalcOutcome::Error(msg),
+        Err(err) => CalcOutcome::Error(err),
     }
 }
 
@@ -90,9 +138,9 @@ impl<'a> Parser<'a> {
         Some(b)
     }
 
-    fn parse_expr(&mut self, depth: usize) -> Result<f64, &'static str> {
+    fn parse_expr(&mut self, depth: usize) -> Result<f64, CalcError> {
         if depth > MAX_DEPTH {
-            return Err("Expresión demasiado profunda");
+            return Err(CalcError::TooDeep);
         }
         let mut lhs = self.parse_term(depth + 1)?;
         loop {
@@ -112,7 +160,7 @@ impl<'a> Parser<'a> {
         Ok(lhs)
     }
 
-    fn parse_term(&mut self, depth: usize) -> Result<f64, &'static str> {
+    fn parse_term(&mut self, depth: usize) -> Result<f64, CalcError> {
         let mut lhs = self.parse_power(depth + 1)?;
         loop {
             self.skip_ws();
@@ -125,7 +173,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     let rhs = self.parse_power(depth + 1)?;
                     if rhs == 0.0 {
-                        return Err("División por cero");
+                        return Err(CalcError::DivZero);
                     }
                     lhs /= rhs;
                 }
@@ -133,7 +181,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     let rhs = self.parse_power(depth + 1)?;
                     if rhs == 0.0 {
-                        return Err("Módulo por cero");
+                        return Err(CalcError::ModZero);
                     }
                     lhs %= rhs;
                 }
@@ -143,7 +191,7 @@ impl<'a> Parser<'a> {
         Ok(lhs)
     }
 
-    fn parse_power(&mut self, depth: usize) -> Result<f64, &'static str> {
+    fn parse_power(&mut self, depth: usize) -> Result<f64, CalcError> {
         let base = self.parse_unary(depth + 1)?;
         self.skip_ws();
         if self.peek() == Some(b'^') {
@@ -151,16 +199,16 @@ impl<'a> Parser<'a> {
             let exp = self.parse_power(depth + 1)?;
             let out = base.powf(exp);
             if !out.is_finite() {
-                return Err("Potencia indefinida");
+                return Err(CalcError::UndefPower);
             }
             return Ok(out);
         }
         Ok(base)
     }
 
-    fn parse_unary(&mut self, depth: usize) -> Result<f64, &'static str> {
+    fn parse_unary(&mut self, depth: usize) -> Result<f64, CalcError> {
         if depth > MAX_DEPTH {
-            return Err("Expresión demasiado profunda");
+            return Err(CalcError::TooDeep);
         }
         self.skip_ws();
         match self.peek() {
@@ -176,9 +224,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_primary(&mut self, depth: usize) -> Result<f64, &'static str> {
+    fn parse_primary(&mut self, depth: usize) -> Result<f64, CalcError> {
         if depth > MAX_DEPTH {
-            return Err("Expresión demasiado profunda");
+            return Err(CalcError::TooDeep);
         }
         self.skip_ws();
         match self.peek() {
@@ -187,18 +235,18 @@ impl<'a> Parser<'a> {
                 let val = self.parse_expr(depth + 1)?;
                 self.skip_ws();
                 if self.bump() != Some(b')') {
-                    return Err("Falta ')'");
+                    return Err(CalcError::MissingParen);
                 }
                 Ok(val)
             }
             Some(b'0'..=b'9' | b'.') => self.parse_number(),
             Some(b) if b.is_ascii_alphabetic() => self.parse_ident(depth + 1),
-            None => Err("Expresión incompleta"),
-            Some(_) => Err("Carácter no válido"),
+            None => Err(CalcError::Incomplete),
+            Some(_) => Err(CalcError::InvalidChar),
         }
     }
 
-    fn parse_number(&mut self) -> Result<f64, &'static str> {
+    fn parse_number(&mut self) -> Result<f64, CalcError> {
         let start = self.pos;
         let mut saw_dot = false;
         let mut saw_digit = false;
@@ -214,14 +262,14 @@ impl<'a> Parser<'a> {
             }
         }
         if !saw_digit {
-            return Err("Número inválido");
+            return Err(CalcError::InvalidNumber);
         }
-        let slice =
-            std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| "Número inválido")?;
-        slice.parse::<f64>().map_err(|_| "Número inválido")
+        let slice = std::str::from_utf8(&self.bytes[start..self.pos])
+            .map_err(|_| CalcError::InvalidNumber)?;
+        slice.parse::<f64>().map_err(|_| CalcError::InvalidNumber)
     }
 
-    fn parse_ident(&mut self, depth: usize) -> Result<f64, &'static str> {
+    fn parse_ident(&mut self, depth: usize) -> Result<f64, CalcError> {
         let start = self.pos;
         while let Some(b) = self.peek() {
             if b.is_ascii_alphanumeric() || b == b'_' {
@@ -231,7 +279,7 @@ impl<'a> Parser<'a> {
             }
         }
         let raw = std::str::from_utf8(&self.bytes[start..self.pos])
-            .map_err(|_| "Identificador inválido")?;
+            .map_err(|_| CalcError::InvalidIdent)?;
         let name = raw.to_ascii_lowercase();
         self.skip_ws();
         if self.peek() == Some(b'(') {
@@ -239,24 +287,24 @@ impl<'a> Parser<'a> {
             let arg = self.parse_expr(depth + 1)?;
             self.skip_ws();
             if self.bump() != Some(b')') {
-                return Err("Falta ')'");
+                return Err(CalcError::MissingParen);
             }
             match name.as_str() {
                 "sqrt" => {
                     if arg < 0.0 {
-                        Err("Raíz negativa")
+                        Err(CalcError::NegativeSqrt)
                     } else {
                         Ok(arg.sqrt())
                     }
                 }
                 "abs" => Ok(arg.abs()),
-                _ => Err("Función desconocida"),
+                _ => Err(CalcError::UnknownFn),
             }
         } else {
             match name.as_str() {
                 "pi" => Ok(std::f64::consts::PI),
                 "e" => Ok(std::f64::consts::E),
-                _ => Err("Constante desconocida"),
+                _ => Err(CalcError::UnknownConst),
             }
         }
     }
@@ -309,16 +357,27 @@ mod tests {
         assert_eq!(eval_expression(""), CalcOutcome::Empty);
         assert_eq!(
             eval_expression("10 / 0"),
-            CalcOutcome::Error("División por cero")
+            CalcOutcome::Error(CalcError::DivZero)
         );
         assert_eq!(
             eval_expression("sqrt(-4)"),
-            CalcOutcome::Error("Raíz negativa")
+            CalcOutcome::Error(CalcError::NegativeSqrt)
         );
-        assert_eq!(eval_expression("(2 + 3"), CalcOutcome::Error("Falta ')'"));
+        assert_eq!(
+            eval_expression("(2 + 3"),
+            CalcOutcome::Error(CalcError::MissingParen)
+        );
         assert_eq!(
             eval_expression("2 +"),
-            CalcOutcome::Error("Expresión incompleta")
+            CalcOutcome::Error(CalcError::Incomplete)
+        );
+        assert_eq!(
+            CalcError::DivZero.message(ResolvedLang::En),
+            "Division by zero"
+        );
+        assert_eq!(
+            CalcError::DivZero.message(ResolvedLang::Es),
+            "División por cero"
         );
     }
 }

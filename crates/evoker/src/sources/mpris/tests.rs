@@ -293,3 +293,61 @@ fn track_change_resets_position_anchor_art_and_invalidated_triggers_refresh() {
     let none = PlayerCapabilities::default();
     assert!(!none.can_play_pause(PlaybackStatus::Playing));
 }
+
+#[test]
+fn ignores_mpvpaper_and_live_wallpaper_players_preserving_active_music() {
+    let t0 = Instant::now();
+    let wp_path = PathBuf::from("/home/user/Wallpapers/persona-5-tokyo-rain.mp4");
+    let mut state = MprisState::new(vec!["mpd".to_owned()]);
+    state.set_ignored_live_wallpaper(Some(wp_path.clone()));
+
+    // `mpd` is playing music.
+    let mpd = make_player("mpd", PlaybackStatus::Playing, "Beneath the Mask", t0);
+    let ch_mpd = state.apply_event(MprisEvent::PlayerUpsert(Box::new(mpd)), t0);
+    assert!(ch_mpd.active_changed);
+    assert_eq!(
+        state.active_player().map(PlayerSnapshot::short_name),
+        Some("mpd")
+    );
+
+    // `mpv` with `xesam:url` matching the active live wallpaper must be ignored.
+    let t1 = t0 + Duration::from_secs(1);
+    let mut mpv_wp = make_player(
+        "mpv.instance1234",
+        PlaybackStatus::Playing,
+        "persona-5-tokyo-rain.mp4",
+        t1,
+    );
+    mpv_wp.identity = "mpv".to_owned();
+    mpv_wp.metadata.url = Some("file:///home/user/Wallpapers/persona-5-tokyo-rain.mp4".to_owned());
+    let ch_wp = state.apply_event(MprisEvent::PlayerUpsert(Box::new(mpv_wp)), t1);
+    assert!(!ch_wp.active_changed);
+    assert!(!ch_wp.track_changed);
+    assert!(!ch_wp.ui_dirty);
+    assert_eq!(
+        state.active_player().map(PlayerSnapshot::short_name),
+        Some("mpd")
+    );
+
+    // Direct `mpvpaper` identity/bus_name is ignored even without a configured wallpaper path.
+    let mut mpvpaper = make_player("mpvpaper", PlaybackStatus::Playing, "loop.mp4", t1);
+    mpvpaper.identity = "mpvpaper".to_owned();
+    let ch_mpvpaper = state.apply_event(MprisEvent::PlayerUpsert(Box::new(mpvpaper)), t1);
+    assert!(!ch_mpvpaper.active_changed);
+    assert_eq!(
+        state.active_player().map(PlayerSnapshot::short_name),
+        Some("mpd")
+    );
+
+    // A regular `mpv` playing an unrelated video/song is NOT ignored.
+    let t2 = t1 + Duration::from_secs(1);
+    let mut mpv_music = make_player("mpv.instance9999", PlaybackStatus::Playing, "Live Set", t2);
+    mpv_music.identity = "mpv".to_owned();
+    mpv_music.metadata.url = Some("file:///home/user/Music/live-set.flac".to_owned());
+    let ch_music = state.apply_event(MprisEvent::PlayerUpsert(Box::new(mpv_music)), t2);
+    assert!(ch_music.active_changed);
+    assert_eq!(
+        state.active_player().map(|p| p.metadata.title.as_str()),
+        Some("Live Set")
+    );
+}

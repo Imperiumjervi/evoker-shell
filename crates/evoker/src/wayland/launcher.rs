@@ -49,6 +49,7 @@ impl WaylandState {
             launcher.surface.pixmap =
                 Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
         }
+        let lang = evoker_core::i18n::resolve_language(self.config.general.language);
         if let Some(ref mut pixmap) = launcher.surface.pixmap {
             launcher.layout = draw_launcher(
                 pixmap,
@@ -57,6 +58,7 @@ impl WaylandState {
                 &self.palette,
                 render_scale,
                 &self.config.tui,
+                lang,
             );
             launcher.surface.canvas.paint_pixmap_alpha(
                 wl_surface,

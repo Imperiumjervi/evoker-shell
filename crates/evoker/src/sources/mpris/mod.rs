@@ -327,6 +327,7 @@ pub struct MprisState {
     priority: Vec<String>,
     next_seq: u64,
     active_bus_name: Option<String>,
+    ignored_live_wallpaper: Option<PathBuf>,
 }
 
 impl MprisState {
@@ -337,7 +338,23 @@ impl MprisState {
             priority: normalize_priority(player_priority),
             next_seq: 0,
             active_bus_name: None,
+            ignored_live_wallpaper: None,
         }
+    }
+
+    /// Configures the active live-wallpaper video path so any MPRIS player playing it
+    /// (e.g. `mpvpaper` with a user-installed `mpv-mpris` script) is ignored and never
+    /// hijacks `Now Playing`, `LYRICS`, or `cava`.
+    ///
+    /// Returns `true` when the active player changed as a result.
+    pub fn set_ignored_live_wallpaper(&mut self, path: Option<PathBuf>) -> bool {
+        if self.ignored_live_wallpaper == path {
+            return false;
+        }
+        self.ignored_live_wallpaper = path;
+        let prev = self.active_bus_name.clone();
+        self.recompute_active();
+        prev != self.active_bus_name
     }
 
     /// Updates `[media].player_priority` (e.g. on `evoker ctl reload`) and re-evaluates selection.
@@ -536,9 +553,11 @@ impl MprisState {
     }
 
     fn recompute_active(&mut self) {
+        let ignored = self.ignored_live_wallpaper.as_deref();
         self.active_bus_name = self
             .players
             .values()
+            .filter(|p| !is_live_wallpaper_player(p, ignored))
             .max_by(|a, b| self.compare_players(a, b))
             .map(|p| p.bus_name.clone());
     }
@@ -567,6 +586,51 @@ impl MprisState {
             .iter()
             .position(|entry| *entry == short || *entry == identity || *entry == full)
             .unwrap_or(usize::MAX)
+    }
+}
+
+/// Returns `true` when `player` identifies `mpvpaper` or is playing the active live wallpaper.
+#[must_use]
+pub fn is_live_wallpaper_player(
+    player: &PlayerSnapshot,
+    active_live_wallpaper: Option<&Path>,
+) -> bool {
+    let bus_lc = player.bus_name.to_ascii_lowercase();
+    let id_lc = player.identity.to_ascii_lowercase();
+    if bus_lc.contains("mpvpaper") || id_lc.contains("mpvpaper") {
+        return true;
+    }
+    let Some(wp) = active_live_wallpaper else {
+        return false;
+    };
+    if let Some(url) = player.metadata.url.as_deref() {
+        if let Some(decoded) = percent_decode_file_url(url)
+            && paths_refer_to_same_file(&decoded, wp)
+        {
+            return true;
+        }
+        if paths_refer_to_same_file(Path::new(url), wp) {
+            return true;
+        }
+    }
+    let is_mpv = player.short_name().eq_ignore_ascii_case("mpv") || id_lc == "mpv";
+    if is_mpv
+        && let Some(fname) = wp.file_name().and_then(|n| n.to_str())
+        && !fname.is_empty()
+        && player.metadata.title == fname
+    {
+        return true;
+    }
+    false
+}
+
+fn paths_refer_to_same_file(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
     }
 }
 

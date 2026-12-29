@@ -35,15 +35,6 @@ pub const ASCII_GRID_ROWS: usize = 4;
 /// Total visible cells in the `ASCII` emoticon grid (`3 x 4 = 12`).
 pub const ASCII_VISIBLE_CELLS: usize = ASCII_GRID_COLS * ASCII_GRID_ROWS;
 
-/// Explicit empty-state label rendered when the active filter yields zero matches.
-pub const EMPTY_MATCHES_LABEL: &str = "0 coincidencias";
-
-/// Explicit empty-state label rendered in `:` IPC mode when no command matches.
-pub const EMPTY_IPC_LABEL: &str = "Comando IPC no reconocido";
-
-/// Explicit empty-state label rendered in `CLIP` when no clipboard entries have been captured yet.
-pub const EMPTY_CLIP_LABEL: &str = "Sin historial";
-
 /// Maximum Unicode scalar characters rendered per single-line `CLIP` row preview.
 const CLIP_PREVIEW_MAX_CHARS: usize = 52;
 

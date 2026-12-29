@@ -1,6 +1,7 @@
 //! `evoker:launcher` (`APPS`/`ASCII`/`CLIP`) TUI modal renderer.
 
 use evoker_core::config::TuiConfig;
+use evoker_core::i18n::{ResolvedLang, TextKey, tr_for};
 
 use crate::render::tui_chrome::{TuiRect, TuiTitleColors, paint_tui_panel};
 
@@ -16,6 +17,7 @@ pub fn draw_launcher(
     palette: &Palette,
     scale: ScaleFactor,
     tui: &TuiConfig,
+    lang: ResolvedLang,
 ) -> LauncherLayout {
     let mut layout = LauncherLayout::default();
     let width = pixmap.width();
@@ -224,9 +226,9 @@ pub fn draw_launcher(
         palette.surface,
     );
     let footer_hints = match state.tab() {
-        LauncherTab::Apps => "TAB ASCII  ENTER ABRIR  = CALC  : CMD  ESC",
-        LauncherTab::Ascii => "TAB CLIP  ENTER COPIAR  ESC CERRAR",
-        LauncherTab::Clip => "TAB APPS  ENTER COPIAR  ESC CERRAR",
+        LauncherTab::Apps => tr_for(lang, TextKey::LauncherFooterApps),
+        LauncherTab::Ascii => tr_for(lang, TextKey::LauncherFooterAscii),
+        LauncherTab::Clip => tr_for(lang, TextKey::LauncherFooterClip),
     };
     let _ = draw_text_in_band(
         pixmap,
@@ -250,11 +252,11 @@ pub fn draw_launcher(
 
     if state.match_count() == 0 {
         let empty_label = if matches!(state.prefix_action(), Some(PrefixAction::Ipc(_))) {
-            EMPTY_IPC_LABEL
+            tr_for(lang, TextKey::EmptyIpc)
         } else if state.tab() == LauncherTab::Clip && state.clipboard_is_empty() {
-            EMPTY_CLIP_LABEL
+            tr_for(lang, TextKey::EmptyClip)
         } else {
-            EMPTY_MATCHES_LABEL
+            tr_for(lang, TextKey::EmptyMatches)
         };
         let msg_w = text_engine.measure_line_width(empty_label);
         let msg_x = i32::try_from(width.saturating_sub(msg_w) / 2).unwrap_or(pad_i);
@@ -377,7 +379,7 @@ pub fn draw_launcher(
                                     desc_x,
                                     row_y,
                                     row_h,
-                                    entry.description,
+                                    tr_for(lang, entry.description_key),
                                     palette.muted,
                                 );
                             }
@@ -408,28 +410,39 @@ pub fn draw_launcher(
                         let (label, fg) = match prefix {
                             PrefixAction::Calc(expr) => match calc::eval_expression(expr) {
                                 calc::CalcOutcome::Empty => (
-                                    "[ = ] Escribe una expresión (ej. (120 * 3) / 4)".to_owned(),
+                                    tr_for(lang, TextKey::LauncherCalcPlaceholder).to_owned(),
                                     palette.muted,
                                 ),
-                                calc::CalcOutcome::Value(val) => {
-                                    (format!("[ = ] {val}   (Enter copiar)"), palette.accent1)
-                                }
+                                calc::CalcOutcome::Value(val) => (
+                                    format!(
+                                        "[ = ] {val}   {}",
+                                        tr_for(lang, TextKey::LauncherCalcCopyHint)
+                                    ),
+                                    palette.accent1,
+                                ),
                                 calc::CalcOutcome::Error(err) => {
-                                    (format!("[ = ] {err}"), palette.muted)
+                                    (format!("[ = ] {}", err.message(lang)), palette.muted)
                                 }
                             },
-                            PrefixAction::Shell("") => {
-                                ("[ $ ] Escribe un comando...".to_owned(), palette.muted)
-                            }
-                            PrefixAction::Shell(cmd) => {
-                                (format!("[ $ ] Ejecutar: {cmd}"), focus_colors.fg)
-                            }
-                            PrefixAction::Web("") => {
-                                ("[ ? ] Escribe tu búsqueda...".to_owned(), palette.muted)
-                            }
-                            PrefixAction::Web(query) => {
-                                (format!("[ ? ] Buscar en web: {query}"), focus_colors.fg)
-                            }
+                            PrefixAction::Shell("") => (
+                                tr_for(lang, TextKey::LauncherShellPlaceholder).to_owned(),
+                                palette.muted,
+                            ),
+                            PrefixAction::Shell(cmd) => (
+                                format!("{} {cmd}", tr_for(lang, TextKey::LauncherShellRunPrefix)),
+                                focus_colors.fg,
+                            ),
+                            PrefixAction::Web("") => (
+                                tr_for(lang, TextKey::LauncherWebPlaceholder).to_owned(),
+                                palette.muted,
+                            ),
+                            PrefixAction::Web(query) => (
+                                format!(
+                                    "{} {query}",
+                                    tr_for(lang, TextKey::LauncherWebSearchPrefix)
+                                ),
+                                focus_colors.fg,
+                            ),
                             PrefixAction::Ipc(_) => unreachable!(),
                         };
                         let _ = draw_text_in_band(

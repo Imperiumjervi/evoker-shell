@@ -62,10 +62,11 @@ pub(crate) const fn resolve_live_backend_with(
     }
 }
 
-/// Builds `mpvpaper` CLI arguments with GPU zero-copy options and optional mpv IPC socket.
+/// Builds `mpvpaper` CLI arguments with GPU zero-copy options, scripts disabled
+/// (`load-scripts=no` prevents `mpv-mpris` from hijacking MPRIS), and optional mpv IPC socket.
 #[must_use]
 pub fn mpvpaper_args(output: &str, video_path: &Path, ipc_socket: Option<&Path>) -> Vec<String> {
-    let mut opts = String::from("no-audio loop hwdec=auto-safe panscan=1.0");
+    let mut opts = String::from("no-audio loop hwdec=auto-safe panscan=1.0 load-scripts=no");
     if let Some(sock) = ipc_socket {
         opts.push_str(" input-ipc-server=");
         opts.push_str(&sock.to_string_lossy());
@@ -280,8 +281,23 @@ mod tests {
         assert!(args[1].contains("loop"));
         assert!(args[1].contains("hwdec=auto-safe"));
         assert!(args[1].contains("panscan=1.0"));
+        assert!(args[1].contains("load-scripts=no"));
         assert!(args[1].contains("input-ipc-server=/run/user/1000/evoker/mpvpaper-1.sock"));
         assert_eq!(args[2], "DP-1");
         assert_eq!(args[3], "/wallpapers/loop.mp4");
+    }
+
+    #[test]
+    fn mpvpaper_args_disable_scripts_without_ipc_socket() {
+        let args = mpvpaper_args("*", Path::new("/wallpapers/rain.mp4"), None);
+        assert_eq!(args[0], "--mpv-options");
+        assert!(
+            args[1]
+                .split_whitespace()
+                .any(|tok| tok == "load-scripts=no")
+        );
+        assert!(args[1].split_whitespace().any(|tok| tok == "no-audio"));
+        assert!(args[1].split_whitespace().any(|tok| tok == "loop"));
+        assert!(!args[1].contains("input-ipc-server="));
     }
 }
