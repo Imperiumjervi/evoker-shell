@@ -733,6 +733,7 @@ impl SettingsState {
                 self.draft = self.baseline.clone();
                 self.bars_target = self.draft.bars.active_bar_target();
                 self.editing_text = false;
+                evoker_core::i18n::set_language(self.baseline.general.language);
                 self.set_status(tr(TextKey::BannerDiscarded));
                 SettingsOutcome::Redraw
             }
