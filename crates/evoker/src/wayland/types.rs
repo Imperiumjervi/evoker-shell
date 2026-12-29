@@ -38,12 +38,6 @@ impl Redraw {
         self.dirty = true;
     }
 
-    /// Drops the cached size and dirty flag until the compositor sends a fresh `configure`.
-    pub fn reset(&mut self) {
-        self.dirty = false;
-        self.size = None;
-    }
-
     /// Returns `true` when this surface is configured and needs a repaint.
     #[must_use]
     pub const fn is_dirty(&self) -> bool {

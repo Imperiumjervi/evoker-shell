@@ -165,15 +165,11 @@ pub(crate) fn compute_bar_geometry_for_mode(
     if mode == BarSurfaceMode::SensorStrip {
         geom.margin = (0, 0, 0, 0);
         geom.exclusive_zone = 0;
-        if bars.layout.is_vertical() {
-            geom.anchor |= Anchor::TOP | Anchor::BOTTOM;
-            geom.size = (HOVER_SENSOR_STRIP_PX, 0);
+        geom.size = if bars.layout.is_vertical() {
+            (HOVER_SENSOR_STRIP_PX, 0)
         } else {
-            // `wlr-layer-shell` forbids `width = 0` unless both LEFT and RIGHT are anchored
-            // (e.g. `BarLayout::Compact` normally anchors only TOP/BOTTOM with an explicit width).
-            geom.anchor |= Anchor::LEFT | Anchor::RIGHT;
-            geom.size = (0, HOVER_SENSOR_STRIP_PX);
-        }
+            (0, HOVER_SENSOR_STRIP_PX)
+        };
     }
     geom
 }

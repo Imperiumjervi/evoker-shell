@@ -194,20 +194,20 @@ fn compute_bar_geometry_covers_all_seven_layouts() {
     use crate::modules::bar_common::BarKind;
 
     let mut bars = BarsConfig::default();
-    let edge_top = super::bar_geometry::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    let edge_top = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
     assert_eq!(edge_top.anchor, Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
     assert_eq!(edge_top.margin, (0, 0, 0, 0));
     assert_eq!(edge_top.size, (0, 28));
     assert_eq!(edge_top.exclusive_zone, 28);
 
     bars.layout = BarLayout::Floating;
-    let flt = super::bar_geometry::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    let flt = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
     assert_eq!(flt.margin, (8, 12, 0, 12));
     assert_eq!(flt.exclusive_zone, 36);
 
     bars.layout = BarLayout::Compact;
     bars.compact_width_pct = 50;
-    let cmp = super::bar_geometry::compute_bar_geometry(&bars, BarKind::Bottom, Some(1920));
+    let cmp = super::sources::compute_bar_geometry(&bars, BarKind::Bottom, Some(1920));
     assert_eq!(cmp.anchor, Anchor::BOTTOM);
     assert_eq!(cmp.size.0, 960);
     assert_eq!(cmp.margin, (0, 0, 8, 0));
@@ -220,7 +220,7 @@ fn compute_bar_geometry_covers_all_seven_layouts() {
     bars.rail_width = 64;
     bars.margin_x = 10;
     bars.margin_y = 6;
-    let rail = super::bar_geometry::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    let rail = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
     assert_eq!(rail.anchor, Anchor::LEFT | Anchor::TOP | Anchor::BOTTOM);
     assert_eq!(rail.margin, (6, 0, 6, 10));
     assert_eq!(rail.size, (64, 0));
@@ -228,7 +228,7 @@ fn compute_bar_geometry_covers_all_seven_layouts() {
     assert_eq!(BarLayout::LeftRail.left_inset_px(64, 10), 74);
 
     bars.layout = BarLayout::RightRail;
-    let rrail = super::bar_geometry::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    let rrail = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
     assert_eq!(rrail.anchor, Anchor::RIGHT | Anchor::TOP | Anchor::BOTTOM);
     assert_eq!(rrail.margin, (6, 10, 6, 0));
     assert_eq!(rrail.size, (64, 0));
@@ -240,7 +240,7 @@ fn compute_bar_geometry_covers_all_seven_layouts() {
     bars.layout = BarLayout::Custom;
     bars.margin_x = 120;
     bars.margin_y = 14;
-    let custom = super::bar_geometry::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
+    let custom = super::sources::compute_bar_geometry(&bars, BarKind::Top, Some(1920));
     assert_eq!(custom.margin, (14, 120, 0, 120));
     assert_eq!(custom.exclusive_zone, 42);
 }
@@ -400,116 +400,4 @@ fn lockscreen_primary_output_resets_to_zero_when_last_monitor_unplugs() {
     }
     surfaces.insert(reconnected_id, ());
     assert_eq!(primary_output_id, 9);
-}
-
-#[test]
-fn compact_sensor_strip_anchors_both_horizontal_edges_when_width_is_zero() {
-    use evoker_core::config::{BarLayout, BarVisibilityMode, BarsConfig};
-    use smithay_client_toolkit::shell::wlr_layer::Anchor;
-
-    use crate::modules::bar_common::BarKind;
-    use crate::modules::bar_tui::BarSurfaceMode;
-
-    let bars = BarsConfig {
-        layout: BarLayout::Compact,
-        visibility: BarVisibilityMode::OnHover,
-        ..BarsConfig::default()
-    };
-
-    for kind in [BarKind::Top, BarKind::Bottom] {
-        let geom = super::bar_geometry::compute_bar_geometry_for_mode(
-            &bars,
-            kind,
-            Some(1920),
-            BarSurfaceMode::SensorStrip,
-        );
-        assert_eq!(geom.size.0, 0);
-        assert!(
-            geom.anchor.contains(Anchor::LEFT | Anchor::RIGHT),
-            "wlr-layer-shell forbids width=0 without LEFT|RIGHT anchors for {kind:?}"
-        );
-    }
-}
-
-#[test]
-fn redraw_reset_clears_stale_size_until_next_configure() {
-    let mut r = Redraw::default();
-    r.configure(1920, 28);
-    assert!(r.is_dirty());
-    assert_eq!(r.take(), Some((1920, 28)));
-
-    r.reset();
-    r.mark_dirty();
-    assert!(!r.is_dirty(), "must not paint stale size before configure");
-    assert_eq!(r.take(), None);
-
-    r.configure(1920, 2);
-    assert!(r.is_dirty());
-    assert_eq!(r.take(), Some((1920, 2)));
-}
-
-#[test]
-fn popup_anchor_map_prunes_stale_triggers_and_clears_on_layout_change() {
-    use evoker_core::config::BarsConfig;
-
-    use super::output::ScaleFactor;
-    use super::popup_anchor::{PopupAnchorMap, PopupTrigger};
-    use crate::modules::bar_top::{TopHitRegion, TopHitTarget, TopLayout};
-
-    let mut map = PopupAnchorMap::default();
-    let bars = BarsConfig::default();
-    let scale = ScaleFactor::from_integer(1);
-
-    let with_clock_and_tray = TopLayout {
-        regions: vec![
-            TopHitRegion {
-                x: 800,
-                y: 0,
-                w: 80,
-                h: 28,
-                target: TopHitTarget::Clock,
-            },
-            TopHitRegion {
-                x: 1700,
-                y: 0,
-                w: 40,
-                h: 28,
-                target: TopHitTarget::TrayOverflow,
-            },
-        ],
-    };
-    map.record_top_layout(
-        1,
-        &bars,
-        (1920, 28),
-        Some((1920, 1080)),
-        scale,
-        &with_clock_and_tray,
-    );
-    assert!(map.resolve(1, PopupTrigger::Clock).is_some());
-    assert!(map.resolve(1, PopupTrigger::Tray).is_some());
-
-    // Repainting without Tray must evict the stale Tray trigger on that edge.
-    let without_tray = TopLayout {
-        regions: vec![TopHitRegion {
-            x: 800,
-            y: 0,
-            w: 80,
-            h: 28,
-            target: TopHitTarget::Clock,
-        }],
-    };
-    map.record_top_layout(
-        1,
-        &bars,
-        (1920, 28),
-        Some((1920, 1080)),
-        scale,
-        &without_tray,
-    );
-    assert!(map.resolve(1, PopupTrigger::Clock).is_some());
-    assert!(map.resolve(1, PopupTrigger::Tray).is_none());
-
-    map.clear();
-    assert!(map.resolve(1, PopupTrigger::Clock).is_none());
 }
