@@ -6,7 +6,7 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap};
-use ratatui_image::StatefulImage;
+use ratatui_image::{Resize, StatefulImage};
 
 use crate::env::rgb_to_hex;
 use crate::model::{CURATED_COLORS, ProviderId, parse_hex_color};
@@ -96,7 +96,7 @@ fn draw_header(
         app.filter.query.as_str()
     };
 
-    let line = Line::from(vec![
+    let mut spans = vec![
         Span::styled(
             " [ EVOKER-WALLS ] ",
             Style::default().fg(accent1).add_modifier(Modifier::BOLD),
@@ -119,7 +119,16 @@ fn draw_header(
         ),
         Span::raw(" "),
         chip(&format!("SORT:{}", app.filter.sort.label()), fg, surface),
-    ]);
+    ];
+    if app.cfg.allow_nsfw {
+        spans.push(Span::raw(" "));
+        spans.push(chip(
+            &format!("PUR:{}", app.filter.effective_purity().label()),
+            accent1,
+            surface,
+        ));
+    }
+    let line = Line::from(spans);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(app.border_type)
@@ -149,7 +158,7 @@ fn draw_body(
 ) {
     let cols = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(46), Constraint::Percentage(54)])
+        .constraints([Constraint::Percentage(44), Constraint::Percentage(56)])
         .split(area);
 
     // Left: Results list.
@@ -212,10 +221,10 @@ fn draw_body(
         .highlight_symbol("> ");
     frame.render_stateful_widget(list, cols[0], &mut list_state);
 
-    // Right: Preview top + Metadata bottom.
+    // Right: Generous preview top (~75% height on 1366x768) + compact Metadata bottom.
     let right = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Percentage(65), Constraint::Percentage(35)])
+        .constraints([Constraint::Min(12), Constraint::Length(7)])
         .split(cols[1]);
 
     let preview_block = Block::default()
@@ -228,7 +237,9 @@ fn draw_body(
     frame.render_widget(preview_block, right[0]);
 
     if let Some(ref mut proto) = app.preview_state {
-        frame.render_stateful_widget(StatefulImage::default(), preview_inner, proto);
+        // Resize::Scale preserves aspect ratio and scales up to fill the inner preview rect.
+        let widget = StatefulImage::default().resize(Resize::Scale(None));
+        frame.render_stateful_widget(widget, preview_inner, proto);
     } else {
         let msg = Paragraph::new(app.preview_status.as_str())
             .style(Style::default().fg(muted))
@@ -422,14 +433,20 @@ fn draw_input_modal(
 }
 
 fn draw_filters_modal(frame: &mut Frame, area: Rect, app: &TuiApp) {
-    let rect = centered_rect(54, 10, area);
-    frame.render_widget(Clear, rect);
-    let rows = [
+    let mut rows = vec![
         format!("Category   : {}", app.filter.category.label()),
         format!("Resolution : {}", app.filter.resolution.label()),
         format!("Sort Order : {}", app.filter.sort.label()),
-        "Reset all filters".to_owned(),
     ];
+    if app.cfg.allow_nsfw {
+        rows.push(format!(
+            "Purity     : {}",
+            app.filter.effective_purity().label()
+        ));
+    }
+    rows.push("Reset all filters".to_owned());
+    let rect = centered_rect(54, (rows.len() as u16 + 4).max(9), area);
+    frame.render_widget(Clear, rect);
     render_modal_list(
         frame,
         rect,
@@ -482,7 +499,7 @@ fn draw_color_modal(frame: &mut Frame, area: Rect, app: &TuiApp) {
 }
 
 fn draw_provider_modal(frame: &mut Frame, area: Rect, app: &TuiApp) {
-    let mut rows: Vec<String> = ProviderId::ALL_CHOICES
+    let mut rows: Vec<String> = ProviderId::choices(app.cfg.allow_nsfw)
         .iter()
         .map(|p| format!("Provider: {}", p.label()))
         .collect();
@@ -580,6 +597,7 @@ fn provider_badge(provider: &str) -> &'static str {
         "konachan" => "KC",
         "safebooru" => "SB",
         "danbooru" => "DB",
+        "yande.re" => "YR",
         "local" => "LOC",
         _ => "WL",
     }

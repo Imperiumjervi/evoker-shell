@@ -103,6 +103,9 @@ impl WallsPaths {
 pub struct WallsConfig {
     pub default_provider: ProviderId,
     pub cache_max_mb: u64,
+    /// Opt-in flag enabling Sketchy/NSFW purity filters and the optional `yande.re` provider.
+    /// Disabled (`false`) by default; user assumes full responsibility when enabling.
+    pub allow_nsfw: bool,
     pub wallhaven_api_key: Option<String>,
     pub danbooru_user: Option<String>,
     pub danbooru_api_key: Option<String>,
@@ -113,6 +116,7 @@ impl Default for WallsConfig {
         Self {
             default_provider: ProviderId::All,
             cache_max_mb: 64,
+            allow_nsfw: false,
             wallhaven_api_key: None,
             danbooru_user: None,
             danbooru_api_key: None,
@@ -130,14 +134,31 @@ impl WallsConfig {
     }
 
     pub fn save_0600(&self, path: &Path) -> Result<(), String> {
-        let raw = toml::to_string_pretty(self).map_err(|e| format!("serialize config: {e}"))?;
-        write_atomic_0600(path, raw.as_bytes()).map_err(|e| format!("write config: {e}"))
+        let body = toml::to_string_pretty(self).map_err(|e| format!("serialize config: {e}"))?;
+        let header = "# Evoker Walls configuration (0600)\n\
+# allow_nsfw is opt-in (false by default) and enabled strictly under user responsibility.\n\
+# Note: Wallhaven NSFW purity (001/111) requires wallhaven_api_key.\n\n";
+        let full = format!("{header}{body}");
+        write_atomic_0600(path, full.as_bytes()).map_err(|e| format!("write config: {e}"))
     }
 
     #[must_use]
     pub fn cache_max_bytes(&self) -> u64 {
         self.cache_max_mb.clamp(8, 1024) * 1024 * 1024
     }
+}
+
+/// Lightweight fingerprint `(mtime_nanos, len)` for `palette.json` without reading file contents.
+#[must_use]
+pub fn palette_fingerprint(path: &Path) -> Option<(u128, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((mtime, meta.len()))
 }
 
 /// Loads Evoker's live `palette.json`, falling back to `Palette::default_fixed()`.

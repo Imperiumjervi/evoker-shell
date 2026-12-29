@@ -9,9 +9,9 @@ use std::thread;
 
 use crate::env::WallsConfig;
 use crate::http::HttpClient;
-use crate::model::{Category, ProviderId, SearchFilter, SearchOutcome, WallpaperItem};
+use crate::model::{Category, ProviderId, Purity, SearchFilter, SearchOutcome, WallpaperItem};
 
-use booru::{DanbooruProvider, KonachanProvider, SafebooruProvider};
+use booru::{DanbooruProvider, KonachanProvider, SafebooruProvider, YandereProvider};
 use wallhaven::WallhavenProvider;
 
 /// Common interface for every remote wallpaper source.
@@ -97,24 +97,41 @@ pub fn search_wallpapers(
 }
 
 fn active_providers(filter: &SearchFilter) -> Vec<Box<dyn WallpaperProvider>> {
+    let purity = filter.effective_purity();
     match filter.provider {
         ProviderId::Wallhaven => vec![Box::new(WallhavenProvider)],
         ProviderId::Konachan => vec![Box::new(KonachanProvider)],
-        ProviderId::Safebooru => vec![Box::new(SafebooruProvider)],
+        ProviderId::Safebooru => {
+            if purity == Purity::Nsfw {
+                Vec::new()
+            } else {
+                vec![Box::new(SafebooruProvider)]
+            }
+        }
         ProviderId::Danbooru => vec![Box::new(DanbooruProvider)],
+        ProviderId::Yandere => {
+            if filter.allow_nsfw {
+                vec![Box::new(YandereProvider)]
+            } else {
+                Vec::new()
+            }
+        }
         ProviderId::All => {
-            // Color-exact hex search and General photography are Wallhaven strengths;
-            // keep booru providers enabled for All/Anime/Dark/Landscape/Minimal/Pixel when
-            // no strict hex color filter narrows exclusively to Wallhaven.
             if filter.category == Category::General || filter.color_hex.is_some() {
                 vec![Box::new(WallhavenProvider)]
             } else {
-                vec![
+                let mut list: Vec<Box<dyn WallpaperProvider>> = vec![
                     Box::new(WallhavenProvider),
                     Box::new(KonachanProvider),
-                    Box::new(SafebooruProvider),
                     Box::new(DanbooruProvider),
-                ]
+                ];
+                if purity != Purity::Nsfw {
+                    list.push(Box::new(SafebooruProvider));
+                }
+                if filter.allow_nsfw {
+                    list.push(Box::new(YandereProvider));
+                }
+                list
             }
         }
     }
@@ -127,7 +144,9 @@ mod tests {
     #[test]
     fn active_providers_selects_all_four_by_default_and_narrows_for_color() {
         let f = SearchFilter::default();
-        assert_eq!(active_providers(&f).len(), 4);
+        let list = active_providers(&f);
+        assert_eq!(list.len(), 4);
+        assert!(list.iter().all(|p| p.id() != ProviderId::Yandere));
 
         let f_color = SearchFilter {
             color_hex: Some("0099cc".to_owned()),
@@ -135,5 +154,29 @@ mod tests {
         };
         assert_eq!(active_providers(&f_color).len(), 1);
         assert_eq!(active_providers(&f_color)[0].id(), ProviderId::Wallhaven);
+    }
+
+    #[test]
+    fn nsfw_provider_is_hidden_and_blocked_when_allow_nsfw_is_false() {
+        assert!(!ProviderId::choices(false).contains(&ProviderId::Yandere));
+        assert!(ProviderId::choices(true).contains(&ProviderId::Yandere));
+
+        let blocked = SearchFilter {
+            provider: ProviderId::Yandere,
+            purity: Purity::Nsfw,
+            allow_nsfw: false,
+            ..SearchFilter::default()
+        };
+        assert!(active_providers(&blocked).is_empty());
+        assert_eq!(blocked.effective_purity(), Purity::Sfw);
+
+        let allowed = SearchFilter {
+            provider: ProviderId::Yandere,
+            purity: Purity::Nsfw,
+            allow_nsfw: true,
+            ..SearchFilter::default()
+        };
+        assert_eq!(active_providers(&allowed).len(), 1);
+        assert_eq!(active_providers(&allowed)[0].id(), ProviderId::Yandere);
     }
 }

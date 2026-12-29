@@ -12,16 +12,41 @@ pub enum ProviderId {
     Konachan,
     Safebooru,
     Danbooru,
+    /// Opt-in provider (`yande.re`), visible and usable only when `allow_nsfw = true`.
+    Yandere,
 }
 
 impl ProviderId {
-    pub const ALL_CHOICES: [Self; 5] = [
+    pub const SFW_CHOICES: [Self; 5] = [
         Self::All,
         Self::Wallhaven,
         Self::Konachan,
         Self::Safebooru,
         Self::Danbooru,
     ];
+
+    pub const NSFW_CHOICES: [Self; 6] = [
+        Self::All,
+        Self::Wallhaven,
+        Self::Konachan,
+        Self::Safebooru,
+        Self::Danbooru,
+        Self::Yandere,
+    ];
+
+    #[must_use]
+    pub const fn choices(allow_nsfw: bool) -> &'static [Self] {
+        if allow_nsfw {
+            &Self::NSFW_CHOICES
+        } else {
+            &Self::SFW_CHOICES
+        }
+    }
+
+    #[must_use]
+    pub const fn is_nsfw_only_provider(self) -> bool {
+        matches!(self, Self::Yandere)
+    }
 
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -31,6 +56,7 @@ impl ProviderId {
             Self::Konachan => "Konachan",
             Self::Safebooru => "Safebooru",
             Self::Danbooru => "Danbooru",
+            Self::Yandere => "Yande.re (NSFW)",
         }
     }
 
@@ -42,7 +68,52 @@ impl ProviderId {
             "konachan" | "kc" => Some(Self::Konachan),
             "safebooru" | "sb" => Some(Self::Safebooru),
             "danbooru" | "db" => Some(Self::Danbooru),
+            "yandere" | "yande.re" | "yr" => Some(Self::Yandere),
             _ => None,
+        }
+    }
+}
+
+/// Content purity filter (strictly `Sfw` unless opt-in `allow_nsfw = true`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purity {
+    #[default]
+    Sfw,
+    Sketchy,
+    Nsfw,
+    All,
+}
+
+impl Purity {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Sfw => "SFW",
+            Self::Sketchy => "Sketchy",
+            Self::Nsfw => "NSFW",
+            Self::All => "All",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "sfw" | "safe" => Some(Self::Sfw),
+            "sketchy" | "questionable" => Some(Self::Sketchy),
+            "nsfw" | "explicit" => Some(Self::Nsfw),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Sfw => Self::Sketchy,
+            Self::Sketchy => Self::Nsfw,
+            Self::Nsfw => Self::All,
+            Self::All => Self::Sfw,
         }
     }
 }
@@ -227,7 +298,20 @@ pub struct SearchFilter {
     pub sort: SortOrder,
     pub page: u32,
     pub limit: usize,
-    pub sfw_only: bool,
+    pub purity: Purity,
+    pub allow_nsfw: bool,
+}
+
+impl SearchFilter {
+    /// Returns the effective purity, strictly clamping to `Purity::Sfw` when `allow_nsfw` is false.
+    #[must_use]
+    pub const fn effective_purity(&self) -> Purity {
+        if self.allow_nsfw {
+            self.purity
+        } else {
+            Purity::Sfw
+        }
+    }
 }
 
 impl Default for SearchFilter {
@@ -242,7 +326,8 @@ impl Default for SearchFilter {
             sort: SortOrder::Relevance,
             page: 1,
             limit: 24,
-            sfw_only: true,
+            purity: Purity::Sfw,
+            allow_nsfw: false,
         }
     }
 }

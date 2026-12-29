@@ -8,7 +8,7 @@ use crate::env::{
 };
 use crate::http::{DownloadOutcome, HttpClient, REQUEST_TIMEOUT_SECS, download_url};
 use crate::model::{
-    Category, ProviderId, ResolutionFilter, SearchFilter, SortOrder, WallpaperItem,
+    Category, ProviderId, Purity, ResolutionFilter, SearchFilter, SortOrder, WallpaperItem,
     nearest_wallhaven_hex, parse_hex_color,
 };
 use crate::packs::{CURATED_PACKS, download_batch, download_curated_pack, find_pack};
@@ -27,11 +27,13 @@ USAGE:
     evoker-walls info [--json]
 
 SEARCH OPTIONS:
-    --provider <all|wallhaven|konachan|safebooru|danbooru|collection:<name>>
+    --provider <all|wallhaven|konachan|safebooru|danbooru|yandere|collection:<name>>
     --category <all|anime|general|minimal|landscape|dark|pixel>
     --color <hex|evoker>
     --res <any|1366|1080|16:9|ultrawide>
     --sort <relevance|top|views|random|latest>
+    --purity <sfw|sketchy|nsfw|all>   (requires --allow-nsfw or allow_nsfw = true)
+    --allow-nsfw                      (opt-in under user responsibility; default is 100% SFW)
     --page <n>
     --limit <n>
     --json
@@ -40,6 +42,7 @@ SEARCH OPTIONS:
 pub fn run_search(paths: &WallsPaths, cfg: &WallsConfig, args: &[String]) -> Result<(), String> {
     let mut filter = SearchFilter {
         provider: cfg.default_provider,
+        allow_nsfw: cfg.allow_nsfw,
         ..SearchFilter::default()
     };
     let mut query_parts = Vec::new();
@@ -86,6 +89,11 @@ pub fn run_search(paths: &WallsPaths, cfg: &WallsConfig, args: &[String]) -> Res
                 let v = next_val(args, &mut i, "--sort")?;
                 filter.sort = SortOrder::parse(v).ok_or_else(|| format!("unknown sort '{v}'"))?;
             }
+            "--allow-nsfw" => filter.allow_nsfw = true,
+            "--purity" => {
+                let v = next_val(args, &mut i, "--purity")?;
+                filter.purity = Purity::parse(v).ok_or_else(|| format!("unknown purity '{v}'"))?;
+            }
             "--page" => {
                 let v = next_val(args, &mut i, "--page")?;
                 filter.page = v
@@ -107,6 +115,20 @@ pub fn run_search(paths: &WallsPaths, cfg: &WallsConfig, args: &[String]) -> Res
         i += 1;
     }
     filter.query = query_parts.join(" ");
+    if !filter.allow_nsfw {
+        if filter.provider.is_nsfw_only_provider() {
+            return Err(
+                "provider 'yande.re' requires --allow-nsfw or `allow_nsfw = true` in config"
+                    .to_owned(),
+            );
+        }
+        if filter.purity != Purity::Sfw {
+            return Err(
+                "non-SFW --purity requires --allow-nsfw or `allow_nsfw = true` in config"
+                    .to_owned(),
+            );
+        }
+    }
 
     let outcome = if let Some(col_name) = collection_mode {
         let col = collections::load_collection(&paths.collections_dir, &col_name)?;

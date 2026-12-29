@@ -27,9 +27,11 @@ Categories=Utility;Graphics;
 
 const INITIAL_WALLS_CONFIG: &str = "\
 # Evoker Walls configuration (permissions 0600)
+# allow_nsfw is opt-in (false by default) and enabled strictly under user responsibility.
 default_provider = \"all\"
 cache_max_mb = 64
-# Optional API keys (leave commented for keyless mode):
+allow_nsfw = false
+# Optional API keys (Wallhaven NSFW purity requires wallhaven_api_key):
 # wallhaven_api_key = \"\"
 # danbooru_user = \"\"
 # danbooru_api_key = \"\"

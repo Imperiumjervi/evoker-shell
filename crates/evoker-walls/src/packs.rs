@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::env::WallsConfig;
 use crate::http::{DownloadOutcome, HttpClient, download_wallpaper};
 use crate::model::{
-    Category, ProviderId, ResolutionFilter, SearchFilter, SortOrder, WallpaperItem,
+    Category, ProviderId, Purity, ResolutionFilter, SearchFilter, SortOrder, WallpaperItem,
 };
 use crate::providers::search_wallpapers;
 
@@ -42,7 +42,8 @@ impl CuratedPack {
             sort: self.sort,
             page: 1,
             limit: limit.max(1),
-            sfw_only: true,
+            purity: Purity::Sfw,
+            allow_nsfw: false,
         }
     }
 }
@@ -235,7 +236,8 @@ mod tests {
         assert!(CURATED_PACKS.len() >= 4);
         let pack = find_pack("minimal-tui-dark").expect("pack exists");
         let filter = pack.to_filter(5);
-        assert!(filter.sfw_only);
+        assert_eq!(filter.effective_purity(), Purity::Sfw);
+        assert!(!filter.allow_nsfw);
         assert_eq!(filter.limit, 5);
     }
 }

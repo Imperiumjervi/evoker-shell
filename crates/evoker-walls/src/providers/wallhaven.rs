@@ -8,8 +8,8 @@ use serde::Deserialize;
 use crate::env::WallsConfig;
 use crate::http::{HttpClient, percent_encode};
 use crate::model::{
-    Category, ProviderId, ResolutionFilter, SearchFilter, SortOrder, WallpaperItem, ext_from_url,
-    is_static_image_ext, nearest_wallhaven_hex,
+    Category, ProviderId, Purity, ResolutionFilter, SearchFilter, SortOrder, WallpaperItem,
+    ext_from_url, is_static_image_ext, nearest_wallhaven_hex,
 };
 
 use super::WallpaperProvider;
@@ -61,7 +61,12 @@ pub(crate) fn build_search_url(filter: &SearchFilter) -> String {
         Category::All | Category::Minimal | Category::Dark | Category::Pixel => "110",
     };
 
-    let purity = if filter.sfw_only { "100" } else { "110" };
+    let purity = match filter.effective_purity() {
+        Purity::Sfw => "100",
+        Purity::Sketchy => "010",
+        Purity::Nsfw => "001",
+        Purity::All => "111",
+    };
     let sorting = match filter.sort {
         SortOrder::Relevance => {
             if query_parts.is_empty() {
@@ -134,6 +139,8 @@ struct WallhavenItem {
 #[derive(Default, Deserialize)]
 struct WallhavenThumbs {
     #[serde(default)]
+    original: String,
+    #[serde(default)]
     large: String,
     #[serde(default)]
     small: String,
@@ -148,7 +155,9 @@ fn parse_wallhaven_response(val: &serde_json::Value) -> Result<Vec<WallpaperItem
         if !item.path.starts_with("https://") || !is_static_image_ext(&ext) {
             continue;
         }
-        let thumb = if !item.thumbs.large.is_empty() {
+        let thumb = if !item.thumbs.original.is_empty() {
+            item.thumbs.original
+        } else if !item.thumbs.large.is_empty() {
             item.thumbs.large
         } else {
             item.thumbs.small
@@ -203,5 +212,22 @@ mod tests {
         assert!(url.contains("atleast=1366x768"));
         assert!(url.contains("sorting=toplist"));
         assert!(url.contains("q=genshin%20impact"));
+    }
+
+    #[test]
+    fn clamps_purity_to_sfw_when_allow_nsfw_is_false() {
+        let filter = SearchFilter {
+            purity: Purity::Nsfw,
+            allow_nsfw: false,
+            ..SearchFilter::default()
+        };
+        assert!(build_search_url(&filter).contains("purity=100"));
+
+        let opt_in = SearchFilter {
+            purity: Purity::Nsfw,
+            allow_nsfw: true,
+            ..SearchFilter::default()
+        };
+        assert!(build_search_url(&opt_in).contains("purity=001"));
     }
 }

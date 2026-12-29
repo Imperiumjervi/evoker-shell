@@ -36,15 +36,20 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         _ => {
             let paths = WallsPaths::from_env()?;
-            let cfg = WallsConfig::load_or_default(&paths.walls_config_file);
+            let mut cfg = WallsConfig::load_or_default(&paths.walls_config_file);
+            if args.iter().any(|a| a == "--allow-nsfw") {
+                cfg.allow_nsfw = true;
+            }
             match args.first().map(String::as_str) {
                 None => tui::run_tui(paths, cfg, None),
+                Some("--allow-nsfw") => tui::run_tui(paths, cfg, None),
                 Some("tui") => {
-                    let q = if args.len() > 1 {
-                        Some(args[1..].join(" "))
-                    } else {
-                        None
-                    };
+                    let words: Vec<&str> = args[1..]
+                        .iter()
+                        .map(String::as_str)
+                        .filter(|a| *a != "--allow-nsfw")
+                        .collect();
+                    let q = (!words.is_empty()).then(|| words.join(" "));
                     tui::run_tui(paths, cfg, q)
                 }
                 Some("search") => cli::run_search(&paths, &cfg, &args[1..]),

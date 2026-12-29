@@ -7,7 +7,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
@@ -25,13 +25,15 @@ use ratatui_image::protocol::StatefulProtocol;
 
 use crate::collections::{self, Collection};
 use crate::env::{
-    WallsConfig, WallsPaths, apply_wallpaper_via_evoker, load_evoker_palette, rgb_to_hex,
+    WallsConfig, WallsPaths, apply_wallpaper_via_evoker, load_evoker_palette, palette_fingerprint,
+    rgb_to_hex,
 };
 use crate::http::{
     DownloadOutcome, HttpClient, REQUEST_TIMEOUT_SECS, download_wallpaper, fetch_thumbnail_cached,
 };
 use crate::model::{
-    CURATED_COLORS, ProviderId, SearchFilter, SearchOutcome, WallpaperItem, nearest_wallhaven_hex,
+    CURATED_COLORS, ProviderId, Purity, SearchFilter, SearchOutcome, WallpaperItem,
+    nearest_wallhaven_hex,
 };
 use crate::packs::{BatchSummary, CURATED_PACKS, download_batch, download_curated_pack};
 use crate::providers::search_wallpapers;
@@ -68,6 +70,8 @@ pub(super) struct TuiApp {
     pub paths: WallsPaths,
     pub cfg: WallsConfig,
     pub palette: Palette,
+    palette_fp: Option<(u128, u64)>,
+    palette_watch_until: Option<Instant>,
     pub border_type: BorderType,
     pub filter: SearchFilter,
     pub active_collection: Option<String>,
@@ -143,16 +147,23 @@ impl TuiApp {
         let collections = collections::list_collections(&paths.collections_dir).unwrap_or_default();
         let mut filter = SearchFilter {
             provider: cfg.default_provider,
+            allow_nsfw: cfg.allow_nsfw,
             ..SearchFilter::default()
         };
+        if !cfg.allow_nsfw && filter.provider.is_nsfw_only_provider() {
+            filter.provider = ProviderId::All;
+        }
         if let Some(q) = initial_query {
             filter.query = q;
         }
         let search_input = filter.query.clone();
+        let palette_fp = palette_fingerprint(&paths.palette_json);
         Self {
             paths,
             cfg,
             palette,
+            palette_fp,
+            palette_watch_until: None,
             border_type,
             filter,
             active_collection: None,
@@ -177,6 +188,27 @@ impl TuiApp {
             search_seq: 0,
             should_quit: false,
         }
+    }
+
+    fn sync_palette_if_changed(&mut self) -> bool {
+        let fp = palette_fingerprint(&self.paths.palette_json);
+        if fp != self.palette_fp {
+            self.palette_fp = fp;
+            self.palette = load_evoker_palette(&self.paths);
+            self.palette_watch_until = None;
+            return true;
+        }
+        false
+    }
+
+    fn watching_palette(&mut self) -> bool {
+        if let Some(until) = self.palette_watch_until {
+            if Instant::now() < until {
+                return true;
+            }
+            self.palette_watch_until = None;
+        }
+        false
     }
 
     pub(super) fn current_item(&self) -> Option<&WallpaperItem> {
@@ -381,7 +413,14 @@ impl TuiApp {
                             };
                             if apply_after {
                                 match apply_wallpaper_via_evoker(&p) {
-                                    Ok(msg) => self.status = format!("{verb} & applied: {msg}"),
+                                    Ok(msg) => {
+                                        self.status = format!("{verb} & applied: {msg}");
+                                        if !self.sync_palette_if_changed() {
+                                            // Evoker daemon extracts the new palette asynchronously.
+                                            self.palette_watch_until =
+                                                Some(Instant::now() + Duration::from_secs(4));
+                                        }
+                                    }
                                     Err(e) => {
                                         self.status =
                                             format!("{verb}: {} (apply skipped: {e})", p.display());
@@ -522,19 +561,24 @@ impl TuiApp {
     }
 
     fn handle_filters_key(&mut self, code: KeyCode) {
+        let count = if self.cfg.allow_nsfw { 5 } else { 4 };
         match code {
             KeyCode::Esc | KeyCode::Char('f') => self.modal = Modal::None,
-            KeyCode::Down | KeyCode::Char('j') => self.modal_idx = (self.modal_idx + 1) % 4,
-            KeyCode::Up | KeyCode::Char('k') => self.modal_idx = (self.modal_idx + 3) % 4,
+            KeyCode::Down | KeyCode::Char('j') => self.modal_idx = (self.modal_idx + 1) % count,
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.modal_idx = (self.modal_idx + count - 1) % count;
+            }
             KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right => {
                 match self.modal_idx {
                     0 => self.filter.category = self.filter.category.next(),
                     1 => self.filter.resolution = self.filter.resolution.next(),
                     2 => self.filter.sort = self.filter.sort.next(),
+                    3 if self.cfg.allow_nsfw => self.filter.purity = self.filter.purity.next(),
                     _ => {
                         self.filter.category = crate::model::Category::All;
                         self.filter.resolution = crate::model::ResolutionFilter::Any;
                         self.filter.sort = crate::model::SortOrder::Relevance;
+                        self.filter.purity = Purity::Sfw;
                         self.filter.color_hex = None;
                         self.filter.match_evoker_palette = false;
                     }
@@ -586,7 +630,8 @@ impl TuiApp {
     }
 
     fn handle_provider_key(&mut self, code: KeyCode) {
-        let total = ProviderId::ALL_CHOICES.len() + self.collections.len();
+        let choices = ProviderId::choices(self.cfg.allow_nsfw);
+        let total = choices.len() + self.collections.len();
         match code {
             KeyCode::Esc | KeyCode::Char('p') => self.modal = Modal::None,
             KeyCode::Down | KeyCode::Char('j') if total > 0 => {
@@ -596,13 +641,13 @@ impl TuiApp {
                 self.modal_idx = (self.modal_idx + total - 1) % total;
             }
             KeyCode::Enter => {
-                if let Some(&prov) = ProviderId::ALL_CHOICES.get(self.modal_idx) {
+                if let Some(&prov) = choices.get(self.modal_idx) {
                     self.active_collection = None;
                     self.filter.provider = prov;
                     self.filter.page = 1;
                 } else if let Some(col) = self
                     .collections
-                    .get(self.modal_idx.saturating_sub(ProviderId::ALL_CHOICES.len()))
+                    .get(self.modal_idx.saturating_sub(choices.len()))
                 {
                     self.active_collection = Some(col.clone());
                 }
@@ -691,7 +736,7 @@ fn event_loop(
 ) -> Result<(), String> {
     let mut dirty = true;
     while !app.should_quit {
-        if app.drain_messages() {
+        if app.drain_messages() || app.sync_palette_if_changed() {
             dirty = true;
         }
         if dirty {
@@ -700,7 +745,13 @@ fn event_loop(
                 .map_err(|e| format!("draw error: {e}"))?;
             dirty = false;
         }
-        let poll_ms = if app.busy { 50 } else { 150 };
+        let poll_ms = if app.busy {
+            50
+        } else if app.watching_palette() {
+            120
+        } else {
+            250
+        };
         if event::poll(Duration::from_millis(poll_ms)).map_err(|e| format!("event poll: {e}"))? {
             match event::read().map_err(|e| format!("event read: {e}"))? {
                 Event::Key(key) => {

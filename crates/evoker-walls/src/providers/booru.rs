@@ -6,7 +6,7 @@ use serde::Deserialize;
 use crate::env::WallsConfig;
 use crate::http::{HttpClient, percent_encode};
 use crate::model::{
-    Category, ProviderId, SearchFilter, SortOrder, WallpaperItem, ext_from_url,
+    Category, ProviderId, Purity, SearchFilter, SortOrder, WallpaperItem, ext_from_url,
     is_static_image_ext, nearest_wallhaven_hex,
 };
 
@@ -15,6 +15,7 @@ use super::WallpaperProvider;
 pub struct KonachanProvider;
 pub struct SafebooruProvider;
 pub struct DanbooruProvider;
+pub struct YandereProvider;
 
 impl WallpaperProvider for KonachanProvider {
     fn id(&self) -> ProviderId {
@@ -27,27 +28,75 @@ impl WallpaperProvider for KonachanProvider {
         filter: &SearchFilter,
         _cfg: &WallsConfig,
     ) -> Result<Vec<WallpaperItem>, String> {
-        let mut tags = normalize_booru_tags(&filter.query);
-        if filter.sfw_only {
-            tags.push("rating:safe".to_owned());
-        }
-        if let Some(cat_tag) = category_booru_tag(filter.category, tags.is_empty()) {
-            tags.push(cat_tag.to_owned());
-        }
-        match filter.sort {
-            SortOrder::Top | SortOrder::Views => tags.push("order:score".to_owned()),
-            SortOrder::Random => tags.push("order:random".to_owned()),
-            SortOrder::Relevance | SortOrder::Latest => {}
-        }
-        let limit = filter.limit.clamp(5, 40);
-        let url = format!(
-            "https://konachan.net/post.json?limit={limit}&page={}&tags={}",
-            filter.page.max(1),
-            percent_encode(&tags.join(" "))
-        );
-        let json = client.get_json(&url, &[])?;
-        parse_konachan(&json, filter.sfw_only)
+        search_moebooru(
+            client,
+            filter,
+            "https://konachan.net/post.json",
+            "konachan",
+            "https://konachan.net/post/show/",
+        )
     }
+}
+
+impl WallpaperProvider for YandereProvider {
+    fn id(&self) -> ProviderId {
+        ProviderId::Yandere
+    }
+
+    fn search(
+        &self,
+        client: &HttpClient,
+        filter: &SearchFilter,
+        _cfg: &WallsConfig,
+    ) -> Result<Vec<WallpaperItem>, String> {
+        if !filter.allow_nsfw {
+            return Ok(Vec::new());
+        }
+        search_moebooru(
+            client,
+            filter,
+            "https://yande.re/post.json",
+            "yande.re",
+            "https://yande.re/post/show/",
+        )
+    }
+}
+
+fn search_moebooru(
+    client: &HttpClient,
+    filter: &SearchFilter,
+    endpoint: &str,
+    provider_slug: &str,
+    page_prefix: &str,
+) -> Result<Vec<WallpaperItem>, String> {
+    let purity = filter.effective_purity();
+    let url = build_moebooru_url(endpoint, filter, purity);
+    let json = client.get_json(&url, &[])?;
+    parse_moebooru(&json, provider_slug, page_prefix, purity)
+}
+
+pub(crate) fn build_moebooru_url(endpoint: &str, filter: &SearchFilter, purity: Purity) -> String {
+    let mut tags = normalize_booru_tags(&filter.query);
+    match purity {
+        Purity::Sfw => tags.push("rating:safe".to_owned()),
+        Purity::Sketchy => tags.push("rating:questionable".to_owned()),
+        Purity::Nsfw => tags.push("rating:explicit".to_owned()),
+        Purity::All => {}
+    }
+    if let Some(cat_tag) = category_booru_tag(filter.category, tags.is_empty()) {
+        tags.push(cat_tag.to_owned());
+    }
+    match filter.sort {
+        SortOrder::Top | SortOrder::Views => tags.push("order:score".to_owned()),
+        SortOrder::Random => tags.push("order:random".to_owned()),
+        SortOrder::Relevance | SortOrder::Latest => {}
+    }
+    let limit = filter.limit.clamp(5, 40);
+    format!(
+        "{endpoint}?limit={limit}&page={}&tags={}",
+        filter.page.max(1),
+        percent_encode(&tags.join(" "))
+    )
 }
 
 impl WallpaperProvider for SafebooruProvider {
@@ -101,8 +150,21 @@ impl WallpaperProvider for DanbooruProvider {
                 .danbooru_api_key
                 .as_deref()
                 .is_some_and(|k| !k.trim().is_empty());
-        // Anonymous Danbooru queries allow at most 2 tags (1 user tag + `rating:g`).
-        let max_user_tags = if has_auth { 4 } else { 1 };
+        let purity = filter.effective_purity();
+        // Anonymous Danbooru queries allow at most 2 tags (1 user tag + rating tag).
+        let rating_tag = match purity {
+            Purity::Sfw => Some("rating:g"),
+            Purity::Sketchy => Some("rating:s"),
+            Purity::Nsfw => Some("rating:e"),
+            Purity::All => None,
+        };
+        let max_user_tags = if has_auth {
+            4
+        } else if rating_tag.is_some() {
+            1
+        } else {
+            2
+        };
         let mut tags: Vec<String> = normalize_booru_tags(&filter.query)
             .into_iter()
             .take(max_user_tags)
@@ -112,8 +174,8 @@ impl WallpaperProvider for DanbooruProvider {
         {
             tags.push(cat_tag.to_owned());
         }
-        if filter.sfw_only {
-            tags.push("rating:g".to_owned());
+        if let Some(rt) = rating_tag {
+            tags.push(rt.to_owned());
         }
         let limit = filter.limit.clamp(5, 40);
         let mut url = format!(
@@ -131,7 +193,7 @@ impl WallpaperProvider for DanbooruProvider {
             ));
         }
         let json = client.get_json(&url, &[])?;
-        parse_danbooru(&json, filter.sfw_only)
+        parse_danbooru(&json, purity)
     }
 }
 
@@ -224,12 +286,23 @@ struct KonachanPost {
     rating: String,
 }
 
-fn parse_konachan(val: &serde_json::Value, sfw_only: bool) -> Result<Vec<WallpaperItem>, String> {
+fn parse_moebooru(
+    val: &serde_json::Value,
+    provider_slug: &str,
+    page_prefix: &str,
+    purity: Purity,
+) -> Result<Vec<WallpaperItem>, String> {
     let posts: Vec<KonachanPost> =
-        serde_json::from_value(val.clone()).map_err(|e| format!("konachan schema: {e}"))?;
+        serde_json::from_value(val.clone()).map_err(|e| format!("{provider_slug} schema: {e}"))?;
     let mut out = Vec::new();
     for p in posts {
-        if sfw_only && p.rating != "s" {
+        let rating_ok = match purity {
+            Purity::Sfw => p.rating == "s",
+            Purity::Sketchy => p.rating == "q",
+            Purity::Nsfw => p.rating == "e",
+            Purity::All => true,
+        };
+        if !rating_ok {
             continue;
         }
         let ext = if !p.file_ext.is_empty() {
@@ -241,19 +314,20 @@ fn parse_konachan(val: &serde_json::Value, sfw_only: bool) -> Result<Vec<Wallpap
             continue;
         }
         let tags: Vec<String> = p.tags.split_whitespace().map(str::to_owned).collect();
-        let title = title_from_tags(&tags, &format!("Konachan #{}", p.id));
-        let thumb = if !p.preview_url.is_empty() {
-            p.preview_url
-        } else {
+        let title = title_from_tags(&tags, &format!("{provider_slug} #{}", p.id));
+        // Prefer high-res sample_url for crisp TUI previews; fallback to preview_url.
+        let thumb = if p.sample_url.starts_with("https://") {
             p.sample_url
+        } else {
+            p.preview_url
         };
         out.push(WallpaperItem {
             id: p.id.to_string(),
-            provider: "konachan".to_owned(),
+            provider: provider_slug.to_owned(),
             title,
             image_url: p.file_url,
             thumb_url: thumb,
-            page_url: format!("https://konachan.net/post/show/{}", p.id),
+            page_url: format!("{page_prefix}{}", p.id),
             width: p.width,
             height: p.height,
             file_size: p.file_size,
@@ -278,6 +352,8 @@ struct SafebooruPost {
     image: String,
     #[serde(default)]
     file_url: String,
+    #[serde(default)]
+    sample_url: String,
     #[serde(default)]
     preview_url: String,
     #[serde(default)]
@@ -317,7 +393,9 @@ fn parse_safebooru(val: &serde_json::Value) -> Result<Vec<WallpaperItem>, String
         if !is_static_image_ext(&ext) {
             continue;
         }
-        let thumb_url = if p.preview_url.starts_with("https://") {
+        let thumb_url = if p.sample_url.starts_with("https://") {
+            p.sample_url
+        } else if p.preview_url.starts_with("https://") {
             p.preview_url
         } else if !dir_str.is_empty() && !p.image.is_empty() {
             format!(
@@ -369,6 +447,8 @@ struct DanbooruPost {
     #[serde(default)]
     file_url: Option<String>,
     #[serde(default)]
+    large_file_url: Option<String>,
+    #[serde(default)]
     preview_file_url: Option<String>,
     #[serde(default)]
     tag_string: String,
@@ -380,12 +460,18 @@ struct DanbooruPost {
     score: i64,
 }
 
-fn parse_danbooru(val: &serde_json::Value, sfw_only: bool) -> Result<Vec<WallpaperItem>, String> {
+fn parse_danbooru(val: &serde_json::Value, purity: Purity) -> Result<Vec<WallpaperItem>, String> {
     let posts: Vec<DanbooruPost> =
         serde_json::from_value(val.clone()).map_err(|e| format!("danbooru schema: {e}"))?;
     let mut out = Vec::new();
     for p in posts {
-        if p.id == 0 || (sfw_only && p.rating != "g") {
+        let rating_ok = match purity {
+            Purity::Sfw => p.rating == "g",
+            Purity::Sketchy => matches!(p.rating.as_str(), "s" | "q"),
+            Purity::Nsfw => p.rating == "e",
+            Purity::All => true,
+        };
+        if p.id == 0 || !rating_ok {
             continue;
         }
         let Some(image_url) = p.file_url else {
@@ -422,7 +508,7 @@ fn parse_danbooru(val: &serde_json::Value, sfw_only: bool) -> Result<Vec<Wallpap
             provider: "danbooru".to_owned(),
             title,
             image_url,
-            thumb_url: p.preview_file_url.unwrap_or_default(),
+            thumb_url: p.large_file_url.or(p.preview_file_url).unwrap_or_default(),
             page_url: format!("https://danbooru.donmai.us/posts/{}", p.id),
             width: p.image_width,
             height: p.image_height,
@@ -489,5 +575,18 @@ mod tests {
             title_from_tags(&tags, "fallback"),
             "Lumine (genshin Impact)"
         );
+    }
+
+    #[test]
+    fn moebooru_url_forces_rating_safe_when_allow_nsfw_is_false() {
+        let f = SearchFilter {
+            query: "genshin impact".to_owned(),
+            purity: Purity::Nsfw,
+            allow_nsfw: false,
+            ..SearchFilter::default()
+        };
+        let url = build_moebooru_url("https://konachan.net/post.json", &f, f.effective_purity());
+        assert!(url.contains("rating:safe"));
+        assert!(!url.contains("rating:explicit"));
     }
 }
