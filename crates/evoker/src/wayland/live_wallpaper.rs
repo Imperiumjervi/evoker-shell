@@ -307,6 +307,7 @@ impl WaylandState {
             return;
         };
         if self.live_wp.failed.as_ref() == Some(&key) {
+            self.sync_visualizer();
             return;
         }
         let (path, backend, _phys, (sw, sh), fps) = key.clone();

@@ -198,7 +198,7 @@ impl WaylandState {
                 wallpaper_override.or_else(|| self.wallpaper.current_path().map(Path::to_path_buf));
             let persisted = ShellState {
                 last_wallpaper,
-                dnd: self.dnd,
+                dnd: self.gaming.persisted_dnd(self.dnd),
                 palette_scheme: self.palette_scheme_override,
                 night_light_enabled: self.night_light_enabled_override,
                 night_light_temp: self.night_light_temp_override,

@@ -97,8 +97,17 @@ impl WaylandState {
         }
         if force_rebuild_bars {
             self.bar_visibility = BarVisibility::new(self.config.bars.always_visible);
+            self.refresh_pinned_apps_cache();
             self.apply_bar_geometry();
             self.sync_metrics_timer();
+            if prev_bars.show_privacy_indicators != self.config.bars.show_privacy_indicators
+                || prev_bars.show_cam_indicator != self.config.bars.show_cam_indicator
+            {
+                self.start_privacy();
+            }
+            if prev_bars.custom_modules != self.config.bars.custom_modules {
+                self.start_custom_modules();
+            }
         } else {
             self.apply_bars_update(&prev_bars);
             self.sync_metrics_timer();
@@ -202,8 +211,9 @@ impl WaylandState {
         }
         self.reconfigure_widgets();
         if widgets_enabled_changed {
+            let gaming_hides = self.gaming.is_active() && self.config.gaming.hide_widgets;
             for kind in WidgetKind::ALL {
-                if self.config.widgets.enabled.contains(&kind) {
+                if self.config.widgets.enabled.contains(&kind) && !gaming_hides {
                     let _ = self.show_widget(kind);
                 } else {
                     self.hide_widget(kind);

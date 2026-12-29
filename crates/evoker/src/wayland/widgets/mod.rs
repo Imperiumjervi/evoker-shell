@@ -600,6 +600,7 @@ impl WaylandState {
                     surface,
                     layout: WidgetLayout::default(),
                 });
+                self.sync_metrics_timer();
             }
             WidgetKind::Weather => {
                 self.weather_widget = Some(WidgetSurface {

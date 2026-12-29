@@ -51,6 +51,17 @@ impl GamingState {
         self.active
     }
 
+    /// Returns the DND flag that should be persisted to `state.toml` so Gaming Mode's temporary
+    /// override never leaks across restarts.
+    #[must_use]
+    pub fn persisted_dnd(&self, current_dnd: bool) -> bool {
+        if self.active && self.dnd_overridden {
+            self.snapshot.as_ref().map_or(current_dnd, |s| s.prev_dnd)
+        } else {
+            current_dnd
+        }
+    }
+
     /// Returns `true` when Gaming Mode is currently forcing live wallpaper pause.
     #[must_use]
     pub fn pauses_live_wallpaper(&self) -> bool {
@@ -228,6 +239,10 @@ mod tests {
         assert!(state.is_active());
         assert!(state.pauses_live_wallpaper());
         assert_eq!(plan.set_dnd, Some(true));
+        assert!(
+            !state.persisted_dnd(true),
+            "temporary gaming DND override must not leak into state.toml"
+        );
         assert_eq!(plan.hide_widgets, prev_widgets);
         assert!(plan.pause_live_wallpaper);
         assert_eq!(plan.set_power_profile, Some(PowerProfileKind::Performance));

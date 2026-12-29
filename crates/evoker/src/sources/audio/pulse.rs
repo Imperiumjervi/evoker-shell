@@ -114,6 +114,9 @@ fn run_supervisor(
             backoff = BACKOFF_INITIAL;
             warned = false;
         }
+        if let Ok(mut indices) = dedup.real_source_indices.lock() {
+            indices.clear();
+        }
         send_dedup(&tx, &dedup.last_sent, VolumeState::unavailable());
         send_sinks_dedup(&tx, &dedup.last_sinks, Vec::new());
         send_mic_dedup(&tx, &dedup.last_mic, VolumeState::unavailable());
@@ -432,6 +435,13 @@ fn query_default_source(
     let introspector = context.introspect();
     let _ = introspector.get_source_info_by_name("@DEFAULT_SOURCE@", move |result| match result {
         ListResult::Item(info) => {
+            if info.monitor_of_sink.is_some() {
+                if let Ok(mut guard) = def_cb.lock() {
+                    *guard = None;
+                }
+                send_mic_dedup(&tx_cb, &last_cb, VolumeState::unavailable());
+                return;
+            }
             if let Ok(mut guard) = def_cb.lock() {
                 *guard = info.name.as_deref().map(str::to_owned);
             }
@@ -505,6 +515,9 @@ fn query_sources(
             send_sources_dedup(&tx_cb, &last_cb, sources);
         }
         ListResult::Error => {
+            if let Ok(mut indices) = idx_cb.lock() {
+                indices.clear();
+            }
             send_sources_dedup(&tx_cb, &last_cb, Vec::new());
         }
     });
@@ -528,8 +541,8 @@ fn query_source_outputs(
             }
             let is_real_mic = idx_cb
                 .lock()
-                .map(|g| g.is_empty() || g.contains(&info.source))
-                .unwrap_or(true);
+                .map(|g| g.contains(&info.source))
+                .unwrap_or(false);
             if is_real_mic {
                 active.store(true, Ordering::Relaxed);
             }
@@ -550,6 +563,9 @@ fn apply_source_command(context: &Context, cmd: AudioCommand) {
         let ListResult::Item(info) = result else {
             return;
         };
+        if info.monitor_of_sink.is_some() {
+            return;
+        }
         match cmd {
             AudioCommand::ToggleMicMute => {
                 let _ = setter.set_source_mute_by_index(info.index, !info.mute, None);

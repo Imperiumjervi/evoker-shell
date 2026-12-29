@@ -370,8 +370,9 @@ impl WaylandState {
                             );
                         });
                 }
+                let gaming_hides = self.gaming.is_active() && self.config.gaming.hide_widgets;
                 for kind in WidgetKind::ALL {
-                    if self.config.widgets.enabled.contains(&kind) {
+                    if self.config.widgets.enabled.contains(&kind) && !gaming_hides {
                         let _ = self.show_widget(kind);
                     } else {
                         self.hide_widget(kind);
@@ -543,8 +544,9 @@ impl WaylandState {
             }
             return;
         }
+        let gaming_hides = self.gaming.is_active() && self.config.gaming.hide_widgets;
         for kind in WidgetKind::ALL {
-            if self.config.widgets.enabled.contains(&kind) {
+            if self.config.widgets.enabled.contains(&kind) && !gaming_hides {
                 let _ = self.show_widget(kind);
             } else {
                 self.hide_widget(kind);
