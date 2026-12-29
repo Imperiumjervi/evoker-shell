@@ -257,4 +257,19 @@ pub(super) const SETTINGS_TABLE_F: &[[&str; 12]] = &[
         "~/.local/share/evoker/extras 配下の独立拡張（変更前に自動バックアップ）。",
         "位于 ~/.local/share/evoker/extras 的独立扩展组件（修改前自动备份）。",
     ],
+    // ExtrasDescWalls
+    [
+        "Explorador TUI de wallpapers multi-fuente (evoker-walls)",
+        "Multi-source TUI wallpaper browser & packs (evoker-walls)",
+        "Navegador TUI de wallpapers multi-fonte (evoker-walls)",
+        "Navigateur TUI de fonds d'écran multi-sources (evoker-walls)",
+        "TUI-Wallpaper-Browser mit Packs & Sammlungen (evoker-walls)",
+        "Browser TUI di sfondi multi-sorgente e pack (evoker-walls)",
+        "TUI-браузер обоев с коллекциями и паками (evoker-walls)",
+        "Przeglądarka TUI tapet z kolekcjami i pakietami (evoker-walls)",
+        "Multi-bron TUI-achtergrondbrowser met packs (evoker-walls)",
+        "Çok kaynaklı TUI duvar kağıdı tarayıcısı (evoker-walls)",
+        "複数ソース対応 TUI 壁紙ブラウザ＆パック (evoker-walls)",
+        "多源 TUI 壁纸浏览器与主题合集包 (evoker-walls)",
+    ],
 ];

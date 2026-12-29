@@ -224,11 +224,12 @@ pub enum SettingsKey {
     ExtrasDescDesktopApps = 209,
     ExtrasWorking = 210,
     ExtrasHelp = 211,
+    ExtrasDescWalls = 212,
 }
 
 impl SettingsKey {
     /// Total number of `SettingsKey` variants.
-    pub const COUNT: usize = 212;
+    pub const COUNT: usize = 213;
 
     /// All `SettingsKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -444,6 +445,7 @@ impl SettingsKey {
         Self::ExtrasDescDesktopApps,
         Self::ExtrasWorking,
         Self::ExtrasHelp,
+        Self::ExtrasDescWalls,
     ];
 }
 

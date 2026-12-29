@@ -130,7 +130,8 @@ impl SettingsTab {
     #[must_use]
     pub const fn preferred_height(self) -> u32 {
         match self {
-            Self::General | Self::Profiles | Self::Extras => 540,
+            Self::General | Self::Profiles => 540,
+            Self::Extras => 600,
             Self::Bars => 572,
             Self::Widgets | Self::Idle => 520,
             Self::Capture => 404,

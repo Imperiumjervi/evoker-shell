@@ -121,3 +121,61 @@ fn toggling_rmpc_hook_before_install_fails_without_creating_manifest() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn walls_extra_install_and_remove_preserves_user_wallpapers_and_collections() {
+    let (root, paths) = temp_extras_paths("walls");
+    let palette = Palette::default_fixed();
+
+    // Stage a stub executable inside the extra's data dir (no cargo invocation during unit test).
+    let staged = paths.extra_dir(ExtraId::Walls).join("evoker-walls");
+    fs::create_dir_all(staged.parent().unwrap()).expect("stage dir");
+    fs::write(&staged, "#!/bin/sh\necho 'evoker-walls 0.3.1'\n").expect("stage stub");
+
+    // Seed user wallpaper + collection that uninstall MUST NEVER delete.
+    let wall_file = root.join("Pictures/Wallpapers/keep-me.png");
+    let col_file = paths.config_home.join("evoker/walls/collections/favs.toml");
+    fs::create_dir_all(wall_file.parent().unwrap()).unwrap();
+    fs::create_dir_all(col_file.parent().unwrap()).unwrap();
+    fs::write(&wall_file, "png-data").unwrap();
+    fs::write(&col_file, "name = \"favs\"\n").unwrap();
+
+    assert_eq!(
+        probe_extra(&paths, ExtraId::Walls).status,
+        ExtraStatus::NotInstalled
+    );
+
+    let msg = install_extra(&paths, ExtraId::Walls, &palette, false).expect("install walls");
+    assert!(msg.contains("evoker-walls"));
+    assert_eq!(
+        probe_extra(&paths, ExtraId::Walls).status,
+        ExtraStatus::Installed
+    );
+    assert!(paths.bin_dir.join("evoker-walls").is_file());
+    assert!(
+        paths
+            .data_home
+            .join("applications/evoker-walls.desktop")
+            .is_file()
+    );
+    assert!(paths.manifest_path(ExtraId::Walls).is_file());
+
+    remove_extra(&paths, ExtraId::Walls).expect("remove walls");
+    assert_eq!(
+        probe_extra(&paths, ExtraId::Walls).status,
+        ExtraStatus::NotInstalled
+    );
+    assert!(!paths.bin_dir.join("evoker-walls").is_file());
+    assert!(
+        !paths
+            .data_home
+            .join("applications/evoker-walls.desktop")
+            .is_file()
+    );
+    assert!(!paths.manifest_path(ExtraId::Walls).is_file());
+    // User wallpapers & collections stay untouched!
+    assert!(wall_file.is_file());
+    assert!(col_file.is_file());
+
+    let _ = fs::remove_dir_all(&root);
+}
