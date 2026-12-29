@@ -119,7 +119,7 @@ impl ModalApp {
         let mut pw_buf = self.dialog.password_bytes().to_vec();
         let tx = self.ev_tx.clone();
         self.dirty = true;
-        let _ = thread::Builder::new()
+        let spawned = thread::Builder::new()
             .name("evoker-polkit-helper".to_owned())
             .spawn(move || {
                 let res = authenticate_via_helper(&user, &cookie, &pw_buf);
@@ -133,6 +133,12 @@ impl ModalApp {
                 pw_buf.clear();
                 let _ = tx.send(ModalEvent::HelperDone(res));
             });
+        if spawned.is_err() {
+            self.dialog.authenticating = false;
+            self.dialog.set_error(
+                evoker_core::i18n::tr(evoker_core::i18n::TextKey::PolkitAuthFailed).to_owned(),
+            );
+        }
     }
 
     fn apply_action(&mut self, action: PolkitAction) {

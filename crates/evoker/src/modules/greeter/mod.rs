@@ -69,6 +69,7 @@ pub struct GreeterState {
     pub maze: GreeterMaze,
     pub started_at: Instant,
     pub last_sim_tick: Instant,
+    intro_settled: bool,
 }
 
 impl GreeterState {
@@ -95,6 +96,7 @@ impl GreeterState {
             maze,
             started_at: now,
             last_sim_tick: now,
+            intro_settled: false,
         }
     }
 
@@ -135,6 +137,10 @@ impl GreeterState {
     /// Advances the intro or simulation state and returns `true` if a redraw is needed.
     pub fn tick(&mut self, now: Instant) -> bool {
         if self.is_intro_active(now) {
+            return true;
+        }
+        if !self.intro_settled {
+            self.intro_settled = true;
             return true;
         }
         if self.config.style == GreeterStyle::Minimal {

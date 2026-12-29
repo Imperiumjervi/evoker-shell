@@ -106,3 +106,18 @@ fn sddm_extra_installs_and_removes_cleanly_in_temp_dir_and_greeter_is_not_an_ext
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn toggling_rmpc_hook_before_install_fails_without_creating_manifest() {
+    let (root, paths) = temp_extras_paths("rmpc-hook-not-installed");
+    let palette = Palette::default_fixed();
+
+    assert!(set_rmpc_on_song_change(&paths, &palette, true).is_err());
+    assert!(!paths.manifest_path(ExtraId::Rmpc).is_file());
+    assert_ne!(
+        probe_extra(&paths, ExtraId::Rmpc).status,
+        ExtraStatus::Installed
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

@@ -280,8 +280,9 @@ fn restore_backups(paths: &ExtrasPaths, manifest: &ExtraManifest) {
         if let Some(parent) = rec.original.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if fs::rename(&rec.backup, &rec.original).is_err() {
-            let _ = fs::copy(&rec.backup, &rec.original);
+        if fs::rename(&rec.backup, &rec.original).is_err()
+            && fs::copy(&rec.backup, &rec.original).is_ok()
+        {
             let _ = fs::remove_file(&rec.backup);
         }
     }
@@ -426,7 +427,7 @@ pub fn install_extra(
                 ThemedAppKind::Yazi,
                 ThemedAppKind::Gtk,
             ] {
-                let _ = set_app_enabled(&themed, kind, true, palette);
+                set_app_enabled(&themed, kind, true, palette)?;
             }
             manifest.managed_files = vec![
                 themed.marker_file("btop"),
@@ -446,13 +447,13 @@ pub fn set_rmpc_on_song_change(
     palette: &Palette,
     enabled: bool,
 ) -> Result<String, String> {
-    let mut manifest = load_manifest(paths, ExtraId::Rmpc).unwrap_or_else(|| ExtraManifest {
-        id: ExtraId::Rmpc.slug().to_owned(),
-        installed_at: now_unix_secs(),
-        ..ExtraManifest::default()
-    });
+    let Some(mut manifest) = load_manifest(paths, ExtraId::Rmpc) else {
+        return Err("install rmpc extra first before toggling on_song_change".to_owned());
+    };
     let hook = paths.rmpc_hook_path();
     if enabled {
+        let lyrics_dir = paths.data_home.join("rmpc").join("lyrics");
+        let _ = fs::create_dir_all(&lyrics_dir);
         write_executable(&hook, templates::RMPC_ON_SONG_CHANGE_SH.as_bytes())
             .map_err(|e| format!("on_song_change: {e}"))?;
         if !manifest.managed_files.contains(&hook) {
@@ -466,10 +467,8 @@ pub fn set_rmpc_on_song_change(
     }
     manifest.rmpc_on_song_change = enabled;
     let themed = paths.themed_paths();
-    if load_manifest(paths, ExtraId::Rmpc).is_some() {
-        backup_target_once(paths, ExtraId::Rmpc, &mut manifest, &themed.rmpc_conf())?;
-        crate::modules::themed_apps::rmpc::sync_rmpc_files(&themed, palette)?;
-    }
+    backup_target_once(paths, ExtraId::Rmpc, &mut manifest, &themed.rmpc_conf())?;
+    crate::modules::themed_apps::rmpc::sync_rmpc_files(&themed, palette)?;
     save_manifest(paths, ExtraId::Rmpc, &manifest)?;
     Ok(if enabled {
         "rmpc on_song_change: ON".to_owned()

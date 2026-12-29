@@ -16,7 +16,7 @@ use std::thread;
 use calloop::EventLoop;
 use calloop::channel::{self, Sender};
 use calloop::signals::{Signal, Signals};
-use zbus::{OwnedObjectPath, OwnedVariant, Variant, interface};
+use zbus::{DBusError, OwnedObjectPath, OwnedVariant, Variant, interface};
 
 use crate::modules::polkit::PolkitRequest;
 use crate::sources::pam_auth::current_username;
@@ -83,6 +83,15 @@ fn oneshot_pair<T>() -> (impl FnOnce(T), OneshotRx<T>) {
     (send, OneshotRx(shared))
 }
 
+#[derive(DBusError, Debug)]
+#[zbus(prefix = "org.freedesktop.PolicyKit1.Error")]
+enum PolkitAgentError {
+    #[zbus(error)]
+    ZBus(zbus::Error),
+    Cancelled(String),
+    Failed(String),
+}
+
 struct PolkitAgentIface {
     active: ActiveSlot,
 }
@@ -97,7 +106,7 @@ impl PolkitAgentIface {
         _details: HashMap<String, String>,
         cookie: String,
         identities: Vec<(String, HashMap<String, OwnedVariant>)>,
-    ) -> zbus::fdo::Result<()> {
+    ) -> Result<(), PolkitAgentError> {
         let (identity_user, identity_uid) = resolve_identity(&identities);
         let req = PolkitRequest {
             action_id,
@@ -131,14 +140,23 @@ impl PolkitAgentIface {
                 send_done(outcome);
             });
         if spawn_res.is_err() {
-            return Err(zbus::fdo::Error::Failed(
+            if let Ok(mut guard) = self.active.lock()
+                && guard
+                    .as_ref()
+                    .is_some_and(|(active_cookie, _)| *active_cookie == cookie)
+            {
+                *guard = None;
+            }
+            return Err(PolkitAgentError::Failed(
                 "failed to spawn polkit modal thread".to_owned(),
             ));
         }
 
         match done_fut.await {
             ModalOutcome::Authenticated => Ok(()),
-            ModalOutcome::Cancelled => Err(zbus::fdo::Error::Failed("cancelled".to_owned())),
+            ModalOutcome::Cancelled => Err(PolkitAgentError::Cancelled(
+                "authentication dialog was dismissed by the user".to_owned(),
+            )),
         }
     }
 
@@ -157,6 +175,23 @@ impl PolkitAgentIface {
 
 /// Entrypoint for `evoker polkit-agent`.
 pub fn run_polkit_agent(stderr: &mut dyn std::io::Write) -> u8 {
+    // Install the signalfd mask BEFORE `zbus` spawns background threads so every thread inherits
+    // blocked `SIGINT`/`SIGTERM` and shutdown always routes cleanly through `unregister_agent()`.
+    let mut ev_loop: EventLoop<'static, bool> = match EventLoop::try_new() {
+        Ok(l) => l,
+        Err(err) => {
+            let _ = writeln!(stderr, "evoker polkit-agent: event loop error: {err}");
+            return 1;
+        }
+    };
+    if let Ok(signals) = Signals::new(&[Signal::SIGINT, Signal::SIGTERM]) {
+        let _ = ev_loop
+            .handle()
+            .insert_source(signals, |_ev, (), quit: &mut bool| {
+                *quit = true;
+            });
+    }
+
     let active: ActiveSlot = Arc::new(Mutex::new(None));
     let conn = match zbus::block_on(async {
         let iface = PolkitAgentIface {
@@ -186,22 +221,7 @@ pub fn run_polkit_agent(stderr: &mut dyn std::io::Write) -> u8 {
     }
 
     // Sleep cleanly on SIGINT/SIGTERM with 0 % idle CPU.
-    let mut ev_loop: EventLoop<'static, bool> = match EventLoop::try_new() {
-        Ok(l) => l,
-        Err(err) => {
-            let _ = writeln!(stderr, "evoker polkit-agent: event loop error: {err}");
-            let _ = zbus::block_on(unregister_agent(&conn, &subject));
-            return 1;
-        }
-    };
     let mut stop = false;
-    if let Ok(signals) = Signals::new(&[Signal::SIGINT, Signal::SIGTERM]) {
-        let _ = ev_loop
-            .handle()
-            .insert_source(signals, |_ev, (), quit: &mut bool| {
-                *quit = true;
-            });
-    }
     while !stop {
         if ev_loop.dispatch(None, &mut stop).is_err() {
             break;
@@ -325,16 +345,28 @@ fn resolve_identity(identities: &[(String, HashMap<String, OwnedVariant>)]) -> (
 }
 
 fn username_for_uid(uid: u32) -> Option<String> {
-    // SAFETY: `getpwuid` returns static libc storage or null; we copy immediately.
+    let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut buf = [0_u8; 4096];
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    // SAFETY: `getpwuid_r` is thread-safe and writes into caller-owned `pwd` and `buf`.
+    // When `rc == 0 && !result.is_null()`, `pwd` is initialized and `pw_name` points to a
+    // NUL-terminated C string inside `buf` for the lifetime of this stack frame.
     #[allow(unsafe_code)]
     unsafe {
-        let pw = libc::getpwuid(uid);
-        if pw.is_null() || (*pw).pw_name.is_null() {
+        let rc = libc::getpwuid_r(
+            uid,
+            pwd.as_mut_ptr(),
+            buf.as_mut_ptr().cast::<libc::c_char>(),
+            buf.len(),
+            &mut result,
+        );
+        if rc != 0 || result.is_null() {
             return None;
         }
-        CStr::from_ptr((*pw).pw_name)
-            .to_str()
-            .ok()
-            .map(str::to_owned)
+        let pwd = pwd.assume_init();
+        if pwd.pw_name.is_null() {
+            return None;
+        }
+        CStr::from_ptr(pwd.pw_name).to_str().ok().map(str::to_owned)
     }
 }

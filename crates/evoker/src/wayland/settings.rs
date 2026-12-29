@@ -343,7 +343,8 @@ impl WaylandState {
                 }
                 let idle_changed = self.config.idle != draft.idle;
                 let effects_changed = self.config.effects != draft.effects;
-                let system_changed = self.config.system != draft.system;
+                let system_changed = self.config.system != draft.system
+                    || self.config.general.terminal != draft.general.terminal;
                 let tui_frame_changed = self.config.tui.frame_style != draft.tui.frame_style
                     || baseline_tui_frame != draft.tui.frame_style;
                 let mut stderr = io::stderr();

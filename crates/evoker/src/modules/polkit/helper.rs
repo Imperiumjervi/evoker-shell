@@ -170,6 +170,13 @@ fn drive_helper_protocol<R: BufRead, W: Write>(
                         let _ = writer.write_all(b"\n");
                         let _ = writer.flush();
                         password_sent = true;
+                    } else {
+                        // A second interactive PAM prompt (e.g. retry or unsupported challenge)
+                        // cannot be answered again here; fail cleanly instead of deadlocking.
+                        let msg = last_error
+                            .take()
+                            .unwrap_or_else(|| tr(TextKey::PolkitAuthFailed).to_owned());
+                        return HelperOutcome::Failure(msg);
                     }
                 } else if let Some(msg) = trimmed.strip_prefix("PAM_ERROR_MSG ") {
                     if !msg.trim().is_empty() {
@@ -325,5 +332,15 @@ fi
             authenticate_with_paths(&missing_sock.0, None, "alice", "ck\nEXTRA", b"pw"),
             HelperOutcome::Failure(_)
         ));
+    }
+
+    #[test]
+    fn second_pam_prompt_fails_cleanly_instead_of_deadlocking() {
+        let script = b"PAM_PROMPT_ECHO_OFF Password: \nPAM_PROMPT_ECHO_OFF Retry: \n";
+        let mut reader = BufReader::new(&script[..]);
+        let mut sink = Vec::new();
+        let outcome = drive_helper_protocol(&mut reader, &mut sink, b"secret");
+        assert!(matches!(outcome, HelperOutcome::Failure(_)));
+        assert_eq!(sink, b"secret\n");
     }
 }

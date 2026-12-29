@@ -203,6 +203,14 @@ pub(super) fn draw_extras_tab(
             )]
         };
 
+        layout.regions.push(SettingsHitRegion {
+            x: ctx.content_x,
+            y,
+            w: ctx.content_w,
+            h: card_h,
+            target: SettingsHit::Row(row_idx),
+        });
+
         for (hit, label) in buttons {
             let bw = text_engine
                 .measure_line_width(label)
@@ -251,13 +259,6 @@ pub(super) fn draw_extras_tab(
             palette.muted,
         );
 
-        layout.regions.push(SettingsHitRegion {
-            x: ctx.content_x,
-            y,
-            w: ctx.content_w,
-            h: card_h,
-            target: SettingsHit::Row(row_idx),
-        });
         y = y
             .saturating_add(i32::try_from(card_h).unwrap_or(54))
             .saturating_add(gap);
@@ -293,4 +294,54 @@ pub(super) fn draw_extras_tab(
     }
 
     y
+}
+
+#[cfg(test)]
+mod tests {
+    use evoker_core::config::Config;
+    use evoker_core::palette::Palette;
+
+    use super::*;
+    use crate::modules::settings::{SETTINGS_WIDTH, SettingsTab, draw_settings};
+    use crate::render::{Pixmap, TextEngine};
+    use crate::wayland::output::ScaleFactor;
+
+    #[test]
+    fn extras_remove_and_reinstall_buttons_win_over_card_row_in_hit_test() {
+        let mut log = Vec::new();
+        let Ok(mut text) = TextEngine::load_default(&mut log) else {
+            return;
+        };
+        let mut state = SettingsState::new(Config::default());
+        state.set_extras(vec![ExtraSnapshotItem {
+            id: ExtraId::Rmpc,
+            status: ExtraStatus::Installed,
+            rmpc_on_song_change: false,
+        }]);
+        let _ = state.select_tab(SettingsTab::Extras);
+
+        let h = SettingsTab::Extras.preferred_height();
+        let mut pixmap = Pixmap::new(SETTINGS_WIDTH, h).expect("alloc extras pixmap");
+        let layout = draw_settings(
+            &mut pixmap,
+            &mut text,
+            &state,
+            &Palette::default_fixed(),
+            ScaleFactor::default(),
+        );
+
+        let remove_region = layout
+            .regions
+            .iter()
+            .find(|r| r.target == SettingsHit::ExtraRemove(ExtraId::Rmpc))
+            .expect("ExtraRemove button region must be recorded");
+        assert_eq!(
+            layout.hit_test(
+                remove_region.x + i32::try_from(remove_region.w / 2).unwrap_or(1),
+                remove_region.y + i32::try_from(remove_region.h / 2).unwrap_or(1),
+            ),
+            Some(SettingsHit::ExtraRemove(ExtraId::Rmpc)),
+            "clicking [REMOVE] must hit ExtraRemove, not the parent Row"
+        );
+    }
 }
