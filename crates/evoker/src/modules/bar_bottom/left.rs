@@ -140,6 +140,20 @@ pub(super) fn draw_media_chip(
     let max_right = right_x.saturating_sub(sep_w);
     let x = max_right.saturating_sub(w);
     if x >= min_x.saturating_add(gap) && x.saturating_add(w) <= max_right {
+        if view.tui.appearance == evoker_core::config::BarAppearanceMode::Islands {
+            crate::modules::bar_tui::paint_island_frame(
+                p.pixmap,
+                x,
+                0,
+                u32::try_from(w).unwrap_or(0),
+                bar_h,
+                &palette,
+                view.tui.frame_style,
+                p.show_border(),
+                p.accent_border(),
+                p.border_inset_px().max(1),
+            );
+        }
         let drawn_w =
             p.draw_bar_cell_segments(bar_style, x, 0, &media_segs, fill, accent, palette.border);
         if use_separators {
@@ -168,6 +182,20 @@ pub(super) fn draw_media_chip(
                 .saturating_add(p.px(4.0).max(2));
             let viz_x = x.saturating_sub(gap).saturating_sub(viz_w);
             if viz_x >= min_x.saturating_add(gap) {
+                if view.tui.appearance == evoker_core::config::BarAppearanceMode::Islands {
+                    crate::modules::bar_tui::paint_island_frame(
+                        p.pixmap,
+                        viz_x,
+                        0,
+                        u32::try_from(viz_w).unwrap_or(0),
+                        bar_h,
+                        &palette,
+                        view.tui.frame_style,
+                        p.show_border(),
+                        p.accent_border(),
+                        p.border_inset_px().max(1),
+                    );
+                }
                 let border = p.border_inset_px();
                 let inner_y = if bar_h > border.saturating_mul(2) {
                     border
