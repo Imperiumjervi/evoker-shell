@@ -226,10 +226,48 @@ pub fn run_shell_command_bounded(cmd: &str, timeout: Duration, max_chars: u16) -
         .spawn()
         .ok()?;
 
+    // Drain stdout concurrently (hard byte cap) so a chatty script can neither fill the pipe and
+    // stall nor make us allocate unbounded memory. Dropping the pipe afterwards ends the writer.
+    let stdout = child.stdout.take()?;
+    let (out_tx, out_rx) = mpsc::channel::<(Vec<u8>, bool)>();
+    let reader = thread::Builder::new()
+        .name("evoker-custom-out".to_owned())
+        .spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout.take(MAX_STDOUT_READ_BYTES).read_to_end(&mut buf);
+            let capped = buf.len() as u64 >= MAX_STDOUT_READ_BYTES;
+            let _ = out_tx.send((buf, capped));
+        });
+    if reader.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+
     let deadline = Instant::now() + timeout;
-    let status = loop {
+    let mut early: Option<Vec<u8>> = None;
+    loop {
+        if early.is_none()
+            && let Ok((buf, capped)) = out_rx.try_recv()
+        {
+            if capped {
+                // Output flood: stop the child now; keep what fit under the cap.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Some(sanitize_and_truncate_first_line(
+                    &String::from_utf8_lossy(&buf),
+                    max_chars,
+                ));
+            }
+            early = Some(buf);
+        }
         match child.try_wait() {
-            Ok(Some(st)) => break st,
+            Ok(Some(st)) => {
+                if !st.success() {
+                    return None;
+                }
+                break;
+            }
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
@@ -244,16 +282,12 @@ pub fn run_shell_command_bounded(cmd: &str, timeout: Duration, max_chars: u16) -
                 return None;
             }
         }
+    }
+
+    let buf = match early {
+        Some(b) => b,
+        None => out_rx.recv_timeout(Duration::from_millis(250)).ok()?.0,
     };
-
-    if !status.success() {
-        return None;
-    }
-
-    let mut buf = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        let _ = stdout.take(MAX_STDOUT_READ_BYTES).read_to_end(&mut buf);
-    }
     let raw = String::from_utf8_lossy(&buf);
     Some(sanitize_and_truncate_first_line(&raw, max_chars))
 }
@@ -274,7 +308,12 @@ fn run_fire_and_forget_with_timeout(cmd: &str, timeout: Duration) {
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) | Err(_) => break,
+            Ok(Some(_)) => break,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
@@ -403,5 +442,26 @@ mod tests {
 
         let timed_out = run_shell_command_bounded("sleep 2", Duration::from_millis(80), 16);
         assert!(timed_out.is_none());
+    }
+
+    #[test]
+    fn giant_newline_free_output_is_capped_and_terminates_promptly() {
+        let start = Instant::now();
+        let out = run_shell_command_bounded(
+            "head -c 200000000 /dev/zero | tr '\\0' a",
+            Duration::from_secs(3),
+            32,
+        );
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let text = out.expect("capped output");
+        assert_eq!(text.chars().count(), 32);
+        assert!(text.starts_with("aaaa"));
+    }
+
+    #[test]
+    fn timeout_kills_child_without_blocking() {
+        let start = Instant::now();
+        assert!(run_shell_command_bounded("sleep 30", Duration::from_millis(100), 8).is_none());
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 }

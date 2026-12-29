@@ -5,13 +5,12 @@
 //! `lazy.nvim`, and custom desktop app themes). The TUI Greeter is built-in (enabled by default)
 //! and intentionally excluded from Extras.
 
+mod sddm;
 pub mod templates;
 
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::{fs, io};
 
 use evoker_core::i18n::{SettingsKey, tr_settings};
 use evoker_core::palette::Palette;
@@ -19,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cli::find_executable;
 use crate::modules::themed_apps::{ThemedAppKind, ThemedAppsPaths, set_app_enabled};
+use sddm::{install_sddm_extra, remove_sddm_extra};
 
 /// Optional Evoker extra component identifier (Greeter is built-in and excluded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -440,7 +440,6 @@ pub fn install_extra(
         ExtraId::Sddm => install_sddm_extra(paths, palette, &mut manifest),
     }
 }
-
 /// Enables or disables the optional `on_song_change` hook inside the `rmpc` extra.
 pub fn set_rmpc_on_song_change(
     paths: &ExtrasPaths,
@@ -485,8 +484,7 @@ pub fn remove_extra(paths: &ExtrasPaths, id: ExtraId) -> Result<String, String> 
         return remove_sddm_extra(paths);
     }
     let manifest = load_manifest(paths, id);
-    let themed = paths.themed_paths();
-    let palette = Palette::default_fixed();
+    let (themed, palette) = (paths.themed_paths(), Palette::default_fixed());
     match id {
         ExtraId::Rmpc => {
             let _ = set_app_enabled(&themed, ThemedAppKind::Rmpc, false, &palette);
@@ -516,7 +514,6 @@ pub fn remove_extra(paths: &ExtrasPaths, id: ExtraId) -> Result<String, String> 
         }
         ExtraId::Sddm => unreachable!(),
     }
-
     if let Some(ref m) = manifest {
         for file in &m.managed_files {
             if is_safe_user_path(paths, file) && file.is_file() {
@@ -533,152 +530,6 @@ pub fn remove_extra(paths: &ExtrasPaths, id: ExtraId) -> Result<String, String> 
         let _ = fs::remove_dir(&extra_dir);
     }
     Ok(format!("{} removed", id.display_name()))
-}
-
-fn install_sddm_extra(
-    paths: &ExtrasPaths,
-    palette: &Palette,
-    manifest: &mut ExtraManifest,
-) -> Result<String, String> {
-    let stage = paths.extra_dir(ExtraId::Sddm).join("stage");
-    fs::create_dir_all(&stage).map_err(|e| format!("sddm stage: {e}"))?;
-    let meta = stage.join("metadata.desktop");
-    let conf = stage.join("theme.conf");
-    let qml = stage.join("Main.qml");
-    let user_conf = stage.join("theme.conf.user");
-    let dropin = stage.join("10-evoker.conf");
-    fs::write(&meta, templates::SDDM_METADATA_DESKTOP).map_err(|e| e.to_string())?;
-    fs::write(&conf, templates::SDDM_THEME_CONF).map_err(|e| e.to_string())?;
-    fs::write(&qml, templates::SDDM_MAIN_QML).map_err(|e| e.to_string())?;
-    fs::write(&user_conf, templates::render_sddm_user_conf(palette)).map_err(|e| e.to_string())?;
-    fs::write(&dropin, templates::SDDM_DROPIN_CONF).map_err(|e| e.to_string())?;
-
-    // Under isolated unit tests (target inside temp root), write directly without `pkexec`.
-    if paths.sddm_theme_dir.starts_with(&paths.home) {
-        fs::create_dir_all(&paths.sddm_theme_dir).map_err(|e| e.to_string())?;
-        if let Some(parent) = paths.sddm_dropin_file.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        fs::copy(&meta, paths.sddm_theme_dir.join("metadata.desktop"))
-            .map_err(|e| e.to_string())?;
-        fs::copy(&conf, paths.sddm_theme_dir.join("theme.conf")).map_err(|e| e.to_string())?;
-        fs::copy(&qml, paths.sddm_theme_dir.join("Main.qml")).map_err(|e| e.to_string())?;
-        fs::copy(&user_conf, paths.sddm_theme_dir.join("theme.conf.user"))
-            .map_err(|e| e.to_string())?;
-        fs::copy(&dropin, &paths.sddm_dropin_file).map_err(|e| e.to_string())?;
-        manifest.managed_files = vec![
-            paths.sddm_theme_dir.join("metadata.desktop"),
-            paths.sddm_theme_dir.join("theme.conf"),
-            paths.sddm_theme_dir.join("Main.qml"),
-            paths.sddm_theme_dir.join("theme.conf.user"),
-            paths.sddm_dropin_file.clone(),
-        ];
-        save_manifest(paths, ExtraId::Sddm, manifest)?;
-        return Ok("SDDM Theme OK".to_owned());
-    }
-
-    let user = std::env::var("USER").unwrap_or_else(|_| "root".to_owned());
-    let script = format!(
-        "set -eu; mkdir -p '{}' '{}'; \
-         install -m 644 '{}' '{}/metadata.desktop'; \
-         install -m 644 '{}' '{}/theme.conf'; \
-         install -m 644 '{}' '{}/Main.qml'; \
-         install -m 644 '{}' '{}/theme.conf.user'; \
-         chown '{}' '{}/theme.conf.user'; \
-         install -m 644 '{}' '{}'",
-        paths.sddm_theme_dir.display(),
-        paths
-            .sddm_dropin_file
-            .parent()
-            .unwrap_or(Path::new("/etc/sddm.conf.d"))
-            .display(),
-        meta.display(),
-        paths.sddm_theme_dir.display(),
-        conf.display(),
-        paths.sddm_theme_dir.display(),
-        qml.display(),
-        paths.sddm_theme_dir.display(),
-        user_conf.display(),
-        paths.sddm_theme_dir.display(),
-        user,
-        paths.sddm_theme_dir.display(),
-        dropin.display(),
-        paths.sddm_dropin_file.display(),
-    );
-    run_pkexec_sh(&script)?;
-    save_manifest(paths, ExtraId::Sddm, manifest)?;
-    Ok("SDDM Theme OK".to_owned())
-}
-
-fn remove_sddm_extra(paths: &ExtrasPaths) -> Result<String, String> {
-    if paths.sddm_theme_dir.starts_with(&paths.home) {
-        let _ = fs::remove_file(&paths.sddm_dropin_file);
-        for f in [
-            "metadata.desktop",
-            "theme.conf",
-            "Main.qml",
-            "theme.conf.user",
-        ] {
-            let _ = fs::remove_file(paths.sddm_theme_dir.join(f));
-        }
-        let _ = fs::remove_dir(&paths.sddm_theme_dir);
-    } else {
-        let script = format!(
-            "set -eu; rm -f '{}' '{}/Main.qml' '{}/metadata.desktop' '{}/theme.conf' '{}/theme.conf.user'; rmdir '{}' 2>/dev/null || true",
-            paths.sddm_dropin_file.display(),
-            paths.sddm_theme_dir.display(),
-            paths.sddm_theme_dir.display(),
-            paths.sddm_theme_dir.display(),
-            paths.sddm_theme_dir.display(),
-            paths.sddm_theme_dir.display(),
-        );
-        run_pkexec_sh(&script)?;
-    }
-    let extra_dir = paths.extra_dir(ExtraId::Sddm);
-    if is_safe_user_path(paths, &extra_dir) {
-        let _ = fs::remove_file(paths.manifest_path(ExtraId::Sddm));
-        let stage = extra_dir.join("stage");
-        if is_safe_user_path(paths, &stage) {
-            for f in [
-                "metadata.desktop",
-                "theme.conf",
-                "Main.qml",
-                "theme.conf.user",
-                "10-evoker.conf",
-            ] {
-                let _ = fs::remove_file(stage.join(f));
-            }
-            let _ = fs::remove_dir(&stage);
-        }
-        let _ = fs::remove_dir(&extra_dir);
-    }
-    Ok("SDDM Theme removed".to_owned())
-}
-
-fn run_pkexec_sh(script: &str) -> Result<(), String> {
-    if find_executable("pkexec", None).is_none() {
-        return Err("pkexec not found".to_owned());
-    }
-    let output = Command::new("pkexec")
-        .args(["/bin/sh", "-c", script])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("pkexec: {e}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    match output.status.code() {
-        Some(126 | 127) => Err("Authentication cancelled".to_owned()),
-        Some(code) => {
-            let msg = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            if msg.is_empty() {
-                Err(format!("pkexec failed (exit {code})"))
-            } else {
-                Err(msg)
-            }
-        }
-        None => Err("pkexec terminated by signal".to_owned()),
-    }
 }
 
 /// Executes one [`ExtraOp`] synchronously (intended to be called on a background worker thread).

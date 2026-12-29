@@ -124,6 +124,7 @@ blur_saturation_pct = 120       # saturacion del blur en Niri (100..200 -> 1.00.
 # Gestor opt-in de Niri ($XDG_CONFIG_HOME/evoker/niri-system.kdl, validado con `niri validate`).
 # Gestiona monitores (evoker ctl monitors), raton/touchpad, teclado y atajos (evoker ctl keybinds).
 enabled = false                 # activar para generar overrides en niri-system.kdl
+polkit_agent = false            # opt-in: built-in TUI Polkit authentication agent (`evoker polkit-agent`)
 monitors = []                   # administrado visualmente desde Ajustes -> 7:SISTEMA -> Gestor de monitores
 mouse_speed_pct = 0             # -100..100 (-1.00..1.00)
 mouse_accel_flat = false        # true = perfil "flat", false = "adaptive"
@@ -160,3 +161,45 @@ model = ""                      # vacío = modelo ligero por defecto del proveed
 base_url = ""                   # vacío = endpoint HTTPS oficial (o URL https:// personalizada)
 system_prompt = "You are a concise, helpful Linux desktop assistant inside Evoker Shell. Keep answers brief and plain text."
 max_tokens = 384                # 32..=2048
+
+[tui]
+# Look of every TUI panel, popup and modal (all values below are the defaults).
+frame_style = "thin"            # rounded | thin | thick | double | dashed | ascii | block | none
+title_style = "brackets"        # inline | tab | brackets | inverted | plain
+title_align = "left"            # left | center | right
+title_case = "upper"            # lower | upper | title
+panel_gap_ch = 0                # gap between panels in character cells (0..4)
+
+[greeter]
+# Visual welcome screen shown when Evoker starts. It is NOT a display manager / login screen
+# (use the optional SDDM theme extra for that). Set `enabled = false` to turn it off completely.
+enabled = true
+style = "pacman"                # pacman | snake | minimal
+frame_style = "double"          # double | thin | dashed | ascii
+title_style = "brackets"        # brackets | inline | inverted | tab
+glyph_mode = "unicode"          # unicode | ascii
+fps = 10                        # 4..20 animation frames per second
+density = "medium"              # low | medium | high
+duration_ms = 4000              # how long the screen is shown (max 60000)
+show_system_info = true
+
+[gaming]
+# Game mode: applied automatically while a fullscreen game/app is focused.
+enable_dnd = true               # silence notifications
+hide_widgets = true             # hide bars and widgets
+pause_live_wallpaper = true     # stop the animated wallpaper (saves GPU/CPU)
+performance_power_profile = true  # switch to the "performance" power profile
+
+# Custom bar modules (opt-in, up to a small fixed maximum). Each one runs `exec` through
+# `/bin/sh -c` off-thread with a 3 s timeout and 4 KiB stdout cap; only the first line is shown.
+# No threads or timers are started when none are enabled.
+# [[bars.custom_modules]]
+# id = "uptime"
+# enabled = true
+# bar = "top"                   # top | bottom
+# slot = "right"                # left | center | right
+# exec = "uptime -p"
+# interval_secs = 30
+# max_chars = 24
+# on_click = "alacritty -e htop"        # optional
+# on_right_click = ""                   # optional
