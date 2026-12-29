@@ -283,15 +283,7 @@ impl<'a> Painter<'a> {
     /// Physical slot width for one of the 6 configured bar separators.
     #[must_use]
     pub fn tui_separator_width(&self, style: BarSeparatorStyle) -> i32 {
-        let bar_h = self.pixmap.height();
-        let border = self.border_inset_px();
-        let inner_y = if bar_h > border.saturating_mul(2) {
-            border
-        } else {
-            0
-        };
-        let inner_h = bar_h.saturating_sub(inner_y.saturating_mul(2)).max(1);
-        bar_tui::separator_slot_width(style, self.scale, inner_h)
+        bar_tui::separator_slot_width(style, self.scale, self.pixmap.height())
     }
 
     /// Draws one of the 6 configured bar separators and returns its slot width.

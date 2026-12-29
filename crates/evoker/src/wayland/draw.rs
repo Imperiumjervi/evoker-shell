@@ -80,10 +80,6 @@ impl WaylandState {
         self.wallpaper
             .draw_if_dirty(&self.compositor, &self.qh, self.palette.bg, stderr)?;
 
-        if self.config.bars.visibility != evoker_core::config::BarVisibilityMode::Always {
-            let _ = self.sync_bar_surfaces();
-        }
-
         let bars_opacity = self.bars_opacity();
         let bar_viz_target = (self.config.media.visualizer_enabled
             && self.config.media.visualizer_in_bar
@@ -106,21 +102,12 @@ impl WaylandState {
             };
             let wl_surface = layer.wl_surface();
 
-            let is_sensor_strip = self.bar_sensor_strips.contains(&(id, kind));
-            let is_transparent_islands = !self.config.bars.layout.is_vertical()
-                && self.config.bars.appearance_mode
-                    == evoker_core::config::BarAppearanceMode::Islands;
-            let opaque_alpha = if is_sensor_strip || is_transparent_islands {
-                0
-            } else {
-                bars_opacity.alpha
-            };
             Self::apply_surface_opaque_region(
                 &self.compositor,
                 wl_surface,
                 logical_w,
                 logical_h,
-                opaque_alpha,
+                bars_opacity.alpha,
             );
 
             let render_scale = if let Some(ref viewport) = entry.viewport {
@@ -517,6 +504,16 @@ impl WaylandState {
         }
         if let Some(ref mut pixmap) = surface.pixmap {
             draw(pixmap, render_scale);
+            if let Some(accent) = opacity.accent_border {
+                let bw = render_scale.border_width_px();
+                crate::render::tui_chrome::draw_tui_frame(
+                    pixmap,
+                    crate::render::tui_chrome::TuiRect::new(0, 0, pixmap.width(), pixmap.height()),
+                    opacity.frame_style,
+                    bw,
+                    accent,
+                );
+            }
             surface.canvas.paint_pixmap_alpha(
                 wl_surface,
                 pixmap,

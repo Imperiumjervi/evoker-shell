@@ -272,9 +272,8 @@ impl WaylandState {
             Some(evoker_core::namespace("notifications")),
             Some(&output),
         );
-        let right_margin = NOTIF_RIGHT_MARGIN.saturating_add(self.effective_right_bar_inset());
         layer.set_anchor(Anchor::TOP | Anchor::RIGHT);
-        layer.set_margin(top_margin, right_margin, 0, 0);
+        layer.set_margin(top_margin, NOTIF_RIGHT_MARGIN, 0, 0);
         layer.set_size(desired_size.0, desired_size.1);
         layer.set_exclusive_zone(0);
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);

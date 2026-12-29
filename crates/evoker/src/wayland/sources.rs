@@ -1,7 +1,8 @@
 //! Bar creation and event source wiring (niri, clock, D-Bus, audio, metrics).
 
 pub(crate) use super::bar_geometry::{
-    apply_bar_geometry_to_layer, bars_geometry_changed, compute_bar_geometry_for_mode,
+    apply_bar_geometry_to_layer, bars_geometry_changed, compute_bar_geometry,
+    compute_bar_geometry_for_mode,
 };
 use super::*;
 
@@ -88,7 +89,6 @@ impl WaylandState {
             || self.lyrics_popup.is_some()
             || self.audio_popup.is_some()
             || self.metrics_popup.is_some()
-            || self.notif_history_popup.is_some()
     }
 
     #[must_use]
@@ -160,10 +160,10 @@ impl WaylandState {
                                 want_mode,
                             );
                             if let Some(entry) = self.surfaces.get_mut(&(id, kind)) {
-                                entry.redraw.reset();
                                 if let Some(ref layer) = entry.layer {
                                     apply_bar_geometry_to_layer(layer, geom);
                                 }
+                                entry.redraw.mark_dirty();
                             }
                         }
                     }
@@ -253,7 +253,6 @@ impl WaylandState {
         self.bar_top_hover.clear();
         self.bar_bottom_layouts.clear();
         self.bar_bottom_hover.clear();
-        self.popup_anchors.clear();
         let _ = self.sync_bar_surfaces();
     }
 

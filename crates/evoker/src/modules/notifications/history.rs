@@ -140,27 +140,8 @@ pub fn copy_text_with_wl_copy(text: &str) -> bool {
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(text.as_bytes());
     }
-    // `wl-copy` forks a resident background server and exits its immediate parent on EOF;
-    // reap the immediate child so repeated copies never accumulate `<defunct>` zombies.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    // Fallback: reap asynchronously if a custom wrapper stays foreground.
-                    let _ = std::thread::Builder::new()
-                        .name("evoker-wl-copy-reap".to_owned())
-                        .spawn(move || {
-                            let _ = child.wait();
-                        });
-                    return true;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            Err(_) => return false,
-        }
-    }
+    // Detached/best-effort: `wl-copy` stays resident serving the selection in background.
+    true
 }
 
 /// Interactive target inside `evoker:notif-history`.
@@ -266,14 +247,6 @@ impl NotifHistoryPopupState {
             return false;
         }
         self.scroll = next;
-        if len > 0 {
-            let visible_end = self
-                .scroll
-                .saturating_add(MAX_VISIBLE_ENTRIES)
-                .saturating_sub(1)
-                .min(len - 1);
-            self.selected = self.selected.clamp(self.scroll, visible_end);
-        }
         true
     }
 
