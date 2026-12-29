@@ -1,5 +1,6 @@
 //! Curated Evoker IPC command catalog and `:` prefix parser for `evoker:launcher`.
 
+use evoker_core::i18n::{ResolvedLang, TextKey, tr_for};
 use evoker_core::ipc::IpcRequest;
 
 use crate::ipc_client::parse_ctl_subcommand;
@@ -9,138 +10,138 @@ use crate::sources::ascii_emoticons::normalize_search;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IpcCommandPreset {
     pub command: &'static str,
-    pub description: &'static str,
+    pub description_key: TextKey,
 }
 
 /// Curated set of common `evoker ctl` commands (all validated against `parse_ctl_subcommand`).
 pub const IPC_COMMAND_PRESETS: &[IpcCommandPreset] = &[
     IpcCommandPreset {
         command: "settings",
-        description: "Abrir Ajustes",
+        description_key: TextKey::IpcDescSettings,
     },
     IpcCommandPreset {
         command: "apps",
-        description: "Apps tematizadas (opt-in)",
+        description_key: TextKey::IpcDescApps,
     },
     IpcCommandPreset {
         command: "monitors",
-        description: "Gestor de monitores",
+        description_key: TextKey::IpcDescMonitors,
     },
     IpcCommandPreset {
         command: "keybinds",
-        description: "Atajos de teclado y ventanas",
+        description_key: TextKey::IpcDescKeybinds,
     },
     IpcCommandPreset {
         command: "gallery",
-        description: "Galería de fondos",
+        description_key: TextKey::IpcDescGallery,
     },
     IpcCommandPreset {
         command: "quick",
-        description: "Panel rápido",
+        description_key: TextKey::IpcDescQuick,
     },
     IpcCommandPreset {
         command: "palette toggle",
-        description: "Alternar tema claro/oscuro",
+        description_key: TextKey::IpcDescPaletteToggle,
     },
     IpcCommandPreset {
         command: "palette light",
-        description: "Tema claro",
+        description_key: TextKey::IpcDescPaletteLight,
     },
     IpcCommandPreset {
         command: "palette dark",
-        description: "Tema oscuro",
+        description_key: TextKey::IpcDescPaletteDark,
     },
     IpcCommandPreset {
         command: "palette refresh",
-        description: "Refrescar paleta",
+        description_key: TextKey::IpcDescPaletteRefresh,
     },
     IpcCommandPreset {
         command: "dnd toggle",
-        description: "No molestar",
+        description_key: TextKey::IpcDescDndToggle,
     },
     IpcCommandPreset {
         command: "caffeine toggle",
-        description: "Alternar cafeína",
+        description_key: TextKey::IpcDescCaffeineToggle,
     },
     IpcCommandPreset {
         command: "wifi toggle",
-        description: "Alternar Wi-Fi",
+        description_key: TextKey::IpcDescWifiToggle,
     },
     IpcCommandPreset {
         command: "bluetooth toggle",
-        description: "Alternar Bluetooth",
+        description_key: TextKey::IpcDescBluetoothToggle,
     },
     IpcCommandPreset {
         command: "bar toggle",
-        description: "Mostrar/ocultar barras",
+        description_key: TextKey::IpcDescBarToggle,
     },
     IpcCommandPreset {
         command: "cap ui",
-        description: "Captura de pantalla",
+        description_key: TextKey::IpcDescCapUi,
     },
     IpcCommandPreset {
         command: "rec toggle",
-        description: "Grabar pantalla",
+        description_key: TextKey::IpcDescRecToggle,
     },
     IpcCommandPreset {
         command: "calendar",
-        description: "Calendario y clima",
+        description_key: TextKey::IpcDescCalendar,
     },
     IpcCommandPreset {
         command: "audio",
-        description: "Control de audio",
+        description_key: TextKey::IpcDescAudio,
     },
     IpcCommandPreset {
         command: "metrics",
-        description: "Métricas del sistema",
+        description_key: TextKey::IpcDescMetrics,
     },
     IpcCommandPreset {
         command: "media",
-        description: "Reproductor multimedia",
+        description_key: TextKey::IpcDescMedia,
     },
     IpcCommandPreset {
         command: "lyrics",
-        description: "Letras de canción",
+        description_key: TextKey::IpcDescLyrics,
     },
     IpcCommandPreset {
         command: "power-profile toggle",
-        description: "Cambiar perfil de energía",
+        description_key: TextKey::IpcDescPowerProfileToggle,
     },
     IpcCommandPreset {
         command: "weather refresh",
-        description: "Actualizar clima",
+        description_key: TextKey::IpcDescWeatherRefresh,
     },
     IpcCommandPreset {
         command: "widget show all",
-        description: "Mostrar widgets",
+        description_key: TextKey::IpcDescWidgetShowAll,
     },
     IpcCommandPreset {
         command: "widget hide all",
-        description: "Ocultar widgets",
+        description_key: TextKey::IpcDescWidgetHideAll,
     },
     IpcCommandPreset {
         command: "lock",
-        description: "Bloquear pantalla",
+        description_key: TextKey::IpcDescLock,
     },
     IpcCommandPreset {
         command: "power",
-        description: "Menú de energía",
+        description_key: TextKey::IpcDescPower,
     },
     IpcCommandPreset {
         command: "reload",
-        description: "Recargar configuración",
+        description_key: TextKey::IpcDescReload,
     },
     IpcCommandPreset {
         command: "clip clear",
-        description: "Limpiar portapapeles",
+        description_key: TextKey::IpcDescClipClear,
     },
     IpcCommandPreset {
         command: "notifications clear",
-        description: "Limpiar notificaciones",
+        description_key: TextKey::IpcDescNotificationsClear,
     },
     IpcCommandPreset {
         command: "quit",
-        description: "Salir de Evoker",
+        description_key: TextKey::IpcDescQuit,
     },
 ];
 
@@ -148,7 +149,7 @@ pub const IPC_COMMAND_PRESETS: &[IpcCommandPreset] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IpcLauncherMatch {
     pub command: String,
-    pub description: &'static str,
+    pub description_key: TextKey,
     pub request: IpcRequest,
 }
 
@@ -239,26 +240,32 @@ pub fn resolve_ipc_matches(raw_after_colon: &str) -> Vec<IpcLauncherMatch> {
         if trimmed.is_empty() {
             prefix_presets.push(IpcLauncherMatch {
                 command: preset.command.to_owned(),
-                description: preset.description,
+                description_key: preset.description_key,
                 request,
             });
             continue;
         }
         let cmd_norm = normalize_search(preset.command);
-        let desc_norm = normalize_search(preset.description);
+        let desc_matches = [
+            evoker_core::i18n::active_lang(),
+            ResolvedLang::En,
+            ResolvedLang::Es,
+        ]
+        .into_iter()
+        .any(|l| normalize_search(tr_for(l, preset.description_key)).contains(&needle));
         if cmd_norm == needle {
             exact_preset_match = true;
         }
         if cmd_norm.starts_with(&needle) {
             prefix_presets.push(IpcLauncherMatch {
                 command: preset.command.to_owned(),
-                description: preset.description,
+                description_key: preset.description_key,
                 request,
             });
-        } else if cmd_norm.contains(&needle) || desc_norm.contains(&needle) {
+        } else if cmd_norm.contains(&needle) || desc_matches {
             contains_presets.push(IpcLauncherMatch {
                 command: preset.command.to_owned(),
-                description: preset.description,
+                description_key: preset.description_key,
                 request,
             });
         }
@@ -271,7 +278,7 @@ pub fn resolve_ipc_matches(raw_after_colon: &str) -> Vec<IpcLauncherMatch> {
     {
         results.push(IpcLauncherMatch {
             command: trimmed.to_owned(),
-            description: "Ejecutar comando IPC",
+            description_key: TextKey::LauncherIpcRun,
             request,
         });
     }

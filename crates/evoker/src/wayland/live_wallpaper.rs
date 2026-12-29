@@ -79,6 +79,9 @@ impl WaylandState {
             if was_builtin {
                 self.wallpaper.reset_live_pools(restore_poster);
             }
+            if self.mpris.set_ignored_live_wallpaper(None) {
+                self.mark_all_bars_dirty();
+            }
             trim_allocator_heap();
         }
     }
@@ -319,6 +322,9 @@ impl WaylandState {
                 .collect();
             match MpvpaperSession::spawn(&output_names, &path) {
                 Ok(session) => {
+                    if self.mpris.set_ignored_live_wallpaper(Some(path.clone())) {
+                        self.mark_all_bars_dirty();
+                    }
                     self.wallpaper.release_static_buffers_for_live(true);
                     trim_allocator_heap();
                     self.live_wp.running = Some(RunningLive {

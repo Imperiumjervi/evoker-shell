@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use evoker_core::i18n::ResolvedLang;
 use evoker_core::palette::Palette;
 
 use super::{
@@ -151,15 +152,27 @@ fn styles_distinguish_normal_action_and_urgent_variants() {
     assert_eq!(urgent.border, urgent.accent);
 
     assert_eq!(
-        NotificationStyleKind::Normal.header_label(),
+        NotificationStyleKind::Normal.header_label(ResolvedLang::Es),
         "NOTIF · NORMAL"
     );
     assert_eq!(
-        NotificationStyleKind::Action.header_label(),
+        NotificationStyleKind::Action.header_label(ResolvedLang::Es),
         "NOTIF · ACCIÓN"
     );
     assert_eq!(
-        NotificationStyleKind::Urgent.header_label(),
+        NotificationStyleKind::Urgent.header_label(ResolvedLang::Es),
+        "NOTIF · URGENTE"
+    );
+    assert_eq!(
+        NotificationStyleKind::Normal.header_label(ResolvedLang::En),
+        "NOTIF · NORMAL"
+    );
+    assert_eq!(
+        NotificationStyleKind::Action.header_label(ResolvedLang::En),
+        "NOTIF · ACTION"
+    );
+    assert_eq!(
+        NotificationStyleKind::Urgent.header_label(ResolvedLang::En),
         "NOTIF · URGENT"
     );
 }
@@ -221,7 +234,15 @@ fn close_button_sits_below_secondary_title_band_without_overlap() {
     let (w, h) = stack.logical_size();
     let mut pixmap = Pixmap::new(w, h).expect("alloc notif pixmap");
 
-    let layout = draw_notifications(&mut pixmap, &mut engine, &stack, &palette, scale, &tui);
+    let layout = draw_notifications(
+        &mut pixmap,
+        &mut engine,
+        &stack,
+        &palette,
+        scale,
+        &tui,
+        ResolvedLang::En,
+    );
     let title_band_h = i32::try_from(engine.shape_line("Ag").height_px.max(12) + 2).unwrap_or(16);
 
     let (close_rect, close_id) = layout

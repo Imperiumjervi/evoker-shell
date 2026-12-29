@@ -3,7 +3,8 @@
 use super::draw::SurfaceOpacity;
 use super::*;
 use crate::modules::greeter::{
-    GreeterInfo, GreeterState, draw_greeter, read_distro_name, read_self_rss_mib,
+    GreeterInfo, GreeterState, draw_greeter, format_greeter_battery, read_distro_name,
+    read_self_rss_mib,
 };
 use evoker_core::config::GreeterConfig;
 
@@ -210,7 +211,7 @@ impl WaylandState {
     }
 
     fn snapshot_greeter_info(&self) -> GreeterInfo {
-        let battery = self.battery.label().map(|s| format!("BAT {s}"));
+        let battery = self.battery.label().map(format_greeter_battery);
         let power_profile = self.power_profiles.bar_label().map(str::to_owned);
         GreeterInfo {
             username: current_username(),

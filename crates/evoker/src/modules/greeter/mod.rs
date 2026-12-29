@@ -33,22 +33,48 @@ pub struct GreeterInfo {
     pub rss_mib: Option<u32>,
 }
 
+/// Normalizes a battery label so it always carries a single `BAT ` prefix (never `BAT BAT`).
+#[must_use]
+pub fn format_greeter_battery(raw: &str) -> String {
+    let mut rest = raw.trim();
+    loop {
+        let trimmed = rest.trim_start();
+        if trimmed.len() >= 3
+            && trimmed[..3].eq_ignore_ascii_case("bat")
+            && trimmed
+                .as_bytes()
+                .get(3)
+                .is_none_or(|b| b.is_ascii_whitespace())
+        {
+            rest = trimmed[3..].trim_start();
+        } else {
+            break;
+        }
+    }
+    if rest.is_empty() {
+        String::new()
+    } else {
+        format!("BAT {rest}")
+    }
+}
+
 impl GreeterInfo {
     #[must_use]
     pub fn format_status_line(&self) -> String {
-        let mut parts: Vec<&str> = Vec::with_capacity(3);
+        let mut parts: Vec<String> = Vec::with_capacity(3);
         if !self.date_time.trim().is_empty() {
-            parts.push(self.date_time.trim());
+            parts.push(self.date_time.trim().to_owned());
         }
-        if let Some(ref bat) = self.battery
-            && !bat.trim().is_empty()
-        {
-            parts.push(bat.trim());
+        if let Some(ref bat) = self.battery {
+            let normalized = format_greeter_battery(bat);
+            if !normalized.is_empty() {
+                parts.push(normalized);
+            }
         }
         if let Some(ref prof) = self.power_profile
             && !prof.trim().is_empty()
         {
-            parts.push(prof.trim());
+            parts.push(prof.trim().to_owned());
         }
         parts.join(" · ")
     }

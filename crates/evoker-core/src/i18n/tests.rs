@@ -344,3 +344,135 @@ fn extras_bar_visualizer_i18n_and_greeter_default_enabled() {
     // Greeter is enabled by default (not an optional extra).
     assert!(crate::config::Config::default().greeter.enabled);
 }
+
+#[test]
+fn launcher_and_notifications_keys_have_no_spanish_in_english() {
+    let keys = [
+        TextKey::EmptyMatches,
+        TextKey::EmptyIpc,
+        TextKey::EmptyClip,
+        TextKey::LauncherFooterApps,
+        TextKey::LauncherFooterAscii,
+        TextKey::LauncherFooterClip,
+        TextKey::LauncherCalcPlaceholder,
+        TextKey::LauncherCalcCopyHint,
+        TextKey::LauncherShellPlaceholder,
+        TextKey::LauncherShellRunPrefix,
+        TextKey::LauncherWebPlaceholder,
+        TextKey::LauncherWebSearchPrefix,
+        TextKey::LauncherIpcRun,
+        TextKey::CalcErrInvalidExpr,
+        TextKey::CalcErrOutOfRange,
+        TextKey::CalcErrTooDeep,
+        TextKey::CalcErrDivZero,
+        TextKey::CalcErrModZero,
+        TextKey::CalcErrUndefPower,
+        TextKey::CalcErrMissingParen,
+        TextKey::CalcErrIncomplete,
+        TextKey::CalcErrInvalidChar,
+        TextKey::CalcErrInvalidNumber,
+        TextKey::CalcErrInvalidIdent,
+        TextKey::CalcErrNegativeSqrt,
+        TextKey::CalcErrUnknownFn,
+        TextKey::CalcErrUnknownConst,
+        TextKey::NotifHeaderNormal,
+        TextKey::NotifHeaderAction,
+        TextKey::NotifHeaderUrgent,
+        TextKey::NotifCopied,
+        TextKey::NotifWlCopyUnavailable,
+        TextKey::NotifHistoryTitle,
+        TextKey::NotifHistoryInMemory,
+        TextKey::NotifHistoryClearAll,
+        TextKey::NotifHistoryEmpty,
+        TextKey::NotifHistoryFooterHint,
+        TextKey::IpcDescSettings,
+        TextKey::IpcDescApps,
+        TextKey::IpcDescMonitors,
+        TextKey::IpcDescKeybinds,
+        TextKey::IpcDescGallery,
+        TextKey::IpcDescQuick,
+        TextKey::IpcDescPaletteToggle,
+        TextKey::IpcDescPaletteLight,
+        TextKey::IpcDescPaletteDark,
+        TextKey::IpcDescPaletteRefresh,
+        TextKey::IpcDescDndToggle,
+        TextKey::IpcDescCaffeineToggle,
+        TextKey::IpcDescWifiToggle,
+        TextKey::IpcDescBluetoothToggle,
+        TextKey::IpcDescBarToggle,
+        TextKey::IpcDescCapUi,
+        TextKey::IpcDescRecToggle,
+        TextKey::IpcDescCalendar,
+        TextKey::IpcDescAudio,
+        TextKey::IpcDescMetrics,
+        TextKey::IpcDescMedia,
+        TextKey::IpcDescLyrics,
+        TextKey::IpcDescPowerProfileToggle,
+        TextKey::IpcDescWeatherRefresh,
+        TextKey::IpcDescWidgetShowAll,
+        TextKey::IpcDescWidgetHideAll,
+        TextKey::IpcDescLock,
+        TextKey::IpcDescPower,
+        TextKey::IpcDescReload,
+        TextKey::IpcDescClipClear,
+        TextKey::IpcDescNotificationsClear,
+        TextKey::IpcDescQuit,
+    ];
+    let spanish_markers = [
+        "ABRIR",
+        "COPIAR",
+        "CERRAR",
+        "ACCIÓN",
+        "Escribe",
+        "expresión",
+        "coincidencias",
+        "Ejecutar",
+        "Buscar",
+        "comando",
+        "Comando",
+        "División",
+        "Módulo",
+        "Potencia",
+        "Falta",
+        "Expresión",
+        "Carácter",
+        "Número",
+        "Identificador",
+        "Raíz",
+        "Función",
+        "Constante",
+        "Copiado",
+        "portapapeles",
+        "disponible",
+        "Mostrar",
+        "Ocultar",
+        "Abrir",
+        "Limpiar",
+        "Salir",
+        "Bloquear",
+        "Recargar",
+        "Sin historial",
+    ];
+    for key in keys {
+        let en = tr_for(ResolvedLang::En, key);
+        assert!(!en.is_empty(), "TextKey::{key:?} must not be empty in En");
+        for marker in spanish_markers {
+            assert!(
+                !en.contains(marker),
+                "TextKey::{key:?} in En contains Spanish `{marker}`: `{en}`"
+            );
+        }
+    }
+    assert_eq!(
+        tr_for(ResolvedLang::En, TextKey::LauncherFooterApps),
+        "TAB ASCII  ENTER OPEN  = CALC  : CMD  ESC"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::En, TextKey::LauncherFooterClip),
+        "TAB APPS  ENTER COPY  ESC CLOSE"
+    );
+    assert_eq!(
+        tr_for(ResolvedLang::En, TextKey::NotifHeaderAction),
+        "NOTIF · ACTION"
+    );
+}

@@ -14,7 +14,9 @@ use crate::ipc_client::parse_ctl_subcommand;
 use crate::render::{TextEngine, new_opaque_pixmap};
 use crate::wayland::output::ScaleFactor;
 
-use super::{GreeterInfo, GreeterMaze, GreeterState, draw_greeter, parse_os_release};
+use super::{
+    GreeterInfo, GreeterMaze, GreeterState, draw_greeter, format_greeter_battery, parse_os_release,
+};
 
 #[test]
 fn parse_os_release_prefers_pretty_name_and_handles_quotes_and_fallbacks() {
@@ -211,4 +213,34 @@ fn ipc_greeter_subcommands_parse_and_round_trip() {
             action: SettingsAction::Status
         }
     );
+}
+
+#[test]
+fn status_line_never_duplicates_bat_prefix() {
+    use crate::sources::battery::BatteryReading;
+
+    let reading_label = BatteryReading::new(25, false).format_label();
+    assert_eq!(format_greeter_battery(&reading_label), "BAT 25%");
+    assert_eq!(format_greeter_battery("25%"), "BAT 25%");
+    assert_eq!(format_greeter_battery("BAT 25%"), "BAT 25%");
+    assert_eq!(format_greeter_battery("BAT BAT 25%"), "BAT 25%");
+    assert_eq!(format_greeter_battery("BAT 84%+"), "BAT 84%+");
+
+    for raw in [reading_label.as_str(), "25%", "BAT 25%", "BAT BAT 25%"] {
+        let info = GreeterInfo {
+            username: "jeffer".to_owned(),
+            distro: "CachyOS".to_owned(),
+            date_time: "dom 28 dic · 23:55".to_owned(),
+            battery: Some(raw.to_owned()),
+            power_profile: Some("BAL".to_owned()),
+            version: env!("CARGO_PKG_VERSION"),
+            rss_mib: Some(22),
+        };
+        let line = info.format_status_line();
+        assert!(line.contains("BAT 25%"), "unexpected status line: `{line}`");
+        assert!(
+            !line.contains("BAT BAT"),
+            "status line must never duplicate BAT prefix: `{line}`"
+        );
+    }
 }

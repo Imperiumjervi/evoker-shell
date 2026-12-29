@@ -632,6 +632,7 @@ mod tests {
                     &palette,
                     scale,
                     &tui,
+                    evoker_core::i18n::ResolvedLang::En,
                 );
                 assert!(notif_pm.pixels().iter().all(|p| p.alpha() == 0xFF));
             }
