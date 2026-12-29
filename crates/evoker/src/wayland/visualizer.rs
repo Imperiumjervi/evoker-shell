@@ -85,6 +85,10 @@ impl WaylandState {
         };
         if !should_run_visualizer(inputs) {
             self.stop_visualizer();
+            if !self.config.media.visualizer_enabled {
+                self.cava_backoff_until = None;
+                self.cava_fail_streak = 0;
+            }
             return;
         }
         let key = (
@@ -94,15 +98,28 @@ impl WaylandState {
         if self.cava_handle.is_some() && self.cava_key == Some(key) {
             return;
         }
+        if self.cava_key.is_some() && self.cava_key != Some(key) {
+            self.cava_backoff_until = None;
+            self.cava_fail_streak = 0;
+        }
+        if self
+            .cava_backoff_until
+            .is_some_and(|until| Instant::now() < until)
+        {
+            return;
+        }
         self.stop_visualizer();
         let Some(loop_handle) = self.loop_handle.clone() else {
             return;
         };
         let Some((rx, cava)) = CavaHandle::spawn(key.0, key.1) else {
+            self.record_cava_failure();
             return;
         };
         match loop_handle.insert_source(rx, |event, (), state| match event {
             ChannelEvent::Msg(levels) => {
+                state.cava_fail_streak = 0;
+                state.cava_backoff_until = None;
                 state.cava_levels = levels;
                 if state.config.media.visualizer_in_bar
                     && let Some(kind) = state.bar_visualizer_target()
@@ -118,6 +135,7 @@ impl WaylandState {
             }
             ChannelEvent::Closed => {
                 state.stop_visualizer();
+                state.record_cava_failure();
             }
         }) {
             Ok(token) => {
@@ -128,7 +146,14 @@ impl WaylandState {
             Err(_) => {
                 let mut cava = cava;
                 cava.shutdown();
+                self.record_cava_failure();
             }
         }
+    }
+
+    fn record_cava_failure(&mut self) {
+        self.cava_fail_streak = self.cava_fail_streak.saturating_add(1).min(5);
+        let secs = (1_u64 << u32::from(self.cava_fail_streak)).min(30);
+        self.cava_backoff_until = Some(Instant::now() + Duration::from_secs(secs));
     }
 }

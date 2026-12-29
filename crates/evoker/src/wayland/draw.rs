@@ -94,6 +94,7 @@ impl WaylandState {
                 .is_some_and(|p| p.status == PlaybackStatus::Playing))
         .then(|| self.bar_visualizer_target())
         .flatten();
+        let shows_top_bar = self.layout_shows_bar(BarKind::Top);
         for (&(id, kind), entry) in &mut self.surfaces {
             let Some((logical_w, logical_h)) = entry.redraw.take() else {
                 continue;
@@ -411,8 +412,7 @@ impl WaylandState {
                                     && self.config.bars.show_cam_indicator)
                                     .then(|| self.privacy.cam_chip_label())
                                     .flatten(),
-                                gaming_active: self.gaming.is_active()
-                                    && !self.config.bars.layout.shows_top(),
+                                gaming_active: self.gaming.is_active() && !shows_top_bar,
                                 visualizer: (bar_viz_target == Some(BarKind::Bottom))
                                     .then_some(self.cava_levels.as_slice()),
                                 custom_left: &custom_left,
