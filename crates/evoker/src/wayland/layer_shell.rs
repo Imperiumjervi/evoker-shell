@@ -85,10 +85,16 @@ impl LayerShellHandler for WaylandState {
         }
         if let Some((id, kind)) = self.find_bar_output_by_surface(wl_surface) {
             let output_size = self.tracker.get(id).and_then(|o| o.logical_size);
-            let geom = super::sources::compute_bar_geometry(
+            let mode = if self.bar_sensor_strips.contains(&(id, kind)) {
+                crate::modules::bar_tui::BarSurfaceMode::SensorStrip
+            } else {
+                crate::modules::bar_tui::BarSurfaceMode::Visible
+            };
+            let geom = super::bar_geometry::compute_bar_geometry_for_mode(
                 &self.config.bars,
                 kind,
                 output_size.map(|(lw, _)| lw),
+                mode,
             );
             let (mut w, mut h) = configure.new_size;
             if self.config.bars.layout.is_vertical() {
@@ -96,7 +102,8 @@ impl LayerShellHandler for WaylandState {
                     w = geom.size.0;
                 }
                 if h == 0 {
-                    let my2 = u32::from(self.config.bars.margin_y).saturating_mul(2);
+                    let my2 =
+                        u32::try_from(geom.margin.0.saturating_add(geom.margin.2)).unwrap_or(0);
                     h = output_size.map_or(0, |(_, lh)| lh.saturating_sub(my2));
                 }
             } else {
@@ -104,15 +111,8 @@ impl LayerShellHandler for WaylandState {
                     w = if geom.size.0 > 0 {
                         geom.size.0
                     } else {
-                        let mx2 = if matches!(
-                            self.config.bars.layout,
-                            evoker_core::config::BarLayout::Floating
-                                | evoker_core::config::BarLayout::Custom
-                        ) {
-                            u32::from(self.config.bars.margin_x).saturating_mul(2)
-                        } else {
-                            0
-                        };
+                        let mx2 =
+                            u32::try_from(geom.margin.1.saturating_add(geom.margin.3)).unwrap_or(0);
                         output_size.map_or(0, |(lw, _)| lw.saturating_sub(mx2))
                     };
                 }

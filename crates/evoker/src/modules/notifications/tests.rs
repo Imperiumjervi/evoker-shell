@@ -250,3 +250,27 @@ fn close_button_sits_below_secondary_title_band_without_overlap() {
         );
     }
 }
+
+#[test]
+fn notif_history_scroll_keeps_selected_inside_visible_window() {
+    use super::history::NotifHistoryPopupState;
+
+    let mut state = NotifHistoryPopupState::default();
+    assert_eq!(state.selected, 0);
+    assert_eq!(state.scroll, 0);
+
+    // Scroll down past the initial visible page (7 rows) in a 15-item history.
+    assert!(state.scroll_by(5, 15));
+    assert_eq!(state.scroll, 5);
+    assert!(
+        state.selected >= state.scroll && state.selected < state.scroll + 7,
+        "selected ({}) must stay inside visible window [{}..{})",
+        state.selected,
+        state.scroll,
+        state.scroll + 7
+    );
+
+    // Subsequent clamp (e.g. on dismiss or new notification) must not snap scroll back to 0.
+    state.clamp(15);
+    assert_eq!(state.scroll, 5);
+}
