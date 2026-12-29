@@ -14,7 +14,11 @@ pub const POLKIT_MODAL_WIDTH: u32 = 460;
 /// Logical height of the centered Polkit TUI modal.
 pub const POLKIT_MODAL_HEIGHT: u32 = 248;
 
-const MAX_PASSWORD_CHARS: usize = 256;
+/// Fixed password buffer capacity in bytes; input that would force a reallocation is rejected
+/// so no stale copy of the secret is ever left behind on the heap.
+const MAX_PASSWORD_BYTES: usize = 512;
+
+use std::fmt;
 
 /// Interactive focus targets inside the Polkit authentication modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +65,6 @@ pub struct PolkitRequest {
 }
 
 /// Pure state machine for the Polkit TUI authentication dialog.
-#[derive(Debug)]
 pub struct PolkitDialogState {
     pub request: PolkitRequest,
     password: String,
@@ -71,12 +74,25 @@ pub struct PolkitDialogState {
     pub error: Option<String>,
 }
 
+impl fmt::Debug for PolkitDialogState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PolkitDialogState")
+            .field("request", &self.request)
+            .field("password", &"[REDACTED]")
+            .field("focus", &self.focus)
+            .field("hovered", &self.hovered)
+            .field("authenticating", &self.authenticating)
+            .field("error", &self.error)
+            .finish()
+    }
+}
+
 impl PolkitDialogState {
     #[must_use]
     pub fn new(request: PolkitRequest) -> Self {
         Self {
             request,
-            password: String::new(),
+            password: String::with_capacity(MAX_PASSWORD_BYTES),
             focus: PolkitFocus::Password,
             hovered: None,
             authenticating: false,
@@ -89,7 +105,7 @@ impl PolkitDialogState {
         if self.authenticating || ch.is_control() {
             return false;
         }
-        if self.password.chars().count() >= MAX_PASSWORD_CHARS {
+        if self.password.len() + ch.len_utf8() > self.password.capacity() {
             return false;
         }
         self.focus = PolkitFocus::Password;
@@ -139,7 +155,6 @@ impl PolkitDialogState {
             }
         }
         self.password.clear();
-        self.password.shrink_to_fit();
     }
 
     /// Moves keyboard focus forward/backward (`Tab` / `Shift+Tab` / arrows).
@@ -317,6 +332,36 @@ mod tests {
         assert_eq!(st.activate(), PolkitAction::Cancel);
         assert_eq!(st.password_len(), 0);
         assert!(st.password_bytes().is_empty());
+    }
+
+    #[test]
+    fn debug_output_never_contains_password() {
+        let mut st = PolkitDialogState::new(sample_request());
+        for ch in "hunter2-secret".chars() {
+            assert!(st.push_char(ch));
+        }
+        let dbg = format!("{st:?}");
+        assert!(!dbg.contains("hunter2"));
+        assert!(dbg.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn password_buffer_never_reallocates_up_to_limit() {
+        let mut st = PolkitDialogState::new(sample_request());
+        let ptr = st.password.as_ptr();
+        let cap = st.password.capacity();
+        assert!(cap >= MAX_PASSWORD_BYTES);
+        let mut pushed = 0;
+        while st.push_char('é') {
+            pushed += 1;
+            assert_eq!(st.password.as_ptr(), ptr);
+            assert_eq!(st.password.capacity(), cap);
+        }
+        assert!(pushed * 2 <= cap && pushed * 2 + 2 > cap);
+        assert!(!st.push_char('a') || st.password.len() <= cap);
+        st.clear_password();
+        assert_eq!(st.password.as_ptr(), ptr);
+        assert_eq!(st.password.capacity(), cap);
     }
 
     #[test]
