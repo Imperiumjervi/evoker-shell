@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/evoker-core",
     "crates/evoker",
+    "crates/evoker-walls",
 ]
 
 [workspace.package]
