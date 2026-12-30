@@ -251,6 +251,8 @@ impl WaylandState {
             cava_handle: None,
             cava_token: None,
             cava_key: None,
+            cava_backoff_until: None,
+            cava_fail_streak: 0,
             cava_levels: Vec::new(),
             polkit_child: None,
             gaming: GamingState::default(),

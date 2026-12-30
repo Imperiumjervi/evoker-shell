@@ -108,6 +108,12 @@ pub(crate) struct PopupAnchorMap {
 }
 
 impl PopupAnchorMap {
+    /// Clears all cached anchors (e.g. when bar geometry or layout changes).
+    pub(crate) fn clear(&mut self) {
+        self.anchors.clear();
+        self.last_click = None;
+    }
+
     /// Clears all cached anchors for a disconnected output.
     pub(crate) fn remove_output(&mut self, output_id: u64) {
         self.anchors.retain(|&(id, _), _| id != output_id);
@@ -139,6 +145,8 @@ impl PopupAnchorMap {
     ) {
         let (edge, bar_x, bar_y, bar_inset) =
             bar_origin_and_edge(bars, BarKind::Top, bar_logical_size, output_size);
+        self.anchors
+            .retain(|&(id, _), anchor| id != output_id || anchor.edge != edge);
         let mut seen_tray = false;
         for region in &layout.regions {
             let Some(trigger) = top_target_to_trigger(region.target) else {
@@ -176,6 +184,8 @@ impl PopupAnchorMap {
     ) {
         let (edge, bar_x, bar_y, bar_inset) =
             bar_origin_and_edge(bars, BarKind::Bottom, bar_logical_size, output_size);
+        self.anchors
+            .retain(|&(id, _), anchor| id != output_id || anchor.edge != edge);
         let mut seen_tray = false;
         for region in &layout.regions {
             let Some(trigger) = bottom_target_to_trigger(region.target) else {

@@ -5,6 +5,8 @@ use super::catalog_data_a::TEXT_TABLE_A;
 use super::catalog_data_b::TEXT_TABLE_B;
 use super::catalog_data_c::TEXT_TABLE_C;
 use super::catalog_data_d::TEXT_TABLE_D;
+use super::catalog_data_e::TEXT_TABLE_E;
+use super::catalog_data_f::TEXT_TABLE_F;
 
 /// Typed UI translation keys. Every key has an explicit entry for all 12 languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,11 +178,72 @@ pub enum TextKey {
     PolkitAuthFailed = 163,
     PolkitFooterHint = 164,
     TabExtras = 165,
+    LauncherFooterApps = 166,
+    LauncherFooterAscii = 167,
+    LauncherFooterClip = 168,
+    LauncherCalcPlaceholder = 169,
+    LauncherCalcCopyHint = 170,
+    LauncherShellPlaceholder = 171,
+    LauncherShellRunPrefix = 172,
+    LauncherWebPlaceholder = 173,
+    LauncherWebSearchPrefix = 174,
+    LauncherIpcRun = 175,
+    CalcErrInvalidExpr = 176,
+    CalcErrOutOfRange = 177,
+    CalcErrTooDeep = 178,
+    CalcErrDivZero = 179,
+    CalcErrModZero = 180,
+    CalcErrUndefPower = 181,
+    CalcErrMissingParen = 182,
+    CalcErrIncomplete = 183,
+    CalcErrInvalidChar = 184,
+    CalcErrInvalidNumber = 185,
+    CalcErrInvalidIdent = 186,
+    CalcErrNegativeSqrt = 187,
+    CalcErrUnknownFn = 188,
+    CalcErrUnknownConst = 189,
+    NotifHeaderNormal = 190,
+    NotifHeaderAction = 191,
+    NotifHeaderUrgent = 192,
+    NotifCopied = 193,
+    NotifWlCopyUnavailable = 194,
+    IpcDescSettings = 195,
+    IpcDescApps = 196,
+    IpcDescMonitors = 197,
+    IpcDescKeybinds = 198,
+    IpcDescGallery = 199,
+    IpcDescQuick = 200,
+    IpcDescPaletteToggle = 201,
+    IpcDescPaletteLight = 202,
+    IpcDescPaletteDark = 203,
+    IpcDescPaletteRefresh = 204,
+    IpcDescDndToggle = 205,
+    IpcDescCaffeineToggle = 206,
+    IpcDescWifiToggle = 207,
+    IpcDescBluetoothToggle = 208,
+    IpcDescBarToggle = 209,
+    IpcDescCapUi = 210,
+    IpcDescRecToggle = 211,
+    IpcDescCalendar = 212,
+    IpcDescAudio = 213,
+    IpcDescMetrics = 214,
+    IpcDescMedia = 215,
+    IpcDescLyrics = 216,
+    IpcDescPowerProfileToggle = 217,
+    IpcDescWeatherRefresh = 218,
+    IpcDescWidgetShowAll = 219,
+    IpcDescWidgetHideAll = 220,
+    IpcDescLock = 221,
+    IpcDescPower = 222,
+    IpcDescReload = 223,
+    IpcDescClipClear = 224,
+    IpcDescNotificationsClear = 225,
+    IpcDescQuit = 226,
 }
 
 impl TextKey {
     /// Total number of `TextKey` variants.
-    pub const COUNT: usize = 166;
+    pub const COUNT: usize = 227;
 
     /// All `TextKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -350,11 +413,77 @@ impl TextKey {
         Self::PolkitAuthFailed,
         Self::PolkitFooterHint,
         Self::TabExtras,
+        Self::LauncherFooterApps,
+        Self::LauncherFooterAscii,
+        Self::LauncherFooterClip,
+        Self::LauncherCalcPlaceholder,
+        Self::LauncherCalcCopyHint,
+        Self::LauncherShellPlaceholder,
+        Self::LauncherShellRunPrefix,
+        Self::LauncherWebPlaceholder,
+        Self::LauncherWebSearchPrefix,
+        Self::LauncherIpcRun,
+        Self::CalcErrInvalidExpr,
+        Self::CalcErrOutOfRange,
+        Self::CalcErrTooDeep,
+        Self::CalcErrDivZero,
+        Self::CalcErrModZero,
+        Self::CalcErrUndefPower,
+        Self::CalcErrMissingParen,
+        Self::CalcErrIncomplete,
+        Self::CalcErrInvalidChar,
+        Self::CalcErrInvalidNumber,
+        Self::CalcErrInvalidIdent,
+        Self::CalcErrNegativeSqrt,
+        Self::CalcErrUnknownFn,
+        Self::CalcErrUnknownConst,
+        Self::NotifHeaderNormal,
+        Self::NotifHeaderAction,
+        Self::NotifHeaderUrgent,
+        Self::NotifCopied,
+        Self::NotifWlCopyUnavailable,
+        Self::IpcDescSettings,
+        Self::IpcDescApps,
+        Self::IpcDescMonitors,
+        Self::IpcDescKeybinds,
+        Self::IpcDescGallery,
+        Self::IpcDescQuick,
+        Self::IpcDescPaletteToggle,
+        Self::IpcDescPaletteLight,
+        Self::IpcDescPaletteDark,
+        Self::IpcDescPaletteRefresh,
+        Self::IpcDescDndToggle,
+        Self::IpcDescCaffeineToggle,
+        Self::IpcDescWifiToggle,
+        Self::IpcDescBluetoothToggle,
+        Self::IpcDescBarToggle,
+        Self::IpcDescCapUi,
+        Self::IpcDescRecToggle,
+        Self::IpcDescCalendar,
+        Self::IpcDescAudio,
+        Self::IpcDescMetrics,
+        Self::IpcDescMedia,
+        Self::IpcDescLyrics,
+        Self::IpcDescPowerProfileToggle,
+        Self::IpcDescWeatherRefresh,
+        Self::IpcDescWidgetShowAll,
+        Self::IpcDescWidgetHideAll,
+        Self::IpcDescLock,
+        Self::IpcDescPower,
+        Self::IpcDescReload,
+        Self::IpcDescClipClear,
+        Self::IpcDescNotificationsClear,
+        Self::IpcDescQuit,
     ];
 }
 
 const _: () = assert!(
-    TEXT_TABLE_A.len() + TEXT_TABLE_B.len() + TEXT_TABLE_C.len() + TEXT_TABLE_D.len()
+    TEXT_TABLE_A.len()
+        + TEXT_TABLE_B.len()
+        + TEXT_TABLE_C.len()
+        + TEXT_TABLE_D.len()
+        + TEXT_TABLE_E.len()
+        + TEXT_TABLE_F.len()
         == TextKey::COUNT
 );
 
@@ -366,13 +495,19 @@ pub const fn tr_for(lang: ResolvedLang, key: TextKey) -> &'static str {
     let a = TEXT_TABLE_A.len();
     let b = TEXT_TABLE_B.len();
     let c = TEXT_TABLE_C.len();
+    let d = TEXT_TABLE_D.len();
+    let e = TEXT_TABLE_E.len();
     if idx < a {
         TEXT_TABLE_A[idx][lang_idx]
     } else if idx < a + b {
         TEXT_TABLE_B[idx - a][lang_idx]
     } else if idx < a + b + c {
         TEXT_TABLE_C[idx - a - b][lang_idx]
-    } else {
+    } else if idx < a + b + c + d {
         TEXT_TABLE_D[idx - a - b - c][lang_idx]
+    } else if idx < a + b + c + d + e {
+        TEXT_TABLE_E[idx - a - b - c - d][lang_idx]
+    } else {
+        TEXT_TABLE_F[idx - a - b - c - d - e][lang_idx]
     }
 }

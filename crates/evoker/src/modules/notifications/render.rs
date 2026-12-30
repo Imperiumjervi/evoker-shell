@@ -16,6 +16,7 @@ pub fn draw_notifications(
     palette: &Palette,
     scale: ScaleFactor,
     tui: &TuiConfig,
+    lang: ResolvedLang,
 ) -> NotificationLayout {
     let mut layout = NotificationLayout::default();
     let w = pixmap.width();
@@ -49,6 +50,7 @@ pub fn draw_notifications(
             palette,
             scale,
             tui,
+            lang,
             cursor_y,
             w,
             draw_h,
@@ -70,6 +72,7 @@ pub(super) fn draw_toast_card(
     palette: &Palette,
     scale: ScaleFactor,
     tui: &TuiConfig,
+    lang: ResolvedLang,
     card_y: i32,
     card_w: u32,
     card_h: u32,
@@ -105,7 +108,7 @@ pub(super) fn draw_toast_card(
         pixmap,
         text_engine,
         TuiRect::new(0, card_y, card_w, card_h),
-        style_kind.header_label(),
+        style_kind.header_label(lang),
         secondary_app_owned.as_deref(),
         tui,
         border_px,

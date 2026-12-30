@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use evoker_core::i18n::ResolvedLang;
 use evoker_core::palette::Palette;
 
 use super::{
@@ -151,15 +152,27 @@ fn styles_distinguish_normal_action_and_urgent_variants() {
     assert_eq!(urgent.border, urgent.accent);
 
     assert_eq!(
-        NotificationStyleKind::Normal.header_label(),
+        NotificationStyleKind::Normal.header_label(ResolvedLang::Es),
         "NOTIF · NORMAL"
     );
     assert_eq!(
-        NotificationStyleKind::Action.header_label(),
+        NotificationStyleKind::Action.header_label(ResolvedLang::Es),
         "NOTIF · ACCIÓN"
     );
     assert_eq!(
-        NotificationStyleKind::Urgent.header_label(),
+        NotificationStyleKind::Urgent.header_label(ResolvedLang::Es),
+        "NOTIF · URGENTE"
+    );
+    assert_eq!(
+        NotificationStyleKind::Normal.header_label(ResolvedLang::En),
+        "NOTIF · NORMAL"
+    );
+    assert_eq!(
+        NotificationStyleKind::Action.header_label(ResolvedLang::En),
+        "NOTIF · ACTION"
+    );
+    assert_eq!(
+        NotificationStyleKind::Urgent.header_label(ResolvedLang::En),
         "NOTIF · URGENT"
     );
 }
@@ -221,7 +234,15 @@ fn close_button_sits_below_secondary_title_band_without_overlap() {
     let (w, h) = stack.logical_size();
     let mut pixmap = Pixmap::new(w, h).expect("alloc notif pixmap");
 
-    let layout = draw_notifications(&mut pixmap, &mut engine, &stack, &palette, scale, &tui);
+    let layout = draw_notifications(
+        &mut pixmap,
+        &mut engine,
+        &stack,
+        &palette,
+        scale,
+        &tui,
+        ResolvedLang::En,
+    );
     let title_band_h = i32::try_from(engine.shape_line("Ag").height_px.max(12) + 2).unwrap_or(16);
 
     let (close_rect, close_id) = layout
@@ -249,4 +270,28 @@ fn close_button_sits_below_secondary_title_band_without_overlap() {
             "action button bottom must fit within card height {h}"
         );
     }
+}
+
+#[test]
+fn notif_history_scroll_keeps_selected_inside_visible_window() {
+    use super::history::NotifHistoryPopupState;
+
+    let mut state = NotifHistoryPopupState::default();
+    assert_eq!(state.selected, 0);
+    assert_eq!(state.scroll, 0);
+
+    // Scroll down past the initial visible page (7 rows) in a 15-item history.
+    assert!(state.scroll_by(5, 15));
+    assert_eq!(state.scroll, 5);
+    assert!(
+        state.selected >= state.scroll && state.selected < state.scroll + 7,
+        "selected ({}) must stay inside visible window [{}..{})",
+        state.selected,
+        state.scroll,
+        state.scroll + 7
+    );
+
+    // Subsequent clamp (e.g. on dismiss or new notification) must not snap scroll back to 0.
+    state.clamp(15);
+    assert_eq!(state.scroll, 5);
 }

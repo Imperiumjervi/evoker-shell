@@ -7,6 +7,7 @@
 
 mod sddm;
 pub mod templates;
+mod walls;
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::cli::find_executable;
 use crate::modules::themed_apps::{ThemedAppKind, ThemedAppsPaths, set_app_enabled};
 use sddm::{install_sddm_extra, remove_sddm_extra};
+use walls::{install_walls_extra, probe_walls_extra, remove_walls_extra};
 
 /// Optional Evoker extra component identifier (Greeter is built-in and excluded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -30,16 +32,18 @@ pub enum ExtraId {
     Fastfetch,
     Neovim,
     DesktopApps,
+    Walls,
 }
 
 impl ExtraId {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Rmpc,
         Self::Sddm,
         Self::Spicetify,
         Self::Fastfetch,
         Self::Neovim,
         Self::DesktopApps,
+        Self::Walls,
     ];
 
     #[must_use]
@@ -51,6 +55,7 @@ impl ExtraId {
             Self::Fastfetch => "fastfetch",
             Self::Neovim => "neovim",
             Self::DesktopApps => "desktop-apps",
+            Self::Walls => "walls",
         }
     }
 
@@ -63,6 +68,7 @@ impl ExtraId {
             Self::Fastfetch => "fastfetch",
             Self::Neovim => "lazy.nvim",
             Self::DesktopApps => "Apps TUI Bundle",
+            Self::Walls => "evoker-walls",
         }
     }
 
@@ -75,6 +81,7 @@ impl ExtraId {
             Self::Fastfetch => tr_settings(SettingsKey::ExtrasDescFastfetch),
             Self::Neovim => tr_settings(SettingsKey::ExtrasDescNeovim),
             Self::DesktopApps => tr_settings(SettingsKey::ExtrasDescDesktopApps),
+            Self::Walls => tr_settings(SettingsKey::ExtrasDescWalls),
         }
     }
 
@@ -86,7 +93,7 @@ impl ExtraId {
             Self::Spicetify => Some("spicetify"),
             Self::Fastfetch => Some("fastfetch"),
             Self::Neovim => Some("nvim"),
-            Self::DesktopApps => None,
+            Self::DesktopApps | Self::Walls => None,
         }
     }
 }
@@ -280,8 +287,9 @@ fn restore_backups(paths: &ExtrasPaths, manifest: &ExtraManifest) {
         if let Some(parent) = rec.original.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if fs::rename(&rec.backup, &rec.original).is_err() {
-            let _ = fs::copy(&rec.backup, &rec.original);
+        if fs::rename(&rec.backup, &rec.original).is_err()
+            && fs::copy(&rec.backup, &rec.original).is_ok()
+        {
             let _ = fs::remove_file(&rec.backup);
         }
     }
@@ -317,6 +325,13 @@ pub fn probe_all_extras(paths: &ExtrasPaths) -> Vec<ExtraSnapshotItem> {
 
 #[must_use]
 pub fn probe_extra(paths: &ExtrasPaths, id: ExtraId) -> ExtraSnapshotItem {
+    if id == ExtraId::Walls {
+        return ExtraSnapshotItem {
+            id,
+            status: probe_walls_extra(paths),
+            rmpc_on_song_change: false,
+        };
+    }
     let manifest = load_manifest(paths, id);
     let installed = match id {
         ExtraId::Sddm => manifest.is_some() || paths.sddm_theme_dir.join("Main.qml").is_file(),
@@ -426,7 +441,7 @@ pub fn install_extra(
                 ThemedAppKind::Yazi,
                 ThemedAppKind::Gtk,
             ] {
-                let _ = set_app_enabled(&themed, kind, true, palette);
+                set_app_enabled(&themed, kind, true, palette)?;
             }
             manifest.managed_files = vec![
                 themed.marker_file("btop"),
@@ -438,6 +453,7 @@ pub fn install_extra(
             Ok(format!("{} OK", id.display_name()))
         }
         ExtraId::Sddm => install_sddm_extra(paths, palette, &mut manifest),
+        ExtraId::Walls => install_walls_extra(paths, &mut manifest),
     }
 }
 /// Enables or disables the optional `on_song_change` hook inside the `rmpc` extra.
@@ -446,13 +462,13 @@ pub fn set_rmpc_on_song_change(
     palette: &Palette,
     enabled: bool,
 ) -> Result<String, String> {
-    let mut manifest = load_manifest(paths, ExtraId::Rmpc).unwrap_or_else(|| ExtraManifest {
-        id: ExtraId::Rmpc.slug().to_owned(),
-        installed_at: now_unix_secs(),
-        ..ExtraManifest::default()
-    });
+    let Some(mut manifest) = load_manifest(paths, ExtraId::Rmpc) else {
+        return Err("install rmpc extra first before toggling on_song_change".to_owned());
+    };
     let hook = paths.rmpc_hook_path();
     if enabled {
+        let lyrics_dir = paths.data_home.join("rmpc").join("lyrics");
+        let _ = fs::create_dir_all(&lyrics_dir);
         write_executable(&hook, templates::RMPC_ON_SONG_CHANGE_SH.as_bytes())
             .map_err(|e| format!("on_song_change: {e}"))?;
         if !manifest.managed_files.contains(&hook) {
@@ -466,10 +482,8 @@ pub fn set_rmpc_on_song_change(
     }
     manifest.rmpc_on_song_change = enabled;
     let themed = paths.themed_paths();
-    if load_manifest(paths, ExtraId::Rmpc).is_some() {
-        backup_target_once(paths, ExtraId::Rmpc, &mut manifest, &themed.rmpc_conf())?;
-        crate::modules::themed_apps::rmpc::sync_rmpc_files(&themed, palette)?;
-    }
+    backup_target_once(paths, ExtraId::Rmpc, &mut manifest, &themed.rmpc_conf())?;
+    crate::modules::themed_apps::rmpc::sync_rmpc_files(&themed, palette)?;
     save_manifest(paths, ExtraId::Rmpc, &manifest)?;
     Ok(if enabled {
         "rmpc on_song_change: ON".to_owned()
@@ -482,6 +496,9 @@ pub fn set_rmpc_on_song_change(
 pub fn remove_extra(paths: &ExtrasPaths, id: ExtraId) -> Result<String, String> {
     if id == ExtraId::Sddm {
         return remove_sddm_extra(paths);
+    }
+    if id == ExtraId::Walls {
+        return remove_walls_extra(paths);
     }
     let manifest = load_manifest(paths, id);
     let (themed, palette) = (paths.themed_paths(), Palette::default_fixed());
@@ -512,7 +529,7 @@ pub fn remove_extra(paths: &ExtrasPaths, id: ExtraId) -> Result<String, String> 
                 let _ = set_app_enabled(&themed, kind, false, &palette);
             }
         }
-        ExtraId::Sddm => unreachable!(),
+        ExtraId::Sddm | ExtraId::Walls => unreachable!(),
     }
     if let Some(ref m) = manifest {
         for file in &m.managed_files {

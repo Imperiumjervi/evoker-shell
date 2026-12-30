@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use evoker_core::i18n::ResolvedLang;
 use evoker_core::ipc::LauncherTab;
 use evoker_core::palette::{Palette, Rgb};
 
@@ -153,6 +154,7 @@ fn opaque_render_460x352_stays_fully_opaque_across_tabs_and_empty_state() {
         &palette,
         ScaleFactor::default(),
         &tui,
+        ResolvedLang::En,
     );
     assert_eq!(pixmap.width(), 460);
     assert_eq!(pixmap.height(), 352);
@@ -195,6 +197,7 @@ fn opaque_render_460x352_stays_fully_opaque_across_tabs_and_empty_state() {
         &palette,
         ScaleFactor::default(),
         &tui,
+        ResolvedLang::En,
     );
     assert!(pixmap.pixels().iter().all(|px| px.alpha() == 0xFF));
 
@@ -206,6 +209,7 @@ fn opaque_render_460x352_stays_fully_opaque_across_tabs_and_empty_state() {
         &palette,
         ScaleFactor::default(),
         &tui,
+        ResolvedLang::En,
     );
     assert!(pixmap.pixels().iter().all(|px| px.alpha() == 0xFF));
 }
@@ -237,6 +241,7 @@ fn hit_test_resolves_tabs_items_ascii_grid_and_hover_preview() {
         &palette,
         ScaleFactor::default(),
         &evoker_core::config::TuiConfig::default(),
+        ResolvedLang::En,
     );
 
     let apps_tab = apps_layout
@@ -291,6 +296,7 @@ fn hit_test_resolves_tabs_items_ascii_grid_and_hover_preview() {
         &palette,
         ScaleFactor::default(),
         &evoker_core::config::TuiConfig::default(),
+        ResolvedLang::En,
     );
     let cell0 = ascii_layout
         .regions
@@ -334,6 +340,7 @@ fn hit_test_resolves_tabs_items_ascii_grid_and_hover_preview() {
         &palette,
         ScaleFactor::default(),
         &evoker_core::config::TuiConfig::default(),
+        ResolvedLang::En,
     );
     assert!(pm_ascii_hover.pixels().iter().all(|px| px.alpha() == 0xFF));
     assert_ne!(pm_ascii.data(), pm_ascii_hover.data());
@@ -512,6 +519,7 @@ fn ipc_prefix_catalog_filtering_custom_commands_and_opaque_render() -> Result<()
             &palette,
             ScaleFactor::default(),
             &evoker_core::config::TuiConfig::default(),
+            ResolvedLang::En,
         );
         assert!(pixmap.pixels().iter().all(|px| px.alpha() == 255));
         assert!(

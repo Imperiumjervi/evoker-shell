@@ -97,8 +97,17 @@ impl WaylandState {
         }
         if force_rebuild_bars {
             self.bar_visibility = BarVisibility::new(self.config.bars.always_visible);
+            self.refresh_pinned_apps_cache();
             self.apply_bar_geometry();
             self.sync_metrics_timer();
+            if prev_bars.show_privacy_indicators != self.config.bars.show_privacy_indicators
+                || prev_bars.show_cam_indicator != self.config.bars.show_cam_indicator
+            {
+                self.start_privacy();
+            }
+            if prev_bars.custom_modules != self.config.bars.custom_modules {
+                self.start_custom_modules();
+            }
         } else {
             self.apply_bars_update(&prev_bars);
             self.sync_metrics_timer();
@@ -119,91 +128,198 @@ impl WaylandState {
             }
             surface.redraw.mark_dirty();
         }
+        fn update_placement(
+            surface: &mut OutputSurface,
+            placement: super::popup_anchor::PopupPlacement,
+        ) {
+            if let Some(ref layer) = surface.layer {
+                layer.set_anchor(placement.anchor);
+                layer.set_margin(
+                    placement.margin.0,
+                    placement.margin.1,
+                    placement.margin.2,
+                    placement.margin.3,
+                );
+                layer.commit();
+            }
+            surface.redraw.mark_dirty();
+        }
+        let right_inset = self.effective_right_bar_inset();
+        let left_inset = self.effective_left_bar_inset();
         let launcher_margin = self.effective_bottom_bar_inset().saturating_add(8);
         if let Some(ref mut launcher) = self.launcher {
             update_margin(&mut launcher.surface, 0, 0, launcher_margin, 0);
         }
-        let popup_margin = self.power_popup_top_margin();
-        if let Some(ref mut popup) = self.power_popup {
-            update_margin(
-                &mut popup.surface,
-                popup_margin,
-                POWER_POPUP_RIGHT_MARGIN,
-                0,
-                0,
+        if let Some(output_id) = self.power_popup.as_ref().map(|p| p.output_id) {
+            let placement = self.resolve_popup_placement(
+                output_id,
+                PopupTrigger::PowerProfile,
+                (POWER_POPUP_WIDTH, POWER_POPUP_HEIGHT),
+                POWER_POPUP_TOP_GAP,
+                PopupFallback::TopRight {
+                    top_margin: self.power_popup_top_margin(),
+                    right_margin: POWER_POPUP_RIGHT_MARGIN.saturating_add(right_inset),
+                },
             );
+            if let Some(ref mut popup) = self.power_popup {
+                update_placement(&mut popup.surface, placement);
+            }
         }
-        let quick_margin = self.quick_panel_top_margin();
-        if let Some(ref mut popup) = self.quick_panel {
-            update_margin(
-                &mut popup.surface,
-                quick_margin,
-                QUICK_PANEL_RIGHT_MARGIN,
-                0,
-                0,
+        if let Some((output_id, size)) = self
+            .quick_panel
+            .as_ref()
+            .map(|p| (p.output_id, p.requested_size))
+        {
+            let placement = self.resolve_popup_placement(
+                output_id,
+                PopupTrigger::QuickPanel,
+                size,
+                QUICK_PANEL_TOP_GAP,
+                PopupFallback::TopRight {
+                    top_margin: self.quick_panel_top_margin(),
+                    right_margin: QUICK_PANEL_RIGHT_MARGIN.saturating_add(right_inset),
+                },
             );
+            if let Some(ref mut popup) = self.quick_panel {
+                update_placement(&mut popup.surface, placement);
+            }
         }
-        let tray_margin = self.tray_popup_top_margin();
-        if let Some(ref mut popup) = self.tray_popup {
-            update_margin(
-                &mut popup.surface,
-                tray_margin,
-                TRAY_POPUP_RIGHT_MARGIN,
-                0,
-                0,
+        if let Some((output_id, size)) = self
+            .tray_popup
+            .as_ref()
+            .map(|p| (p.output_id, p.requested_size))
+        {
+            let placement = self.resolve_popup_placement(
+                output_id,
+                PopupTrigger::Tray,
+                size,
+                TRAY_POPUP_TOP_GAP,
+                PopupFallback::TopRight {
+                    top_margin: self.tray_popup_top_margin(),
+                    right_margin: TRAY_POPUP_RIGHT_MARGIN.saturating_add(right_inset),
+                },
             );
+            if let Some(ref mut popup) = self.tray_popup {
+                update_placement(&mut popup.surface, placement);
+            }
         }
         let osd_margin = self.osd_top_margin();
         if let Some(ref mut osd) = self.osd {
             update_margin(&mut osd.surface, osd_margin, 0, 0, 0);
         }
         let notif_margin = self.notifications_top_margin();
+        let notif_right = NOTIF_RIGHT_MARGIN.saturating_add(right_inset);
         if let Some(ref mut notif) = self.notifications {
-            update_margin(&mut notif.surface, notif_margin, NOTIF_RIGHT_MARGIN, 0, 0);
+            update_margin(&mut notif.surface, notif_margin, notif_right, 0, 0);
         }
-        let media_margin = self.media_popup_bottom_margin();
-        if let Some(ref mut popup) = self.media_popup {
-            update_margin(&mut popup.surface, 0, 0, media_margin, 0);
-        }
-        let lyrics_margin = self.lyrics_popup_bottom_margin();
-        if let Some(ref mut popup) = self.lyrics_popup {
-            update_margin(&mut popup.surface, 0, 0, lyrics_margin, 0);
-        }
-        let cal_margin = self.calendar_popup_top_margin();
-        if let Some(ref mut popup) = self.calendar_popup {
-            popup.state.first_weekday = self.config.calendar.first_weekday;
-            update_margin(
-                &mut popup.surface,
-                cal_margin,
-                CALENDAR_POPUP_RIGHT_MARGIN,
-                0,
-                0,
+        if let Some((output_id, size)) = self
+            .notif_history_popup
+            .as_ref()
+            .map(|p| (p.output_id, p.requested_size))
+        {
+            let placement = self.resolve_popup_placement(
+                output_id,
+                PopupTrigger::Notifications,
+                size,
+                NOTIF_HISTORY_TOP_GAP,
+                PopupFallback::TopRight {
+                    top_margin: self
+                        .effective_top_bar_inset()
+                        .saturating_add(NOTIF_HISTORY_TOP_GAP),
+                    right_margin: NOTIF_HISTORY_RIGHT_MARGIN.saturating_add(right_inset),
+                },
             );
+            if let Some(ref mut popup) = self.notif_history_popup {
+                update_placement(&mut popup.surface, placement);
+            }
         }
-        let audio_margin = self.audio_popup_bottom_margin();
-        if let Some(ref mut popup) = self.audio_popup {
-            update_margin(
-                &mut popup.surface,
-                0,
-                AUDIO_POPUP_RIGHT_MARGIN,
-                audio_margin,
-                0,
+        if let Some(output_id) = self.media_popup.as_ref().map(|p| p.output_id) {
+            let placement = self.resolve_popup_placement(
+                output_id,
+                PopupTrigger::Media,
+                (MEDIA_POPUP_WIDTH, MEDIA_POPUP_HEIGHT),
+                MEDIA_POPUP_BOTTOM_GAP,
+                PopupFallback::BottomCenter {
+                    bottom_margin: self.media_popup_bottom_margin(),
+                },
             );
+            if let Some(ref mut popup) = self.media_popup {
+                update_placement(&mut popup.surface, placement);
+            }
         }
-        let metrics_margin = self.metrics_popup_bottom_margin();
-        if let Some(ref mut popup) = self.metrics_popup {
-            update_margin(
-                &mut popup.surface,
-                0,
-                0,
-                metrics_margin,
-                METRICS_POPUP_LEFT_MARGIN,
+        if let Some(output_id) = self.lyrics_popup.as_ref().map(|p| p.output_id) {
+            let placement = self.resolve_popup_placement(
+                output_id,
+                PopupTrigger::Media,
+                (LYRICS_POPUP_WIDTH, LYRICS_POPUP_HEIGHT),
+                LYRICS_POPUP_BOTTOM_GAP,
+                PopupFallback::BottomCenter {
+                    bottom_margin: self.lyrics_popup_bottom_margin(),
+                },
             );
+            if let Some(ref mut popup) = self.lyrics_popup {
+                update_placement(&mut popup.surface, placement);
+            }
+        }
+        if let Some(output_id) = self.calendar_popup.as_ref().map(|p| p.output_id) {
+            let placement = self.resolve_popup_placement(
+                output_id,
+                PopupTrigger::Clock,
+                (CALENDAR_POPUP_WIDTH, CALENDAR_POPUP_HEIGHT),
+                CALENDAR_POPUP_TOP_GAP,
+                PopupFallback::TopRight {
+                    top_margin: self.calendar_popup_top_margin(),
+                    right_margin: CALENDAR_POPUP_RIGHT_MARGIN.saturating_add(right_inset),
+                },
+            );
+            if let Some(ref mut popup) = self.calendar_popup {
+                popup.state.first_weekday = self.config.calendar.first_weekday;
+                update_placement(&mut popup.surface, placement);
+            }
+        }
+        if let Some((output_id, size)) = self
+            .audio_popup
+            .as_ref()
+            .map(|p| (p.output_id, p.requested_size))
+        {
+            let placement = self.resolve_popup_placement(
+                output_id,
+                PopupTrigger::Audio,
+                size,
+                AUDIO_POPUP_BOTTOM_GAP,
+                PopupFallback::BottomRight {
+                    bottom_margin: self.audio_popup_bottom_margin(),
+                    right_margin: AUDIO_POPUP_RIGHT_MARGIN.saturating_add(right_inset),
+                },
+            );
+            if let Some(ref mut popup) = self.audio_popup {
+                update_placement(&mut popup.surface, placement);
+            }
+        }
+        if let Some((output_id, size)) = self
+            .metrics_popup
+            .as_ref()
+            .map(|p| (p.output_id, p.requested_size))
+        {
+            let placement = self.resolve_popup_placement(
+                output_id,
+                PopupTrigger::Metrics,
+                size,
+                METRICS_POPUP_BOTTOM_GAP,
+                PopupFallback::BottomLeft {
+                    bottom_margin: self.metrics_popup_bottom_margin(),
+                    left_margin: METRICS_POPUP_LEFT_MARGIN.saturating_add(left_inset),
+                },
+            );
+            if let Some(ref mut popup) = self.metrics_popup {
+                update_placement(&mut popup.surface, placement);
+            }
         }
         self.reconfigure_widgets();
         if widgets_enabled_changed {
+            let gaming_hides = self.gaming.is_active() && self.config.gaming.hide_widgets;
             for kind in WidgetKind::ALL {
-                if self.config.widgets.enabled.contains(&kind) {
+                if self.config.widgets.enabled.contains(&kind) && !gaming_hides {
                     let _ = self.show_widget(kind);
                 } else {
                     self.hide_widget(kind);

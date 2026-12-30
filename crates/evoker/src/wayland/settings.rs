@@ -343,7 +343,8 @@ impl WaylandState {
                 }
                 let idle_changed = self.config.idle != draft.idle;
                 let effects_changed = self.config.effects != draft.effects;
-                let system_changed = self.config.system != draft.system;
+                let system_changed = self.config.system != draft.system
+                    || self.config.general.terminal != draft.general.terminal;
                 let tui_frame_changed = self.config.tui.frame_style != draft.tui.frame_style
                     || baseline_tui_frame != draft.tui.frame_style;
                 let mut stderr = io::stderr();
@@ -370,8 +371,9 @@ impl WaylandState {
                             );
                         });
                 }
+                let gaming_hides = self.gaming.is_active() && self.config.gaming.hide_widgets;
                 for kind in WidgetKind::ALL {
-                    if self.config.widgets.enabled.contains(&kind) {
+                    if self.config.widgets.enabled.contains(&kind) && !gaming_hides {
                         let _ = self.show_widget(kind);
                     } else {
                         self.hide_widget(kind);
@@ -543,8 +545,9 @@ impl WaylandState {
             }
             return;
         }
+        let gaming_hides = self.gaming.is_active() && self.config.gaming.hide_widgets;
         for kind in WidgetKind::ALL {
-            if self.config.widgets.enabled.contains(&kind) {
+            if self.config.widgets.enabled.contains(&kind) && !gaming_hides {
                 let _ = self.show_widget(kind);
             } else {
                 self.hide_widget(kind);

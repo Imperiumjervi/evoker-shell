@@ -114,14 +114,24 @@ impl PolkitDialogState {
         true
     }
 
-    /// Removes the last Unicode scalar from the password buffer.
+    /// Removes and zeroizes the last Unicode scalar from the password buffer.
     pub fn backspace(&mut self) -> bool {
         if self.authenticating || self.password.is_empty() {
             return false;
         }
         self.focus = PolkitFocus::Password;
         self.error = None;
-        self.password.pop();
+        if let Some((idx, _)) = self.password.char_indices().next_back() {
+            // SAFETY: overwriting the tail UTF-8 bytes with `0u8` (valid ASCII NUL) keeps the
+            // buffer valid UTF-8 before `truncate(idx)`, ensuring erased bytes never linger in heap.
+            #[allow(unsafe_code)]
+            unsafe {
+                for byte in &mut self.password.as_bytes_mut()[idx..] {
+                    std::ptr::write_volatile(byte, 0);
+                }
+            }
+            self.password.truncate(idx);
+        }
         true
     }
 
@@ -193,7 +203,11 @@ impl PolkitDialogState {
     /// Handles a left-click on a specific hit target.
     pub fn click(&mut self, target: PolkitFocus) -> PolkitAction {
         if self.authenticating {
-            return PolkitAction::None;
+            return if target == PolkitFocus::Cancel {
+                self.cancel()
+            } else {
+                PolkitAction::None
+            };
         }
         self.focus = target;
         match target {
@@ -362,6 +376,18 @@ mod tests {
         st.clear_password();
         assert_eq!(st.password.as_ptr(), ptr);
         assert_eq!(st.password.capacity(), cap);
+    }
+
+    #[test]
+    fn cancel_button_remains_clickable_while_authenticating() {
+        let mut st = PolkitDialogState::new(sample_request());
+        st.push_char('s');
+        assert_eq!(st.activate(), PolkitAction::Submit);
+        assert!(st.authenticating);
+        assert_eq!(st.click(PolkitFocus::Authenticate), PolkitAction::None);
+        assert_eq!(st.click(PolkitFocus::Cancel), PolkitAction::Cancel);
+        assert!(!st.authenticating);
+        assert_eq!(st.password_len(), 0);
     }
 
     #[test]

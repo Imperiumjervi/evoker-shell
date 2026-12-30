@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use crate::render::Pixmap;
 use evoker_core::config::TuiConfig;
-use evoker_core::i18n::{TextKey, tr};
+use evoker_core::i18n::{ResolvedLang, TextKey, tr_for};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
 
@@ -140,8 +140,27 @@ pub fn copy_text_with_wl_copy(text: &str) -> bool {
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(text.as_bytes());
     }
-    // Detached/best-effort: `wl-copy` stays resident serving the selection in background.
-    true
+    // `wl-copy` forks a resident background server and exits its immediate parent on EOF;
+    // reap the immediate child so repeated copies never accumulate `<defunct>` zombies.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    // Fallback: reap asynchronously if a custom wrapper stays foreground.
+                    let _ = std::thread::Builder::new()
+                        .name("evoker-wl-copy-reap".to_owned())
+                        .spawn(move || {
+                            let _ = child.wait();
+                        });
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(_) => return false,
+        }
+    }
 }
 
 /// Interactive target inside `evoker:notif-history`.
@@ -247,6 +266,14 @@ impl NotifHistoryPopupState {
             return false;
         }
         self.scroll = next;
+        if len > 0 {
+            let visible_end = self
+                .scroll
+                .saturating_add(MAX_VISIBLE_ENTRIES)
+                .saturating_sub(1)
+                .min(len - 1);
+            self.selected = self.selected.clamp(self.scroll, visible_end);
+        }
         true
     }
 
@@ -292,7 +319,7 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 }
 
 /// Renders `evoker:notif-history` onto a 100 % opaque pixmap and returns clickable hit regions.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub fn draw_notif_history_popup(
     pixmap: &mut Pixmap,
     text: &mut TextEngine,
@@ -301,6 +328,7 @@ pub fn draw_notif_history_popup(
     palette: &Palette,
     scale: ScaleFactor,
     tui: &TuiConfig,
+    lang: ResolvedLang,
 ) -> NotifHistoryLayout {
     let mut layout = NotifHistoryLayout::default();
     let w = pixmap.width();
@@ -325,7 +353,7 @@ pub fn draw_notif_history_popup(
         pixmap,
         text,
         TuiRect::new(0, 0, w, h),
-        tr(TextKey::NotifHistoryTitle),
+        tr_for(lang, TextKey::NotifHistoryTitle),
         Some(&count_badge),
         tui,
         border_px,
@@ -348,7 +376,7 @@ pub fn draw_notif_history_popup(
     let hint_text = state
         .status_hint
         .as_deref()
-        .unwrap_or_else(|| tr(TextKey::NotifHistoryInMemory));
+        .unwrap_or_else(|| tr_for(lang, TextKey::NotifHistoryInMemory));
     let _ = draw_text_in_band(pixmap, text, inner_x, y, tb_hu, hint_text, palette.muted);
 
     let clear_hov = state.hovered == Some(NotifHistoryHitTarget::ClearAll);
@@ -386,7 +414,7 @@ pub fn draw_notif_history_popup(
         clear_x + 6,
         y + 2,
         clear_hu,
-        tr(TextKey::NotifHistoryClearAll),
+        tr_for(lang, TextKey::NotifHistoryClearAll),
         clear_fg,
     );
     if !history.is_empty() {
@@ -412,7 +440,7 @@ pub fn draw_notif_history_popup(
             inner_x,
             y,
             eh,
-            tr(TextKey::NotifHistoryEmpty),
+            tr_for(lang, TextKey::NotifHistoryEmpty),
             palette.muted,
         );
     } else {
@@ -524,7 +552,7 @@ pub fn draw_notif_history_popup(
         inner_x,
         footer_y,
         footer_hu,
-        tr(TextKey::NotifHistoryFooterHint),
+        tr_for(lang, TextKey::NotifHistoryFooterHint),
         palette.muted,
     );
 

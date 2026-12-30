@@ -12,6 +12,7 @@ pub use history::{
 };
 
 use crate::render::Pixmap;
+use evoker_core::i18n::{ResolvedLang, TextKey, tr_for};
 use evoker_core::palette::{Palette, Rgb};
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
 
@@ -55,11 +56,11 @@ pub enum NotificationStyleKind {
 
 impl NotificationStyleKind {
     #[must_use]
-    pub const fn header_label(self) -> &'static str {
+    pub const fn header_label(self, lang: ResolvedLang) -> &'static str {
         match self {
-            Self::Normal => "NOTIF · NORMAL",
-            Self::Action => "NOTIF · ACCIÓN",
-            Self::Urgent => "NOTIF · URGENT",
+            Self::Normal => tr_for(lang, TextKey::NotifHeaderNormal),
+            Self::Action => tr_for(lang, TextKey::NotifHeaderAction),
+            Self::Urgent => tr_for(lang, TextKey::NotifHeaderUrgent),
         }
     }
 }

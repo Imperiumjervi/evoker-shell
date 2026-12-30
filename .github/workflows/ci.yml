@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, pre]
   pull_request:
-    branches: [main]
+    branches: [main, pre]
   workflow_dispatch:
 
 concurrency:

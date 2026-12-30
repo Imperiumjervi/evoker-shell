@@ -33,22 +33,48 @@ pub struct GreeterInfo {
     pub rss_mib: Option<u32>,
 }
 
+/// Normalizes a battery label so it always carries a single `BAT ` prefix (never `BAT BAT`).
+#[must_use]
+pub fn format_greeter_battery(raw: &str) -> String {
+    let mut rest = raw.trim();
+    loop {
+        let trimmed = rest.trim_start();
+        if trimmed.len() >= 3
+            && trimmed[..3].eq_ignore_ascii_case("bat")
+            && trimmed
+                .as_bytes()
+                .get(3)
+                .is_none_or(|b| b.is_ascii_whitespace())
+        {
+            rest = trimmed[3..].trim_start();
+        } else {
+            break;
+        }
+    }
+    if rest.is_empty() {
+        String::new()
+    } else {
+        format!("BAT {rest}")
+    }
+}
+
 impl GreeterInfo {
     #[must_use]
     pub fn format_status_line(&self) -> String {
-        let mut parts: Vec<&str> = Vec::with_capacity(3);
+        let mut parts: Vec<String> = Vec::with_capacity(3);
         if !self.date_time.trim().is_empty() {
-            parts.push(self.date_time.trim());
+            parts.push(self.date_time.trim().to_owned());
         }
-        if let Some(ref bat) = self.battery
-            && !bat.trim().is_empty()
-        {
-            parts.push(bat.trim());
+        if let Some(ref bat) = self.battery {
+            let normalized = format_greeter_battery(bat);
+            if !normalized.is_empty() {
+                parts.push(normalized);
+            }
         }
         if let Some(ref prof) = self.power_profile
             && !prof.trim().is_empty()
         {
-            parts.push(prof.trim());
+            parts.push(prof.trim().to_owned());
         }
         parts.join(" · ")
     }
@@ -69,6 +95,7 @@ pub struct GreeterState {
     pub maze: GreeterMaze,
     pub started_at: Instant,
     pub last_sim_tick: Instant,
+    intro_settled: bool,
 }
 
 impl GreeterState {
@@ -95,6 +122,7 @@ impl GreeterState {
             maze,
             started_at: now,
             last_sim_tick: now,
+            intro_settled: false,
         }
     }
 
@@ -135,6 +163,10 @@ impl GreeterState {
     /// Advances the intro or simulation state and returns `true` if a redraw is needed.
     pub fn tick(&mut self, now: Instant) -> bool {
         if self.is_intro_active(now) {
+            return true;
+        }
+        if !self.intro_settled {
+            self.intro_settled = true;
             return true;
         }
         if self.config.style == GreeterStyle::Minimal {

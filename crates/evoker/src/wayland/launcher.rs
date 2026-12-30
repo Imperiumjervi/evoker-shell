@@ -49,6 +49,7 @@ impl WaylandState {
             launcher.surface.pixmap =
                 Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
         }
+        let lang = evoker_core::i18n::resolve_language(self.config.general.language);
         if let Some(ref mut pixmap) = launcher.surface.pixmap {
             launcher.layout = draw_launcher(
                 pixmap,
@@ -57,6 +58,7 @@ impl WaylandState {
                 &self.palette,
                 render_scale,
                 &self.config.tui,
+                lang,
             );
             launcher.surface.canvas.paint_pixmap_alpha(
                 wl_surface,
@@ -305,9 +307,12 @@ impl WaylandState {
         seat_id: Option<&ObjectId>,
         serial: u32,
     ) {
+        let Some(selection) = selection else {
+            return;
+        };
         self.close_launcher();
         match selection {
-            Some(LauncherSelection::LaunchApp(entry)) => {
+            LauncherSelection::LaunchApp(entry) => {
                 let argv = build_launch_argv(&entry, &self.config.general.terminal);
                 if let Err(err) = spawn_detached(&argv, entry.path.as_deref()) {
                     let mut stderr = io::stderr();
@@ -319,22 +324,22 @@ impl WaylandState {
                     );
                 }
             }
-            Some(LauncherSelection::CopyAscii(glyph)) => {
+            LauncherSelection::CopyAscii(glyph) => {
                 let text = glyph.to_owned();
                 let _ = self.clipboard_history.push_text(&text);
                 let _ = self.clipboard.copy_text(&self.qh, seat_id, text, serial);
             }
-            Some(LauncherSelection::CopyClip(text)) => {
+            LauncherSelection::CopyClip(text) => {
                 let _ = self.clipboard_history.push_text(&text);
                 let _ = self.clipboard.copy_text(&self.qh, seat_id, text, serial);
             }
-            Some(LauncherSelection::CopyCalc(result)) => {
+            LauncherSelection::CopyCalc(result) => {
                 let _ = self.clipboard_history.push_text(&result);
                 if !copy_text_with_wl_copy(&result) {
                     let _ = self.clipboard.copy_text(&self.qh, seat_id, result, serial);
                 }
             }
-            Some(LauncherSelection::ShellCommand(cmd)) => {
+            LauncherSelection::ShellCommand(cmd) => {
                 let argv = ["sh".to_owned(), "-c".to_owned(), cmd];
                 if let Err(err) = spawn_detached(&argv, None) {
                     let mut stderr = io::stderr();
@@ -345,7 +350,7 @@ impl WaylandState {
                     );
                 }
             }
-            Some(LauncherSelection::WebSearch(query)) => {
+            LauncherSelection::WebSearch(query) => {
                 let url = build_web_search_url(&query);
                 let argv = ["xdg-open".to_owned(), url];
                 if let Err(err) = spawn_detached(&argv, None) {
@@ -357,7 +362,7 @@ impl WaylandState {
                     );
                 }
             }
-            Some(LauncherSelection::IpcCommand(request)) => {
+            LauncherSelection::IpcCommand(request) => {
                 let mut stderr = io::stderr();
                 let response = self.handle_ipc_request(request, &mut stderr);
                 if !response.ok {
@@ -371,7 +376,6 @@ impl WaylandState {
                     );
                 }
             }
-            None => {}
         }
     }
 }

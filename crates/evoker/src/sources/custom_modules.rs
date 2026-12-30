@@ -8,7 +8,10 @@
 
 use std::collections::HashMap;
 use std::io::Read as _;
-use std::process::{Command, Stdio};
+use std::os::unix::process::CommandExt as _;
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -118,6 +121,7 @@ enum CustomModuleCmd {
 /// Lifecycle and command handle for the background custom-module runner thread.
 pub struct CustomModulesHandle {
     cmd_tx: Option<mpsc::Sender<CustomModuleCmd>>,
+    stop: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -147,6 +151,7 @@ impl CustomModulesHandle {
 
     /// Cleanly stops the background worker thread.
     pub fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Release);
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(CustomModuleCmd::Shutdown);
         }
@@ -177,15 +182,18 @@ pub fn spawn_custom_modules(
 
     let (ev_tx, ev_rx) = channel::channel();
     let (cmd_tx, cmd_rx) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_worker = Arc::clone(&stop);
     let join = thread::Builder::new()
         .name("evoker-custom-mods".to_owned())
-        .spawn(move || runner_loop(active, ev_tx, cmd_rx))
+        .spawn(move || runner_loop(active, ev_tx, cmd_rx, stop_worker))
         .ok()?;
 
     Some((
         ev_rx,
         CustomModulesHandle {
             cmd_tx: Some(cmd_tx),
+            stop,
             join: Some(join),
         },
     ))
@@ -210,12 +218,37 @@ pub fn sanitize_and_truncate_first_line(raw: &str, max_chars: u16) -> String {
     out
 }
 
+/// Terminates the entire process group of `child` (spawned with `.process_group(0)`) so
+/// grandchildren in pipelines cannot linger as orphans or hold stdout pipes open.
+fn kill_process_group_and_wait(child: &mut Child) {
+    if let Ok(pgid) = i32::try_from(child.id())
+        && pgid > 0
+    {
+        // SAFETY: `child` was spawned with `.process_group(0)`, so its PID is a valid process
+        // group ID owned by us; negative `pgid` signals every member of that group only.
+        let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Executes `cmd` via `/bin/sh -c` with a strict timeout, returning the cleaned first stdout line.
 ///
 /// Returns `None` on spawn failure, non-zero exit status, or timeout (killing the timed-out child).
+#[cfg(test)]
 #[must_use]
 pub fn run_shell_command_bounded(cmd: &str, timeout: Duration, max_chars: u16) -> Option<String> {
-    if cmd.trim().is_empty() || cmd.contains('\0') {
+    let never_stop = AtomicBool::new(false);
+    run_shell_command_cancellable(cmd, timeout, max_chars, &never_stop)
+}
+
+fn run_shell_command_cancellable(
+    cmd: &str,
+    timeout: Duration,
+    max_chars: u16,
+    stop: &AtomicBool,
+) -> Option<String> {
+    if cmd.trim().is_empty() || cmd.contains('\0') || stop.load(Ordering::Acquire) {
         return None;
     }
     let mut child = Command::new("/bin/sh")
@@ -223,6 +256,7 @@ pub fn run_shell_command_bounded(cmd: &str, timeout: Duration, max_chars: u16) -
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        .process_group(0)
         .spawn()
         .ok()?;
 
@@ -238,22 +272,26 @@ pub fn run_shell_command_bounded(cmd: &str, timeout: Duration, max_chars: u16) -
             let capped = buf.len() as u64 >= MAX_STDOUT_READ_BYTES;
             let _ = out_tx.send((buf, capped));
         });
-    if reader.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+    let Ok(reader_handle) = reader else {
+        kill_process_group_and_wait(&mut child);
         return None;
-    }
+    };
 
     let deadline = Instant::now() + timeout;
     let mut early: Option<Vec<u8>> = None;
     loop {
+        if stop.load(Ordering::Acquire) {
+            kill_process_group_and_wait(&mut child);
+            let _ = reader_handle.join();
+            return None;
+        }
         if early.is_none()
             && let Ok((buf, capped)) = out_rx.try_recv()
         {
             if capped {
-                // Output flood: stop the child now; keep what fit under the cap.
-                let _ = child.kill();
-                let _ = child.wait();
+                // Output flood: stop the entire process group now; keep what fit under the cap.
+                kill_process_group_and_wait(&mut child);
+                let _ = reader_handle.join();
                 return Some(sanitize_and_truncate_first_line(
                     &String::from_utf8_lossy(&buf),
                     max_chars,
@@ -264,36 +302,52 @@ pub fn run_shell_command_bounded(cmd: &str, timeout: Duration, max_chars: u16) -
         match child.try_wait() {
             Ok(Some(st)) => {
                 if !st.success() {
+                    kill_process_group_and_wait(&mut child);
+                    let _ = reader_handle.join();
                     return None;
                 }
                 break;
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_process_group_and_wait(&mut child);
+                    let _ = reader_handle.join();
                     return None;
                 }
                 thread::sleep(WAIT_POLL_INTERVAL);
             }
             Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_process_group_and_wait(&mut child);
+                let _ = reader_handle.join();
                 return None;
             }
         }
     }
 
     let buf = match early {
-        Some(b) => b,
-        None => out_rx.recv_timeout(Duration::from_millis(250)).ok()?.0,
+        Some(b) => {
+            let _ = reader_handle.join();
+            b
+        }
+        None => match out_rx.recv_timeout(Duration::from_millis(250)) {
+            Ok((b, _)) => {
+                let _ = reader_handle.join();
+                b
+            }
+            Err(_) => {
+                // A backgrounded grandchild still holds stdout open; kill the process group.
+                kill_process_group_and_wait(&mut child);
+                let _ = reader_handle.join();
+                return None;
+            }
+        },
     };
     let raw = String::from_utf8_lossy(&buf);
     Some(sanitize_and_truncate_first_line(&raw, max_chars))
 }
 
-fn run_fire_and_forget_with_timeout(cmd: &str, timeout: Duration) {
-    if cmd.trim().is_empty() || cmd.contains('\0') {
+fn run_fire_and_forget_with_timeout(cmd: &str, timeout: Duration, stop: &AtomicBool) {
+    if cmd.trim().is_empty() || cmd.contains('\0') || stop.load(Ordering::Acquire) {
         return;
     }
     let Ok(mut child) = Command::new("/bin/sh")
@@ -301,23 +355,26 @@ fn run_fire_and_forget_with_timeout(cmd: &str, timeout: Duration) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .process_group(0)
         .spawn()
     else {
         return;
     };
     let deadline = Instant::now() + timeout;
     loop {
+        if stop.load(Ordering::Acquire) {
+            kill_process_group_and_wait(&mut child);
+            break;
+        }
         match child.try_wait() {
             Ok(Some(_)) => break,
             Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_process_group_and_wait(&mut child);
                 break;
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    kill_process_group_and_wait(&mut child);
                     break;
                 }
                 thread::sleep(WAIT_POLL_INTERVAL);
@@ -330,16 +387,20 @@ fn runner_loop(
     configs: Vec<CustomBarModuleConfig>,
     ev_tx: Sender<CustomModuleEvent>,
     cmd_rx: mpsc::Receiver<CustomModuleCmd>,
+    stop: Arc<AtomicBool>,
 ) {
     let now = Instant::now();
     let mut next_due: Vec<Instant> = vec![now; configs.len()];
     let mut last_text: Vec<Option<String>> = vec![None; configs.len()];
 
-    loop {
+    while !stop.load(Ordering::Acquire) {
         let now = Instant::now();
         for (i, cfg) in configs.iter().enumerate() {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
             if now >= next_due[i] {
-                execute_and_emit(cfg, &mut last_text[i], &ev_tx);
+                execute_and_emit(cfg, &mut last_text[i], &ev_tx, &stop);
                 next_due[i] = Instant::now() + Duration::from_secs(cfg.interval_secs.max(1));
             }
         }
@@ -370,7 +431,7 @@ fn runner_loop(
                         configs[idx].on_click.as_deref()
                     };
                     if let Some(cmd) = cmd {
-                        run_fire_and_forget_with_timeout(cmd, CUSTOM_CMD_TIMEOUT);
+                        run_fire_and_forget_with_timeout(cmd, CUSTOM_CMD_TIMEOUT, &stop);
                     }
                     next_due[idx] = Instant::now();
                 }
@@ -384,8 +445,11 @@ fn execute_and_emit(
     cfg: &CustomBarModuleConfig,
     last: &mut Option<String>,
     ev_tx: &Sender<CustomModuleEvent>,
+    stop: &AtomicBool,
 ) {
-    let Some(text) = run_shell_command_bounded(&cfg.exec, CUSTOM_CMD_TIMEOUT, cfg.max_chars) else {
+    let Some(text) =
+        run_shell_command_cancellable(&cfg.exec, CUSTOM_CMD_TIMEOUT, cfg.max_chars, stop)
+    else {
         return;
     };
     if last.as_deref() == Some(text.as_str()) {
@@ -463,5 +527,29 @@ mod tests {
         let start = Instant::now();
         assert!(run_shell_command_bounded("sleep 30", Duration::from_millis(100), 8).is_none());
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn shutdown_aborts_slow_command_promptly_without_blocking() {
+        let slow = vec![CustomBarModuleConfig {
+            id: "slow".to_owned(),
+            enabled: true,
+            bar: CustomModuleBar::Top,
+            slot: CustomModuleSlot::Right,
+            exec: "sleep 30 && echo done".to_owned(),
+            interval_secs: 60,
+            on_click: None,
+            on_right_click: None,
+            max_chars: 16,
+        }];
+        let (_rx, mut handle) = spawn_custom_modules(&slow).expect("spawn worker");
+        thread::sleep(Duration::from_millis(40));
+        let start = Instant::now();
+        handle.shutdown();
+        assert!(
+            start.elapsed() < Duration::from_millis(500),
+            "shutdown must abort running child process group promptly, took {:?}",
+            start.elapsed()
+        );
     }
 }

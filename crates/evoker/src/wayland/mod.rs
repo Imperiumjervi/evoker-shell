@@ -448,6 +448,8 @@ pub struct WaylandState {
     cava_handle: Option<CavaHandle>,
     cava_token: Option<RegistrationToken>,
     cava_key: Option<(u8, u8)>,
+    cava_backoff_until: Option<Instant>,
+    cava_fail_streak: u8,
     cava_levels: Vec<u8>,
     polkit_child: Option<std::process::Child>,
     gaming: GamingState,
