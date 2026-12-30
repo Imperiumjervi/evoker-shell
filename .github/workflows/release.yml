@@ -53,33 +53,39 @@ jobs:
           python3 scripts/test-themed-apps.py
           python3 scripts/check-line-limits.py
 
-      - name: Build release binary
-        run: cargo build --release -p evoker
+      - name: Build release binaries
+        run: cargo build --release -p evoker -p evoker-walls
 
-      - name: Smoke test binary (--version and ldd portability)
+      - name: Smoke test binaries (--version and ldd portability)
         shell: bash
         run: |
           set -euo pipefail
-          ./target/release/evoker --version
-          ldd target/release/evoker
-          if ldd target/release/evoker | grep -q 'not found'; then
-            echo "ERROR: unresolved shared library in release binary" >&2
-            exit 1
-          fi
-          echo "Max GLIBC symbols required:"
-          objdump -T target/release/evoker | grep -oE 'GLIBC_[0-9]+[.][0-9]+' | sort -Vu | tail -n 5 || true
+          for bin in evoker evoker-walls; do
+            "./target/release/${bin}" --version
+            ldd "target/release/${bin}"
+            if ldd "target/release/${bin}" | grep -q 'not found'; then
+              echo "ERROR: unresolved shared library in ${bin} release binary" >&2
+              exit 1
+            fi
+            echo "Max GLIBC symbols required (${bin}):"
+            objdump -T "target/release/${bin}" | grep -oE 'GLIBC_[0-9]+[.][0-9]+' | sort -Vu | tail -n 5 || true
+          done
 
-      - name: Package tarball and SHA256SUMS
+      - name: Package tarballs and SHA256SUMS
         shell: bash
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           STAGE="dist/evoker-${TAG}-linux-x86_64"
-          mkdir -p "${STAGE}/config" "${STAGE}/scripts" "${STAGE}/sddm"
+          WALLS_STAGE="dist/evoker-walls-${TAG}-linux-x86_64"
+          mkdir -p "${STAGE}/config" "${STAGE}/scripts" "${STAGE}/sddm" "${WALLS_STAGE}"
           cp target/release/evoker "${STAGE}/evoker"
+          cp target/release/evoker-walls "${STAGE}/evoker-walls"
+          cp target/release/evoker-walls "${WALLS_STAGE}/evoker-walls"
           cp README.md "${STAGE}/README.md"
           test -f README.es.md && cp README.es.md "${STAGE}/README.es.md" || true
           test -f LICENSE && cp LICENSE "${STAGE}/LICENSE" || true
+          test -f LICENSE && cp LICENSE "${WALLS_STAGE}/LICENSE" || true
           cp config/config.example.toml "${STAGE}/config/"
           test -f config/niri-binds.example.kdl && cp config/niri-binds.example.kdl "${STAGE}/config/" || true
           test -f config/swayidle-evoker.example && cp config/swayidle-evoker.example "${STAGE}/config/" || true
@@ -94,7 +100,8 @@ jobs:
           test -f scripts/uninstall.fish && cp scripts/uninstall.fish "${STAGE}/scripts/" || true
           cp -r sddm/evoker "${STAGE}/sddm/"
           tar -czf "evoker-${TAG}-linux-x86_64.tar.gz" -C dist "evoker-${TAG}-linux-x86_64"
-          sha256sum "evoker-${TAG}-linux-x86_64.tar.gz" > SHA256SUMS.txt
+          tar -czf "evoker-walls-${TAG}-linux-x86_64.tar.gz" -C dist "evoker-walls-${TAG}-linux-x86_64"
+          sha256sum "evoker-${TAG}-linux-x86_64.tar.gz" "evoker-walls-${TAG}-linux-x86_64.tar.gz" > SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
@@ -103,4 +110,5 @@ jobs:
           generate_release_notes: true
           files: |
             evoker-${{ github.ref_name }}-linux-x86_64.tar.gz
+            evoker-walls-${{ github.ref_name }}-linux-x86_64.tar.gz
             SHA256SUMS.txt

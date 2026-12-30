@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "evoker"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "calloop",
  "cosmic-text",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "evoker-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "evoker-walls"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "crossterm",
  "evoker-core",
