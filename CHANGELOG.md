@@ -38,7 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Media & MPRIS:** Prevented `mpvpaper` from hijacking MPRIS media state and filtered PulseAudio monitor sources.
 - **Greeter & Extras:** Deduplicated `BAT` display in Greeter, fixed hit-testing in `9: EXTRAS`, and hardened SDDM `pkexec` invocation.
 - **Keybinds & Restart:** Hardened keybinds editor, protected user Niri binds, and supported TTY restart.
-- **Security & Dependencies:** Bumped `zbus` to address `RUSTSEC-2026-0724`, fixed `--no-default-features` clippy build, and enforced `<= 800` lines per `.rs` file (`0` allowlist exceptions).
+- **Security & Dependencies:** Bumped `zbus` to address `RUSTSEC-2026-0724` and `RUSTSEC-2026-0740`, fixed `--no-default-features` clippy build, and enforced `<= 800` lines per `.rs` file (`0` allowlist exceptions).
 
 ## [0.3.1] - 2026-12-26
 
