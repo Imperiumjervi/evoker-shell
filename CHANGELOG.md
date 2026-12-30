@@ -6,39 +6,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.4.0] - 2026-12-29
 
-### Added
+### Added / Features
+- **Unified TUI Chrome (`[tui]` & `[bars]`, inspired by ANSi / `iNiR` by `@snowarch`):**
+  - 8 `frame_style` presets (`rounded`, `thin`, `thick`, `double`, `dashed`, `ascii`, `block`, `none`), 5 `title_style` modes (`inline`, `tab`, `brackets`, `inverted`, `plain`), `title_align` (`left`, `center`, `right`), `title_case` (`lower`, `upper`, `title`), and `panel_gap_ch` (`0..=4`) unified across Settings, popups, widgets, overlays, modals, and themed apps.
+  - Live TUI Chrome mini-previews in `6: EFFECTS` and full TUI bar controls: 3 `appearance_mode` values (`edge`, `floating`, `islands`), 6 `separator_style` presets (`line`, `space`, `slash`, `dot`, `brackets`, `segments`), inline bar meters (`show_meters`, `meter_length_ch`), 3 `workspace_style` modes (`numbers`, `names`, `dots`), and dynamic `visibility` (`always`, `empty_workspace`, `on_hover` with pointer hysteresis).
 - **Standalone `evoker-walls` crate & binary (`3.54 MiB`, `0 %` daemon impact):**
   - Interactive TUI and headless CLI wallpaper browser/downloader (`crates/evoker-walls`).
-  - SFW-by-default multi-source search across Wallhaven, Konachan, Safebooru, Danbooru, and the `ALL` aggregator.
-  - Filters for category, resolution, sort order, and hex color (including *Match Evoker Palette*).
-  - Custom collections, curated wallpaper packs, full-scale Kitty graphics `[ PREVIEW ]` (`ratatui-image 12`), and automatic Evoker palette reload on apply.
-  - Opt-in `allow_nsfw` control in `0600` config (disabled by default; strictly SFW out of the box).
+  - Strictly SFW-by-default multi-source search across Wallhaven, Konachan, Safebooru, Danbooru, and the `ALL` aggregator.
+  - Filters for category, resolution, sort order, and hex color (including *Match Evoker Palette*), custom collections, curated packs, full-scale native Kitty graphics `[ PREVIEW ]` (`ratatui-image 12`), and automatic Evoker palette reload on apply.
+  - Opt-in `allow_nsfw` flag in `0600` config (disabled by default; strictly SFW out of the box).
 - **Settings `9: EXTRAS` modular manager:**
   - Install, reinstall, and remove optional integrations with manifests and pre-change backups (`evoker-walls`, `rmpc` + `on_song_change` hook, SDDM theme via `pkexec`, Spotify/Spicetify, `fastfetch`, `lazy.nvim`, and Apps TUI Bundle).
-- **Unified TUI Chrome (`[tui]`):**
-  - 8 frame styles, 5 title styles, panel gap, live mini-previews in `6: EFFECTS`, and TUI bar controls (appearance modes, 6 separators, meters, workspace styles, and `on_hover` visibility with hysteresis) unified across Settings, popups, widgets, overlays, modals, and themed apps.
 - **Native Polkit TUI Agent (opt-in):**
   - `evoker polkit-agent` / `[system].polkit_agent = true` with native Wayland TUI prompt, `polkit-agent-helper.socket` support, in-memory password redaction, and a fixed-size non-reallocating buffer (`9.4 MiB` RSS / `3.3 MiB` PSS at idle).
 - **Audio Visualizer (`cava`) & Instant Lyrics:**
   - Lazy Unicode `cava` visualizer in bars and the `[ MUSIC ]` widget (runs only while audio plays, with restart backoff).
-  - Instant synced lyrics for `MPD` / `rmpc` via `on_song_change` hook.
+  - Instant synced lyrics for `MPD` / `rmpc` via the `on_song_change` hook.
 - **Native TUI Greeter:**
   - Fullscreen Pac-Man / Snake / minimal greeter (`[greeter].enabled = true`), IPC (`evoker ctl greeter`), and live preview in `6: EFFECTS`.
 - **Gaming Mode:**
-  - `evoker ctl gaming [on|off|toggle|status]` toggling DND, hidden widgets, paused live wallpapers, and `performance` power profile (each configurable under `[gaming]`).
+  - `evoker ctl gaming [on|off|toggle|status]` toggling DND, hidden widgets, paused live wallpapers, and `performance` power profile (each individually configurable under `[gaming]`).
 - **Desktop UX & Bar Modules:**
-  - Script-driven `[[bars.custom_modules]]` (up to 16 modules, isolated `process_group`, 4 KB output limit).
+  - Script-driven `[[bars.custom_modules]]` (up to 16 modules, isolated `process_group`, 4 KB output cap).
   - Launcher calculator (`= <expr>`), anchored notification history popup (50 entries), mic volume/mute & input/output selectors, and `MIC` / `CAM` privacy chips.
   - Complete 12-language i18n coverage (`en`, `es`, `pt`, `fr`, `de`, `it`, `ru`, `pl`, `nl`, `tr`, `ja`, `zh`).
-- **Branch & CI Workflow:**
-  - Active CI gates on both `main` (stable releases/tags) and `pre` (staging/testing), plus public `AGENTS.md` and `docs/` contributor guides.
 
 ### Fixed
-- **Wayland, Bars & Notifications:** Fixed `SensorStrip` protocol handling, opaque regions, TUI borders, popup anchoring, cold-start vs. live bar geometry on output dimension updates, `wl-copy` zombie reaping, and notification TUI header deduplication.
-- **Media & MPRIS:** Prevented `mpvpaper` from hijacking MPRIS media state and filtered PulseAudio monitor sources.
-- **Greeter & Extras:** Deduplicated `BAT` display in Greeter, fixed hit-testing in `9: EXTRAS`, and hardened SDDM `pkexec` invocation.
-- **Keybinds & Restart:** Hardened keybinds editor, protected user Niri binds, and supported TTY restart.
-- **Security & Dependencies:** Bumped `zbus` to address `RUSTSEC-2026-0724` and `RUSTSEC-2026-0740`, fixed `--no-default-features` clippy build, and enforced `<= 800` lines per `.rs` file (`0` allowlist exceptions).
+- **Wayland, Bars & Notifications (`#43`, `1dbab74`, `810dd6d`, `61a3b65`):**
+  - Fixed `SensorStrip` protocol handling, opaque regions, TUI borders, edge bar border styling, and popup anchoring.
+  - Unified cold-start and live bar geometry on output dimension updates, persisted active layout presets, and resized compact bars on output `logical_size` changes.
+  - Reaped `wl-copy` zombie child processes and deduplicated notification TUI headers.
+- **Runtime, Audio & Gaming Mode (`#40`, `4790f32`, `d4079b5`):**
+  - Added restart backoff to `cava`, filtered PulseAudio monitor sources, isolated `[[bars.custom_modules]]` in a dedicated `process_group`, and fixed Gaming Mode state/restore edge cases.
+  - Prevented `mpvpaper` from hijacking MPRIS media state and fixed the `--no-default-features` clippy build.
+- **Polkit, `9: EXTRAS`, Greeter, Keybinds & i18n (`#41`, `4790f32`, `a623505`, `a975e50`):**
+  - Fixed `9: EXTRAS` hit-testing, `rmpc` hook handling, Polkit protocol edge cases, and `polkit-agent-helper.socket` support.
+  - Deduplicated `BAT` display in Greeter, localized launcher and notification strings, and aligned the `1–9` Settings tab hint across all 12 languages.
+  - Hardened the keybinds editor, protected user Niri binds, and added TTY restart support.
+
+### Security & Hardening
+- Bumped `zbus` to `6.9.0` (`RUSTSEC-2026-0724`) and `6.11.0` (`RUSTSEC-2026-0740`).
+- Hardened SDDM `pkexec` invocation (`extras/sddm.rs`) with static scripts and positional arguments, enforced a fixed-capacity non-reallocating redacted Polkit password buffer, and capped `[[bars.custom_modules]]` stdout to 4 KB with child process cleanup.
+- Enforced `<= 800` lines per `.rs` file (`0` allowlist exceptions).
+
+### Documentation & Extras
+- Added public `AGENTS.md` and `docs/` contributor guides, synchronized `config/config.example.toml`, and refreshed `v0.4.0` TUI Chrome showcase screenshots.
+- Enabled active CI gates on both `main` (stable releases/tags) and `pre` (staging/testing).
+- Bundled `evoker-walls` inside `evoker-v0.4.0-linux-x86_64.tar.gz` alongside the standalone `evoker-walls-v0.4.0-linux-x86_64.tar.gz` archive.
 
 ## [0.3.1] - 2026-12-26
 
