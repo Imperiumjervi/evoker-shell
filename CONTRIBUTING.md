@@ -45,7 +45,7 @@ Evoker Shell targets modest hardware (for example Intel N100 with 8 GB RAM) and 
 ## Commit and Pull Request Guidelines
 
 - Follow Conventional Commits (`feat(...)`, `fix(...)`, `refactor(...)`, `docs(...)`, `chore(...)`).
-- Open small, focused PRs against `main`.
+- Branch model: `main` tracks stable releases and tags; `pre` is the staging/testing branch with active CI. Open small, focused PRs against `pre` (or `main` for hotfixes).
 - Include unit tests for bug fixes and new core behavior.
 - For UI, Wayland, or SDDM theme changes, describe how you tested them on a live session.
 - All CI checks (`fmt`, `clippy`, `test`, line-limit gate, `shellcheck`, and security audit) must pass before merge.

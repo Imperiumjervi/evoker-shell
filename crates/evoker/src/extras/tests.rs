@@ -130,7 +130,7 @@ fn walls_extra_install_and_remove_preserves_user_wallpapers_and_collections() {
     // Stage a stub executable inside the extra's data dir (no cargo invocation during unit test).
     let staged = paths.extra_dir(ExtraId::Walls).join("evoker-walls");
     fs::create_dir_all(staged.parent().unwrap()).expect("stage dir");
-    fs::write(&staged, "#!/bin/sh\necho 'evoker-walls 0.3.1'\n").expect("stage stub");
+    fs::write(&staged, "#!/bin/sh\necho 'evoker-walls 0.4.0'\n").expect("stage stub");
 
     // Seed user wallpaper + collection that uninstall MUST NEVER delete.
     let wall_file = root.join("Pictures/Wallpapers/keep-me.png");

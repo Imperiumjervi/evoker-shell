@@ -9,14 +9,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1"><img src="https://img.shields.io/badge/release-v0.3.1-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.3.1"></a>
-  <img src="https://img.shields.io/badge/binary-8.31%20MiB%20(8.71%20MB)-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="Binary 8.31 MiB">
-  <img src="https://img.shields.io/badge/idle%20RSS-19.0%20MiB-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="Idle RSS 19.0 MiB">
+  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/release-v0.4.0-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.4.0"></a>
+  <img src="https://img.shields.io/badge/evoker-9.15%20MiB-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="evoker 9.15 MiB">
+  <img src="https://img.shields.io/badge/evoker--walls-3.54%20MiB-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="evoker-walls 3.54 MiB">
+  <img src="https://img.shields.io/badge/tests-512%20passing-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="512 tests passing">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-8A8A8A?style=flat-square&labelColor=0A0A0A" alt="License GPL-3.0-only"></a>
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.es.md">Español</a> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.3.1">Download v0.3.1</a> · <a href="docs/README.md">Docs</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="config/config.example.toml">Config Reference</a>
+  <strong>English</strong> · <a href="README.es.md">Español</a> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.4.0">Download v0.4.0</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/README.md">Docs</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="config/config.example.toml">Config Reference</a>
 </p>
 
 https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
@@ -25,31 +26,56 @@ https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
 
 ## Highlights
 
-- **Pure Rust core desktop shell (no QML, no Electron, no webviews):** the entire Wayland shell renders directly to BGRA shared-memory surfaces in a single `8.31 MiB` (`8.71 MB`) binary. *(Note: the optional SDDM login screen theme in `scripts/install-sddm.sh` is a separate QtQuick theme outside the desktop shell.)*
+- **Pure Rust core desktop shell (no QML, no Electron, no webviews):** the entire Wayland shell renders directly to BGRA shared-memory surfaces in a single `9.15 MiB` (`9.59 MB`) binary, with `<= 800` lines per `.rs` file (`0` allowlist exceptions). *(Note: the optional SDDM login screen theme in `scripts/install-sddm.sh` is a separate QtQuick theme outside the desktop shell.)*
 - **8 Bar Layouts & Free Module Zones:** switch between `edge`, `floating`, `compact`, `top_only`, `bottom_only`, `left_rail`, `right_rail`, and `custom` in `classic` or `modern` styles, placing any of the 11 bar modules freely across `left` / `center` / `right` (or `top` / `center` / `bottom` on side rails), with per-layout presets saved automatically.
 - **Adaptive WCAG AA Palettes & Rice Profiles:** extracts dark, light, vivid, wide, neon, or monochrome palettes from your wallpaper with guaranteed contrast. Save, switch, and share visual setups from `8: PROFILES` or `evoker profile` (`.toml` / `.evoker-rice.tar.gz`) without ever exporting API keys or personal paths.
 - **Complete Desktop Suite in One Daemon:** interactive wallpaper gallery (`ALL / IMAGES / GIFS / LIVE / ★ FAV`), app/ASCII/clipboard launcher, Quick Panel (Wi-Fi, Bluetooth, DND, Caffeine, Night Light, Power Profiles), OSD popups, calendar + weather, MPRIS media + synced `.lrc` lyrics, PAM lockscreen, screen capture/recording, monitor & keybind managers, and 11 draggable desktop widgets.
 - **12 Built-in Languages:** automatic locale detection across `en`, `es`, `pt`, `fr`, `de`, `it`, `ru`, `pl`, `nl`, `tr`, `ja`, and `zh`.
 - **11 Reversible Opt-in App Themes:** sync Evoker's live palette with Fastfetch, Neovim/LazyVim, rmpc, Lazygit, Yazi, btop, Foot/Kitty/Alacritty, GTK 3/4, Vesktop/Spicetify, Obsidian, and Gecko/Chromium/Brave browsers—all off by default with automatic one-time backups.
 
-### New on `main` (post-`v0.3.1`, unreleased)
+### What's New in `v0.4.0`
 
-> These features are merged on `main` and are **not** part of the `v0.3.1` release binaries; build from `main` to try them. Settings now has 9 tabs (`1–9`, the screenshots below show the 8-tab `v0.3` layout).
-
-- **Unified TUI chrome (`[tui]`):** 8 frame styles, 5 title styles, panel gap, live mini-previews in `6: EFFECTS`, and TUI bar controls (appearance mode, separators, meters, workspace style, `on_hover` visibility with hysteresis) applied across Settings, popups, widgets, overlays, and themed apps.
-- **Native TUI Greeter (on by default):** fullscreen Pac-Man / Snake / minimal greeter (`[greeter].enabled = true`), IPC via `evoker ctl greeter`, previewable from `6: EFFECTS`.
-- **Microphone & privacy:** mic volume/mute and input/output selectors in the audio popup and `7: SYSTEM`, plus `MIC` / `CAM` privacy chips in the bars.
-- **Notification history:** in-memory history (50 entries) in an anchored TUI popup, with copy, dismiss, `[CLEAR ALL]`, and `evoker ctl notifications history`. Popups are now anchored under the bar module that opened them.
-- **Launcher calculator:** type `= <expr>` in the launcher to evaluate and copy the result.
-- **Custom bar modules:** script-driven `[[bars.custom_modules]]` (up to 16, polled at a configurable interval).
-- **Gaming mode:** `evoker ctl gaming [on|off|toggle|status]` — DND, hidden widgets, paused live wallpaper, and `performance` power profile (each configurable in `[gaming]`).
-- **`cava` visualizer (opt-in):** lazy Unicode audio visualizer, also available inside the bar; `cava` runs only while audio is playing.
-- **Polkit TUI agent (opt-in):** `evoker polkit-agent` / `[system].polkit_agent = true`, a native TUI authentication dialog.
-- **`9: EXTRAS`:** manage optional components (`rmpc` + `on_song_change`, SDDM, Spotify/Spicetify, fastfetch, lazy.nvim, Apps TUI bundle) from Settings.
+- **Standalone `evoker-walls` (`3.54 MiB`, `0 %` daemon impact):** dedicated Rust TUI & headless CLI wallpaper browser (`crates/evoker-walls`). Ships **100 % SFW by default** across Wallhaven, Konachan, Safebooru, Danbooru, and the `ALL` aggregator, with category, resolution, and hex color filters (including *Match Evoker Palette*), custom collections, curated packs, native Kitty graphics `[ PREVIEW ]` (`ratatui-image 12`), and automatic Evoker palette reload on apply. *(An opt-in `allow_nsfw` flag exists in the `0600` config under user responsibility; off by default.)*
+- **`9: EXTRAS` modular manager:** install, reinstall, and remove optional components from Settings with manifests and pre-change backups — `evoker-walls`, `rmpc` + `on_song_change`, SDDM theme (`pkexec`-hardened), Spotify/Spicetify, `fastfetch`, `lazy.nvim`, and Apps TUI Bundle.
+- **Native Polkit TUI agent (opt-in):** `evoker polkit-agent` / `[system].polkit_agent = true` with in-memory password redaction, fixed-size non-reallocating buffer, and `polkit-agent-helper.socket` support (`9.4 MiB` RSS / `3.3 MiB` PSS idle).
+- **Unicode `cava` visualizer & instant `MPD`/`rmpc` lyrics:** lazy audio visualizer in bars and `[ MUSIC ]` (only runs while audio plays, with backoff), instant synced lyrics via `on_song_change`, and `mpvpaper` MPRIS anti-hijack protection.
+- **Unified TUI chrome (`[tui]`):** 8 frame styles, 5 title styles, panel gap, live mini-previews in `6: EFFECTS`, and TUI bar controls (appearance modes, separators, meters, workspace style, `on_hover` hysteresis) across Settings, popups, widgets, overlays, and themed apps.
+- **Native TUI Greeter & Gaming Mode:** fullscreen Pac-Man / Snake / minimal greeter (`[greeter].enabled = true`, `BAT` deduplication fix, smooth intro) and `evoker ctl gaming [on|off|toggle|status]` (DND, hidden widgets, paused live wallpaper, `performance` profile).
+- **Hardening, UX & 12-language i18n:** `[[bars.custom_modules]]` isolated in a `process_group` with a 4 KB output cap, `SensorStrip` protocol fixes, launcher calculator (`= <expr>`), anchored notification history, mic/privacy chips (`MIC`/`CAM`), and full 12-language coverage.
 
 ---
 
 ## Visual Showcase
+
+### New in `v0.4.0` (`1366×768`)
+
+<p align="center">
+  <img src="assets/preview/v0.4/desktop-tui-v04.png" alt="Evoker Shell v0.4.0 TUI desktop with adaptive palette, cava music widget, and synced lyrics" width="100%">
+  <br><sub><strong>TUI Chrome + Adaptive Palette + <code>cava</code> + Synced Lyrics</strong> — live <code>MPD</code> music widget with Unicode visualizer and dynamic theme</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.4/settings-9-extras.png" alt="Settings 9: EXTRAS modular manager">
+      <p align="center"><sub><strong>Settings <code>9: EXTRAS</code></strong> — modular manager with backups (<code>rmpc</code>, SDDM, Spicetify, <code>fastfetch</code>, <code>lazy.nvim</code>, <code>evoker-walls</code>)</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.4/evoker-walls-tui.png" alt="evoker-walls standalone TUI in Kitty with SFW search and native image preview">
+      <p align="center"><sub><strong><code>evoker-walls</code> TUI in Kitty</strong> — SFW multi-source search, filters &amp; native Kitty <code>[ PREVIEW ]</code> (<code>ratatui-image 12</code>)</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.4/greeter-v04.png" alt="Native TUI Greeter v0.4.0">
+      <p align="center"><sub><strong>Native TUI Greeter (<code>v0.4.0</code>)</strong> — Pac-Man/Snake maze intro with live system status</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.4/gaming-mode.png" alt="Gaming Mode active with DND, hidden widgets, and performance profile OSD">
+      <p align="center"><sub><strong>Gaming Mode</strong> — <code>[ GAME ]</code> + <code>[ DND ]</code> + <code>[ PRF ]</code>, hidden widgets &amp; Performance OSD</sub></p>
+    </td>
+  </tr>
+</table>
 
 ### Bar Layouts & Styles (Monochrome)
 
@@ -216,12 +242,15 @@ Every app integration is toggled live from **`[ THEMED APPS ]`** (`evoker ctl ap
   - **Toolchain:** `rustc 1.101.0` (`opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`, `panic = "abort"`)
   - **Active modules during [`scripts/measure-rss.sh`](scripts/measure-rss.sh):** nested Niri session with default `edge` + `classic` bars (`workspaces`, `apps`, `clock`, `battery`, `tray`, `power_profile`, `power`, `launcher`, `metrics`, `volume`), `metrics_mode = "off"`, `widgets.enabled = []`, 100 % opacity (no blur).
 
-| Metric | Measured Result (`Intel N100`) | How to Reproduce |
+| Metric | Measured Result (`Intel N100`, `v0.4.0`) | How to Reproduce |
 |---|---|---|
-| **Release binary size** | **`8.31 MiB`** (`8.71 MB` / `8,710,584 B`) | `cargo build --release -p evoker` |
-| **Idle 60 s (`evoker daemon`)** | **`19.0 MiB` RSS / `11.9 MiB` PSS** (`0 kB` steady delta, `5` vol / `0` invol ctx switches) | `sh scripts/measure-rss.sh` |
-| **Gallery peak (preview + thumbs)** | **`38.7 MiB` RSS / `29.9 MiB` PSS** | `sh scripts/measure-rss.sh` |
-| **Post-gallery (10 s after close)** | **`27.7 MiB` RSS / `20.1 MiB` PSS** | `sh scripts/measure-rss.sh` |
+| **`evoker` release binary** | **`9.15 MiB`** (`9.59 MB` / `9,590,120 B`) | `cargo build --release -p evoker` |
+| **`evoker-walls` release binary** | **`3.54 MiB`** (`3.71 MB` / `3,709,008 B`, standalone — `0 %` daemon impact) | `cargo build --release -p evoker-walls` |
+| **Idle 60 s (`evoker daemon`, minimal)** | **`19.0 MiB` RSS / `11.9 MiB` PSS** (`0 kB` steady delta, no widgets) | `sh scripts/measure-rss.sh` |
+| **Live session (`evoker daemon`, widgets on)** | **`~29.7 MiB` RSS** on cold start with active `MUSIC`/`LYRICS` widgets | `evoker restart` + `/proc/<pid>/status` |
+| **Idle (`evoker polkit-agent`)** | **`9.4 MiB` RSS / `3.3 MiB` PSS** | `/proc/<pid>/smaps_rollup` |
+| **Gallery peak / post-gallery (10 s)** | **`38.7 MiB` → `27.7 MiB` RSS** (`29.9` → `20.1 MiB` PSS) | `sh scripts/measure-rss.sh` |
+| **Test suite & file-size gate** | **`512` tests passing** (`405` `evoker` · `90` `evoker-core` · `17` `evoker-walls`), `<= 800` lines/file (`0` exceptions) | `cargo test --workspace && python3 scripts/check-line-limits.py` |
 
 > **CI vs. hardware benchmarks:** GitHub Actions CI enforces internal memory-budget invariants via deterministic unit tests and validates [`scripts/measure-rss.sh`](scripts/measure-rss.sh) with `sh -n` and `shellcheck`. Real-world RSS/PSS figures above are measured on physical hardware in a live Niri session.
 
@@ -237,12 +266,12 @@ Every app integration is toggled live from **`[ THEMED APPS ]`** (`evoker ctl ap
 
 ## Installation
 
-### 1. Stable Release (`v0.3.1` — Recommended)
+### 1. Stable Release (`v0.4.0` — Recommended)
 
 Download the prebuilt archive and verify its SHA-256 checksum (`fish`):
 
 ```fish
-set -l tag v0.3.1
+set -l tag v0.4.0
 set -l base "https://github.com/Imperiumjervi/evoker-shell/releases/download/$tag"
 mkdir -p /tmp/evoker-install; and cd /tmp/evoker-install
 curl -fsSLO "$base/evoker-$tag-linux-x86_64.tar.gz"
@@ -253,14 +282,14 @@ install -Dm755 "evoker-$tag-linux-x86_64/evoker" "$HOME/.local/bin/evoker"
 evoker --version
 ```
 
-### 2. Build from Source
+### 2. Build from Source & Branch Model
 
-> **Note:** checkout tag `v0.3.1` for the exact stable release; `main` contains post-release development changes.
+> **Branch workflow:** `main` tracks stable releases and tags (`v0.4.0`, etc.); `pre` is the staging/testing branch with full CI gates active before cutting a release.
 
 ```fish
 git clone https://github.com/Imperiumjervi/evoker-shell.git
 cd evoker-shell
-git checkout v0.3.1   # omit this line to build bleeding-edge main
+git checkout v0.4.0   # or `git checkout pre` to test upcoming changes
 sh scripts/install.sh --install-deps --setup-niri
 ```
 
