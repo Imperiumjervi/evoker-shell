@@ -35,19 +35,37 @@ https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
 
 ### Novedades en `v0.4.0`
 
+- **Chrome TUI unificado (`[tui]` y `[bars]`, inspirado en ANSi):** 8 estilos de marco (`rounded`, `thin`, `thick`, `double`, `dashed`, `ascii`, `block`, `none`), 5 estilos de título (`inline`, `tab`, `brackets`, `inverted`, `plain`), `title_align`, `title_case` y `panel_gap_ch` (`0..=4`) con mini-previews en vivo en `6: EFFECTS`, además de controles TUI de barra (`edge`/`floating`/`islands`, 6 separadores incluyendo `segments`, medidores inline, workspaces `numbers`/`names`/`dots` e histéresis `on_hover`) unificados en Settings, popups, widgets, overlays y apps tematizadas.
 - **`evoker-walls` independiente (`3.54 MiB`, `0 %` impacto en el daemon):** crate/binario dedicado en Rust con TUI y CLI headless (`crates/evoker-walls`). **100 % SFW por defecto** con proveedores Wallhaven, Konachan, Safebooru, Danbooru y agregador `ALL`; filtros de categoría, resolución y color hex (*Match Evoker Palette*), colecciones propias, paquetes curados, `[ PREVIEW ]` nativo en Kitty (`ratatui-image 12`) y recarga automática de paleta al aplicar. *(Existe `allow_nsfw` opt-in en la configuración `0600` bajo responsabilidad del usuario; desactivado por defecto.)*
 - **Gestor modular `9: EXTRAS`:** instala, reinstala y desinstala componentes opcionales desde Settings con manifiestos y respaldos previos — `evoker-walls`, `rmpc` + `on_song_change`, tema SDDM (endurecido con `pkexec`), Spotify/Spicetify, `fastfetch`, `lazy.nvim` y Apps TUI Bundle.
 - **Agente Polkit TUI nativo (opt-in):** `evoker polkit-agent` / `[system].polkit_agent = true` con redacción de contraseña en memoria, buffer fijo sin realocación y soporte `polkit-agent-helper.socket` (`9.4 MiB` RSS / `3.3 MiB` PSS en reposo).
-- **Visualizador `cava` Unicode y letras instantáneas `MPD`/`rmpc`:** visualizador lazy en barras y widget `[ MUSIC ]` (solo corre mientras suena audio, con backoff), letras sincronizadas al instante vía `on_song_change` y protección anti-secuestro MPRIS de `mpvpaper`.
-- **Chrome TUI unificado (`[tui]`):** 8 estilos de marco, 5 de título, separación entre paneles, mini-previews en vivo en `6: EFFECTS` y controles TUI de barra (modos de apariencia, separadores, medidores, estilo de workspaces e histéresis `on_hover`) aplicados a Settings, popups, widgets, overlays y apps tematizadas.
+- **Visualizador `cava` Unicode y letras instantáneas `MPD`/`rmpc`:** visualizador lazy en barras y widget `[ MUSIC ]` (solo corre mientras suena audio, con backoff de reinicio), letras sincronizadas al instante vía `on_song_change` y protección anti-secuestro MPRIS de `mpvpaper`.
 - **Greeter TUI nativo y Gaming Mode:** greeter fullscreen Pac-Man / Snake / minimal (`[greeter].enabled = true`, fix de `BAT` duplicado e intro fluida) y `evoker ctl gaming [on|off|toggle|status]` (DND, widgets ocultos, live wallpaper pausado y perfil `performance`).
-- **Endurecimiento, UX y cobertura i18n en 12 idiomas:** `[[bars.custom_modules]]` aislado con `process_group` y límite de 4 KB, correcciones de protocolo `SensorStrip`, calculadora del launcher (`= <expr>`), historial de notificaciones anclado, chips de privacidad `MIC`/`CAM` y 12 idiomas completos.
+- **Correcciones, endurecimiento e i18n en 12 idiomas desde `v0.3.1`:** actualización de `zbus` por `RUSTSEC-2026-0724` y `RUSTSEC-2026-0740`, fixes de protocolo `SensorStrip`/regiones opacas/anclaje/geometría de barras en arranque frío, limpieza de zombis `wl-copy`, filtro de fuentes monitor en PulseAudio, `[[bars.custom_modules]]` aislado con `process_group` (límite de 4 KB), endurecimiento de `pkexec` SDDM y editor de atajos, reinicio desde TTY, calculadora del launcher (`= <expr>`), historial de notificaciones anclado, chips `MIC`/`CAM` y 12 idiomas completos.
 
 ---
 
 ## Galería visual
 
 ### Novedades de `v0.4.0` (`1366×768`)
+
+<p align="center">
+  <img src="assets/preview/v0.4/tui-effects-selector.png" alt="Ajustes 6: EFFECTS selector TUI Chrome en vivo con 8 estilos de marco y 5 de título sobre fondo Honkai: Star Rail" width="100%">
+  <br><sub><strong>Ajustes <code>6: EFFECTS</code> — Selector TUI Chrome en vivo</strong> — mini-previews en tiempo real de los 8 <code>frame_style</code> y 5 <code>title_style</code>, <code>panel_gap_ch = 1</code>, chrome <code>double</code> + <code>brackets</code> y barra <code>floating</code> con separadores <code>segments</code> sobre paleta zafiro de Honkai: Star Rail</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="assets/preview/v0.4/tui-chrome-double-zzz.png" alt="TUI Chrome double con títulos inverted, barra floating segments y widgets sobre fondo carmesí de Zenless Zone Zero">
+      <p align="center"><sub><strong>TUI Chrome · <code>double</code> + <code>inverted</code> + <code>segments</code></strong> — paleta adaptativa carmesí de Zenless Zone Zero con <code>[ MUSIC ]</code>, <code>[ CLOCK ]</code>, <code>[ SYSTEM ]</code> y medidores en barra</sub></p>
+    </td>
+    <td width="50%">
+      <img src="assets/preview/v0.4/tui-chrome-rounded-hsr.png" alt="TUI Chrome rounded con títulos tab centrados, barra islands, workspaces dots y Launcher sobre fondo cálido de Honkai: Star Rail">
+      <p align="center"><sub><strong>TUI Chrome · <code>rounded</code> + <code>tab</code> (centrado) + <code>islands</code></strong> — paleta ámbar cálida de Honkai: Star Rail unificando workspaces <code>dots</code>, widgets y popup del Launcher</sub></p>
+    </td>
+  </tr>
+</table>
 
 <p align="center">
   <img src="assets/preview/v0.4/desktop-tui-v04.png" alt="Escritorio TUI Evoker Shell v0.4.0 con paleta adaptativa, cava en MUSIC y letras sincronizadas" width="100%">
@@ -108,7 +126,7 @@ https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
   <tr>
     <td width="33.3%">
       <img src="assets/preview/v0.3/bw/settings-1-general.jpg" alt="Ajustes 1: GENERAL">
-      <p align="center"><sub><strong>1: GENERAL</strong> (Barra lateral: pestañas 1–8 en v0.3, 1–9 en main)</sub></p>
+      <p align="center"><sub><strong>1: GENERAL</strong> (Barra lateral: pestañas 1–8 en v0.3, 1–9 en v0.4.0)</sub></p>
     </td>
     <td width="33.3%">
       <img src="assets/preview/v0.3/bw/settings-2-bars.jpg" alt="Ajustes 2: BARS">
@@ -282,6 +300,8 @@ install -Dm755 "evoker-$tag-linux-x86_64/evoker" "$HOME/.local/bin/evoker"
 evoker --version
 ```
 
+> **Consejo:** `evoker-v0.4.0-linux-x86_64.tar.gz` ya incluye también `evoker-walls` junto a `evoker` (o puedes instalarlo por separado con `evoker-walls-v0.4.0-linux-x86_64.tar.gz` o desde Ajustes `9: EXTRAS`).
+
 ### 2. Compilar desde código fuente y flujo de ramas
 
 > **Flujo de ramas:** `main` contiene las releases estables y tags (`v0.4.0`, etc.); `pre` es la rama de staging/pruebas con CI activo antes de publicar cada release.
@@ -370,9 +390,9 @@ Evoker envía **cero telemetría** y usa exclusivamente peticiones **HTTPS estri
 - **Inspiración y ecosistema:** Varios refinamientos visuales y de TUI chrome en `v0.4.0` se inspiraron en **ANSi** ([`iNiR`](https://github.com/snowarch/iNiR), de `@snowarch`) e incorporados con autorización de Snow: inspiración mutua de vuelta. Gracias también a [`snowarch/inir-hub`](https://github.com/snowarch/inir-hub) por la inspiración de flujo/estética y la referencia para el diseño configurable de `rmpc`. La convivencia multi-shell se integra mediante [`config/niri-shell-switcher-evoker.fish`](config/niri-shell-switcher-evoker.fish).
 - **Referencias Wayland:** También inspirado en **Noctalia**, **DankMaterialShell**, **Caelestia** y **Morgan** como referencias de utilidades Wayland (privacidad, calculadora, módulos custom, modo gaming, visualizador y agente Polkit).
 - **Contribuciones y seguridad:**
-  - **LTAR** — autor del tema SDDM TUI de Evoker (`sddm/evoker/`).
+  - **LTAR** — autor del tema SDDM TUI de Evoker (`sddm/evoker/`) y contribuidor de correcciones Wayland, runtime, audio, `9: EXTRAS` y Polkit en `v0.4.0` (`#40`, `#41`, `#43`).
   - **[@amdelulu](https://github.com/amdelulu)** — divulgación responsable de `GHSA-f93p-68gg-g6w5` (CWE-732, permisos atómicos `0600` en `config.toml`, estado y perfiles).
-- **Wallpapers y arte en capturas/demos:** Los fondos de pantalla y carátulas visibles en las capturas y videos **no se distribuyen** con Evoker Shell. Los wallpapers utilizados en las vistas previas fueron obtenidos de [`snowarch/iNiR-Walls`](https://github.com/snowarch/iNiR-Walls) (recopilados originalmente desde **Wallhaven** y **MoeWalls**). Todo el arte pertenece a sus respectivos autores y será acreditado o retirado de las vistas previas a petición.
+- **Wallpapers y arte en capturas/demos:** Los fondos de pantalla y carátulas visibles en las capturas y videos **no se distribuyen** con Evoker Shell. Los nuevos fondos de prueba se obtuvieron mediante `evoker-walls` (**Wallhaven** / **Konachan** / **Safebooru**, estrictamente SFW) junto a [`snowarch/iNiR-Walls`](https://github.com/snowarch/iNiR-Walls) (recopilados originalmente desde **Wallhaven** y **MoeWalls**). Todo el arte pertenece a sus respectivos autores y será acreditado o retirado de las vistas previas a petición.
 - **Tipografía:** JetBrains Mono (SIL OFL 1.1), no incluida en el binario.
 - **Nombre:** «Evoker» es una referencia a *Persona 3*. Proyecto independiente de fans, sin afiliación ni respaldo de Atlus o SEGA.
 
