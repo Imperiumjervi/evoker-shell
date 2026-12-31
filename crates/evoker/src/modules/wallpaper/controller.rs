@@ -726,6 +726,9 @@ impl WallpaperController {
             {
                 let had_heap = entry.buffers.heap_bytes() > 0;
                 entry.buffers.release_rest_buffers();
+                if let Some((pw, ph)) = entry.effective_physical_size() {
+                    entry.canvas.compact_pool_if_oversized(pw, ph);
+                }
                 if had_heap {
                     crate::sources::thumbs::trim_allocator_heap();
                 }

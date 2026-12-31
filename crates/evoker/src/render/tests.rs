@@ -263,3 +263,14 @@ fn chip_formatting_and_verification_bar_remain_fully_opaque() {
         );
     }
 }
+
+#[test]
+fn contains_cjk_ignores_tui_box_drawing_blocks_and_latin_accents() {
+    assert!(!contains_cjk("evoker shell [ MUSIC ] 12:34"));
+    assert!(!contains_cjk("┌─┐│└─┘ ▁▂▃▄▅▆▇█ • ° — ©"));
+    assert!(!contains_cjk("Español ñ á é í ó ú ü Français ç Deutsch ß"));
+    assert!(contains_cjk("日本語のタイトル"));
+    assert!(contains_cjk("中文歌词"));
+    assert!(contains_cjk("한국어 노래"));
+    assert!(contains_cjk("Mix ASCII + 桜"));
+}

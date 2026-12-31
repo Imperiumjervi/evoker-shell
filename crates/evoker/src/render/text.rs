@@ -257,9 +257,10 @@ impl TextEngine {
         &self.loaded_path
     }
 
-    /// Lazily loads CJK fallback fonts on the first non-ASCII string (~18–20 MB idle RAM saved).
+    /// Lazily loads CJK fallback fonts only when actual CJK/Kana/Hangul characters appear
+    /// (~4.6 MiB RSS / 19 MiB mapping saved when rendering ASCII, box-drawing, and Latin text).
     fn ensure_cjk_for(&mut self, text: &str) {
-        if !self.cjk_loaded && !text.is_ascii() {
+        if !self.cjk_loaded && super::contains_cjk(text) {
             self.cjk_loaded = true;
             load_optional_cjk_fallback(self.font_system.db_mut(), &CJK_FALLBACK_FONT_PATHS);
         }

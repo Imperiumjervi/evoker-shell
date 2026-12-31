@@ -51,6 +51,29 @@ impl ChipColors {
     }
 }
 
+/// Returns `true` if `text` contains any CJK, Kana, Hangul, or fullwidth codepoint that requires
+/// loading the optional CJK fallback font (box-drawing, block elements, and Latin accents return
+/// `false` so JetBrains Mono handles them without mmapping a ~19 MiB `.ttc` font).
+#[must_use]
+pub fn contains_cjk(text: &str) -> bool {
+    text.chars().any(|ch| {
+        matches!(
+            ch as u32,
+            0x2E80..=0x2FDF
+                | 0x3000..=0x30FF
+                | 0x3100..=0x31FF
+                | 0x3200..=0x4DBF
+                | 0x4E00..=0x9FFF
+                | 0xA960..=0xA97F
+                | 0xAC00..=0xD7FF
+                | 0xF900..=0xFAFF
+                | 0xFE30..=0xFE4F
+                | 0xFF00..=0xFFEF
+                | 0x20000..=0x2FA1F
+        )
+    })
+}
+
 /// Allocates a 100 % opaque `Pixmap` pre-filled with `bg`.
 pub fn new_opaque_pixmap(width: u32, height: u32, bg: Rgb) -> Result<Pixmap, RenderError> {
     let mut pixmap =
