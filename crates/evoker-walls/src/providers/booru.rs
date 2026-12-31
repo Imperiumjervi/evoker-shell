@@ -71,8 +71,8 @@ fn search_moebooru(
 ) -> Result<Vec<WallpaperItem>, String> {
     let purity = filter.effective_purity();
     let url = build_moebooru_url(endpoint, filter, purity);
-    let json = client.get_json(&url, &[])?;
-    parse_moebooru(&json, provider_slug, page_prefix, purity)
+    let body = client.get_text(&url, &[])?;
+    parse_moebooru(&body, provider_slug, page_prefix, purity)
 }
 
 pub(crate) fn build_moebooru_url(endpoint: &str, filter: &SearchFilter, purity: Purity) -> String {
@@ -126,8 +126,8 @@ impl WallpaperProvider for SafebooruProvider {
             "https://safebooru.org/index.php?page=dapi&s=post&q=index&json=1&limit={limit}&pid={pid}&tags={}",
             percent_encode(&tags.join(" "))
         );
-        let json = client.get_json(&url, &[])?;
-        parse_safebooru(&json)
+        let body = client.get_text(&url, &[])?;
+        parse_safebooru(&body)
     }
 }
 
@@ -192,8 +192,8 @@ impl WallpaperProvider for DanbooruProvider {
                 percent_encode(key)
             ));
         }
-        let json = client.get_json(&url, &[])?;
-        parse_danbooru(&json, purity)
+        let body = client.get_text(&url, &[])?;
+        parse_danbooru(&body, purity)
     }
 }
 
@@ -286,14 +286,26 @@ struct KonachanPost {
     rating: String,
 }
 
+fn parse_booru_json(body: &str) -> Result<Option<serde_json::Value>, String> {
+    if body.trim().is_empty() {
+        return Ok(None);
+    }
+    let val: serde_json::Value =
+        serde_json::from_str(body).map_err(|e| format!("json parse: {e}"))?;
+    Ok((!val.is_null()).then_some(val))
+}
+
 fn parse_moebooru(
-    val: &serde_json::Value,
+    body: &str,
     provider_slug: &str,
     page_prefix: &str,
     purity: Purity,
 ) -> Result<Vec<WallpaperItem>, String> {
+    let Some(val) = parse_booru_json(body)? else {
+        return Ok(Vec::new());
+    };
     let posts: Vec<KonachanPost> =
-        serde_json::from_value(val.clone()).map_err(|e| format!("{provider_slug} schema: {e}"))?;
+        serde_json::from_value(val).map_err(|e| format!("{provider_slug} schema: {e}"))?;
     let mut out = Vec::new();
     for p in posts {
         let rating_ok = match purity {
@@ -366,12 +378,12 @@ struct SafebooruPost {
     rating: String,
 }
 
-fn parse_safebooru(val: &serde_json::Value) -> Result<Vec<WallpaperItem>, String> {
-    if val.is_null() {
+fn parse_safebooru(body: &str) -> Result<Vec<WallpaperItem>, String> {
+    let Some(val) = parse_booru_json(body)? else {
         return Ok(Vec::new());
-    }
+    };
     let posts: Vec<SafebooruPost> =
-        serde_json::from_value(val.clone()).map_err(|e| format!("safebooru schema: {e}"))?;
+        serde_json::from_value(val).map_err(|e| format!("safebooru schema: {e}"))?;
     let mut out = Vec::new();
     for p in posts {
         if !p.rating.is_empty() && !matches!(p.rating.as_str(), "general" | "safe" | "s" | "g") {
@@ -460,9 +472,12 @@ struct DanbooruPost {
     score: i64,
 }
 
-fn parse_danbooru(val: &serde_json::Value, purity: Purity) -> Result<Vec<WallpaperItem>, String> {
+fn parse_danbooru(body: &str, purity: Purity) -> Result<Vec<WallpaperItem>, String> {
+    let Some(val) = parse_booru_json(body)? else {
+        return Ok(Vec::new());
+    };
     let posts: Vec<DanbooruPost> =
-        serde_json::from_value(val.clone()).map_err(|e| format!("danbooru schema: {e}"))?;
+        serde_json::from_value(val).map_err(|e| format!("danbooru schema: {e}"))?;
     let mut out = Vec::new();
     for p in posts {
         let rating_ok = match purity {
@@ -588,5 +603,23 @@ mod tests {
         let url = build_moebooru_url("https://konachan.net/post.json", &f, f.effective_purity());
         assert!(url.contains("rating:safe"));
         assert!(!url.contains("rating:explicit"));
+    }
+
+    #[test]
+    fn safebooru_and_boorus_empty_body_return_empty_vec() {
+        assert!(parse_safebooru("").unwrap().is_empty());
+        assert!(parse_safebooru("   \n\t ").unwrap().is_empty());
+        assert!(parse_safebooru("null").unwrap().is_empty());
+        assert!(
+            parse_moebooru(
+                "",
+                "konachan",
+                "https://konachan.net/post/show/",
+                Purity::Sfw
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(parse_danbooru("  ", Purity::Sfw).unwrap().is_empty());
     }
 }

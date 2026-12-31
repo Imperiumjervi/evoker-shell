@@ -100,19 +100,36 @@ impl HttpClient {
         Err("too many redirects".to_owned())
     }
 
+    fn get_bounded_bytes(
+        &self,
+        url: &str,
+        accept: &str,
+        extra_headers: &[(&str, &str)],
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, String> {
+        let resp = self.get_following_redirects(url, accept, extra_headers)?;
+        let mut buf = Vec::new();
+        resp.into_body()
+            .into_reader()
+            .take(max_bytes)
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("read body: {e}"))?;
+        Ok(buf)
+    }
+
+    /// Performs an HTTPS GET request and returns a bounded UTF-8 response body.
+    pub fn get_text(&self, url: &str, extra_headers: &[(&str, &str)]) -> Result<String, String> {
+        let buf = self.get_bounded_bytes(url, "application/json", extra_headers, MAX_JSON_BYTES)?;
+        String::from_utf8(buf).map_err(|e| format!("utf8 body: {e}"))
+    }
+
     /// Performs an HTTPS GET request and parses a bounded UTF-8 JSON body.
     pub fn get_json(
         &self,
         url: &str,
         extra_headers: &[(&str, &str)],
     ) -> Result<serde_json::Value, String> {
-        let resp = self.get_following_redirects(url, "application/json", extra_headers)?;
-        let mut buf = Vec::new();
-        resp.into_body()
-            .into_reader()
-            .take(MAX_JSON_BYTES)
-            .read_to_end(&mut buf)
-            .map_err(|e| format!("read body: {e}"))?;
+        let buf = self.get_bounded_bytes(url, "application/json", extra_headers, MAX_JSON_BYTES)?;
         serde_json::from_slice(&buf).map_err(|e| format!("json parse: {e}"))
     }
 
