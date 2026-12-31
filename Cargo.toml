@@ -23,3 +23,9 @@ codegen-units = 1
 strip = "symbols"
 panic = "abort"
 opt-level = "s"
+
+[profile.release-local]
+inherits = "release"
+lto = "thin"
+codegen-units = 8
+strip = "symbols"
