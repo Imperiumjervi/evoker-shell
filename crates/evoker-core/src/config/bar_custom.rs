@@ -177,10 +177,11 @@ max_chars = 24
         let reparsed = Config::from_toml_str(&serialized).expect("reparse");
         assert_eq!(reparsed.bars.custom_modules, cfg.bars.custom_modules);
 
-        // Preserved across RiceProfile extract + apply.
+        // Stripped on RiceProfile export so executable commands are never shared or injected.
         let profile = RiceProfile::from_config(&cfg, ProfileMeta::default(), None);
+        assert!(profile.bars.custom_modules.is_empty());
         let applied = apply_profile_to_config(&Config::default(), &profile).expect("apply");
-        assert_eq!(applied.bars.custom_modules, cfg.bars.custom_modules);
+        assert!(applied.bars.custom_modules.is_empty());
     }
 
     #[test]

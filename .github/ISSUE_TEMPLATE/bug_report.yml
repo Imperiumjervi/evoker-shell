@@ -1,0 +1,54 @@
+name: Bug Report
+description: Report a crash, rendering glitch, or unexpected behavior in Evoker Shell
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please include versions and logs so we can reproduce it quickly.
+  - type: input
+    id: evoker-version
+    attributes:
+      label: Evoker version
+      description: Output of `evoker --version` (and `evoker-walls --version` if relevant)
+      placeholder: "evoker 0.4.1"
+    validations:
+      required: true
+  - type: input
+    id: niri-version
+    attributes:
+      label: Niri version
+      description: Output of `niri --version`
+      placeholder: "niri 25.08"
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution & display setup
+      description: Linux distro, monitor resolution(s), and scale factor
+      placeholder: "Arch Linux / 1366x768 @ 1x"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps to trigger the issue, plus expected vs. actual behavior
+      placeholder: |
+        1. Open Settings -> ...
+        2. Expected: ...
+        3. Actual: ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs & relevant config
+      description: |
+        Attach terminal output (`evoker` or `journalctl --user -u evoker -n 100 --no-pager`).
+        Remove any API keys or private paths before pasting `config.toml` snippets.
+      render: shell
+    validations:
+      required: false
