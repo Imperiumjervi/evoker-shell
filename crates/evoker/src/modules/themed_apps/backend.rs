@@ -23,7 +23,7 @@ use super::desktop::{
     write_isolated_terminal_themes,
 };
 use super::fastfetch::{render_fastfetch_for_paths, render_fastfetch_for_paths_with_tui};
-use super::generators::{render_btop_theme, render_lazygit_config, render_yazi_theme};
+use super::generators::{render_lazygit_config, render_yazi_theme};
 use super::obsidian::{set_obsidian_enabled, sync_obsidian_palette};
 use super::paths::read_fastfetch_overrides;
 use super::rmpc::{set_rmpc_enabled, sync_rmpc_files, sync_rmpc_files_with_tui};
@@ -394,13 +394,8 @@ pub fn sync_active_optin_apps_at_with_tui(
         );
         sync_yazi_user_links(paths);
     }
-    if snap.btop_enabled && paths.btop_theme().is_file() {
-        let _ = write_atomic(
-            &paths.btop_theme(),
-            render_btop_theme(palette).as_bytes(),
-            false,
-        );
-        signal_proc("-USR2", "btop");
+    if snap.btop_enabled {
+        let _ = apply_btop_live(paths, palette);
     }
     if snap.terminals_enabled {
         let _ = apply_terminals_live(paths, palette);

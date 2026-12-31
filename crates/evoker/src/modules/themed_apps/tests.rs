@@ -610,3 +610,33 @@ fn themed_apps_rmpc_and_fastfetch_adapt_to_tui_frame_style_reversibly() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn btop_creates_missing_conf_and_resyncs_if_reset_to_default() {
+    let root = temp_test_dir("btop-resync");
+    let paths = ThemedAppsPaths::from_root(&root);
+    let palette = light_test_palette();
+
+    // 1. Enabling btop when btop.conf does not exist yet must still create it pointing to evoker.
+    set_app_enabled(&paths, ThemedAppKind::Btop, true, &palette).expect("enable btop");
+    let created = fs::read_to_string(paths.btop_conf()).expect("btop.conf created");
+    assert!(created.contains("color_theme = \"evoker\""));
+    assert!(created.contains("rounded_corners = false"));
+
+    // 2. If btop or another tool resets btop.conf to Default, palette sync must re-apply evoker.
+    fs::write(
+        paths.btop_conf(),
+        "color_theme = \"Default\"\nrounded_corners = true\n",
+    )
+    .expect("simulate reset");
+    super::backend::sync_active_optin_apps_at_with_tui(&paths, &palette, None);
+    let synced = fs::read_to_string(paths.btop_conf()).expect("btop.conf resynced");
+    assert!(synced.contains("color_theme = \"evoker\""));
+    assert!(synced.contains("rounded_corners = false"));
+
+    // 3. Disabling restores the backed-up config (or removes it when none existed).
+    set_app_enabled(&paths, ThemedAppKind::Btop, false, &palette).expect("disable btop");
+    assert!(!paths.btop_theme().exists());
+
+    let _ = fs::remove_dir_all(&root);
+}
