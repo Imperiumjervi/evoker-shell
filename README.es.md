@@ -5,19 +5,19 @@
 <h1 align="center">Evoker Shell</h1>
 
 <p align="center">
-  <strong>Shell de escritorio Wayland nativo en Rust para <a href="https://github.com/YaLTeR/niri">Niri</a> — estética TUI nítida, paletas adaptativas WCAG AA y ~19 MiB en reposo.</strong>
+  <strong>Shell de escritorio Wayland con estética TUI, nativo en Rust para <a href="https://github.com/YaLTeR/niri">Niri</a> — corre directamente sobre Wayland (no dentro de una terminal), con núcleo compacto en Rust (~19 MiB en reposo) y extras opcionales.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/release-v0.4.0-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.4.0"></a>
+  <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.4.1"><img src="https://img.shields.io/badge/release-v0.4.1-F2F2F2?style=flat-square&labelColor=0A0A0A" alt="Release v0.4.1"></a>
   <img src="https://img.shields.io/badge/evoker-9.15%20MiB-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="evoker 9.15 MiB">
   <img src="https://img.shields.io/badge/evoker--walls-3.54%20MiB-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="evoker-walls 3.54 MiB">
-  <img src="https://img.shields.io/badge/tests-512%20pasando-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="512 tests pasando">
+  <img src="https://img.shields.io/badge/tests-516%20pasando-D0D0D0?style=flat-square&labelColor=0A0A0A" alt="516 tests pasando">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-GPL--3.0--only-8A8A8A?style=flat-square&labelColor=0A0A0A" alt="Licencia GPL-3.0-only"></a>
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>Español</strong> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.4.0">Descargar v0.4.0</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/README.md">Documentación</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="config/config.example.toml">Referencia de configuración</a>
+  <a href="README.md">English</a> · <strong>Español</strong> · <a href="https://github.com/Imperiumjervi/evoker-shell/releases/tag/v0.4.1">Descargar v0.4.1</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/README.md">Documentación</a> · <a href="AGENTS.md">AGENTS.md</a> · <a href="config/config.example.toml">Referencia de configuración</a>
 </p>
 
 https://github.com/user-attachments/assets/1c8a80bc-e7f4-4a51-9b01-ef1eace3cac4
@@ -284,12 +284,12 @@ Cada integración se activa y desactiva en vivo desde **`[ THEMED APPS ]`** (`ev
 
 ## Instalación
 
-### 1. Release estable (`v0.4.0` — Recomendado)
+### 1. Release estable (`v0.4.1` — Recomendado)
 
-Descarga el binario precompilado y verifica su firma SHA-256 (`fish`):
+Descarga el binario precompilado y verifica su integridad SHA-256 (`fish`):
 
 ```fish
-set -l tag v0.4.0
+set -l tag v0.4.1
 set -l base "https://github.com/Imperiumjervi/evoker-shell/releases/download/$tag"
 mkdir -p /tmp/evoker-install; and cd /tmp/evoker-install
 curl -fsSLO "$base/evoker-$tag-linux-x86_64.tar.gz"
@@ -300,16 +300,17 @@ install -Dm755 "evoker-$tag-linux-x86_64/evoker" "$HOME/.local/bin/evoker"
 evoker --version
 ```
 
-> **Consejo:** `evoker-v0.4.0-linux-x86_64.tar.gz` ya incluye también `evoker-walls` junto a `evoker` (o puedes instalarlo por separado con `evoker-walls-v0.4.0-linux-x86_64.tar.gz` o desde Ajustes `9: EXTRAS`).
+> **Consejo:** `evoker-v0.4.1-linux-x86_64.tar.gz` ya incluye también `evoker-walls` junto a `evoker` (o puedes instalarlo por separado con `evoker-walls-v0.4.1-linux-x86_64.tar.gz` o desde Ajustes `9: EXTRAS`).
+> **Nota de integridad:** `evoker update` valida actualmente `SHA256SUMS.txt` sobre HTTPS (integridad de descarga); la verificación mediante firma criptográfica / attestations está prevista para futuras versiones.
 
 ### 2. Compilar desde código fuente y flujo de ramas
 
-> **Flujo de ramas:** `main` contiene las releases estables y tags (`v0.4.0`, etc.); `pre` es la rama de staging/pruebas con CI activo antes de publicar cada release.
+> **Flujo de ramas:** `main` contiene las releases estables y tags (`v0.4.1`, etc.); `pre` es la rama de staging/pruebas con CI activo antes de publicar cada release.
 
 ```fish
 git clone https://github.com/Imperiumjervi/evoker-shell.git
 cd evoker-shell
-git checkout v0.4.0   # o `git checkout pre` para probar cambios previos a release
+git checkout v0.4.1   # o `git checkout pre` para probar cambios previos a release
 sh scripts/install.sh --install-deps --setup-niri
 ```
 
@@ -378,7 +379,7 @@ Evoker envía **cero telemetría** y usa exclusivamente peticiones **HTTPS estri
 | **Letras** | `https://lrclib.net/api/get` y `/api/search` | Metadatos MPRIS limpiados (`artist_name`, `track_name`, `album_name`, `duration`) solo si no hay `.lrc` local ni caché | `[lyrics].lrclib = false` o `[lyrics].enabled = false` |
 | **Carátulas MPRIS** | URL `https://` en `mpris:artUrl` | GET HTTPS estándar a la carátula remota (archivos `file://` nunca salen a red) | Solo aplica si un reproductor emite URLs `https://` |
 | **Widget Ping** (`ping`) | ICMP echo a `[widgets].ping_host` (default `1.1.1.1`) | Paquetes ICMP echo mientras el widget está visible | No incluir `"ping"` en `[widgets].enabled` (default `[]`) |
-| **Actualizador** | GitHub Releases API + `SHA256SUMS.txt` | GET HTTPS estándar **solo** al ejecutar `evoker update` manualmente | Nunca corre en segundo plano |
+| **Actualizador** | GitHub Releases API + `SHA256SUMS.txt` | GET HTTPS estándar **solo** al ejecutar `evoker update` manualmente (valida `SHA256SUMS.txt` sobre HTTPS; firmas criptográficas/attestations previstas) | Nunca corre en segundo plano |
 | **Búsqueda web (Launcher)** | `https://duckduckgo.com/?q=<consulta>` | Abre la URL en el navegador por defecto solo al buscar explícitamente | No usar búsqueda web |
 
 </details>

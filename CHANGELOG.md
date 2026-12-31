@@ -4,6 +4,25 @@ All notable changes to Evoker Shell are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-30
+
+### Security & Hardening
+- **Blocked RCE & command leakage in Rice Profiles (`evoker-core/src/config/profiles.rs`):**
+  - `RiceProfile::from_config` now clears `bars.custom_modules` so user shell commands (`exec`, `on_click`, `on_right_click`) are never exported in shared profiles.
+  - `RiceProfile::from_toml_str` and `apply_profile_to_config` strip and ignore any `bars.custom_modules` from imported profiles while preserving the local user's existing `custom_modules` intact.
+  - Added regression unit tests covering both export sanitization and tampered TOML/struct profile application.
+- **Hardened anti-SSRF & redirect validation in `evoker-walls` (`evoker-walls/src/http.rs`):**
+  - Expanded blocked IP ranges to cover IPv4 private/reserved networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `169.254.0.0/16`, `100.64.0.0/10`, `0.0.0.0/8`, multicast/reserved) and IPv6 (`::1`, `fc00::/7`, `fe80::/10`, and IPv4-mapped `::ffff:...`).
+  - Disabled blind automatic redirects (`max_redirects(0)`) in `ureq` and added manual bounded redirect handling (up to 5 hops) that resolves relative `Location` headers and re-validates every hop against the `https://` + anti-SSRF guard.
+
+### Fixed
+- **Synchronized `evoker-walls` in `evoker update` (`evoker/src/cli/update.rs`):**
+  - When `~/.local/bin/evoker-walls` is already installed and the downloaded release tarball includes `evoker-walls`, `evoker update` now validates and atomically updates both binaries (`0755`). If `evoker-walls` is not installed, it is not installed automatically.
+
+### Documentation & Community
+- Added GitHub Issue templates (`.github/ISSUE_TEMPLATE/bug_report.yml`, `feature_request.yml`, `config.yml`).
+- Clarified in `README.md` and `README.es.md` that Evoker Shell is a TUI-styled native Wayland desktop shell (not running inside a terminal) built around a compact Rust core with opt-in extras, and added a transparent note on `evoker update`'s HTTPS `SHA256SUMS.txt` integrity check.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added / Features

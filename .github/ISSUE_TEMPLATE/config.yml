@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation Index
+    url: https://github.com/Imperiumjervi/evoker-shell/blob/main/docs/README.md
+    about: Architecture, configuration, troubleshooting, and contributor docs
+  - name: Config Reference
+    url: https://github.com/Imperiumjervi/evoker-shell/blob/main/config/config.example.toml
+    about: Complete commented config.toml reference
+  - name: Changelog
+    url: https://github.com/Imperiumjervi/evoker-shell/blob/main/CHANGELOG.md
+    about: Release notes and recent fixes
