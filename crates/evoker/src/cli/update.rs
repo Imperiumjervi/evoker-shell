@@ -278,18 +278,31 @@ pub fn run_update(args: UpdateArgs, stdout: &mut dyn io::Write, stderr: &mut dyn
         }
     }
 
-    if let Err(msg) = download_verify_and_install(&env_snap, &assets, &target_bin, stdout) {
-        let _ = writeln!(stderr, "evoker: {msg}");
-        return 1;
-    }
+    let walls_updated = match download_verify_and_install(&env_snap, &assets, &target_bin, stdout) {
+        Ok(updated) => updated,
+        Err(msg) => {
+            let _ = writeln!(stderr, "evoker: {msg}");
+            return 1;
+        }
+    };
 
-    let _ = writeln!(
-        stdout,
-        "evoker: actualizado correctamente a {} en `{}`.\n\
-         Ejecuta `evoker restart` para aplicar la nueva versión.",
-        release.tag_name,
-        target_bin.display()
-    );
+    if walls_updated {
+        let _ = writeln!(
+            stdout,
+            "evoker: actualizados `evoker` y `evoker-walls` correctamente a {} en `{}`.\n\
+             Ejecuta `evoker restart` para aplicar la nueva versión.",
+            release.tag_name,
+            target_bin.display()
+        );
+    } else {
+        let _ = writeln!(
+            stdout,
+            "evoker: actualizado correctamente a {} en `{}`.\n\
+             Ejecuta `evoker restart` para aplicar la nueva versión.",
+            release.tag_name,
+            target_bin.display()
+        );
+    }
     0
 }
 
@@ -298,7 +311,7 @@ fn download_verify_and_install(
     assets: &SelectedAssets<'_>,
     target_bin: &Path,
     stdout: &mut dyn io::Write,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let sha_bin = find_executable("sha256sum", env_snap.home.as_deref()).ok_or_else(|| {
         "no se encontró `sha256sum` en PATH; se aborta para no instalar binarios sin verificar"
             .to_owned()
@@ -363,7 +376,14 @@ fn download_verify_and_install(
         return Err("el binario descargado falló la comprobación `--version`".to_owned());
     }
 
-    atomic_install_binary(&extracted_bin, target_bin)
+    atomic_install_binary(&extracted_bin, target_bin)?;
+
+    let walls_target = resolve_walls_install_target(env_snap.home.as_deref(), target_bin);
+    let walls_updated = match walls_target {
+        Some(path) => maybe_update_installed_walls(&extract_dir, &path)?,
+        None => false,
+    };
+    Ok(walls_updated)
 }
 
 fn create_update_temp_dir(env_snap: &CliEnv) -> Result<PathBuf, String> {
@@ -424,10 +444,10 @@ fn is_safe_extracted_regular_file(root_canon: &Path, candidate: &Path) -> bool {
     fs::canonicalize(candidate).is_ok_and(|canon| canon.starts_with(root_canon))
 }
 
-fn find_extracted_evoker_binary(root: &Path) -> Result<PathBuf, String> {
+fn find_extracted_binary(root: &Path, binary_name: &str) -> Result<PathBuf, String> {
     let root_canon = fs::canonicalize(root)
         .map_err(|err| format!("no se pudo canonicalizar directorio de extracción: {err}"))?;
-    let direct = root.join("evoker");
+    let direct = root.join(binary_name);
     if is_safe_extracted_regular_file(&root_canon, &direct) {
         return Ok(direct);
     }
@@ -438,17 +458,49 @@ fn find_extracted_evoker_binary(root: &Path) -> Result<PathBuf, String> {
                 continue;
             };
             if meta.file_type().is_dir() {
-                let nested = path.join("evoker");
+                let nested = path.join(binary_name);
                 if is_safe_extracted_regular_file(&root_canon, &nested) {
                     return Ok(nested);
                 }
             }
         }
     }
-    Err(
-        "el archivo descargado no contiene un binario regular `evoker` dentro del paquete"
-            .to_owned(),
-    )
+    Err(format!(
+        "el archivo descargado no contiene un binario regular `{binary_name}` dentro del paquete"
+    ))
+}
+
+fn find_extracted_evoker_binary(root: &Path) -> Result<PathBuf, String> {
+    find_extracted_binary(root, "evoker")
+}
+
+fn resolve_walls_install_target(home: Option<&Path>, evoker_target: &Path) -> Option<PathBuf> {
+    home.map(|h| h.join(".local").join("bin").join("evoker-walls"))
+        .or_else(|| evoker_target.parent().map(|p| p.join("evoker-walls")))
+}
+
+/// Updates `evoker-walls` atomically (`0755`) ONLY if already installed at `walls_target`
+/// and present as a valid regular binary inside `extract_dir`.
+fn maybe_update_installed_walls(extract_dir: &Path, walls_target: &Path) -> Result<bool, String> {
+    if !walls_target.is_file() {
+        return Ok(false);
+    }
+    let Ok(extracted_walls) = find_extracted_binary(extract_dir, "evoker-walls") else {
+        return Ok(false);
+    };
+    fs::set_permissions(&extracted_walls, Permissions::from_mode(0o755))
+        .map_err(|err| format!("no se pudieron aplicar permisos 0755 a evoker-walls: {err}"))?;
+    let verify_status = Command::new(&extracted_walls)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|err| format!("no se pudo validar `evoker-walls` descargado: {err}"))?;
+    if !verify_status.success() {
+        return Err("el binario `evoker-walls` descargado falló `--version`".to_owned());
+    }
+    atomic_install_binary(&extracted_walls, walls_target)?;
+    Ok(true)
 }
 
 fn resolve_install_target(home: Option<&Path>) -> Result<PathBuf, String> {
@@ -480,7 +532,8 @@ fn atomic_install_binary(src: &Path, dst: &Path) -> Result<(), String> {
     let parent = dst
         .parent()
         .ok_or_else(|| format!("ruta de destino inválida: `{}`", dst.display()))?;
-    let staged = parent.join(format!(".evoker.new.{}", process::id()));
+    let name = dst.file_name().and_then(|n| n.to_str()).unwrap_or("evoker");
+    let staged = parent.join(format!(".{name}.new.{}", process::id()));
     fs::copy(src, &staged).map_err(|err| {
         format!(
             "no se pudo preparar el binario en `{}`: {err}",
@@ -669,6 +722,51 @@ mod tests {
         fs::write(extract.join("evoker"), b"regular-bin").map_err(|e| e.to_string())?;
         let found = super::find_extracted_evoker_binary(&extract)?;
         assert_eq!(found, extract.join("evoker"));
+        let _ = fs::remove_dir_all(&base);
+        Ok(())
+    }
+
+    #[test]
+    fn maybe_update_installed_walls_only_updates_when_already_installed() -> Result<(), String> {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::{fs, process};
+
+        let base = std::env::temp_dir().join(format!("evoker-upd-walls-{}", process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let extract = base.join("extract/evoker-v0.4.1-linux-x86_64");
+        let bin_dir = base.join("bin");
+        fs::create_dir_all(&extract).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&bin_dir).map_err(|e| e.to_string())?;
+
+        let new_walls = extract.join("evoker-walls");
+        fs::write(&new_walls, "#!/bin/sh\necho 'evoker-walls 0.4.1'\n")
+            .map_err(|e| e.to_string())?;
+        let target = bin_dir.join("evoker-walls");
+
+        // Not installed yet -> must NOT install it.
+        assert!(!super::maybe_update_installed_walls(
+            &base.join("extract"),
+            &target
+        )?);
+        assert!(!target.exists());
+
+        // Already installed -> must update atomically with 0755 permissions.
+        fs::write(&target, "#!/bin/sh\necho 'evoker-walls 0.4.0'\n").map_err(|e| e.to_string())?;
+        assert!(super::maybe_update_installed_walls(
+            &base.join("extract"),
+            &target
+        )?);
+        assert_eq!(
+            fs::metadata(&target)
+                .map_err(|e| e.to_string())?
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
+        let content = fs::read_to_string(&target).map_err(|e| e.to_string())?;
+        assert!(content.contains("0.4.1"));
+
         let _ = fs::remove_dir_all(&base);
         Ok(())
     }

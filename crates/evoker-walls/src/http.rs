@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Read as _;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::time::{Duration, SystemTime};
@@ -23,6 +24,8 @@ const MAX_IMAGE_BYTES: u64 = 40 * 1024 * 1024;
 const MAX_THUMB_BYTES: u64 = 4 * 1024 * 1024;
 /// Maximum JSON API response size (`4 MiB`).
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
+/// Maximum validated HTTPS redirect hops followed manually.
+const MAX_REDIRECTS: usize = 5;
 
 static RUSTLS_INIT: Once = Once::new();
 
@@ -50,12 +53,51 @@ impl HttpClient {
         let config = Agent::config_builder()
             .tls_config(tls)
             .timeout_global(Some(Duration::from_secs(timeout_secs)))
-            .max_redirects(4)
+            .max_redirects(0)
+            .http_status_as_error(false)
             .user_agent(USER_AGENT)
             .build();
         Self {
             agent: Agent::new_with_config(config),
         }
+    }
+
+    fn get_following_redirects(
+        &self,
+        url: &str,
+        accept: &str,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<ureq::http::Response<ureq::Body>, String> {
+        validate_https_url(url)?;
+        let initial_origin = url_origin(url);
+        let mut current = url.to_owned();
+        for hop in 0..=MAX_REDIRECTS {
+            let mut req = self.agent.get(&current).header("Accept", accept);
+            if url_origin(&current) == initial_origin {
+                for (k, v) in extra_headers {
+                    req = req.header(*k, *v);
+                }
+            }
+            let resp = req.call().map_err(|e| format!("http error: {e}"))?;
+            let status = resp.status().as_u16();
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                if hop == MAX_REDIRECTS {
+                    return Err("too many redirects".to_owned());
+                }
+                let loc = resp
+                    .headers()
+                    .get("location")
+                    .and_then(|v| v.to_str().ok())
+                    .ok_or_else(|| format!("redirect {status} missing Location header"))?;
+                current = resolve_redirect_url(&current, loc)?;
+                continue;
+            }
+            if !(200..300).contains(&status) {
+                return Err(format!("http status {status}"));
+            }
+            return Ok(resp);
+        }
+        Err("too many redirects".to_owned())
     }
 
     /// Performs an HTTPS GET request and parses a bounded UTF-8 JSON body.
@@ -64,12 +106,7 @@ impl HttpClient {
         url: &str,
         extra_headers: &[(&str, &str)],
     ) -> Result<serde_json::Value, String> {
-        validate_https_url(url)?;
-        let mut req = self.agent.get(url).header("Accept", "application/json");
-        for (k, v) in extra_headers {
-            req = req.header(*k, *v);
-        }
-        let resp = req.call().map_err(|e| format!("http error: {e}"))?;
+        let resp = self.get_following_redirects(url, "application/json", extra_headers)?;
         let mut buf = Vec::new();
         resp.into_body()
             .into_reader()
@@ -85,12 +122,8 @@ impl HttpClient {
         url: &str,
         max_bytes: u64,
     ) -> Result<(Vec<u8>, &'static str), String> {
-        validate_https_url(url)?;
         let resp = self
-            .agent
-            .get(url)
-            .header("Accept", "image/webp,image/png,image/jpeg,*/*;q=0.5")
-            .call()
+            .get_following_redirects(url, "image/webp,image/png,image/jpeg,*/*;q=0.5", &[])
             .map_err(|e| format!("download error: {e}"))?;
         if let Some(ct) = resp
             .headers()
@@ -132,27 +165,105 @@ pub fn validate_https_url(url: &str) -> Result<(), String> {
         .strip_prefix("https://")
         .ok_or_else(|| "only https:// URLs are allowed".to_owned())?;
     let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host_port
-        .rsplit('@')
-        .next()
-        .unwrap_or("")
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let authority = host_port.rsplit('@').next().unwrap_or("");
+    let host_raw = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let end = after_bracket
+            .find(']')
+            .ok_or_else(|| format!("malformed IPv6 host in URL: {authority}"))?;
+        &after_bracket[..end]
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = host_raw.trim_end_matches('.').to_ascii_lowercase();
     if host.is_empty()
         || host == "localhost"
-        || host == "[::1]"
-        || host.starts_with("127.")
-        || host.starts_with("10.")
-        || host.starts_with("169.254.")
-        || host.starts_with("192.168.")
-        || host == "0.0.0.0"
+        || host.ends_with(".localhost")
         || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.parse::<u32>().is_ok()
     {
         return Err(format!("blocked host in URL: {host}"));
     }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        let blocked = match ip {
+            IpAddr::V4(v4) => is_blocked_ipv4(v4),
+            IpAddr::V6(v6) => is_blocked_ipv6(v6),
+        };
+        if blocked {
+            return Err(format!("blocked private/reserved IP in URL: {host}"));
+        }
+    }
     Ok(())
+}
+
+fn is_blocked_ipv4(v4: Ipv4Addr) -> bool {
+    let [a, b, _, _] = v4.octets();
+    v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_documentation()
+        || a == 0
+        || (a == 100 && (b & 0b1100_0000) == 64)
+        || a >= 240
+}
+
+fn is_blocked_ipv6(v6: Ipv6Addr) -> bool {
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return is_blocked_ipv4(v4);
+    }
+    if let Some(v4) = v6.to_ipv4() {
+        return is_blocked_ipv4(v4);
+    }
+    v6.is_loopback()
+        || v6.is_unspecified()
+        || v6.is_multicast()
+        || v6.is_unique_local()
+        || v6.is_unicast_link_local()
+}
+
+fn url_origin(url: &str) -> &str {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return "";
+    };
+    let authority_len = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    &url[.."https://".len() + authority_len]
+}
+
+/// Resolves a redirect `Location` header against `base_url` and re-validates HTTPS + anti-SSRF.
+pub fn resolve_redirect_url(base_url: &str, location: &str) -> Result<String, String> {
+    let loc = location.trim();
+    if loc.is_empty() || loc.bytes().any(|b| b.is_ascii_control() || b == b' ') {
+        return Err("invalid redirect Location header".to_owned());
+    }
+    let candidate = if loc.starts_with("//") {
+        format!("https:{loc}")
+    } else if loc.contains("://") {
+        loc.to_owned()
+    } else {
+        let origin = url_origin(base_url);
+        if origin.is_empty() {
+            return Err("invalid redirect base URL".to_owned());
+        }
+        if loc.starts_with('/') {
+            format!("{origin}{loc}")
+        } else {
+            let no_query = base_url.split(['?', '#']).next().unwrap_or(base_url);
+            let dir = match no_query.rfind('/') {
+                Some(idx) if idx >= origin.len() => &no_query[..=idx],
+                _ => origin,
+            };
+            if dir.ends_with('/') {
+                format!("{dir}{loc}")
+            } else {
+                format!("{dir}/{loc}")
+            }
+        }
+    };
+    validate_https_url(&candidate)?;
+    Ok(candidate)
 }
 
 /// Minimal RFC 3986 percent-encoder for query parameters.
@@ -380,15 +491,54 @@ mod tests {
     #[test]
     fn validates_https_and_blocks_ssrf_targets() {
         assert!(validate_https_url("https://w.wallhaven.cc/full/yq/wallhaven-yq3qjx.jpg").is_ok());
+        assert!(validate_https_url("https://172.32.0.1/public.jpg").is_ok());
         for bad in [
             "http://wallhaven.cc/a.jpg",
             "file:///etc/passwd",
             "https://localhost/secret",
             "https://127.0.0.1/a.png",
+            "https://10.0.0.1/a.png",
+            "https://172.16.0.1/a.png",
+            "https://172.31.255.254/a.png",
+            "https://192.168.1.1/a.png",
             "https://169.254.169.254/latest",
+            "https://100.64.0.1/cgnat",
+            "https://0.0.0.1/zero",
+            "https://[::1]/loopback",
+            "https://[fc00::1]/ula",
+            "https://[fe80::1]/link-local",
+            "https://[::ffff:127.0.0.1]/mapped-loopback",
+            "https://[::ffff:172.16.0.1]/mapped-rfc1918",
+            "https://[::ffff:169.254.169.254]/mapped-meta",
             "https://example.com/a b.png",
         ] {
             assert!(validate_https_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn redirect_resolver_validates_relative_and_blocks_downgrade_or_ssrf() {
+        let base = "https://w.wallhaven.cc/full/yq/wall.jpg";
+        assert_eq!(
+            resolve_redirect_url(base, "/cdn/wall.jpg").as_deref(),
+            Ok("https://w.wallhaven.cc/cdn/wall.jpg")
+        );
+        assert_eq!(
+            resolve_redirect_url(base, "next.png").as_deref(),
+            Ok("https://w.wallhaven.cc/full/yq/next.png")
+        );
+        assert_eq!(
+            resolve_redirect_url(base, "//th.wallhaven.cc/small/1.jpg").as_deref(),
+            Ok("https://th.wallhaven.cc/small/1.jpg")
+        );
+        for bad in [
+            "http://w.wallhaven.cc/downgrade.jpg",
+            "https://172.16.0.1/internal",
+            "https://127.0.0.1:8080/admin",
+            "https://[::ffff:10.0.0.5]/secret",
+            "//169.254.169.254/latest/meta-data",
+        ] {
+            assert!(resolve_redirect_url(base, bad).is_err(), "{bad}");
         }
     }
 
