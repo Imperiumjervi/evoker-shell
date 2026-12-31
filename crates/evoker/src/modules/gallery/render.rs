@@ -103,10 +103,13 @@ pub fn draw_gallery(
     // Header action buttons laid out right-to-left: `[ ★/☆ ] [ < ] [ > ] [ APPLY ] [ X ]`.
     let btn_gap = u32::try_from(scale.snap_px(6.0).max(3)).unwrap_or(6);
     let btn_pad_x = u32::try_from(scale.snap_px(8.0).max(4)).unwrap_or(8);
+    let has_star = text_engine.has_glyph('★');
     let fav_label = if state.is_selected_favorite() {
-        "★"
-    } else {
+        if has_star { "★" } else { "*" }
+    } else if has_star {
         "☆"
+    } else {
+        "-"
     };
     let buttons = [
         (GalleryHitTarget::Close, "X", true),
@@ -366,14 +369,16 @@ pub fn draw_gallery(
             );
         }
 
-        // Visible `★` star badge in top-right corner of favorited cards.
+        // Visible `★` star badge in top-right corner of favorited cards (ASCII `*` if no symbol font).
         if state
             .paths()
             .get(slot.orig_index)
             .is_some_and(|p| state.is_favorite(p))
         {
+            let star_glyph = if has_star { "★" } else { "*" };
+            let star_measure = if has_star { "[ ★ ]" } else { "[ * ]" };
             let star_w = text_engine
-                .measure_line_width("[ ★ ]")
+                .measure_line_width(star_measure)
                 .saturating_add(u32::try_from(badge_pad.saturating_mul(2)).unwrap_or(16));
             let star_x = card_x
                 .saturating_add(i32::try_from(card_w).unwrap_or(0))
@@ -384,7 +389,7 @@ pub fn draw_gallery(
                 text_engine,
                 (star_x.max(card_x), card_y.saturating_add(badge_pad)),
                 badge_h,
-                "★",
+                star_glyph,
                 ChipColors {
                     chip_bg: base_palette.chip_bg,
                     border: base_palette.accent1,

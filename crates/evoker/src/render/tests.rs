@@ -274,3 +274,73 @@ fn contains_cjk_ignores_tui_box_drawing_blocks_and_latin_accents() {
     assert!(contains_cjk("한국어 노래"));
     assert!(contains_cjk("Mix ASCII + 桜"));
 }
+
+#[test]
+fn ui_symbols_resolve_via_lightweight_fallback_without_loading_cjk() {
+    let mut log = Vec::new();
+    let Ok(mut engine) = TextEngine::load_default(&mut log) else {
+        return;
+    };
+
+    // ASCII, box-drawing, block elements, and Latin accents must not trigger any fallback font.
+    let _ = engine.measure_line_width("┌─┐│ [ MUSIC ] ▁▂▃▄▅▆▇█ • — áéñ");
+    assert!(!engine.is_symbols_loaded());
+    assert!(!engine.is_cjk_loaded());
+
+    // Gallery/Lyrics UI symbols (`★`, `☆`, `♪`, `↵`) lazily load the lightweight symbol font
+    // without touching the ~19 MiB CJK font.
+    for sym in ['★', '☆', '♪', '↵'] {
+        assert!(
+            engine.has_glyph(sym),
+            "expected valid glyph for UI symbol {sym:?}"
+        );
+    }
+    assert!(!engine.is_cjk_loaded());
+}
+
+#[test]
+fn broken_heart_ascii_emoticon_produces_three_unligated_glyphs() {
+    use evoker_core::config::{FONT_FALLBACK_NERD_PATH, FONT_FALLBACK_NL_PATH, FONT_PRIMARY_PATH};
+    use std::path::Path;
+
+    let primary = Path::new(FONT_PRIMARY_PATH);
+    if !primary.is_file()
+        && !Path::new(FONT_FALLBACK_NL_PATH).is_file()
+        && !Path::new(FONT_FALLBACK_NERD_PATH).is_file()
+    {
+        return;
+    }
+
+    let mut log = Vec::new();
+    let mut engine = TextEngine::load(primary, 12.0, &mut log).expect("load JetBrains Mono");
+    let glyphs = engine.shape_glyphs("</3");
+    assert_eq!(glyphs.len(), 3);
+    let lt = engine.shape_glyphs("<");
+    let sl = engine.shape_glyphs("/");
+    let th = engine.shape_glyphs("3");
+    assert_ne!(glyphs[0].glyph_id, 0);
+    assert_eq!(glyphs[0].glyph_id, lt[0].glyph_id);
+    assert_eq!(glyphs[1].glyph_id, sl[0].glyph_id);
+    assert_eq!(glyphs[2].glyph_id, th[0].glyph_id);
+}
+
+#[test]
+fn cjk_text_shapes_without_notdef_when_cjk_fallback_is_present() {
+    use std::path::Path;
+
+    if !CJK_FALLBACK_FONT_PATHS
+        .iter()
+        .any(|p| Path::new(p).is_file())
+    {
+        return;
+    }
+    let mut log = Vec::new();
+    let Ok(mut engine) = TextEngine::load_default(&mut log) else {
+        return;
+    };
+    let sample = "Ado - うっせぇわ / 아이유";
+    let glyphs = engine.shape_glyphs(sample);
+    assert!(glyphs.len() >= 10);
+    assert!(glyphs.iter().all(|g| g.glyph_id != 0));
+    assert!(engine.is_cjk_loaded());
+}

@@ -231,7 +231,7 @@ fn write_thumbnail_png_atomic(
 /// Tunes glibc's allocator at startup to prevent multi-arena bloat and dynamic mmap-threshold
 /// inflation (up to 32 MiB) from pinning freed wallpaper/thumbnail buffers in dirty thread arenas.
 pub fn configure_allocator_for_low_rss() {
-    #[cfg(target_env = "gnu")]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         // SAFETY: `libc::mallopt` takes plain integer option/value pairs and is safe to invoke
         // once at startup before worker threads spawn; unsupported options are ignored by glibc.
@@ -245,7 +245,7 @@ pub fn configure_allocator_for_low_rss() {
 
 /// Hints glibc's allocator to return free heap and thread-arena pages back to the kernel.
 pub fn trim_allocator_heap() {
-    #[cfg(target_env = "gnu")]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         // SAFETY: `libc::malloc_trim(0)` is thread-safe in glibc, takes no pointers,
         // and only asks the allocator to release free pages back to the OS.

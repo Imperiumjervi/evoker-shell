@@ -51,6 +51,30 @@ impl ChipColors {
     }
 }
 
+/// Optional system CJK fallback font files checked in order without scanning system directories.
+pub(super) const CJK_FALLBACK_FONT_PATHS: &[&str] = &[
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
+];
+
+/// Lightweight symbol fallback fonts (~227–671 KiB) loaded lazily ONLY when the primary font lacks
+/// a non-ASCII UI glyph (e.g. `★`, `☆`, `♪`, `↵`), avoiding the ~19 MiB CJK font mapping.
+pub(super) const SYMBOL_FALLBACK_FONT_PATHS: &[&str] = &[
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/google-noto-sans-symbols-2-fonts/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+    "/usr/share/fonts/TTF/SymbolsNerdFontMono-Regular.ttf",
+];
+
 /// Returns `true` if `text` contains any CJK, Kana, Hangul, or fullwidth codepoint that requires
 /// loading the optional CJK fallback font (box-drawing, block elements, and Latin accents return
 /// `false` so JetBrains Mono handles them without mmapping a ~19 MiB `.ttc` font).
