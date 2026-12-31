@@ -232,7 +232,7 @@ pub(super) fn draw_widgets_tab(
     );
     y = y.saturating_add(param_step);
 
-    let vis_toggle = if draft.media.visualizer_enabled {
+    let vis_toggle = if draft.media.visualizer_in_widget {
         "[ON]"
     } else {
         "[OFF]"

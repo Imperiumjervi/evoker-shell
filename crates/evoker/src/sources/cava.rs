@@ -29,8 +29,8 @@ pub const VISUALIZER_BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '�
 /// Inputs controlling whether the `cava` child process may run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VisualizerInputs {
-    pub enabled: bool,
-    pub visualizer_in_bar: bool,
+    pub widget_enabled: bool,
+    pub bar_enabled: bool,
     pub bar_has_media_visible: bool,
     pub widget_or_popup_visible: bool,
     pub mpris_playing: bool,
@@ -41,10 +41,9 @@ pub struct VisualizerInputs {
 /// Pure activation gate guaranteeing `0 %` CPU whenever any precondition is unmet.
 #[must_use]
 pub const fn should_run_visualizer(inputs: VisualizerInputs) -> bool {
-    let surface_visible = inputs.widget_or_popup_visible
-        || (inputs.visualizer_in_bar && inputs.bar_has_media_visible);
-    inputs.enabled
-        && surface_visible
+    let widget_wants = inputs.widget_enabled && inputs.widget_or_popup_visible;
+    let bar_wants = inputs.bar_enabled && inputs.bar_has_media_visible;
+    (widget_wants || bar_wants)
         && inputs.mpris_playing
         && !inputs.gaming_active
         && !inputs.compositor_paused
@@ -289,53 +288,28 @@ mod tests {
     }
 
     #[test]
-    fn activation_gate_guarantees_zero_cpu_when_paused_gaming_or_hidden() {
-        let active = VisualizerInputs {
-            enabled: true,
-            visualizer_in_bar: false,
-            bar_has_media_visible: false,
+    fn activation_gate_covers_all_four_bar_widget_combinations_and_idle_guards() {
+        let base = VisualizerInputs {
+            widget_enabled: false,
+            bar_enabled: false,
+            bar_has_media_visible: true,
             widget_or_popup_visible: true,
             mpris_playing: true,
             gaming_active: false,
             compositor_paused: false,
         };
-        assert!(should_run_visualizer(active));
-        assert!(!should_run_visualizer(VisualizerInputs {
-            enabled: false,
-            ..active
-        }));
-        assert!(!should_run_visualizer(VisualizerInputs {
-            widget_or_popup_visible: false,
-            ..active
-        }));
-        assert!(!should_run_visualizer(VisualizerInputs {
-            mpris_playing: false,
-            ..active
-        }));
-        assert!(!should_run_visualizer(VisualizerInputs {
-            gaming_active: true,
-            ..active
-        }));
-        assert!(!should_run_visualizer(VisualizerInputs {
-            compositor_paused: true,
-            ..active
-        }));
 
-        // Bar visualizer activates when enabled + visualizer_in_bar + bar visible + Playing.
+        // 1. Both OFF -> 0 % CPU even when audio is playing and both surfaces are visible.
+        assert!(!should_run_visualizer(base));
+
+        // 2. Bar ON / Widget OFF -> runs even if [ MUSIC ] widget is closed/disabled.
         let bar_only = VisualizerInputs {
-            enabled: true,
-            visualizer_in_bar: true,
-            bar_has_media_visible: true,
+            bar_enabled: true,
+            widget_enabled: false,
             widget_or_popup_visible: false,
-            mpris_playing: true,
-            gaming_active: false,
-            compositor_paused: false,
+            ..base
         };
         assert!(should_run_visualizer(bar_only));
-        assert!(!should_run_visualizer(VisualizerInputs {
-            visualizer_in_bar: false,
-            ..bar_only
-        }));
         assert!(!should_run_visualizer(VisualizerInputs {
             bar_has_media_visible: false,
             ..bar_only
@@ -352,30 +326,95 @@ mod tests {
             compositor_paused: true,
             ..bar_only
         }));
+
+        // 3. Bar OFF / Widget ON -> runs only when widget/popup is visible and playing.
+        let widget_only = VisualizerInputs {
+            bar_enabled: false,
+            widget_enabled: true,
+            bar_has_media_visible: false,
+            widget_or_popup_visible: true,
+            ..base
+        };
+        assert!(should_run_visualizer(widget_only));
+        assert!(!should_run_visualizer(VisualizerInputs {
+            widget_or_popup_visible: false,
+            ..widget_only
+        }));
+        assert!(!should_run_visualizer(VisualizerInputs {
+            mpris_playing: false,
+            ..widget_only
+        }));
+
+        // 4. Both ON -> runs if either bar or widget is visible, stops if neither or paused.
+        let both_on = VisualizerInputs {
+            bar_enabled: true,
+            widget_enabled: true,
+            ..base
+        };
+        assert!(should_run_visualizer(both_on));
+        assert!(should_run_visualizer(VisualizerInputs {
+            widget_or_popup_visible: false,
+            ..both_on
+        }));
+        assert!(should_run_visualizer(VisualizerInputs {
+            bar_has_media_visible: false,
+            ..both_on
+        }));
+        assert!(!should_run_visualizer(VisualizerInputs {
+            bar_has_media_visible: false,
+            widget_or_popup_visible: false,
+            ..both_on
+        }));
     }
 
     #[test]
-    fn media_visualizer_config_roundtrips_and_validates_bounds() {
-        let legacy = Config::from_toml_str("[media]\ncover_max_px = 96\n")
-            .expect("legacy [media] remains compatible");
-        assert!(!legacy.media.visualizer_enabled);
-        assert!(legacy.media.visualizer_in_bar);
-        assert_eq!(legacy.media.visualizer_bars, 16);
-        assert_eq!(legacy.media.visualizer_fps, 15);
+    fn media_visualizer_config_roundtrips_and_migrates_legacy_v04() {
+        // Omitted fields default to opt-in (both false).
+        let minimal = Config::from_toml_str("[media]\ncover_max_px = 96\n")
+            .expect("minimal [media] remains compatible");
+        assert!(!minimal.media.visualizer_in_widget);
+        assert!(!minimal.media.visualizer_in_bar);
+        assert_eq!(minimal.media.visualizer_bars, 16);
+        assert_eq!(minimal.media.visualizer_fps, 15);
 
-        let custom = Config::from_toml_str(
+        // Legacy v0.4.x: master switch OFF with saved `visualizer_in_bar = true` stays both OFF.
+        let legacy_off = Config::from_toml_str(
+            "[media]\nvisualizer_enabled = false\nvisualizer_in_bar = true\n",
+        )
+        .expect("legacy off config");
+        assert!(!legacy_off.media.visualizer_in_widget);
+        assert!(!legacy_off.media.visualizer_in_bar);
+
+        // Legacy v0.4.x: master switch ON without `visualizer_in_bar` enables both.
+        let legacy_both =
+            Config::from_toml_str("[media]\nvisualizer_enabled = true\n").expect("legacy both");
+        assert!(legacy_both.media.visualizer_in_widget);
+        assert!(legacy_both.media.visualizer_in_bar);
+
+        // Legacy v0.4.x: master switch ON + `visualizer_in_bar = false` -> widget ON, bar OFF.
+        let legacy_widget = Config::from_toml_str(
             "[media]\nvisualizer_enabled = true\nvisualizer_in_bar = false\nvisualizer_bars = 24\nvisualizer_fps = 20\n",
         )
-        .expect("valid visualizer config");
-        assert!(!custom.media.visualizer_in_bar);
+        .expect("legacy widget-only config");
+        assert!(legacy_widget.media.visualizer_in_widget);
+        assert!(!legacy_widget.media.visualizer_in_bar);
+
+        // New independent bar-only config: bar ON, widget OFF.
+        let bar_only = Config::from_toml_str(
+            "[media]\nvisualizer_in_widget = false\nvisualizer_in_bar = true\nvisualizer_bars = 24\nvisualizer_fps = 20\n",
+        )
+        .expect("bar-only config");
+        assert!(!bar_only.media.visualizer_in_widget);
+        assert!(bar_only.media.visualizer_in_bar);
+
         let tmp = PathBuf::from(format!(
             "/tmp/evoker-cava-roundtrip-{}.toml",
             std::process::id()
         ));
-        custom.save_atomic(&tmp).expect("save roundtrip");
+        bar_only.save_atomic(&tmp).expect("save roundtrip");
         let reparsed = Config::from_file(&tmp).expect("read roundtrip");
         let _ = fs::remove_file(&tmp);
-        assert_eq!(reparsed.media, custom.media);
+        assert_eq!(reparsed.media, bar_only.media);
 
         assert!(Config::from_toml_str("[media]\nvisualizer_bars = 4\n").is_err());
         assert!(Config::from_toml_str("[media]\nvisualizer_bars = 64\n").is_err());

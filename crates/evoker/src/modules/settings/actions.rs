@@ -91,7 +91,7 @@ impl SettingsState {
                 SettingsOutcome::Redraw
             }
             (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 7 => {
-                self.draft.media.visualizer_enabled = !self.draft.media.visualizer_enabled;
+                self.draft.media.visualizer_in_widget = !self.draft.media.visualizer_in_widget;
                 SettingsOutcome::Redraw
             }
             (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 8 => {
@@ -246,7 +246,7 @@ impl SettingsState {
                 true
             }
             (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 7 => {
-                self.draft.media.visualizer_enabled = !self.draft.media.visualizer_enabled;
+                self.draft.media.visualizer_in_widget = !self.draft.media.visualizer_in_widget;
                 self.banner = None;
                 true
             }

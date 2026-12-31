@@ -377,21 +377,75 @@ pub struct CalendarConfig {
     pub first_weekday: FirstWeekday,
 }
 
-pub(super) const fn default_true() -> bool {
-    true
-}
-
 /// `[media]` configuration section (Etapa 3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "MediaConfigSerde")]
 pub struct MediaConfig {
     pub player_priority: Vec<String>,
     pub cover_max_px: u32,
-    pub visualizer_enabled: bool,
-    #[serde(default = "default_true")]
+    pub visualizer_in_widget: bool,
     pub visualizer_in_bar: bool,
     pub visualizer_bars: u8,
     pub visualizer_fps: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct MediaConfigSerde {
+    player_priority: Vec<String>,
+    cover_max_px: u32,
+    visualizer_in_widget: Option<bool>,
+    visualizer_in_bar: Option<bool>,
+    // Legacy v0.4.x master switch migrated seamlessly when `visualizer_in_widget` is absent.
+    visualizer_enabled: Option<bool>,
+    visualizer_bars: u8,
+    visualizer_fps: u8,
+}
+
+impl Default for MediaConfigSerde {
+    fn default() -> Self {
+        Self {
+            player_priority: Vec::new(),
+            cover_max_px: MEDIA_COVER_MAX_PX_DEFAULT,
+            visualizer_in_widget: None,
+            visualizer_in_bar: None,
+            visualizer_enabled: None,
+            visualizer_bars: VISUALIZER_BARS_DEFAULT,
+            visualizer_fps: VISUALIZER_FPS_DEFAULT,
+        }
+    }
+}
+
+pub(super) fn resolve_visualizer_flags(
+    in_widget: Option<bool>,
+    in_bar: Option<bool>,
+    legacy_enabled: Option<bool>,
+) -> (bool, bool) {
+    if let Some(widget) = in_widget {
+        (widget, in_bar.unwrap_or(false))
+    } else if let Some(master) = legacy_enabled {
+        (master, master && in_bar.unwrap_or(true))
+    } else {
+        (false, in_bar.unwrap_or(false))
+    }
+}
+
+impl From<MediaConfigSerde> for MediaConfig {
+    fn from(raw: MediaConfigSerde) -> Self {
+        let (visualizer_in_widget, visualizer_in_bar) = resolve_visualizer_flags(
+            raw.visualizer_in_widget,
+            raw.visualizer_in_bar,
+            raw.visualizer_enabled,
+        );
+        Self {
+            player_priority: raw.player_priority,
+            cover_max_px: raw.cover_max_px,
+            visualizer_in_widget,
+            visualizer_in_bar,
+            visualizer_bars: raw.visualizer_bars,
+            visualizer_fps: raw.visualizer_fps,
+        }
+    }
 }
 
 impl Default for MediaConfig {
@@ -399,8 +453,8 @@ impl Default for MediaConfig {
         Self {
             player_priority: Vec::new(),
             cover_max_px: MEDIA_COVER_MAX_PX_DEFAULT,
-            visualizer_enabled: false,
-            visualizer_in_bar: true,
+            visualizer_in_widget: false,
+            visualizer_in_bar: false,
             visualizer_bars: VISUALIZER_BARS_DEFAULT,
             visualizer_fps: VISUALIZER_FPS_DEFAULT,
         }
