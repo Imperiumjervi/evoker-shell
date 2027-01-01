@@ -1,6 +1,6 @@
 //! CLI argument parser for `evoker ctl ...` subcommands.
 
-use evoker_core::config::WidgetKind;
+use evoker_core::config::{LauncherStyle, WidgetKind};
 use evoker_core::ipc::*;
 
 /// Parses `evoker ctl <SUBCOMMAND...>` slices into a validated [`IpcRequest`].
@@ -66,22 +66,55 @@ pub fn parse_ctl_subcommand(args: &[&str]) -> Result<IpcRequest, String> {
         ["launcher"] | ["launcher", "toggle"] => IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: None,
+            style: None,
+        },
+        ["launcher", "--style", raw]
+        | ["launcher", "style", raw]
+        | ["launcher", "toggle", "--style", raw] => IpcRequest::Launcher {
+            action: LauncherAction::Toggle,
+            tab: None,
+            style: Some(parse_launcher_style(raw)?),
         },
         ["launcher", "apps"] | ["launcher", "toggle", "apps"] => IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Apps),
+            style: None,
         },
+        ["launcher", "apps", "--style", raw] | ["launcher", "toggle", "apps", "--style", raw] => {
+            IpcRequest::Launcher {
+                action: LauncherAction::Toggle,
+                tab: Some(LauncherTab::Apps),
+                style: Some(parse_launcher_style(raw)?),
+            }
+        }
         ["launcher", "ascii"] | ["launcher", "toggle", "ascii"] => IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Ascii),
+            style: None,
         },
+        ["launcher", "ascii", "--style", raw] | ["launcher", "toggle", "ascii", "--style", raw] => {
+            IpcRequest::Launcher {
+                action: LauncherAction::Toggle,
+                tab: Some(LauncherTab::Ascii),
+                style: Some(parse_launcher_style(raw)?),
+            }
+        }
         ["clip"] | ["launcher", "clip"] | ["launcher", "toggle", "clip"] => IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Clip),
+            style: None,
         },
+        ["launcher", "clip", "--style", raw] | ["launcher", "toggle", "clip", "--style", raw] => {
+            IpcRequest::Launcher {
+                action: LauncherAction::Toggle,
+                tab: Some(LauncherTab::Clip),
+                style: Some(parse_launcher_style(raw)?),
+            }
+        }
         ["launcher", "close"] => IpcRequest::Launcher {
             action: LauncherAction::Close,
             tab: None,
+            style: None,
         },
         ["clip", "clear"] => IpcRequest::Clip {
             action: ClipAction::Clear,
@@ -485,4 +518,12 @@ fn parse_widget_note_index(raw: &str) -> Result<usize, String> {
     raw.trim()
         .parse::<usize>()
         .map_err(|_| format!("invalid note index `{raw}`: expected a non-negative integer"))
+}
+
+fn parse_launcher_style(raw: &str) -> Result<LauncherStyle, String> {
+    LauncherStyle::from_cli(raw).ok_or_else(|| {
+        format!(
+            "invalid launcher style `{raw}`: expected `classic`, `strip`, `split`, `hub`, or `showcase`"
+        )
+    })
 }

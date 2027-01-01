@@ -595,6 +595,7 @@ fn matrix_clock_widget_renders_opaque_digits_and_persists_layout() {
             title_align: TuiTitleAlign::Left,
             title_case: TuiTitleCase::Upper,
             panel_gap_ch: 0,
+            ..TuiConfig::default()
         };
         let mut pix = Pixmap::new(MATRIX_CLOCK_WIDTH, MATRIX_CLOCK_HEIGHT).expect("pixmap");
         let layout = draw_matrix_clock_widget(&mut pix, &mut text, &palette, scale, &tui, &view);
@@ -671,6 +672,7 @@ fn now_playing_widget_renders_primary_and_secondary_tui_titles_across_styles() {
                 title_align: TuiTitleAlign::Left,
                 title_case: TuiTitleCase::Upper,
                 panel_gap_ch: 0,
+                ..TuiConfig::default()
             };
             let mut pix = Pixmap::new(WIDGET_WIDTH, NOW_PLAYING_HEIGHT).expect("pixmap");
             let layout = draw_now_playing_widget(&mut pix, &mut text, &palette, scale, &tui, &view);

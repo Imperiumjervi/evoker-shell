@@ -15,6 +15,8 @@ fn sample_apps() -> Vec<DesktopEntry> {
             desktop_id: "firefox.desktop".to_owned(),
             name: "Firefox".to_owned(),
             generic_name: Some("Navegador web".to_owned()),
+            comment: Some("Browse the web".to_owned()),
+            categories: vec!["Network".to_owned(), "WebBrowser".to_owned()],
             keywords: vec!["web".to_owned(), "internet".to_owned()],
             exec_argv: vec!["firefox".to_owned()],
             terminal: false,
@@ -24,6 +26,8 @@ fn sample_apps() -> Vec<DesktopEntry> {
             desktop_id: "nandu.desktop".to_owned(),
             name: "Ñandú Editor".to_owned(),
             generic_name: Some("Edición rápida".to_owned()),
+            comment: Some("Fast code editor".to_owned()),
+            categories: vec!["Development".to_owned(), "TextEditor".to_owned()],
             keywords: vec!["texto".to_owned(), "pingüino".to_owned()],
             exec_argv: vec!["nandu".to_owned()],
             terminal: false,
@@ -33,6 +37,8 @@ fn sample_apps() -> Vec<DesktopEntry> {
             desktop_id: "htop.desktop".to_owned(),
             name: "Htop".to_owned(),
             generic_name: Some("Monitor".to_owned()),
+            comment: Some("Interactive process viewer".to_owned()),
+            categories: vec!["System".to_owned(), "Monitor".to_owned()],
             keywords: vec!["cpu".to_owned()],
             exec_argv: vec!["htop".to_owned()],
             terminal: true,
@@ -530,4 +536,117 @@ fn ipc_prefix_catalog_filtering_custom_commands_and_opaque_render() -> Result<()
         );
     }
     Ok(())
+}
+
+#[test]
+fn category_filtering_quick_slots_and_strip_horizontal_navigation() {
+    use evoker_core::config::LauncherStyle;
+
+    let mut state = LauncherState::with_style(
+        LauncherStyle::Hub,
+        LauncherTab::Apps,
+        sample_apps(),
+        vec!["clip entry".to_owned()],
+    );
+    assert_eq!(state.match_count(), 3);
+
+    assert!(state.set_category(super::LauncherCategory::Net));
+    assert_eq!(state.match_count(), 1);
+    assert_eq!(
+        state.activate_quick_slot(0),
+        Some(LauncherSelection::LaunchApp(sample_apps()[0].clone()))
+    );
+    assert!(state.activate_quick_slot(1).is_none());
+    assert!(state.activate_quick_slot(6).is_none());
+
+    assert!(state.set_category(super::LauncherCategory::Dev));
+    assert_eq!(state.match_count(), 1);
+    assert_eq!(
+        state.selected_app().map(|a| a.desktop_id.as_str()),
+        Some("nandu.desktop")
+    );
+
+    assert!(state.set_category(super::LauncherCategory::Sys));
+    assert_eq!(state.match_count(), 1);
+    assert_eq!(
+        state.selected_app().map(|a| a.desktop_id.as_str()),
+        Some("htop.desktop")
+    );
+
+    // Strip style supports horizontal Left/Right navigation across APPS.
+    let mut strip = LauncherState::with_style(
+        LauncherStyle::Strip,
+        LauncherTab::Apps,
+        sample_apps(),
+        Vec::new(),
+    );
+    assert_eq!(strip.selected_index(), 0);
+    assert!(strip.move_right());
+    assert_eq!(strip.selected_index(), 1);
+    assert!(strip.move_left());
+    assert_eq!(strip.selected_index(), 0);
+}
+
+#[test]
+fn all_five_launcher_styles_fit_bounds_and_render_opaquely_on_1366_and_1080p() {
+    use evoker_core::config::{LauncherStyle, TuiConfig};
+
+    let mut log = Vec::new();
+    let Ok(mut engine) = TextEngine::load_default(&mut log) else {
+        return;
+    };
+    let palette = Palette::default_fixed();
+    let tui = TuiConfig::default();
+    let preview = new_opaque_pixmap(240, 240, palette.accent2).expect("preview pixmap");
+    let ctx = super::LauncherContext {
+        active_workspace: "1".to_owned(),
+        active_window_title: "kitty".to_owned(),
+        open_windows: vec![("firefox".to_owned(), "2".to_owned())],
+        cpu_pct: Some(12),
+        ram_pct: Some(38),
+        bat_pct: Some(85),
+        volume_pct: Some(50),
+        volume_muted: false,
+        brightness_pct: Some(70),
+        wifi_enabled: Some(true),
+        bt_enabled: Some(false),
+        showcase_preview: Some(&preview),
+    };
+
+    for (ow, oh) in [(1366u32, 768u32), (1920u32, 1080u32)] {
+        for style in LauncherStyle::ALL {
+            let geom = super::compute_launcher_geometry(style, Some((ow, oh)));
+            assert!(
+                geom.width <= ow && geom.height <= oh,
+                "{style:?} overflow on {ow}x{oh}"
+            );
+            for tab in [LauncherTab::Apps, LauncherTab::Ascii, LauncherTab::Clip] {
+                let state = LauncherState::with_style(
+                    style,
+                    tab,
+                    sample_apps(),
+                    vec!["hello clipboard world".to_owned()],
+                );
+                let mut pm = new_opaque_pixmap(geom.width, geom.height, palette.bg).expect("pm");
+                let layout = super::draw_launcher_styled(
+                    &mut pm,
+                    &mut engine,
+                    &state,
+                    &palette,
+                    ScaleFactor::default(),
+                    &tui,
+                    ResolvedLang::En,
+                    &ctx,
+                );
+                assert!(pm.pixels().iter().all(|px| px.alpha() == 255));
+                assert!(
+                    layout.regions.iter().all(|r| r.x >= 0
+                        && r.y >= 0
+                        && i64::from(r.x) + i64::from(r.w) <= i64::from(geom.width)
+                        && i64::from(r.y) + i64::from(r.h) <= i64::from(geom.height)),
+                    "region out of bounds for {style:?}/{tab:?} on {ow}x{oh}"
+                );
+            }
+        }
+    }
 }

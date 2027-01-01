@@ -146,9 +146,20 @@ impl WaylandState {
         }
         let right_inset = self.effective_right_bar_inset();
         let left_inset = self.effective_left_bar_inset();
-        let launcher_margin = self.effective_bottom_bar_inset().saturating_add(8);
+        let bottom_margin = self.effective_bottom_bar_inset().saturating_add(8);
+        let top_margin = self.effective_top_bar_inset().saturating_add(4);
         if let Some(ref mut launcher) = self.launcher {
-            update_margin(&mut launcher.surface, 0, 0, launcher_margin, 0);
+            match compute_launcher_geometry(launcher.state.style(), None).placement {
+                LauncherPlacement::Bottom => {
+                    update_margin(&mut launcher.surface, 0, 0, bottom_margin, 0);
+                }
+                LauncherPlacement::Top => {
+                    update_margin(&mut launcher.surface, top_margin, 0, 0, 0);
+                }
+                LauncherPlacement::Center => {
+                    update_margin(&mut launcher.surface, 0, 0, 0, 0);
+                }
+            }
         }
         if let Some(output_id) = self.power_popup.as_ref().map(|p| p.output_id) {
             let placement = self.resolve_popup_placement(

@@ -7,24 +7,26 @@ use evoker_core::config::{
     EFFECTS_OPACITY_MIN_PCT, EFFECTS_OPACITY_STEP_PCT, EffectsConfig, GREETER_DURATION_MAX_MS,
     GREETER_DURATION_STEP_MS, GREETER_FPS_MAX, GREETER_FPS_MIN, GreeterConfig, LIVE_FPS_MAX,
     LIVE_FPS_MIN, LIVE_FPS_STEP, LIVE_SCALE_PCT_MAX, LIVE_SCALE_PCT_MIN, LIVE_SCALE_PCT_STEP,
-    LiveBackend, LivePauseMode, TUI_PANEL_GAP_CH_MAX, TuiConfig, TuiFrameStyle, TuiTitleAlign,
-    TuiTitleCase, TuiTitleStyle, WallpaperConfig,
+    LauncherConfig, LauncherStyle, LiveBackend, LivePauseMode, SettingsStyle, TUI_PANEL_GAP_CH_MAX,
+    TuiConfig, TuiFrameStyle, TuiTitleAlign, TuiTitleCase, TuiTitleStyle, WallpaperConfig,
 };
 
 use super::*;
 
-/// Row indices for the `[TUI]` chrome section inside `6:EFECTOS`.
+/// Row indices for the `[TUI]` chrome & `[launcher]` section inside `6:EFECTOS`.
 pub(super) const TUI_FRAME_ROW: usize = 13;
 pub(super) const TUI_TITLE_ROW: usize = 14;
 const TUI_ALIGN_ROW: usize = 15;
 const TUI_CASE_ROW: usize = 16;
 const TUI_GAP_ROW: usize = 17;
+const TUI_SETTINGS_STYLE_ROW: usize = 18;
+pub(super) const TUI_LAUNCHER_STYLE_ROW: usize = 19;
 
-/// First row index of the `[GREETER]` section inside `6:EFECTOS` (10 rows: `18..=27`).
-const GREETER_ROW_START: usize = 18;
+/// First row index of the `[GREETER]` section inside `6:EFECTOS` (10 rows: `20..=29`).
+const GREETER_ROW_START: usize = 20;
 
-/// Number of interactive rows in `6:EFECTOS` (8 effects + 5 live wallpaper + 5 TUI + 10 greeter).
-pub(super) const EFFECTS_ROW_COUNT: usize = 28;
+/// Number of interactive rows in `6:EFECTOS` (8 effects + 5 live + 7 TUI/launcher + 10 greeter).
+pub(super) const EFFECTS_ROW_COUNT: usize = 30;
 
 fn step_u8_by(val: u8, dir: i32, step: u8, min: u8, max: u8) -> u8 {
     if dir > 0 {
@@ -69,6 +71,7 @@ pub(super) fn activate_effects_row(
     effects: &mut EffectsConfig,
     wallpaper: &mut WallpaperConfig,
     tui: &mut TuiConfig,
+    launcher: &mut LauncherConfig,
     greeter: &mut GreeterConfig,
     idx: usize,
 ) -> SettingsOutcome {
@@ -113,35 +116,44 @@ pub(super) fn activate_effects_row(
             tui.title_case = tui_previews::cycle_slice(&TuiTitleCase::ALL, tui.title_case, 1);
             SettingsOutcome::Redraw
         }
-        18 => {
-            greeter.enabled = !greeter.enabled;
+        TUI_SETTINGS_STYLE_ROW => {
+            tui.settings_style =
+                tui_previews::cycle_slice(&SettingsStyle::ALL, tui.settings_style, 1);
             SettingsOutcome::Redraw
         }
-        19 => {
-            greeter.style = greeter.style.cycle(1);
+        TUI_LAUNCHER_STYLE_ROW => {
+            launcher.style = tui_previews::cycle_slice(&LauncherStyle::ALL, launcher.style, 1);
             SettingsOutcome::Redraw
         }
         20 => {
-            greeter.frame_style = greeter.frame_style.cycle(1);
+            greeter.enabled = !greeter.enabled;
             SettingsOutcome::Redraw
         }
         21 => {
-            greeter.title_style = greeter.title_style.cycle(1);
+            greeter.style = greeter.style.cycle(1);
             SettingsOutcome::Redraw
         }
         22 => {
-            greeter.glyph_mode = greeter.glyph_mode.toggle();
+            greeter.frame_style = greeter.frame_style.cycle(1);
+            SettingsOutcome::Redraw
+        }
+        23 => {
+            greeter.title_style = greeter.title_style.cycle(1);
             SettingsOutcome::Redraw
         }
         24 => {
-            greeter.density = greeter.density.cycle(1);
+            greeter.glyph_mode = greeter.glyph_mode.toggle();
             SettingsOutcome::Redraw
         }
         26 => {
+            greeter.density = greeter.density.cycle(1);
+            SettingsOutcome::Redraw
+        }
+        28 => {
             greeter.show_system_info = !greeter.show_system_info;
             SettingsOutcome::Redraw
         }
-        27 => SettingsOutcome::PreviewGreeter,
+        29 => SettingsOutcome::PreviewGreeter,
         _ => SettingsOutcome::None,
     }
 }
@@ -151,6 +163,7 @@ pub(super) fn step_effects_row(
     effects: &mut EffectsConfig,
     wallpaper: &mut WallpaperConfig,
     tui: &mut TuiConfig,
+    launcher: &mut LauncherConfig,
     greeter: &mut GreeterConfig,
     idx: usize,
     dir: i32,
@@ -282,37 +295,46 @@ pub(super) fn step_effects_row(
             tui.panel_gap_ch = next;
             (true, changed)
         }
-        18 => {
-            greeter.enabled = !greeter.enabled;
+        TUI_SETTINGS_STYLE_ROW => {
+            tui.settings_style =
+                tui_previews::cycle_slice(&SettingsStyle::ALL, tui.settings_style, dir);
             (true, true)
         }
-        19 => {
-            greeter.style = greeter.style.cycle(dir);
+        TUI_LAUNCHER_STYLE_ROW => {
+            launcher.style = tui_previews::cycle_slice(&LauncherStyle::ALL, launcher.style, dir);
             (true, true)
         }
         20 => {
-            greeter.frame_style = greeter.frame_style.cycle(dir);
+            greeter.enabled = !greeter.enabled;
             (true, true)
         }
         21 => {
-            greeter.title_style = greeter.title_style.cycle(dir);
+            greeter.style = greeter.style.cycle(dir);
             (true, true)
         }
         22 => {
-            greeter.glyph_mode = greeter.glyph_mode.toggle();
+            greeter.frame_style = greeter.frame_style.cycle(dir);
             (true, true)
         }
         23 => {
+            greeter.title_style = greeter.title_style.cycle(dir);
+            (true, true)
+        }
+        24 => {
+            greeter.glyph_mode = greeter.glyph_mode.toggle();
+            (true, true)
+        }
+        25 => {
             let next = step_u8_by(greeter.fps, dir, 1, GREETER_FPS_MIN, GREETER_FPS_MAX);
             let changed = next != greeter.fps;
             greeter.fps = next;
             (true, changed)
         }
-        24 => {
+        26 => {
             greeter.density = greeter.density.cycle(dir);
             (true, true)
         }
-        25 => {
+        27 => {
             let next = step_u32(
                 greeter.duration_ms,
                 dir,
@@ -324,7 +346,7 @@ pub(super) fn step_effects_row(
             greeter.duration_ms = next;
             (true, changed)
         }
-        26 => {
+        28 => {
             greeter.show_system_info = !greeter.show_system_info;
             (true, true)
         }
@@ -570,6 +592,7 @@ pub(super) fn draw_effects_tab(
         palette,
         scale,
         &draft.tui,
+        draft.launcher.style,
         sel,
         hov,
         y,

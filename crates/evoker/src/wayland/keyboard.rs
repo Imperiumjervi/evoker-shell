@@ -462,101 +462,12 @@ impl WaylandState {
         }
 
         if self.launcher.is_some() {
-            let keysym = event.keysym;
-            let ctrl = self.keyboard_modifiers.ctrl;
-            let alt = self.keyboard_modifiers.alt;
-            let logo = self.keyboard_modifiers.logo;
-
-            match keysym {
-                Keysym::Escape => {
-                    self.close_launcher();
-                }
-                Keysym::Tab => {
-                    if let Some(ref mut launcher) = self.launcher {
-                        launcher.state.toggle_tab();
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-                Keysym::ISO_Left_Tab => {
-                    if let Some(ref mut launcher) = self.launcher {
-                        launcher.state.toggle_tab_prev();
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-                Keysym::Up => {
-                    if let Some(ref mut launcher) = self.launcher
-                        && launcher.state.move_up()
-                    {
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-                Keysym::Down => {
-                    if let Some(ref mut launcher) = self.launcher
-                        && launcher.state.move_down()
-                    {
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-                Keysym::Left => {
-                    if let Some(ref mut launcher) = self.launcher
-                        && launcher.state.move_left()
-                    {
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-                Keysym::Right => {
-                    if let Some(ref mut launcher) = self.launcher
-                        && launcher.state.move_right()
-                    {
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-                Keysym::p | Keysym::P if ctrl && !alt && !logo => {
-                    if let Some(ref mut launcher) = self.launcher
-                        && launcher.state.move_up()
-                    {
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-                Keysym::n | Keysym::N if ctrl && !alt && !logo => {
-                    if let Some(ref mut launcher) = self.launcher
-                        && launcher.state.move_down()
-                    {
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-                Keysym::BackSpace => {
-                    if let Some(ref mut launcher) = self.launcher
-                        && launcher.state.backspace()
-                    {
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-                Keysym::Return | Keysym::KP_Enter => {
-                    let selection = self.launcher.as_ref().and_then(|l| l.state.activate());
-                    let seat_id = self
-                        .keyboards
-                        .iter()
-                        .find(|(_, kb)| kb.id() == keyboard.id())
-                        .map(|(seat_id, _)| seat_id.clone());
-                    self.execute_launcher_selection(
-                        selection,
-                        seat_id.as_ref(),
-                        self.last_key_serial,
-                    );
-                }
-                _ => {
-                    if !ctrl
-                        && !alt
-                        && !logo
-                        && let Some(ref utf8) = event.utf8
-                        && let Some(ref mut launcher) = self.launcher
-                        && launcher.state.push_text(utf8)
-                    {
-                        launcher.surface.redraw.mark_dirty();
-                    }
-                }
-            }
+            let seat_id = self
+                .keyboards
+                .iter()
+                .find(|(_, kb)| kb.id() == keyboard.id())
+                .map(|(seat_id, _)| seat_id.clone());
+            self.handle_launcher_key(event.keysym, event.utf8.as_deref(), seat_id.as_ref());
             return;
         }
 

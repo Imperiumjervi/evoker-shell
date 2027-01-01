@@ -281,3 +281,69 @@ fn edit_and_persist_tui_bars_and_matrix_clock_fields() {
     assert_eq!(reloaded.bars, draft.bars);
     assert!(reloaded.widgets.enabled.contains(&WidgetKind::MatrixClock));
 }
+
+#[test]
+fn settings_clean_and_boxed_modes_and_launcher_preview_tiles_render_cleanly() {
+    use evoker_core::config::{LauncherStyle, SettingsStyle};
+
+    let Some(mut eng) = engine() else {
+        return;
+    };
+    let palette = Palette::default_fixed();
+    let scale = ScaleFactor::from_integer(1);
+
+    for style in SettingsStyle::ALL {
+        for tab in SettingsTab::ALL {
+            let mut cfg = Config::default();
+            cfg.tui.settings_style = style;
+            let mut st = SettingsState::new(cfg);
+            st.select_tab(tab);
+            let (w, h) = settings_logical_size(Some((1366, 768)), tab);
+            let mut pm = new_opaque_pixmap(w, h, palette.bg).expect("alloc settings pixmap");
+            let layout = draw_settings(&mut pm, &mut eng, &st, &palette, scale);
+            assert!(pm.pixels().iter().all(|px| px.alpha() == 255));
+            assert!(
+                layout
+                    .regions
+                    .iter()
+                    .any(|r| r.target == SettingsHit::SaveApply)
+            );
+            assert!(
+                layout
+                    .regions
+                    .iter()
+                    .any(|r| r.target == SettingsHit::Close)
+            );
+        }
+    }
+
+    // Verify all 5 LauncherStyle preview tiles in 6:EFFECTS are clickable and non-overlapping.
+    let mut st = SettingsState::new(Config::default());
+    st.select_tab(SettingsTab::Effects);
+    for _ in 0..effects_tab::TUI_LAUNCHER_STYLE_ROW {
+        st.move_down();
+    }
+    let (w, h) = settings_logical_size(Some((1366, 768)), SettingsTab::Effects);
+    let mut pm = new_opaque_pixmap(w, h, palette.bg).expect("alloc effects launcher pixmap");
+    let layout = draw_settings(&mut pm, &mut eng, &st, &palette, scale);
+    let tiles: Vec<_> = layout
+        .regions
+        .iter()
+        .copied()
+        .filter(|r| matches!(r.target, SettingsHit::LauncherStyle(_)))
+        .collect();
+    assert_eq!(tiles.len(), LauncherStyle::ALL.len());
+    for (i, a) in tiles.iter().enumerate() {
+        for b in &tiles[i + 1..] {
+            assert!(
+                !rects_overlap(*a, *b),
+                "launcher tiles overlap: {a:?} vs {b:?}"
+            );
+        }
+    }
+    assert_eq!(
+        st.click(SettingsHit::LauncherStyle(LauncherStyle::Hub)),
+        SettingsOutcome::Redraw
+    );
+    assert_eq!(st.draft().launcher.style, LauncherStyle::Hub);
+}

@@ -94,7 +94,21 @@ impl TuiTitleCase {
     pub const ALL: [Self; 3] = [Self::Lower, Self::Upper, Self::Title];
 }
 
-/// `[tui]` configuration section controlling panel frames, titles, and spacing.
+/// Visual density style for `evoker:settings` and associated modals (`[ THEMED APPS ]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SettingsStyle {
+    #[default]
+    Clean,
+    Boxed,
+}
+
+impl SettingsStyle {
+    /// Ordered list of supported Settings UI styles.
+    pub const ALL: [Self; 2] = [Self::Clean, Self::Boxed];
+}
+
+/// `[tui]` configuration section controlling panel frames, titles, spacing, and settings density.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TuiConfig {
@@ -103,6 +117,7 @@ pub struct TuiConfig {
     pub title_align: TuiTitleAlign,
     pub title_case: TuiTitleCase,
     pub panel_gap_ch: u8,
+    pub settings_style: SettingsStyle,
 }
 
 impl Default for TuiConfig {
@@ -113,6 +128,7 @@ impl Default for TuiConfig {
             title_align: TuiTitleAlign::Left,
             title_case: TuiTitleCase::Upper,
             panel_gap_ch: TUI_PANEL_GAP_CH_DEFAULT,
+            settings_style: SettingsStyle::Clean,
         }
     }
 }
@@ -145,6 +161,7 @@ mod tests {
         assert_eq!(cfg.tui.title_align, TuiTitleAlign::Left);
         assert_eq!(cfg.tui.title_case, TuiTitleCase::Upper);
         assert_eq!(cfg.tui.panel_gap_ch, 0);
+        assert_eq!(cfg.tui.settings_style, SettingsStyle::Clean);
         assert!(cfg.validate().is_ok());
     }
 
@@ -169,6 +186,7 @@ font_size = 12
                         title_align: TuiTitleAlign::Center,
                         title_case: TuiTitleCase::Title,
                         panel_gap_ch: 2,
+                        settings_style: SettingsStyle::Boxed,
                     },
                     ..Config::default()
                 };

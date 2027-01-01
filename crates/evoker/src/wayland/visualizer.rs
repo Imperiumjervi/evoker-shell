@@ -68,15 +68,17 @@ impl WaylandState {
             .mpris
             .active_player()
             .is_some_and(|p| p.status == PlaybackStatus::Playing);
+        let bar_has_media_visible = self.bar_visualizer_target().is_some();
+        let bar_wants = self.config.media.visualizer_in_bar && bar_has_media_visible;
         let (_, all_occluded) = self.occluded_live_outputs();
         let compositor_paused = self.session_lock.is_some()
             || self.system_locked
             || self.wl_outputs.is_empty()
-            || (self.media_popup.is_none() && all_occluded);
+            || (!bar_wants && self.media_popup.is_none() && all_occluded);
         let inputs = VisualizerInputs {
-            enabled: self.config.media.visualizer_enabled,
-            visualizer_in_bar: self.config.media.visualizer_in_bar,
-            bar_has_media_visible: self.bar_visualizer_target().is_some(),
+            widget_enabled: self.config.media.visualizer_in_widget,
+            bar_enabled: self.config.media.visualizer_in_bar,
+            bar_has_media_visible,
             widget_or_popup_visible: self.now_playing_widget.is_some()
                 || self.media_popup.is_some(),
             mpris_playing,
@@ -85,7 +87,7 @@ impl WaylandState {
         };
         if !should_run_visualizer(inputs) {
             self.stop_visualizer();
-            if !self.config.media.visualizer_enabled {
+            if !self.config.media.visualizer_in_widget && !self.config.media.visualizer_in_bar {
                 self.cava_backoff_until = None;
                 self.cava_fail_streak = 0;
             }
@@ -126,11 +128,13 @@ impl WaylandState {
                 {
                     state.mark_bars_of_kind_dirty(kind);
                 }
-                if let Some(ref mut w) = state.now_playing_widget {
-                    w.surface.redraw.mark_dirty();
-                }
-                if let Some(ref mut p) = state.media_popup {
-                    p.surface.redraw.mark_dirty();
+                if state.config.media.visualizer_in_widget {
+                    if let Some(ref mut w) = state.now_playing_widget {
+                        w.surface.redraw.mark_dirty();
+                    }
+                    if let Some(ref mut p) = state.media_popup {
+                        p.surface.redraw.mark_dirty();
+                    }
                 }
             }
             ChannelEvent::Closed => {

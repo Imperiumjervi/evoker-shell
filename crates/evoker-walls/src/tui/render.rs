@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui_image::{Resize, StatefulImage};
 
-use crate::env::rgb_to_hex;
+use crate::env::{collapse_home_tilde, rgb_to_hex};
 use crate::model::{CURATED_COLORS, ProviderId, parse_hex_color};
 use crate::packs::CURATED_PACKS;
 
@@ -295,8 +295,9 @@ fn draw_body(
             ]),
         ]
     } else {
+        let shown = collapse_home_tilde(&app.paths.wallpaper_dir, app.paths.home_dir.as_deref());
         vec![Line::from(Span::styled(
-            format!("Wallpapers dir: {}", app.paths.wallpaper_dir.display()),
+            format!("Wallpapers dir: {shown}"),
             Style::default().fg(muted),
         ))]
     };

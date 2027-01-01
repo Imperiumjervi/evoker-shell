@@ -12,6 +12,8 @@ pub struct DesktopEntry {
     pub desktop_id: String,
     pub name: String,
     pub generic_name: Option<String>,
+    pub comment: Option<String>,
+    pub categories: Vec<String>,
     pub keywords: Vec<String>,
     pub exec_argv: Vec<String>,
     pub terminal: bool,
@@ -180,6 +182,8 @@ pub fn parse_desktop_entry(
     let mut entry_type: Option<&str> = None;
     let mut name: Option<String> = None;
     let mut generic_name: Option<String> = None;
+    let mut comment: Option<String> = None;
+    let mut categories: Vec<String> = Vec::new();
     let mut keywords: Vec<String> = Vec::new();
     let mut exec_raw: Option<&str> = None;
     let mut no_display = false;
@@ -222,6 +226,19 @@ pub fn parse_desktop_entry(
                     generic_name = Some(unescape_desktop_string(val));
                 }
             }
+            "Comment" if comment.is_none() => {
+                if !val.is_empty() {
+                    comment = Some(unescape_desktop_string(val));
+                }
+            }
+            "Categories" if categories.is_empty() => {
+                categories = val
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(unescape_desktop_string)
+                    .collect();
+            }
             "Keywords" if keywords.is_empty() => {
                 keywords = val
                     .split(';')
@@ -256,6 +273,8 @@ pub fn parse_desktop_entry(
         desktop_id: desktop_id.to_owned(),
         name,
         generic_name,
+        comment,
+        categories,
         keywords,
         exec_argv,
         terminal,

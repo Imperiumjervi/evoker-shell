@@ -239,11 +239,22 @@ pub enum TextKey {
     IpcDescClipClear = 224,
     IpcDescNotificationsClear = 225,
     IpcDescQuit = 226,
+    LauncherInfoTitle = 227,
+    LauncherPreviewTitle = 228,
+    LauncherQuickApplets = 229,
+    LauncherActiveWorkspace = 230,
+    LauncherCatAll = 231,
+    LauncherCatSys = 232,
+    LauncherCatDev = 233,
+    LauncherCatNet = 234,
+    LauncherCatMed = 235,
+    LauncherFooterStrip = 236,
+    LauncherFooterHub = 237,
 }
 
 impl TextKey {
     /// Total number of `TextKey` variants.
-    pub const COUNT: usize = 227;
+    pub const COUNT: usize = 238;
 
     /// All `TextKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -474,6 +485,17 @@ impl TextKey {
         Self::IpcDescClipClear,
         Self::IpcDescNotificationsClear,
         Self::IpcDescQuit,
+        Self::LauncherInfoTitle,
+        Self::LauncherPreviewTitle,
+        Self::LauncherQuickApplets,
+        Self::LauncherActiveWorkspace,
+        Self::LauncherCatAll,
+        Self::LauncherCatSys,
+        Self::LauncherCatDev,
+        Self::LauncherCatNet,
+        Self::LauncherCatMed,
+        Self::LauncherFooterStrip,
+        Self::LauncherFooterHub,
     ];
 }
 

@@ -85,8 +85,7 @@ impl WaylandState {
         }
 
         let bars_opacity = self.bars_opacity();
-        let bar_viz_target = (self.config.media.visualizer_enabled
-            && self.config.media.visualizer_in_bar
+        let bar_viz_target = (self.config.media.visualizer_in_bar
             && !self.cava_levels.is_empty()
             && self
                 .mpris

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 
-use crate::config::{NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K, PaletteMode};
+use crate::config::{LauncherStyle, NIGHT_LIGHT_TEMP_MAX_K, NIGHT_LIGHT_TEMP_MIN_K, PaletteMode};
 use crate::palette::{PaletteProfile, PaletteScheme};
 
 /// Errors returned while encoding, decoding, or validating line-delimited IPC payloads.
@@ -318,6 +318,8 @@ pub enum IpcRequest {
         action: LauncherAction,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tab: Option<LauncherTab>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<LauncherStyle>,
     },
     Gallery {
         action: GalleryAction,
@@ -459,8 +461,14 @@ impl IpcRequest {
             Self::Launcher {
                 action: LauncherAction::Close,
                 tab: Some(_),
+                ..
+            }
+            | Self::Launcher {
+                action: LauncherAction::Close,
+                style: Some(_),
+                ..
             } => Err(IpcError::InvalidRequest(
-                "launcher close does not accept a `tab` field".to_owned(),
+                "launcher close does not accept a `tab` or `style` field".to_owned(),
             )),
             Self::Osd {
                 kind: OsdKind::Brightness,

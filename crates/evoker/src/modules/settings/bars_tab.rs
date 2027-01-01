@@ -308,34 +308,19 @@ fn draw_module_zone_row(
     selected: bool,
     hov: Option<SettingsHit>,
 ) {
-    let colors = ctx.row_colors(selected, is_row_hovered(hov, row_idx));
-    fill_rect(
+    let row_hovered = is_row_hovered(hov, row_idx);
+    let colors = ctx.row_colors(selected, row_hovered);
+    chrome::paint_row_surface(
         pixmap,
         ctx.content_x,
         y,
         ctx.content_w,
         ctx.row_h,
-        colors.bg,
+        ctx,
+        selected,
+        row_hovered,
+        colors,
     );
-    stroke_rect_border(
-        pixmap,
-        ctx.content_x,
-        y,
-        ctx.content_w,
-        ctx.row_h,
-        ctx.border_px,
-        colors.border,
-    );
-    if selected {
-        fill_rect(
-            pixmap,
-            ctx.content_x,
-            y,
-            ctx.focus_bar_px,
-            ctx.row_h,
-            colors.border,
-        );
-    }
 
     let pos_info = zones.position_in_zone(module);
     let active_zone = pos_info.map(|(z, _, _)| z);
@@ -414,21 +399,23 @@ fn draw_module_zone_row(
     } else {
         ctx.normal
     };
-    draw_button(
+    chrome::paint_stepper_btn(
         pixmap,
         text_engine,
         (prev_btn_x, btn_y, btn_w, btn_h),
         prev_lbl,
         prev_colors,
-        ctx.border_px,
+        ctx.with_applicable(ctx.applicable && can_prev),
+        hov == Some(SettingsHit::OrderPrev(row_idx)),
     );
-    draw_button(
+    chrome::paint_stepper_btn(
         pixmap,
         text_engine,
         (next_btn_x, btn_y, btn_w, btn_h),
         next_lbl,
         next_colors,
-        ctx.border_px,
+        ctx.with_applicable(ctx.applicable && can_next),
+        hov == Some(SettingsHit::OrderNext(row_idx)),
     );
     layout.regions.push(SettingsHitRegion {
         x: prev_btn_x,

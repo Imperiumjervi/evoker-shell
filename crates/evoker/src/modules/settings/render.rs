@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::render::tui_chrome::{TuiRect, TuiTitleColors, draw_tui_frame, draw_tui_title};
-use evoker_core::config::TuiFrameStyle;
+use evoker_core::config::{SettingsStyle, TuiFrameStyle};
 
 fn outer_frame_inset_px(style: TuiFrameStyle, stroke_px: u32) -> u32 {
     let w = stroke_px.clamp(1, 6);
@@ -44,6 +44,7 @@ pub fn draw_settings(
     let error = theme.state_colors(ComponentState::Error);
     let border_px = scale.border_width_px();
     let tui_cfg = &state.draft().tui;
+    let clean = tui_cfg.settings_style == SettingsStyle::Clean;
     let outer_inset = outer_frame_inset_px(tui_cfg.frame_style, border_px);
     let border_i = i32::try_from(outer_inset).unwrap_or(1);
     let focus_bar_px = px_u32(scale, LIST_FOCUS_BAR_PX as f32, 2);
@@ -95,7 +96,11 @@ pub fn draw_settings(
     let banner_y = footer_btn_y
         .saturating_sub(gap_i)
         .saturating_sub(i32::try_from(banner_h).unwrap_or(22));
-    let footer_div_y = banner_y.saturating_sub(gap_i).saturating_sub(border_i);
+    let footer_div_y = if clean {
+        footer_btn_y.saturating_sub(gap_i).saturating_sub(border_i)
+    } else {
+        banner_y.saturating_sub(gap_i).saturating_sub(border_i)
+    };
 
     let body_top_y = header_div_y.saturating_add(border_i);
     let rects = viewport::SplitBodyRects::compute(
@@ -109,7 +114,7 @@ pub fn draw_settings(
     layout.viewport_top = rects.viewport_top;
     layout.viewport_bottom = rects.viewport_bottom;
 
-    // Left vertical sidebar (`1 General` .. `7 System`).
+    // Left vertical sidebar (`1 General` .. `9 Extras`).
     viewport::draw_sidebar(
         pixmap,
         text_engine,
@@ -123,6 +128,7 @@ pub fn draw_settings(
         focus,
         border_px,
         focus_bar_px,
+        clean,
     );
 
     // Right scrollable panel rendered onto an offscreen canvas, then strictly clipped to viewport.
@@ -144,6 +150,7 @@ pub fn draw_settings(
         disabled,
         accent: palette.accent1,
         applicable: true,
+        clean,
     };
     let row_step = i32::try_from(row_h).unwrap_or(25).saturating_add(row_gap_i);
     let canvas_h = px_u32(scale, viewport::CONTENT_CANVAS_H, 900).max(rects.viewport_h);
@@ -209,6 +216,7 @@ pub fn draw_settings(
         focus,
         disabled,
         error,
+        clean,
     );
 
     // Paint outer `[tui]` frame & border-embedded title using `draft.tui` for instant live preview.

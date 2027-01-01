@@ -308,6 +308,7 @@ fn install_panic_hook() {
 }
 
 fn main() -> ExitCode {
+    sources::thumbs::configure_allocator_for_low_rss();
     install_panic_hook();
 
     let mut stdout = io::stdout();

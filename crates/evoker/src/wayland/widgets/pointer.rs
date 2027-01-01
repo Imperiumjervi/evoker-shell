@@ -435,6 +435,7 @@ impl WaylandState {
                             let _ = self.handle_launcher_ipc(
                                 LauncherAction::Toggle,
                                 Some(LauncherTab::Clip),
+                                None,
                             );
                         }
                         Some(ClipboardWidgetHitTarget::Clear) => {

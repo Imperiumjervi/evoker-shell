@@ -365,6 +365,31 @@ impl WaylandState {
                                 launcher.surface.redraw.mark_dirty();
                             }
                         }
+                        Some(LauncherHitTarget::Category(cat)) => {
+                            if let Some(ref mut launcher) = self.launcher
+                                && launcher.state.set_category(cat)
+                            {
+                                launcher.surface.redraw.mark_dirty();
+                            }
+                        }
+                        Some(LauncherHitTarget::Applet(applet)) => {
+                            self.execute_launcher_applet(applet);
+                        }
+                        Some(LauncherHitTarget::PrefixCalc) => {
+                            if let Some(ref mut launcher) = self.launcher {
+                                launcher.state.set_prefix_mode("= ");
+                                launcher.surface.redraw.mark_dirty();
+                            }
+                        }
+                        Some(LauncherHitTarget::PrefixCmd) => {
+                            if let Some(ref mut launcher) = self.launcher {
+                                launcher.state.set_prefix_mode(": ");
+                                launcher.surface.redraw.mark_dirty();
+                            }
+                        }
+                        Some(LauncherHitTarget::Close) => {
+                            self.close_launcher();
+                        }
                         Some(LauncherHitTarget::Item(idx)) => {
                             let selection = self.launcher.as_mut().and_then(|l| {
                                 let _ = l.state.select_index(idx);

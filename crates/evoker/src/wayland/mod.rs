@@ -173,8 +173,9 @@ use crate::modules::gallery::{
     GalleryHitTarget, GalleryLayout, GalleryState, draw_gallery, overlay_logical_size,
 };
 use crate::modules::launcher::{
-    LAUNCHER_HEIGHT, LAUNCHER_WIDTH, LauncherHitTarget, LauncherLayout, LauncherSelection,
-    LauncherState, build_web_search_url, draw_launcher,
+    LauncherContext, LauncherHitTarget, LauncherLayout, LauncherPlacement, LauncherQuickApplet,
+    LauncherSelection, LauncherState, build_web_search_url, compute_launcher_geometry,
+    draw_launcher_styled,
 };
 use crate::modules::lock::{
     AUTH_TIMEOUT_SECS, LockAuthOutcome, LockState, LockSubmitOutcome, draw_lock_screen,

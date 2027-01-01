@@ -17,7 +17,11 @@ impl WaylandState {
         let lyrics_enabled = self.config.lyrics.enabled;
         let cover = popup.cover.as_deref();
         let state = &popup.state;
-        let visualizer = &self.cava_levels;
+        let visualizer: &[u8] = if self.config.media.visualizer_in_widget {
+            &self.cava_levels
+        } else {
+            &[]
+        };
         let tui = self.config.tui;
         Self::paint_overlay_surface(
             &self.compositor,

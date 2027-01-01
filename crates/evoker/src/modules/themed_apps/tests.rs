@@ -498,7 +498,14 @@ fn renderer_emits_clickable_regions_for_all_tiles_and_footer() {
     let mut state = ThemedAppsState::new(ThemedAppsSnapshot::default());
     state.set_status("Lazygit activado");
 
-    let layout = draw_themed_apps(&mut pixmap, &mut engine, &state, &palette, scale);
+    let layout = draw_themed_apps(
+        &mut pixmap,
+        &mut engine,
+        &state,
+        &palette,
+        scale,
+        evoker_core::config::SettingsStyle::Clean,
+    );
     // 12 tiles + 3 footer buttons
     assert_eq!(layout.regions.len(), THEMED_APPS_TILE_COUNT + 3);
     let first = layout.regions[0];
@@ -506,6 +513,16 @@ fn renderer_emits_clickable_regions_for_all_tiles_and_footer() {
         layout.hit_test(first.x + 10, first.y + 10),
         Some(ThemedAppsHit::Tile(0))
     );
+
+    let layout_boxed = draw_themed_apps(
+        &mut pixmap,
+        &mut engine,
+        &state,
+        &palette,
+        scale,
+        evoker_core::config::SettingsStyle::Boxed,
+    );
+    assert_eq!(layout_boxed.regions.len(), THEMED_APPS_TILE_COUNT + 3);
 }
 
 #[test]
@@ -607,6 +624,36 @@ fn themed_apps_rmpc_and_fastfetch_adapt_to_tui_frame_style_reversibly() {
     set_app_enabled(&paths, ThemedAppKind::Fastfetch, false, &palette).expect("disable fastfetch");
     assert!(paths.user_fastfetch_conf().is_file());
     assert!(!paths.rmpc_conf().exists());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn btop_creates_missing_conf_and_resyncs_if_reset_to_default() {
+    let root = temp_test_dir("btop-resync");
+    let paths = ThemedAppsPaths::from_root(&root);
+    let palette = light_test_palette();
+
+    // 1. Enabling btop when btop.conf does not exist yet must still create it pointing to evoker.
+    set_app_enabled(&paths, ThemedAppKind::Btop, true, &palette).expect("enable btop");
+    let created = fs::read_to_string(paths.btop_conf()).expect("btop.conf created");
+    assert!(created.contains("color_theme = \"evoker\""));
+    assert!(created.contains("rounded_corners = false"));
+
+    // 2. If btop or another tool resets btop.conf to Default, palette sync must re-apply evoker.
+    fs::write(
+        paths.btop_conf(),
+        "color_theme = \"Default\"\nrounded_corners = true\n",
+    )
+    .expect("simulate reset");
+    super::backend::sync_active_optin_apps_at_with_tui(&paths, &palette, None);
+    let synced = fs::read_to_string(paths.btop_conf()).expect("btop.conf resynced");
+    assert!(synced.contains("color_theme = \"evoker\""));
+    assert!(synced.contains("rounded_corners = false"));
+
+    // 3. Disabling restores the backed-up config (or removes it when none existed).
+    set_app_enabled(&paths, ThemedAppKind::Btop, false, &palette).expect("disable btop");
+    assert!(!paths.btop_theme().exists());
 
     let _ = fs::remove_dir_all(&root);
 }

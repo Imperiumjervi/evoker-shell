@@ -125,11 +125,17 @@ pub fn apply_btop_live(paths: &ThemedAppsPaths, palette: &Palette) -> Result<(),
     let conf = paths.btop_conf();
     let theme = render_btop_theme(palette);
     write_atomic(&paths.btop_theme(), theme.as_bytes(), false).map_err(|e| e.to_string())?;
-    if conf.is_file() {
+    let (orig, existed) = if conf.is_file() {
         backup_once(&conf, &bak, "btop.conf").map_err(|e| e.to_string())?;
-        let orig =
-            fs::read_to_string(&conf).map_err(|e| format!("no se pudo leer btop.conf: {e}"))?;
-        let patched = patch_btop_conf(&orig, "evoker", "false");
+        (
+            fs::read_to_string(&conf).map_err(|e| format!("no se pudo leer btop.conf: {e}"))?,
+            true,
+        )
+    } else {
+        (String::new(), false)
+    };
+    let patched = patch_btop_conf(&orig, "evoker", "false");
+    if !existed || patched != orig {
         write_atomic(&conf, patched.as_bytes(), false).map_err(|e| e.to_string())?;
     }
     signal_proc("-USR2", "btop");
@@ -289,16 +295,11 @@ fn spawn_spicetify_apply(theme: &str, scheme: &str, refresh_only: bool) {
             .status();
     }
     let arg = if refresh_only { "refresh" } else { "apply" };
-    let mut cmd = Command::new("spicetify");
-    cmd.arg(arg);
+    let mut argv = vec!["spicetify".to_owned(), arg.to_owned()];
     if !refresh_only {
-        cmd.arg("-n");
+        argv.push("-n".to_owned());
     }
-    let _ = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    let _ = crate::sources::desktop_entries::spawn_detached(&argv, None);
 }
 
 #[cfg(test)]

@@ -51,6 +51,53 @@ impl ChipColors {
     }
 }
 
+/// Optional system CJK fallback font files checked in order without scanning system directories.
+pub(super) const CJK_FALLBACK_FONT_PATHS: &[&str] = &[
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
+];
+
+/// Lightweight symbol fallback fonts (~227–671 KiB) loaded lazily ONLY when the primary font lacks
+/// a non-ASCII UI glyph (e.g. `★`, `☆`, `♪`, `↵`), avoiding the ~19 MiB CJK font mapping.
+pub(super) const SYMBOL_FALLBACK_FONT_PATHS: &[&str] = &[
+    "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/google-noto-sans-symbols-2-fonts/NotoSansSymbols2-Regular.ttf",
+    "/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+    "/usr/share/fonts/TTF/SymbolsNerdFontMono-Regular.ttf",
+];
+
+/// Returns `true` if `text` contains any CJK, Kana, Hangul, or fullwidth codepoint that requires
+/// loading the optional CJK fallback font (box-drawing, block elements, and Latin accents return
+/// `false` so JetBrains Mono handles them without mmapping a ~19 MiB `.ttc` font).
+#[must_use]
+pub fn contains_cjk(text: &str) -> bool {
+    text.chars().any(|ch| {
+        matches!(
+            ch as u32,
+            0x2E80..=0x2FDF
+                | 0x3000..=0x30FF
+                | 0x3100..=0x31FF
+                | 0x3200..=0x4DBF
+                | 0x4E00..=0x9FFF
+                | 0xA960..=0xA97F
+                | 0xAC00..=0xD7FF
+                | 0xF900..=0xFAFF
+                | 0xFE30..=0xFE4F
+                | 0xFF00..=0xFFEF
+                | 0x20000..=0x2FA1F
+        )
+    })
+}
+
 /// Allocates a 100 % opaque `Pixmap` pre-filled with `bg`.
 pub fn new_opaque_pixmap(width: u32, height: u32, bg: Rgb) -> Result<Pixmap, RenderError> {
     let mut pixmap =

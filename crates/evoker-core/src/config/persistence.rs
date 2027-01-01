@@ -1,8 +1,11 @@
 //! TOML parsing, validation, and atomic persistence for [`Config`].
 
 use super::*;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Maximum accepted `config.toml` file size (`1 MiB`) to prevent OOM on malformed/special files.
+pub const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
 
 impl Config {
     /// Parses and validates a configuration from a TOML string.
@@ -12,11 +15,31 @@ impl Config {
         Ok(config)
     }
 
-    /// Reads, parses, and validates a configuration file from disk.
+    /// Reads, parses, and validates a configuration file from disk with a strict size cap.
     pub fn from_file(path: &Path) -> Result<Self, ConfigError> {
-        let content = fs::read_to_string(path).map_err(|source| ConfigError::Io {
+        let file = fs::File::open(path).map_err(|source| ConfigError::Io {
             path: path.to_path_buf(),
             source,
+        })?;
+        let mut buf = Vec::new();
+        file.take(MAX_CONFIG_FILE_BYTES.saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|source| ConfigError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        if (buf.len() as u64) > MAX_CONFIG_FILE_BYTES {
+            return Err(ConfigError::Io {
+                path: path.to_path_buf(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("config file exceeds maximum size ({MAX_CONFIG_FILE_BYTES} bytes)"),
+                ),
+            });
+        }
+        let content = String::from_utf8(buf).map_err(|err| ConfigError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, err),
         })?;
         Self::from_toml_str(&content)
     }
@@ -697,6 +720,18 @@ mod permission_tests {
         let _ = fs::remove_dir_all(&dir);
 
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn from_file_rejects_oversized_config() {
+        let dir = std::env::temp_dir().join(format!("evoker-oversized-cfg-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("huge.toml");
+        let huge = vec![b'#'; (MAX_CONFIG_FILE_BYTES as usize) + 64];
+        fs::write(&path, huge).unwrap();
+        let res = Config::from_file(&path);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(res.is_err());
     }
 }
 

@@ -2,6 +2,7 @@
 //! tabs, UTF-8 safe query editing (`ñ`/accents), and 100 % opaque TUI rendering (`r = 0`, `1 px` borders).
 
 use crate::render::Pixmap;
+use evoker_core::config::LauncherStyle;
 use evoker_core::ipc::{IpcRequest, LauncherTab};
 use evoker_core::palette::Palette;
 use evoker_core::theme::{ComponentState, LIST_FOCUS_BAR_PX, Theme};
@@ -20,7 +21,7 @@ use crate::wayland::output::ScaleFactor;
 /// Logical width of `evoker:launcher` in pixels.
 pub const LAUNCHER_WIDTH: u32 = 460;
 
-/// Logical height of `evoker:launcher` in pixels.
+/// Logical height of `evoker:launcher` (`classic` style) in pixels.
 pub const LAUNCHER_HEIGHT: u32 = 352;
 
 /// Number of visible rows in the `APPS` launcher list viewport.
@@ -43,6 +44,11 @@ const CLIP_PREVIEW_MAX_CHARS: usize = 52;
 pub enum LauncherHitTarget {
     Tab(LauncherTab),
     Item(usize),
+    Category(LauncherCategory),
+    Applet(LauncherQuickApplet),
+    PrefixCalc,
+    PrefixCmd,
+    Close,
 }
 
 /// Physical-pixel clickable region recorded during [`draw_launcher`].
@@ -122,7 +128,9 @@ pub fn build_web_search_url(query: &str) -> String {
 /// Pure, Wayland-independent state for `evoker:launcher`.
 #[derive(Debug, Clone)]
 pub struct LauncherState {
+    style: LauncherStyle,
     tab: LauncherTab,
+    category: LauncherCategory,
     query: String,
     apps: Vec<DesktopEntry>,
     clip_entries: Vec<String>,
@@ -137,10 +145,24 @@ pub struct LauncherState {
 
 impl LauncherState {
     /// Creates a new launcher state initialized on `tab` with `apps` and `clip_entries` loaded.
+    #[cfg(test)]
     #[must_use]
     pub fn new(tab: LauncherTab, apps: Vec<DesktopEntry>, clip_entries: Vec<String>) -> Self {
+        Self::with_style(LauncherStyle::Classic, tab, apps, clip_entries)
+    }
+
+    /// Creates a new launcher state initialized with an explicit [`LauncherStyle`].
+    #[must_use]
+    pub fn with_style(
+        style: LauncherStyle,
+        tab: LauncherTab,
+        apps: Vec<DesktopEntry>,
+        clip_entries: Vec<String>,
+    ) -> Self {
         let mut state = Self {
+            style,
             tab,
+            category: LauncherCategory::All,
             query: String::new(),
             apps,
             clip_entries,
@@ -154,6 +176,72 @@ impl LauncherState {
         };
         state.recompute_filters();
         state
+    }
+
+    #[must_use]
+    pub const fn style(&self) -> LauncherStyle {
+        self.style
+    }
+
+    #[must_use]
+    pub const fn category(&self) -> LauncherCategory {
+        self.category
+    }
+
+    /// Sets the active `APPS` category filter and recomputes matches.
+    pub fn set_category(&mut self, category: LauncherCategory) -> bool {
+        if self.category == category {
+            return false;
+        }
+        self.category = category;
+        self.tab = LauncherTab::Apps;
+        self.selected = 0;
+        self.scroll_offset = 0;
+        self.recompute_filters();
+        true
+    }
+
+    /// Enters a prefix shortcut (`"= "` or `": "`) on the `APPS` tab.
+    pub fn set_prefix_mode(&mut self, prefix: &str) {
+        self.tab = LauncherTab::Apps;
+        self.query = prefix.to_owned();
+        self.selected = 0;
+        self.scroll_offset = 0;
+        self.recompute_filters();
+    }
+
+    /// Activates the `slot`-th (`0..6` for `Alt+1..6`) currently visible item in the active tab.
+    #[must_use]
+    pub fn activate_quick_slot(&mut self, slot: usize) -> Option<LauncherSelection> {
+        if slot >= 6 {
+            return None;
+        }
+        let target_idx = self.scroll_offset.saturating_add(slot);
+        if target_idx >= self.match_count() {
+            return None;
+        }
+        self.selected = target_idx;
+        self.activate()
+    }
+
+    /// Returns the currently selected `DesktopEntry` when on `APPS` without a prefix mode.
+    #[must_use]
+    pub fn selected_app(&self) -> Option<&DesktopEntry> {
+        if self.tab != LauncherTab::Apps || self.prefix_action().is_some() {
+            return None;
+        }
+        let &idx = self.filtered_apps.get(self.selected)?;
+        self.apps.get(idx)
+    }
+
+    /// Returns the currently selected clipboard text entry when on `CLIP`.
+    #[must_use]
+    pub fn selected_clip(&self) -> Option<&str> {
+        if self.tab != LauncherTab::Clip {
+            return None;
+        }
+        let &idx = self.filtered_clip.get(self.selected)?;
+        self.clip_entries.get(idx).map(String::as_str)
     }
 
     /// Replaces the live clipboard snapshot (e.g. on new copy or `clip clear`) and refreshes filters.
@@ -327,9 +415,11 @@ impl LauncherState {
         true
     }
 
-    /// Moves selection one cell left in `ASCII` grid mode.
+    /// Moves selection one cell left in `ASCII` grid mode or horizontal `strip` style.
     pub fn move_left(&mut self) -> bool {
-        if self.tab != LauncherTab::Ascii || self.selected == 0 {
+        if (self.tab != LauncherTab::Ascii && self.style != LauncherStyle::Strip)
+            || self.selected == 0
+        {
             return false;
         }
         self.selected -= 1;
@@ -337,10 +427,13 @@ impl LauncherState {
         true
     }
 
-    /// Moves selection one cell right in `ASCII` grid mode.
+    /// Moves selection one cell right in `ASCII` grid mode or horizontal `strip` style.
     pub fn move_right(&mut self) -> bool {
         let count = self.match_count();
-        if self.tab != LauncherTab::Ascii || count == 0 || self.selected + 1 >= count {
+        if (self.tab != LauncherTab::Ascii && self.style != LauncherStyle::Strip)
+            || count == 0
+            || self.selected + 1 >= count
+        {
             return false;
         }
         self.selected += 1;
@@ -387,6 +480,9 @@ impl LauncherState {
     }
 
     const fn row_stride(&self) -> usize {
+        if matches!(self.style, LauncherStyle::Strip) {
+            return 1;
+        }
         match self.tab {
             LauncherTab::Apps | LauncherTab::Clip => 1,
             LauncherTab::Ascii => ASCII_GRID_COLS,
@@ -520,8 +616,36 @@ impl LauncherState {
             .collect()
     }
 
+    pub(super) fn all_filtered_apps(&self) -> Vec<(usize, &DesktopEntry)> {
+        self.filtered_apps
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, &idx)| self.apps.get(idx).map(|e| (pos, e)))
+            .collect()
+    }
+
+    pub(super) fn all_filtered_ascii(&self) -> Vec<(usize, &'static AsciiEmoticon)> {
+        self.filtered_ascii
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, &idx)| ASCII_EMOTICONS.get(idx).map(|item| (pos, item)))
+            .collect()
+    }
+
+    pub(super) fn all_filtered_clip(&self) -> Vec<(usize, &str)> {
+        self.filtered_clip
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, &idx)| self.clip_entries.get(idx).map(|s| (pos, s.as_str())))
+            .collect()
+    }
+
+    pub(super) fn visible_ipc_all(&self) -> Vec<(usize, &IpcLauncherMatch)> {
+        self.filtered_ipc.iter().enumerate().collect()
+    }
+
     fn recompute_filters(&mut self) {
-        self.filtered_apps = filter_apps(&self.apps, &self.query);
+        self.filtered_apps = filter_apps(&self.apps, &self.query, self.category);
         self.filtered_ascii = filter_ascii_emoticons(&self.query);
         self.filtered_clip = filter_clip(&self.clip_entries, &self.query);
         self.filtered_ipc = self
@@ -544,10 +668,15 @@ impl LauncherState {
     }
 }
 
-fn filter_apps(apps: &[DesktopEntry], query: &str) -> Vec<usize> {
+fn filter_apps(apps: &[DesktopEntry], query: &str, category: LauncherCategory) -> Vec<usize> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
-        return (0..apps.len()).collect();
+        return apps
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| category.matches(entry))
+            .map(|(idx, _)| idx)
+            .collect();
     }
 
     let needle = normalize_search(trimmed);
@@ -555,6 +684,9 @@ fn filter_apps(apps: &[DesktopEntry], query: &str) -> Vec<usize> {
     let mut contains = Vec::new();
 
     for (idx, entry) in apps.iter().enumerate() {
+        if !category.matches(entry) {
+            continue;
+        }
         let name_norm = normalize_search(&entry.name);
         if name_norm.starts_with(&needle) {
             prefix.push(idx);
@@ -598,8 +730,14 @@ pub mod calc;
 mod ipc_commands;
 pub use self::ipc_commands::*;
 
+mod model;
+pub use self::model::*;
+
 mod render;
 pub use self::render::*;
+
+mod styles;
+pub use self::styles::draw_launcher_styled;
 
 #[cfg(test)]
 mod tests;

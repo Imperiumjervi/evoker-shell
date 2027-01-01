@@ -91,7 +91,7 @@ impl SettingsState {
                 SettingsOutcome::Redraw
             }
             (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 7 => {
-                self.draft.media.visualizer_enabled = !self.draft.media.visualizer_enabled;
+                self.draft.media.visualizer_in_widget = !self.draft.media.visualizer_in_widget;
                 SettingsOutcome::Redraw
             }
             (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 8 => {
@@ -116,6 +116,7 @@ impl SettingsState {
                 &mut self.draft.effects,
                 &mut self.draft.wallpaper,
                 &mut self.draft.tui,
+                &mut self.draft.launcher,
                 &mut self.draft.greeter,
                 i,
             ),
@@ -246,7 +247,7 @@ impl SettingsState {
                 true
             }
             (SettingsTab::Widgets, i) if i == WidgetKind::ALL.len() + 7 => {
-                self.draft.media.visualizer_enabled = !self.draft.media.visualizer_enabled;
+                self.draft.media.visualizer_in_widget = !self.draft.media.visualizer_in_widget;
                 self.banner = None;
                 true
             }
@@ -306,6 +307,7 @@ impl SettingsState {
                     &mut self.draft.effects,
                     &mut self.draft.wallpaper,
                     &mut self.draft.tui,
+                    &mut self.draft.launcher,
                     &mut self.draft.greeter,
                     i,
                     dir,
@@ -341,5 +343,34 @@ impl SettingsState {
             return moved;
         }
         false
+    }
+
+    pub(super) fn click_style_tile(&mut self, hit: SettingsHit) -> SettingsOutcome {
+        self.editing_text = false;
+        self.banner = None;
+        match hit {
+            SettingsHit::TuiFrame(s) => {
+                self.selected = effects_tab::TUI_FRAME_ROW;
+                self.draft.tui.frame_style = s;
+            }
+            SettingsHit::TuiTitle(s) => {
+                self.selected = effects_tab::TUI_TITLE_ROW;
+                self.draft.tui.title_style = s;
+            }
+            SettingsHit::LauncherStyle(s) => {
+                self.selected = effects_tab::TUI_LAUNCHER_STYLE_ROW;
+                self.draft.launcher.style = s;
+            }
+            SettingsHit::BarAppearance(mode) => {
+                self.selected = bars_tab::BARS_APPEARANCE_ROW;
+                self.draft.bars.appearance_mode = mode;
+            }
+            SettingsHit::BarSeparator(style) => {
+                self.selected = bars_tab::BARS_SEPARATOR_ROW;
+                self.draft.bars.separator_style = style;
+            }
+            _ => return SettingsOutcome::None,
+        }
+        SettingsOutcome::Redraw
     }
 }

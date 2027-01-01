@@ -225,11 +225,20 @@ pub enum SettingsKey {
     ExtrasWorking = 210,
     ExtrasHelp = 211,
     ExtrasDescWalls = 212,
+    TuiSettingsStyle = 213,
+    SettingsStyleClean = 214,
+    SettingsStyleBoxed = 215,
+    LauncherStyle = 216,
+    LauncherStyleClassic = 217,
+    LauncherStyleStrip = 218,
+    LauncherStyleSplit = 219,
+    LauncherStyleHub = 220,
+    LauncherStyleShowcase = 221,
 }
 
 impl SettingsKey {
     /// Total number of `SettingsKey` variants.
-    pub const COUNT: usize = 213;
+    pub const COUNT: usize = 222;
 
     /// All `SettingsKey` variants in declaration order (used by exhaustive i18n tests).
     pub const ALL: [Self; Self::COUNT] = [
@@ -446,6 +455,15 @@ impl SettingsKey {
         Self::ExtrasWorking,
         Self::ExtrasHelp,
         Self::ExtrasDescWalls,
+        Self::TuiSettingsStyle,
+        Self::SettingsStyleClean,
+        Self::SettingsStyleBoxed,
+        Self::LauncherStyle,
+        Self::LauncherStyleClassic,
+        Self::LauncherStyleStrip,
+        Self::LauncherStyleSplit,
+        Self::LauncherStyleHub,
+        Self::LauncherStyleShowcase,
     ];
 }
 

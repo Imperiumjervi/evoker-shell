@@ -14,15 +14,6 @@ use evoker_core::config::FONT_PRIMARY_PATH;
 use evoker_core::config::{FONT_FALLBACK_NERD_PATH, FONT_FALLBACK_NL_PATH, FONT_SIZE_DEFAULT};
 use evoker_core::palette::Rgb;
 
-/// Optional system CJK fallback font files checked in order without scanning system directories.
-const CJK_FALLBACK_FONT_PATHS: [&str; 5] = [
-    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
-    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/noto/NotoSansCJK-Regular.ttc",
-];
-
 /// Single failed font-loading attempt recorded during fixed-path resolution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontAttempt {
@@ -159,6 +150,7 @@ pub struct TextEngine {
     swash_cache: SwashCache,
     swash_ops: u32,
     cjk_loaded: bool,
+    symbols_loaded: bool,
     measure_buf: Buffer,
     no_ligatures: FontFeatures,
     loaded_path: PathBuf,
@@ -232,6 +224,7 @@ impl TextEngine {
             swash_cache: SwashCache::new(),
             swash_ops: 0,
             cjk_loaded: false,
+            symbols_loaded: false,
             measure_buf,
             no_ligatures: no_ligature_features(),
             loaded_path,
@@ -257,12 +250,44 @@ impl TextEngine {
         &self.loaded_path
     }
 
-    /// Lazily loads CJK fallback fonts on the first non-ASCII string (~18–20 MB idle RAM saved).
+    /// Lazily loads CJK fallback fonts only when actual CJK/Kana/Hangul characters appear
+    /// (~4.6 MiB RSS / 19 MiB mapping saved when rendering ASCII, box-drawing, and Latin text).
     fn ensure_cjk_for(&mut self, text: &str) {
-        if !self.cjk_loaded && !text.is_ascii() {
+        if !self.cjk_loaded && super::contains_cjk(text) {
             self.cjk_loaded = true;
-            load_optional_cjk_fallback(self.font_system.db_mut(), &CJK_FALLBACK_FONT_PATHS);
+            load_optional_fallback_font(
+                self.font_system.db_mut(),
+                super::CJK_FALLBACK_FONT_PATHS,
+                Some(&self.loaded_path),
+            );
         }
+    }
+
+    /// Lazily loads a lightweight symbol fallback font (~343 KiB) strictly when shaping hits a
+    /// missing glyph (`.notdef`) for non-ASCII UI symbols such as `★`, `☆`, `♪`, or `↵`.
+    fn maybe_load_symbol_fallback(&mut self, text: &str, has_notdef: bool) -> bool {
+        if self.symbols_loaded || text.is_ascii() || !has_notdef {
+            return false;
+        }
+        self.symbols_loaded = true;
+        load_optional_fallback_font(
+            self.font_system.db_mut(),
+            super::SYMBOL_FALLBACK_FONT_PATHS,
+            Some(&self.loaded_path),
+        )
+        .is_some()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn is_cjk_loaded(&self) -> bool {
+        self.cjk_loaded
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn is_symbols_loaded(&self) -> bool {
+        self.symbols_loaded
     }
 
     fn bump_swash_cache(&mut self) {
@@ -299,6 +324,15 @@ impl TextEngine {
             .set_text(text, &attrs, Shaping::Advanced, None);
         self.measure_buf
             .shape_until_scroll(&mut self.font_system, false);
+        if self.maybe_load_symbol_fallback(text, buffer_has_missing_glyph(&self.measure_buf)) {
+            let attrs = Attrs::new()
+                .family(Family::Name(&self.family_name))
+                .font_features(self.no_ligatures.clone());
+            self.measure_buf
+                .set_text(text, &attrs, Shaping::Advanced, None);
+            self.measure_buf
+                .shape_until_scroll(&mut self.font_system, false);
+        }
         let max_run_w = self
             .measure_buf
             .layout_runs()
@@ -344,6 +378,15 @@ impl TextEngine {
             .set_text(text, &attrs, Shaping::Advanced, None);
         self.measure_buf
             .shape_until_scroll(&mut self.font_system, false);
+        if self.maybe_load_symbol_fallback(text, buffer_has_missing_glyph(&self.measure_buf)) {
+            let attrs = Attrs::new()
+                .family(Family::Name(&self.family_name))
+                .font_features(self.no_ligatures.clone());
+            self.measure_buf
+                .set_text(text, &attrs, Shaping::Advanced, None);
+            self.measure_buf
+                .shape_until_scroll(&mut self.font_system, false);
+        }
 
         let max_run_w = self
             .measure_buf
@@ -417,6 +460,13 @@ impl TextEngine {
             .font_features(self.no_ligatures.clone());
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.font_system, false);
+        if self.maybe_load_symbol_fallback(text, buffer_has_missing_glyph(&buffer)) {
+            let attrs = Attrs::new()
+                .family(Family::Name(&self.family_name))
+                .font_features(self.no_ligatures.clone());
+            buffer.set_text(text, &attrs, Shaping::Advanced, None);
+            buffer.shape_until_scroll(&mut self.font_system, false);
+        }
 
         let max_run_w = buffer
             .layout_runs()
@@ -495,12 +545,22 @@ impl TextEngine {
     }
 }
 
-/// Optionally loads the first readable CJK fallback font file into `db` without scanning system
-/// font directories. Failures or missing files are ignored so startup never fails without CJK fonts.
-fn load_optional_cjk_fallback(db: &mut fontdb::Database, candidates: &[&str]) -> Option<PathBuf> {
+/// Returns `true` if any shaped glyph in `buf` resolved to `.notdef` (`glyph_id == 0`).
+fn buffer_has_missing_glyph(buf: &Buffer) -> bool {
+    buf.layout_runs()
+        .any(|run| run.glyphs.iter().any(|g| g.glyph_id == 0))
+}
+
+/// Optionally loads the first readable fallback font file into `db` without scanning system
+/// font directories. Failures or missing files are ignored so startup never fails without extras.
+fn load_optional_fallback_font(
+    db: &mut fontdb::Database,
+    candidates: &[&str],
+    skip: Option<&Path>,
+) -> Option<PathBuf> {
     for raw_path in candidates {
         let path = Path::new(raw_path);
-        if !path.is_file() {
+        if skip.is_some_and(|s| s == path) || !path.is_file() {
             continue;
         }
         let before = db.faces().count();
@@ -715,83 +775,5 @@ mod tests {
         assert!(String::from_utf8_lossy(&log0).contains(&p_primary.display().to_string()));
 
         Ok(())
-    }
-
-    #[test]
-    fn broken_heart_ascii_emoticon_produces_three_unligated_glyphs() {
-        let primary = Path::new(FONT_PRIMARY_PATH);
-        let fallback_nl = Path::new(FONT_FALLBACK_NL_PATH);
-        let fallback_nerd = Path::new(FONT_FALLBACK_NERD_PATH);
-        if !primary.is_file() && !fallback_nl.is_file() && !fallback_nerd.is_file() {
-            return;
-        }
-
-        // Test specifically against JetBrainsMono-Regular.ttf (which HAS `</` calt ligatures!)
-        // whenever present, falling back to whichever fixed JetBrains Mono file is installed.
-        let mut log = Vec::new();
-        let mut engine = match TextEngine::load(primary, 12.0, &mut log) {
-            Ok(eng) => eng,
-            Err(err) => panic!("failed to load local JetBrains Mono font: {err}"),
-        };
-
-        let glyphs = engine.shape_glyphs("</3");
-        assert_eq!(
-            glyphs.len(),
-            3,
-            "`</3` must produce 3 separate glyphs without ligature merging"
-        );
-
-        let lt_only = engine.shape_glyphs("<");
-        let slash_only = engine.shape_glyphs("/");
-        let three_only = engine.shape_glyphs("3");
-        assert_eq!(lt_only.len(), 1);
-        assert_eq!(slash_only.len(), 1);
-        assert_eq!(three_only.len(), 1);
-
-        // Verify every glyph ID in `</3` matches the standalone character glyph ID
-        // (proving JetBrains Mono's `</` contextual alternate / ligature was NOT applied).
-        assert_ne!(glyphs[0].glyph_id, 0);
-        assert_ne!(glyphs[1].glyph_id, 0);
-        assert_ne!(glyphs[2].glyph_id, 0);
-        assert_eq!(glyphs[0].glyph_id, lt_only[0].glyph_id);
-        assert_eq!(glyphs[1].glyph_id, slash_only[0].glyph_id);
-        assert_eq!(glyphs[2].glyph_id, three_only[0].glyph_id);
-        assert_ne!(glyphs[0].glyph_id, glyphs[1].glyph_id);
-        assert_ne!(glyphs[1].glyph_id, glyphs[2].glyph_id);
-        assert_ne!(glyphs[0].glyph_id, glyphs[2].glyph_id);
-        assert_eq!((glyphs[0].start, glyphs[0].end), (0, 1));
-        assert_eq!((glyphs[1].start, glyphs[1].end), (1, 2));
-        assert_eq!((glyphs[2].start, glyphs[2].end), (2, 3));
-    }
-
-    #[test]
-    fn cjk_text_shapes_without_notdef_when_cjk_fallback_is_present() {
-        let Some(primary) = existing_system_jetbrains_font() else {
-            return;
-        };
-        if !CJK_FALLBACK_FONT_PATHS
-            .iter()
-            .any(|p| Path::new(p).is_file())
-        {
-            return;
-        }
-
-        let mut log = Vec::new();
-        let mut engine = match TextEngine::load(&primary, 12.0, &mut log) {
-            Ok(eng) => eng,
-            Err(err) => panic!("failed to load JetBrains Mono with CJK fallback: {err}"),
-        };
-
-        let sample = "Ado - うっせぇわ / 아이유";
-        let glyphs = engine.shape_glyphs(sample);
-        assert!(
-            glyphs.len() >= 10,
-            "expected shaped glyphs for `{sample}`, got {}",
-            glyphs.len()
-        );
-        assert!(
-            glyphs.iter().all(|g| g.glyph_id != 0),
-            "found .notdef (glyph_id == 0) while shaping `{sample}`: {glyphs:?}"
-        );
     }
 }

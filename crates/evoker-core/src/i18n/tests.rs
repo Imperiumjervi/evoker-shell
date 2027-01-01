@@ -213,15 +213,15 @@ fn audio_privacy_and_gaming_keys_have_no_spanish_in_english_and_localize_es_pt()
 fn visualizer_and_polkit_keys_localize_cleanly_in_en_es_pt() {
     assert_eq!(
         tr_settings_for(ResolvedLang::En, SettingsKey::MediaVisualizer),
-        "Audio visualizer (cava)"
+        "Widget [ MUSIC ] visualizer (cava)"
     );
     assert_eq!(
         tr_settings_for(ResolvedLang::Es, SettingsKey::MediaVisualizer),
-        "Visualizador audio (cava)"
+        "Visualizador [ MUSIC ] (cava)"
     );
     assert_eq!(
         tr_settings_for(ResolvedLang::Pt, SettingsKey::MediaVisualizer),
-        "Visualizador de áudio (cava)"
+        "Visualizador [ MUSIC ] (cava)"
     );
     assert_eq!(
         tr_settings_for(ResolvedLang::En, SettingsKey::MediaVisualizerBars),

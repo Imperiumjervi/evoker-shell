@@ -142,7 +142,11 @@ impl WaylandState {
                     has_player: true,
                     cover: self.now_playing_cover.clone(),
                     hovered: self.now_playing_hovered,
-                    visualizer: self.cava_levels.clone(),
+                    visualizer: if self.config.media.visualizer_in_widget {
+                        self.cava_levels.clone()
+                    } else {
+                        Vec::new()
+                    },
                 }
             } else {
                 NowPlayingView {

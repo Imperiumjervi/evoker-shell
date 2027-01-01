@@ -103,7 +103,7 @@ impl WaylandState {
                         .and_then(|l| l.hit_test(px, py));
                     let action = match target {
                         Some(TopHitTarget::Launcher) => {
-                            let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None);
+                            let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None, None);
                             None
                         }
                         Some(TopHitTarget::Workspace(id)) => {
@@ -284,7 +284,7 @@ impl WaylandState {
                         .and_then(|l| l.hit_test(px, py));
                     let niri_action = match (button, target) {
                         (BTN_LEFT, Some(BottomHitTarget::Launcher)) => {
-                            let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None);
+                            let _ = self.handle_launcher_ipc(LauncherAction::Toggle, None, None);
                             None
                         }
                         (BTN_LEFT, Some(BottomHitTarget::Media)) => {

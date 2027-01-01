@@ -1,5 +1,6 @@
 //! 2-column grid renderer for the centered `evoker:apps` (`Apps tematizadas`) TUI modal.
 
+use evoker_core::config::SettingsStyle;
 use evoker_core::i18n::{TextKey, tr};
 
 use super::*;
@@ -27,7 +28,9 @@ pub fn draw_themed_apps(
     state: &ThemedAppsState,
     palette: &Palette,
     scale: ScaleFactor,
+    settings_style: SettingsStyle,
 ) -> ThemedAppsLayout {
+    let clean = settings_style == SettingsStyle::Clean;
     let mut layout = ThemedAppsLayout::default();
     let width = pixmap.width();
     let height = pixmap.height();
@@ -247,7 +250,15 @@ pub fn draw_themed_apps(
             (tx, ty, tw, tile_h),
             tile,
             colors,
-            (is_selected, border_px, focus_bar_px, pad_i / 2, palette),
+            (
+                is_selected,
+                is_hovered,
+                clean,
+                border_px,
+                focus_bar_px,
+                pad_i / 2,
+                palette,
+            ),
         );
         layout.regions.push(ThemedAppsHitRegion {
             x: tx,
@@ -292,47 +303,104 @@ pub fn draw_themed_apps(
         );
     }
 
-    let btn_w = content_w.saturating_sub(gap.saturating_mul(2)) / 3;
-    let btn_w_i = i32::try_from(btn_w).unwrap_or(160);
     let buttons = [
         (tr(TextKey::AppsEnableAll), ThemedAppsHit::EnableAll),
         (tr(TextKey::AppsDisableAll), ThemedAppsHit::DisableAll),
         (tr(TextKey::AppsClose), ThemedAppsHit::Close),
     ];
-    for (i, (label, target)) in buttons.into_iter().enumerate() {
-        let bx =
-            content_x.saturating_add(i32::try_from(i).unwrap_or(0) * btn_w_i.saturating_add(gap_i));
-        let bw = if i == 2 {
-            content_w.saturating_sub(
+    if clean {
+        let mut cursor_x = content_x.saturating_add(i32::try_from(content_w).unwrap_or(0));
+        for (label, target) in buttons.into_iter().rev() {
+            let bw = text_engine.measure_line_width(label).saturating_add(20);
+            let bw_i = i32::try_from(bw).unwrap_or(80);
+            cursor_x = cursor_x.saturating_sub(bw_i);
+            let is_hov = state.hovered() == Some(target);
+            let emphasize = target == ThemedAppsHit::EnableAll;
+            let colors = if is_hov {
+                hover
+            } else if emphasize {
+                focus
+            } else {
+                normal
+            };
+            if emphasize || is_hov {
+                fill_rect(pixmap, cursor_x, footer_y, bw, footer_btn_h, colors.bg);
+                stroke_rect_border(
+                    pixmap,
+                    cursor_x,
+                    footer_y,
+                    bw,
+                    footer_btn_h,
+                    border_px,
+                    if emphasize && !is_hov {
+                        palette.accent1
+                    } else {
+                        colors.border
+                    },
+                );
+            }
+            let tw = i32::try_from(text_engine.measure_line_width(label)).unwrap_or(0);
+            let tx = cursor_x.saturating_add((bw_i.saturating_sub(tw)) / 2);
+            let _ = draw_text_in_band(
+                pixmap,
+                text_engine,
+                tx.max(cursor_x),
+                footer_y,
+                footer_btn_h,
+                label,
+                if emphasize && !is_hov {
+                    palette.accent1
+                } else {
+                    colors.fg
+                },
+            );
+            layout.regions.push(ThemedAppsHitRegion {
+                x: cursor_x,
+                y: footer_y,
+                w: bw,
+                h: footer_btn_h,
+                target,
+            });
+            cursor_x = cursor_x.saturating_sub(gap_i);
+        }
+    } else {
+        let btn_w = content_w.saturating_sub(gap.saturating_mul(2)) / 3;
+        let btn_w_i = i32::try_from(btn_w).unwrap_or(160);
+        for (i, (label, target)) in buttons.into_iter().enumerate() {
+            let bx = content_x
+                .saturating_add(i32::try_from(i).unwrap_or(0) * btn_w_i.saturating_add(gap_i));
+            let bw = if i == 2 {
+                content_w.saturating_sub(
+                    btn_w
+                        .saturating_mul(2)
+                        .saturating_add(gap.saturating_mul(2)),
+                )
+            } else {
                 btn_w
-                    .saturating_mul(2)
-                    .saturating_add(gap.saturating_mul(2)),
-            )
-        } else {
-            btn_w
-        };
-        let colors = if state.hovered() == Some(target) {
-            hover
-        } else if target == ThemedAppsHit::EnableAll {
-            focus
-        } else {
-            normal
-        };
-        draw_button(
-            pixmap,
-            text_engine,
-            (bx, footer_y, bw, footer_btn_h),
-            label,
-            colors,
-            border_px,
-        );
-        layout.regions.push(ThemedAppsHitRegion {
-            x: bx,
-            y: footer_y,
-            w: bw,
-            h: footer_btn_h,
-            target,
-        });
+            };
+            let colors = if state.hovered() == Some(target) {
+                hover
+            } else if target == ThemedAppsHit::EnableAll {
+                focus
+            } else {
+                normal
+            };
+            draw_button(
+                pixmap,
+                text_engine,
+                (bx, footer_y, bw, footer_btn_h),
+                label,
+                colors,
+                border_px,
+            );
+            layout.regions.push(ThemedAppsHitRegion {
+                x: bx,
+                y: footer_y,
+                w: bw,
+                h: footer_btn_h,
+                target,
+            });
+        }
     }
 
     layout
@@ -344,14 +412,30 @@ fn draw_tile(
     rect: (i32, i32, u32, u32),
     tile: TileSpec<'_>,
     colors: StateColors,
-    style: (bool, u32, u32, i32, &Palette),
+    style: (bool, bool, bool, u32, u32, i32, &Palette),
 ) {
     let (x, y, w, h) = rect;
-    let (is_selected, border_px, focus_bar_px, pad_x, palette) = style;
-    fill_rect(pixmap, x, y, w, h, colors.bg);
-    stroke_rect_border(pixmap, x, y, w, h, border_px, colors.border);
-    if is_selected {
-        fill_rect(pixmap, x, y, focus_bar_px, h, palette.accent1);
+    let (is_selected, is_hovered, clean, border_px, focus_bar_px, pad_x, palette) = style;
+    if !clean {
+        fill_rect(pixmap, x, y, w, h, colors.bg);
+        stroke_rect_border(pixmap, x, y, w, h, border_px, colors.border);
+        if is_selected {
+            fill_rect(pixmap, x, y, focus_bar_px, h, palette.accent1);
+        }
+    } else if is_selected || is_hovered {
+        fill_rect(pixmap, x, y, w, h, colors.bg);
+        let bar_col = if is_selected {
+            palette.accent1
+        } else {
+            colors.border
+        };
+        let bar_w = if is_selected { focus_bar_px } else { 2 };
+        fill_rect(pixmap, x, y, bar_w, h, bar_col);
+    } else {
+        let bot_y = y
+            .saturating_add(i32::try_from(h).unwrap_or(0))
+            .saturating_sub(1);
+        fill_rect(pixmap, x, bot_y, w, 1, palette.border);
     }
 
     let badge_text = format!("[{}]", tile.badge);

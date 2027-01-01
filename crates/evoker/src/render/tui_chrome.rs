@@ -732,6 +732,7 @@ mod tests {
                     title_align,
                     title_case: TuiTitleCase::Upper,
                     panel_gap_ch: 0,
+                    ..TuiConfig::default()
                 };
                 let mut pm = new_opaque_pixmap(288, 72, BG).expect("alloc title pixmap");
                 draw_tui_frame(&mut pm, rect, cfg.frame_style, 1, BORDER);

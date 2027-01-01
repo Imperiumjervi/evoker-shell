@@ -3,8 +3,39 @@
 
 use std::env;
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// Maximum accepted size for `evoker-walls` TOML/JSON config & palette files (`256 KiB`).
+const MAX_SMALL_FILE_BYTES: u64 = 256 * 1024;
+
+/// Reads a UTF-8 file from disk with a strict byte cap so oversized or special files cannot OOM.
+pub fn read_bounded_utf8(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let file = fs::File::open(path).map_err(|e| format!("{e}"))?;
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("{e}"))?;
+    if (buf.len() as u64) > max_bytes {
+        return Err(format!("file exceeds maximum size ({max_bytes} bytes)"));
+    }
+    String::from_utf8(buf).map_err(|e| format!("invalid UTF-8: {e}"))
+}
+
+/// Replaces a leading `$HOME` prefix with `~` so user home paths are not exposed on screen.
+#[must_use]
+pub fn collapse_home_tilde(path: &Path, home: Option<&Path>) -> String {
+    if let Some(home_dir) = home.filter(|h| !h.as_os_str().is_empty())
+        && let Ok(rel) = path.strip_prefix(home_dir)
+    {
+        if rel.as_os_str().is_empty() {
+            return "~".to_owned();
+        }
+        return format!("~/{}", rel.display());
+    }
+    path.display().to_string()
+}
 
 use evoker_core::config::{Config, EvokerPaths, XdgEnv, expand_tilde};
 use evoker_core::palette::{Palette, Rgb};
@@ -16,6 +47,7 @@ use crate::model::{ProviderId, parse_hex_color};
 /// Resolved filesystem layout for `evoker-walls` (respects XDG vars for isolated tests).
 #[derive(Debug, Clone)]
 pub struct WallsPaths {
+    pub home_dir: Option<PathBuf>,
     pub evoker: EvokerPaths,
     pub wallpaper_dir: PathBuf,
     pub walls_config_file: PathBuf,
@@ -86,6 +118,7 @@ impl WallsPaths {
         let palette_json = evoker.cache_dir.join("palette.json");
 
         Ok(Self {
+            home_dir: xdg.home.map(Path::to_path_buf),
             evoker,
             wallpaper_dir,
             walls_config_file,
@@ -127,7 +160,7 @@ impl Default for WallsConfig {
 impl WallsConfig {
     #[must_use]
     pub fn load_or_default(path: &Path) -> Self {
-        let Ok(raw) = fs::read_to_string(path) else {
+        let Ok(raw) = read_bounded_utf8(path, MAX_SMALL_FILE_BYTES) else {
             return Self::default();
         };
         toml::from_str(&raw).unwrap_or_default()
@@ -165,7 +198,7 @@ pub fn palette_fingerprint(path: &Path) -> Option<(u128, u64)> {
 #[must_use]
 pub fn load_evoker_palette(paths: &WallsPaths) -> Palette {
     let mut pal = Palette::default_fixed();
-    let Ok(raw) = fs::read_to_string(&paths.palette_json) else {
+    let Ok(raw) = read_bounded_utf8(&paths.palette_json, MAX_SMALL_FILE_BYTES) else {
         return pal;
     };
     let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
@@ -307,5 +340,27 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collapses_home_prefix_to_tilde_and_caps_file_reads() {
+        let home = Path::new("/home/alice");
+        assert_eq!(
+            collapse_home_tilde(Path::new("/home/alice/Pictures/Wallpapers"), Some(home)),
+            "~/Pictures/Wallpapers"
+        );
+        assert_eq!(collapse_home_tilde(home, Some(home)), "~");
+        assert_eq!(
+            collapse_home_tilde(Path::new("/tmp/other.png"), Some(home)),
+            "/tmp/other.png"
+        );
+
+        let dir = std::env::temp_dir().join(format!("evoker-walls-cap-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let big = dir.join("big.txt");
+        fs::write(&big, vec![b'x'; 256]).unwrap();
+        assert!(read_bounded_utf8(&big, 128).is_err());
+        assert!(read_bounded_utf8(&big, 256).is_ok());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
