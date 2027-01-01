@@ -17,6 +17,7 @@ fn all_etapa1_requests_roundtrip_with_exact_spec_wire_format() -> Result<(), Ipc
             IpcRequest::Launcher {
                 action: LauncherAction::Toggle,
                 tab: Some(LauncherTab::Apps),
+                style: None,
             },
             r#"{"cmd":"launcher","action":"toggle","tab":"apps"}"#,
         ),
@@ -24,6 +25,7 @@ fn all_etapa1_requests_roundtrip_with_exact_spec_wire_format() -> Result<(), Ipc
             IpcRequest::Launcher {
                 action: LauncherAction::Toggle,
                 tab: Some(LauncherTab::Ascii),
+                style: None,
             },
             r#"{"cmd":"launcher","action":"toggle","tab":"ascii"}"#,
         ),
@@ -31,6 +33,7 @@ fn all_etapa1_requests_roundtrip_with_exact_spec_wire_format() -> Result<(), Ipc
             IpcRequest::Launcher {
                 action: LauncherAction::Toggle,
                 tab: Some(LauncherTab::Clip),
+                style: None,
             },
             r#"{"cmd":"launcher","action":"toggle","tab":"clip"}"#,
         ),
@@ -38,13 +41,23 @@ fn all_etapa1_requests_roundtrip_with_exact_spec_wire_format() -> Result<(), Ipc
             IpcRequest::Launcher {
                 action: LauncherAction::Toggle,
                 tab: None,
+                style: None,
             },
             r#"{"cmd":"launcher","action":"toggle"}"#,
         ),
         (
             IpcRequest::Launcher {
+                action: LauncherAction::Toggle,
+                tab: Some(LauncherTab::Apps),
+                style: Some(crate::config::LauncherStyle::Showcase),
+            },
+            r#"{"cmd":"launcher","action":"toggle","tab":"apps","style":"showcase"}"#,
+        ),
+        (
+            IpcRequest::Launcher {
                 action: LauncherAction::Close,
                 tab: None,
+                style: None,
             },
             r#"{"cmd":"launcher","action":"close"}"#,
         ),

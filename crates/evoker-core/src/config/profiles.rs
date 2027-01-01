@@ -20,8 +20,8 @@ use crate::palette::{AccentOverride, Palette, PaletteProfile, PaletteScheme};
 use super::persistence::create_private_file;
 use super::{
     AnimationsMode, BarsConfig, Config, ConfigError, EffectsConfig, FONT_SIZE_DEFAULT,
-    GreeterConfig, LIVE_FPS_DEFAULT, LIVE_SCALE_PCT_DEFAULT, LiveBackend, LivePauseMode,
-    PaletteMode, TuiConfig, VISUALIZER_BARS_DEFAULT, VISUALIZER_FPS_DEFAULT,
+    GreeterConfig, LIVE_FPS_DEFAULT, LIVE_SCALE_PCT_DEFAULT, LauncherConfig, LiveBackend,
+    LivePauseMode, PaletteMode, TuiConfig, VISUALIZER_BARS_DEFAULT, VISUALIZER_FPS_DEFAULT,
     WIDGET_MARGIN_DEFAULT_PX, WidgetKind,
 };
 
@@ -284,6 +284,8 @@ pub struct RiceProfile {
     #[serde(default)]
     pub tui: TuiConfig,
     #[serde(default)]
+    pub launcher: LauncherConfig,
+    #[serde(default)]
     pub greeter: GreeterConfig,
     pub bars: BarsConfig,
     pub effects: EffectsConfig,
@@ -325,6 +327,7 @@ impl RiceProfile {
                 snapshot: palette_snapshot,
             },
             tui: config.tui,
+            launcher: config.launcher,
             greeter: config.greeter,
             bars,
             effects: config.effects,
@@ -403,6 +406,7 @@ pub fn apply_profile_to_config(
     }
 
     merged.tui = profile.tui;
+    merged.launcher = profile.launcher;
     merged.greeter = profile.greeter;
     merged.bars = profile.bars.clone();
     // Always preserve the local user's custom modules and discard any from imported profiles.

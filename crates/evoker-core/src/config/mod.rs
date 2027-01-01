@@ -569,6 +569,8 @@ pub struct Config {
     pub effects: EffectsConfig,
     pub greeter: GreeterConfig,
     pub tui: TuiConfig,
+    #[serde(default)]
+    pub launcher: LauncherConfig,
     pub system: SystemConfig,
     pub ai: AiConfig,
     #[serde(default)]
@@ -582,6 +584,7 @@ mod bar_zones;
 mod effects;
 mod gaming;
 mod greeter;
+mod launcher;
 mod paths;
 mod persistence;
 mod profiles;
@@ -600,6 +603,7 @@ pub use self::bar_zones::*;
 pub use self::effects::*;
 pub use self::gaming::*;
 pub use self::greeter::*;
+pub use self::launcher::*;
 pub use self::profiles::*;
 pub use self::system::*;
 pub use self::tui::*;

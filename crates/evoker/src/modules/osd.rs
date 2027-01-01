@@ -612,6 +612,7 @@ mod tests {
                     title_align: TuiTitleAlign::Center,
                     title_case: TuiTitleCase::Title,
                     panel_gap_ch: 0,
+                    ..TuiConfig::default()
                 };
                 let mut osd_pm =
                     crate::render::new_opaque_pixmap(OSD_WIDTH, OSD_HEIGHT, palette.bg)

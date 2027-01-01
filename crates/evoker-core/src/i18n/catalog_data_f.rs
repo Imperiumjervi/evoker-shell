@@ -1,6 +1,6 @@
 //! Static 12-language translation table slice F (`IpcDescSettings..=IpcDescQuit`).
 
-pub(super) const TEXT_TABLE_F: [[&str; 12]; 32] = [
+pub(super) const TEXT_TABLE_F: [[&str; 12]; 43] = [
     // IpcDescSettings
     [
         "Abrir Ajustes",
@@ -480,5 +480,106 @@ pub(super) const TEXT_TABLE_F: [[&str; 12]; 32] = [
         "Evoker'dan çık",
         "Evokerを終了",
         "退出 Evoker",
+    ],
+    // LauncherInfoTitle
+    [
+        "INFO", "INFO", "INFO", "INFOS", "INFO", "INFO", "ИНФО", "INFO", "INFO", "BİLGİ", "情報",
+        "信息",
+    ],
+    // LauncherPreviewTitle
+    [
+        "VISTA PREVIA",
+        "PREVIEW",
+        "PRÉVIA",
+        "APERÇU",
+        "VORSCHAU",
+        "ANTEPRIMA",
+        "ПРЕДПРОСМОТР",
+        "PODGLĄD",
+        "VOORBEELD",
+        "ÖNİZLEME",
+        "プレビュー",
+        "预览",
+    ],
+    // LauncherQuickApplets
+    [
+        "APPLETS RÁPIDOS",
+        "QUICK SYSTEM APPLETS",
+        "APPLETS RÁPIDOS",
+        "APPLETS RAPIDES",
+        "SCHNELL-APPLETS",
+        "APPLET RAPIDI",
+        "БЫСТРЫЕ АППЛЕТЫ",
+        "SZYBKIE APLETY",
+        "SNELLE APPLETS",
+        "HIZLI UYGULAMACIKLAR",
+        "クイックアプレット",
+        "快捷系统组件",
+    ],
+    // LauncherActiveWorkspace
+    [
+        "ESPACIO ACTIVO",
+        "ACTIVE WORKSPACE",
+        "ESPAÇO ATIVO",
+        "BUREAU ACTIF",
+        "AKTIVER WORKSPACE",
+        "SPAZIO ATTIVO",
+        "АКТИВНЫЙ СТОЛ",
+        "AKTYWNY OBSZAR",
+        "ACTIEVE WERKRUIMTE",
+        "AKTİF ÇALIŞMA ALANI",
+        "アクティブ領域",
+        "活动工作区",
+    ],
+    // LauncherCatAll
+    [
+        "TODO", "ALL", "TUDO", "TOUT", "ALLE", "TUTTI", "ВСЕ", "WSZY", "ALLES", "TÜMÜ", "全て",
+        "全部",
+    ],
+    // LauncherCatSys
+    [
+        "SIS", "SYS", "SIS", "SYS", "SYS", "SIS", "СИС", "SYS", "SYS", "SİS", "シス", "系统",
+    ],
+    // LauncherCatDev
+    [
+        "DEV", "DEV", "DEV", "DEV", "DEV", "DEV", "РАЗ", "DEV", "DEV", "GEL", "開発", "开发",
+    ],
+    // LauncherCatNet
+    [
+        "RED", "NET", "RED", "RES", "NET", "RET", "СЕТ", "SIE", "NET", "AĞ", "通信", "网络",
+    ],
+    // LauncherCatMed
+    [
+        "MED", "MED", "MÍD", "MÉD", "MED", "MED", "МЕД", "MED", "MED", "MED", "音楽", "媒体",
+    ],
+    // LauncherFooterStrip
+    [
+        "←/→ mover · Tab pestaña · = calc · Enter abrir · Esc cerrar",
+        "←/→ move · Tab tab · = calc · Enter open · Esc close",
+        "←/→ mover · Tab aba · = calc · Enter abrir · Esc fechar",
+        "←/→ nav · Tab onglet · = calc · Entrée ouvrir · Échap",
+        "←/→ wählen · Tab Reiter · = Rech · Enter öffnen · Esc",
+        "←/→ sposta · Tab scheda · = calc · Invio apri · Esc",
+        "←/→ выбор · Tab вкладка · = кальк · Enter запуск · Esc",
+        "←/→ wybór · Tab karta · = kalk · Enter otwórz · Esc",
+        "←/→ kies · Tab tabblad · = calc · Enter open · Esc",
+        "←/→ gezin · Tab sekme · = hesap · Enter aç · Esc",
+        "←/→ 移動 · Tab タブ · = 計算 · Enter 実行 · Esc 閉じる",
+        "←/→ 选择 · Tab 切换 · = 计算 · Enter 打开 · Esc 关闭",
+    ],
+    // LauncherFooterHub
+    [
+        "Alt+1..6 rápido · Tab pestaña · = calc · : cmd · Esc cerrar",
+        "Alt+1..6 quick · Tab tab · = calc · : cmd · Esc close",
+        "Alt+1..6 rápido · Tab aba · = calc · : cmd · Esc fechar",
+        "Alt+1..6 rapide · Tab onglet · = calc · : cmd · Échap",
+        "Alt+1..6 schnell · Tab Reiter · = Rech · : Cmd · Esc",
+        "Alt+1..6 rapido · Tab scheda · = calc · : cmd · Esc",
+        "Alt+1..6 быстро · Tab вкладка · = кальк · : ком · Esc",
+        "Alt+1..6 szybko · Tab karta · = kalk · : kom · Esc",
+        "Alt+1..6 snel · Tab tabblad · = calc · : cmd · Esc",
+        "Alt+1..6 hızlı · Tab sekme · = hesap · : kmt · Esc",
+        "Alt+1..6 起動 · Tab タブ · = 計算 · : cmd · Esc 閉じる",
+        "Alt+1..6 快捷 · Tab 切换 · = 计算 · : 命令 · Esc 关闭",
     ],
 ];

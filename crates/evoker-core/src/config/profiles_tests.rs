@@ -282,6 +282,7 @@ fn profile_roundtrips_tui_bars_matrix_clock_and_accepts_legacy_profiles() {
             title_align: TuiTitleAlign::Center,
             title_case: TuiTitleCase::Title,
             panel_gap_ch: 2,
+            settings_style: crate::config::SettingsStyle::Boxed,
         },
         ..Config::default()
     };
