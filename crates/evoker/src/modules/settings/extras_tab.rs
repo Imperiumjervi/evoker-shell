@@ -113,26 +113,17 @@ pub(super) fn draw_extras_tab(
             ctx.normal
         };
 
-        fill_rect(pixmap, ctx.content_x, y, ctx.content_w, card_h, colors.bg);
-        stroke_rect_border(
+        chrome::paint_card_surface(
             pixmap,
             ctx.content_x,
             y,
             ctx.content_w,
             card_h,
-            ctx.border_px,
-            colors.border,
+            ctx,
+            focused,
+            hovered,
+            colors,
         );
-        if focused {
-            fill_rect(
-                pixmap,
-                ctx.content_x,
-                y,
-                ctx.focus_bar_px,
-                card_h,
-                colors.border,
-            );
-        }
 
         let text_x = ctx
             .content_x

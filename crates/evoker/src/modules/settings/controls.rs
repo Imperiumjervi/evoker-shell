@@ -101,6 +101,7 @@ pub(super) struct DrawCtx {
     pub(super) disabled: StateColors,
     pub(super) accent: evoker_core::palette::Rgb,
     pub(super) applicable: bool,
+    pub(super) clean: bool,
 }
 
 impl DrawCtx {
@@ -269,33 +270,17 @@ pub(super) fn draw_key_value_row(
     editing: bool,
 ) {
     let colors = ctx.row_colors(selected, hovered);
-    fill_rect(
+    chrome::paint_row_surface(
         pixmap,
         ctx.content_x,
         y,
         ctx.content_w,
         ctx.row_h,
-        colors.bg,
+        ctx,
+        selected,
+        hovered,
+        colors,
     );
-    stroke_rect_border(
-        pixmap,
-        ctx.content_x,
-        y,
-        ctx.content_w,
-        ctx.row_h,
-        ctx.border_px,
-        colors.border,
-    );
-    if selected {
-        fill_rect(
-            pixmap,
-            ctx.content_x,
-            y,
-            ctx.focus_bar_px,
-            ctx.row_h,
-            colors.border,
-        );
-    }
 
     let label_x = ctx
         .content_x
@@ -343,20 +328,23 @@ pub(super) fn draw_key_value_row(
         &label_shown,
         colors.fg,
     );
-    let val_fg = if ctx.applicable && (value == "[ON]" || value == "[x]") {
+    let val_fg = if !ctx.applicable {
+        ctx.disabled.fg
+    } else if editing || value == "[ON]" || value == "[x]" {
         ctx.accent
+    } else if ctx.clean && (value == "[OFF]" || value == "[ ]") && !selected {
+        ctx.disabled.fg
     } else {
         colors.fg
     };
-    let _ = draw_text_in_band(
-        pixmap,
-        text_engine,
-        val_x.max(label_x),
-        y,
-        ctx.row_h,
-        &shown,
-        val_fg,
-    );
+    let draw_vx = val_x.max(label_x);
+    let _ = draw_text_in_band(pixmap, text_engine, draw_vx, y, ctx.row_h, &shown, val_fg);
+    if ctx.clean && editing {
+        let under_y = y
+            .saturating_add(i32::try_from(ctx.row_h).unwrap_or(24))
+            .saturating_sub(2);
+        fill_rect(pixmap, draw_vx, under_y, val_w.max(12), 1, ctx.accent);
+    }
 
     layout.regions.push(SettingsHitRegion {
         x: ctx.content_x,
@@ -405,35 +393,19 @@ pub(super) fn draw_stepper_row(
     selected: bool,
     hovered_hit: Option<SettingsHit>,
 ) {
-    let row_hovered = hovered_hit == Some(SettingsHit::Row(row_idx));
+    let row_hovered = is_row_hovered(hovered_hit, row_idx);
     let colors = ctx.row_colors(selected, row_hovered);
-    fill_rect(
+    chrome::paint_row_surface(
         pixmap,
         ctx.content_x,
         y,
         ctx.content_w,
         ctx.row_h,
-        colors.bg,
+        ctx,
+        selected,
+        row_hovered,
+        colors,
     );
-    stroke_rect_border(
-        pixmap,
-        ctx.content_x,
-        y,
-        ctx.content_w,
-        ctx.row_h,
-        ctx.border_px,
-        colors.border,
-    );
-    if selected {
-        fill_rect(
-            pixmap,
-            ctx.content_x,
-            y,
-            ctx.focus_bar_px,
-            ctx.row_h,
-            colors.border,
-        );
-    }
 
     let btn_h = ctx.row_h.saturating_sub(4).max(12);
     let btn_y = y.saturating_add(2);
@@ -489,13 +461,16 @@ pub(super) fn draw_stepper_row(
         ctx.normal
     };
 
-    draw_button(
+    let dec_hov = hovered_hit == Some(SettingsHit::StepDec(row_idx));
+    let inc_hov = hovered_hit == Some(SettingsHit::StepInc(row_idx));
+    chrome::paint_stepper_btn(
         pixmap,
         text_engine,
         (dec_x, btn_y, btn_w, btn_h),
         "<",
         dec_colors,
-        ctx.border_px,
+        ctx,
+        dec_hov,
     );
     let centered_val_x = val_x.saturating_add((val_slot_w - val_w) / 2);
     let _ = draw_text_in_band(
@@ -507,13 +482,14 @@ pub(super) fn draw_stepper_row(
         value_text,
         colors.fg,
     );
-    draw_button(
+    chrome::paint_stepper_btn(
         pixmap,
         text_engine,
         (inc_x, btn_y, btn_w, btn_h),
         ">",
         inc_colors,
-        ctx.border_px,
+        ctx,
+        inc_hov,
     );
 
     layout.regions.push(SettingsHitRegion {

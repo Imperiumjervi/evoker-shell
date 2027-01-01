@@ -25,6 +25,7 @@ impl WaylandState {
                     &modal.state,
                     &self.palette,
                     scale,
+                    self.config.tui.settings_style,
                 );
             },
         )

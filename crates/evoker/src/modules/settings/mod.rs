@@ -8,8 +8,8 @@
 use crate::render::Pixmap;
 use evoker_core::config::{
     AnimationsMode, BarAppearanceMode, BarLayout, BarModule, BarSeparatorStyle, BarStyle,
-    BarTarget, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, PaletteMode, RecAudioMode, TuiFrameStyle,
-    TuiTitleStyle, WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS,
+    BarTarget, Config, FONT_SIZE_MAX, FONT_SIZE_MIN, LauncherStyle, PaletteMode, RecAudioMode,
+    TuiFrameStyle, TuiTitleStyle, WIDGET_PING_INTERVAL_MAX_MS, WIDGET_PING_INTERVAL_MIN_MS,
     WIDGET_POMODORO_BREAK_MAX, WIDGET_POMODORO_BREAK_MIN, WIDGET_POMODORO_WORK_MAX,
     WIDGET_POMODORO_WORK_MIN, WidgetKind,
 };
@@ -189,6 +189,7 @@ pub enum SettingsHit {
     OrderNext(usize),
     TuiFrame(TuiFrameStyle),
     TuiTitle(TuiTitleStyle),
+    LauncherStyle(LauncherStyle),
     BarAppearance(BarAppearanceMode),
     BarSeparator(BarSeparatorStyle),
     ProfileAction(ProfileAction),
@@ -668,34 +669,11 @@ impl SettingsState {
                     SettingsOutcome::None
                 }
             }
-            SettingsHit::TuiFrame(style) => {
-                self.selected = effects_tab::TUI_FRAME_ROW;
-                self.editing_text = false;
-                self.draft.tui.frame_style = style;
-                self.banner = None;
-                SettingsOutcome::Redraw
-            }
-            SettingsHit::TuiTitle(style) => {
-                self.selected = effects_tab::TUI_TITLE_ROW;
-                self.editing_text = false;
-                self.draft.tui.title_style = style;
-                self.banner = None;
-                SettingsOutcome::Redraw
-            }
-            SettingsHit::BarAppearance(mode) => {
-                self.selected = bars_tab::BARS_APPEARANCE_ROW;
-                self.editing_text = false;
-                self.draft.bars.appearance_mode = mode;
-                self.banner = None;
-                SettingsOutcome::Redraw
-            }
-            SettingsHit::BarSeparator(style) => {
-                self.selected = bars_tab::BARS_SEPARATOR_ROW;
-                self.editing_text = false;
-                self.draft.bars.separator_style = style;
-                self.banner = None;
-                SettingsOutcome::Redraw
-            }
+            SettingsHit::TuiFrame(_)
+            | SettingsHit::TuiTitle(_)
+            | SettingsHit::LauncherStyle(_)
+            | SettingsHit::BarAppearance(_)
+            | SettingsHit::BarSeparator(_) => self.click_style_tile(hit),
             SettingsHit::ProfileAction(action) => {
                 self.editing_text = false;
                 if self.selected_profile().is_none() {
@@ -767,6 +745,7 @@ impl SettingsState {
 mod actions;
 mod bars_tab;
 mod bars_tui_section;
+mod chrome;
 use self::bars_tab::draw_bars_tab;
 
 mod controls;

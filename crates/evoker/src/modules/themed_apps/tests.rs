@@ -498,7 +498,14 @@ fn renderer_emits_clickable_regions_for_all_tiles_and_footer() {
     let mut state = ThemedAppsState::new(ThemedAppsSnapshot::default());
     state.set_status("Lazygit activado");
 
-    let layout = draw_themed_apps(&mut pixmap, &mut engine, &state, &palette, scale);
+    let layout = draw_themed_apps(
+        &mut pixmap,
+        &mut engine,
+        &state,
+        &palette,
+        scale,
+        evoker_core::config::SettingsStyle::Clean,
+    );
     // 12 tiles + 3 footer buttons
     assert_eq!(layout.regions.len(), THEMED_APPS_TILE_COUNT + 3);
     let first = layout.regions[0];
@@ -506,6 +513,16 @@ fn renderer_emits_clickable_regions_for_all_tiles_and_footer() {
         layout.hit_test(first.x + 10, first.y + 10),
         Some(ThemedAppsHit::Tile(0))
     );
+
+    let layout_boxed = draw_themed_apps(
+        &mut pixmap,
+        &mut engine,
+        &state,
+        &palette,
+        scale,
+        evoker_core::config::SettingsStyle::Boxed,
+    );
+    assert_eq!(layout_boxed.regions.len(), THEMED_APPS_TILE_COUNT + 3);
 }
 
 #[test]

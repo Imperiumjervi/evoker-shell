@@ -58,7 +58,7 @@ impl SplitBodyRects {
     }
 }
 
-/// Draws the left vertical navigation sidebar (`1 General` .. `7 System`) and its vertical divider.
+/// Draws the left vertical navigation sidebar (`1 General` .. `9 Extras`) and its vertical divider.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_sidebar(
     pixmap: &mut Pixmap,
@@ -73,6 +73,7 @@ pub(super) fn draw_sidebar(
     focus: StateColors,
     border_px: u32,
     focus_bar_px: u32,
+    clean: bool,
 ) {
     fill_rect(
         pixmap,
@@ -91,13 +92,29 @@ pub(super) fn draw_sidebar(
         palette.border,
     );
 
-    let pad_i = scale.snap_px(8.0).max(4);
+    let pad_i = scale.snap_px(if clean { 10.0 } else { 8.0 }).max(4);
     let pad_u = u32::try_from(pad_i).unwrap_or(8);
-    let item_h = px_u32(scale, SIDEBAR_ITEM_H, 22);
+    let item_h = px_u32(
+        scale,
+        if clean {
+            SIDEBAR_ITEM_H + 2.0
+        } else {
+            SIDEBAR_ITEM_H
+        },
+        22,
+    );
     let item_h_i = i32::try_from(item_h).unwrap_or(30);
     let gap_i = scale.snap_px(4.0).max(2);
-    let item_x = rects.sidebar_x.saturating_add(pad_i);
-    let item_w = rects.sidebar_w.saturating_sub(pad_u.saturating_mul(2));
+    let item_x = if clean {
+        rects.sidebar_x
+    } else {
+        rects.sidebar_x.saturating_add(pad_i)
+    };
+    let item_w = if clean {
+        rects.sidebar_w
+    } else {
+        rects.sidebar_w.saturating_sub(pad_u.saturating_mul(2))
+    };
     let mut y = rects.viewport_top.saturating_add(pad_i);
 
     for tab in SettingsTab::ALL {
@@ -113,10 +130,19 @@ pub(super) fn draw_sidebar(
         } else {
             normal
         };
-        fill_rect(pixmap, item_x, y, item_w, item_h, colors.bg);
-        stroke_rect_border(pixmap, item_x, y, item_w, item_h, border_px, colors.border);
-        if active {
-            fill_rect(pixmap, item_x, y, focus_bar_px, item_h, colors.border);
+        if clean {
+            if active {
+                fill_rect(pixmap, item_x, y, item_w, item_h, palette.chip_bg);
+                fill_rect(pixmap, item_x, y, focus_bar_px, item_h, palette.accent1);
+            } else if hovered {
+                fill_rect(pixmap, item_x, y, item_w, item_h, hover.bg);
+            }
+        } else {
+            fill_rect(pixmap, item_x, y, item_w, item_h, colors.bg);
+            stroke_rect_border(pixmap, item_x, y, item_w, item_h, border_px, colors.border);
+            if active {
+                fill_rect(pixmap, item_x, y, focus_bar_px, item_h, colors.border);
+            }
         }
         let text_x = item_x
             .saturating_add(i32::try_from(focus_bar_px).unwrap_or(3))
@@ -124,7 +150,14 @@ pub(super) fn draw_sidebar(
         let max_text_w =
             item_w.saturating_sub(focus_bar_px.saturating_add(pad_u.saturating_mul(2)));
         let shown = truncate_for_width(text_engine, tab.label(), max_text_w);
-        let _ = draw_text_in_band(pixmap, text_engine, text_x, y, item_h, &shown, colors.fg);
+        let label_fg = if clean && active {
+            palette.accent1
+        } else if clean && !hovered {
+            palette.fg
+        } else {
+            colors.fg
+        };
+        let _ = draw_text_in_band(pixmap, text_engine, text_x, y, item_h, &shown, label_fg);
         layout.regions.push(SettingsHitRegion {
             x: item_x,
             y,
@@ -308,7 +341,32 @@ pub(super) fn draw_footer(
     focus: StateColors,
     disabled: StateColors,
     error: StateColors,
+    clean: bool,
 ) {
+    if clean {
+        chrome::draw_clean_footer(
+            pixmap,
+            text_engine,
+            layout,
+            state,
+            palette,
+            border_i,
+            border_px,
+            inner_w,
+            content_x,
+            content_w,
+            footer_div_y,
+            footer_btn_y,
+            footer_btn_h,
+            gap_i,
+            normal,
+            hover,
+            focus,
+            disabled,
+            error,
+        );
+        return;
+    }
     fill_rect(
         pixmap,
         border_i,
