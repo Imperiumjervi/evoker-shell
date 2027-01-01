@@ -2,11 +2,12 @@
 //! and bounded thumbnail cache (`~/.cache/evoker-walls/thumbs`).
 
 use std::fmt::Write as _;
-use std::fs;
-use std::io::Read as _;
+use std::fs::{self, OpenOptions};
+use std::io::{Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::sync::Once;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use ureq::Agent;
@@ -111,9 +112,12 @@ impl HttpClient {
         let mut buf = Vec::new();
         resp.into_body()
             .into_reader()
-            .take(max_bytes)
+            .take(max_bytes.saturating_add(1))
             .read_to_end(&mut buf)
             .map_err(|e| format!("read body: {e}"))?;
+        if (buf.len() as u64) > max_bytes {
+            return Err(format!("response exceeds size cap ({max_bytes} bytes)"));
+        }
         Ok(buf)
     }
 
@@ -477,6 +481,7 @@ pub fn prune_cache_dir(dir: &Path, max_bytes: u64) {
 }
 
 fn write_atomic_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     let parent = target
         .parent()
         .ok_or_else(|| "missing parent dir".to_owned())?;
@@ -484,8 +489,17 @@ fn write_atomic_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("wall");
-    let tmp = parent.join(format!(".{name}.tmp-{}", std::process::id()));
-    fs::write(&tmp, bytes).map_err(|e| format!("write temp file: {e}"))?;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{name}.tmp-{}-{seq}", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("write temp file: {e}"));
+    }
     fs::rename(&tmp, target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("rename file: {e}")

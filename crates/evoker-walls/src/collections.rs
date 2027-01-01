@@ -9,7 +9,11 @@ use std::path::{Path, PathBuf};
 use evoker_core::state::write_atomic_0600;
 use serde::{Deserialize, Serialize};
 
+use crate::env::read_bounded_utf8;
 use crate::model::{WallpaperItem, is_static_image_ext};
+
+/// Maximum accepted collection `.toml`/`.json` file size (`4 MiB`).
+const MAX_COLLECTION_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// One user-managed wallpaper collection.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -69,8 +73,8 @@ pub fn list_collections(dir: &Path) -> Result<Vec<String>, String> {
 /// Loads one collection from disk.
 pub fn load_collection(dir: &Path, name: &str) -> Result<Collection, String> {
     let path = collection_path(dir, name)?;
-    let raw =
-        fs::read_to_string(&path).map_err(|e| format!("collection '{name}' not found: {e}"))?;
+    let raw = read_bounded_utf8(&path, MAX_COLLECTION_FILE_BYTES)
+        .map_err(|e| format!("collection '{name}' not found: {e}"))?;
     let mut col: Collection =
         toml::from_str(&raw).map_err(|e| format!("parse collection '{name}': {e}"))?;
     col.name = validate_name(name)?;
@@ -219,7 +223,8 @@ pub fn import_collection(
     src: &Path,
     override_name: Option<&str>,
 ) -> Result<Collection, String> {
-    let raw = fs::read_to_string(src).map_err(|e| format!("read import file: {e}"))?;
+    let raw = read_bounded_utf8(src, MAX_COLLECTION_FILE_BYTES)
+        .map_err(|e| format!("read import file: {e}"))?;
     let is_json = src
         .extension()
         .and_then(|e| e.to_str())

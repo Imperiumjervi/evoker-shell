@@ -5,9 +5,9 @@
 //! Zero extra dependencies, zero background threads/timers, atomic writes, strict multi-shell
 //! containment, and automatic session suspend/resume backups in `~/.local/state/evoker/backups/apps/`.
 
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _, symlink};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -59,7 +59,12 @@ pub(super) fn write_atomic(path: &Path, bytes: &[u8], executable: bool) -> io::R
         .unwrap_or("evoker-app");
     let tmp = path.with_file_name(format!(".{base}.{}.{seq}.tmp", std::process::id()));
     let write_res = (|| -> io::Result<()> {
-        let mut f = File::create(&tmp)?;
+        let mode = if executable { 0o755 } else { 0o644 };
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         if executable {

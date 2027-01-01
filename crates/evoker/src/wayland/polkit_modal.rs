@@ -116,21 +116,15 @@ impl ModalApp {
     fn submit_password(&mut self) {
         let user = self.dialog.request.identity_user.clone();
         let cookie = self.dialog.request.cookie.clone();
-        let mut pw_buf = self.dialog.password_bytes().to_vec();
+        let pw_secret =
+            crate::sources::pam_auth::SecretBuffer::from_bytes(self.dialog.password_bytes());
         let tx = self.ev_tx.clone();
         self.dirty = true;
         let spawned = thread::Builder::new()
             .name("evoker-polkit-helper".to_owned())
             .spawn(move || {
-                let res = authenticate_via_helper(&user, &cookie, &pw_buf);
-                // SAFETY: zeroize temporary password copy immediately after helper consumes it.
-                #[allow(unsafe_code)]
-                unsafe {
-                    for b in &mut pw_buf {
-                        std::ptr::write_volatile(b, 0);
-                    }
-                }
-                pw_buf.clear();
+                let res = authenticate_via_helper(&user, &cookie, pw_secret.as_bytes());
+                drop(pw_secret);
                 let _ = tx.send(ModalEvent::HelperDone(res));
             });
         if spawned.is_err() {

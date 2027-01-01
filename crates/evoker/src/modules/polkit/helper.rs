@@ -1,14 +1,17 @@
 //! Standard `polkit-agent-helper-1` driver (socket-activated with SUID binary fallback).
 //! Never logs or persists passwords.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use evoker_core::i18n::{TextKey, tr};
 
 const HELPER_SOCKET_PATH: &str = "/run/polkit/agent-helper.socket";
+const HELPER_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_HELPER_LINE_BYTES: usize = 8192;
 
 const HELPER_CANDIDATES: [&str; 3] = [
     "/usr/lib/polkit-1/polkit-agent-helper-1",
@@ -50,7 +53,11 @@ pub fn authenticate_via_helper(user: &str, cookie: &str, password: &[u8]) -> Hel
 }
 
 fn has_protocol_break(value: &str) -> bool {
-    value.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\0'))
+    has_protocol_break_bytes(value.as_bytes())
+}
+
+fn has_protocol_break_bytes(bytes: &[u8]) -> bool {
+    bytes.iter().any(|&b| matches!(b, b'\n' | b'\r' | b'\0'))
 }
 
 fn authenticate_with_paths(
@@ -64,6 +71,7 @@ fn authenticate_with_paths(
         || cookie.is_empty()
         || has_protocol_break(user)
         || has_protocol_break(cookie)
+        || has_protocol_break_bytes(password)
     {
         return HelperOutcome::Failure(tr(TextKey::PolkitAuthFailed).to_owned());
     }
@@ -86,9 +94,12 @@ fn authenticate_via_socket(
     cookie: &str,
     password: &[u8],
 ) -> HelperOutcome {
+    let _ = stream.set_read_timeout(Some(HELPER_IO_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(HELPER_IO_TIMEOUT));
     let Ok(read_half) = stream.try_clone() else {
         return HelperOutcome::Failure(tr(TextKey::PolkitAuthFailed).to_owned());
     };
+    let _ = read_half.set_read_timeout(Some(HELPER_IO_TIMEOUT));
     if stream.write_all(user.as_bytes()).is_err()
         || stream.write_all(b"\n").is_err()
         || stream.write_all(cookie.as_bytes()).is_err()
@@ -147,6 +158,21 @@ fn authenticate_via_binary(
     outcome
 }
 
+fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut String) -> std::io::Result<usize> {
+    out.clear();
+    let mut raw = Vec::new();
+    let limit = (MAX_HELPER_LINE_BYTES + 1) as u64;
+    let n = reader.take(limit).read_until(b'\n', &mut raw)?;
+    if raw.len() > MAX_HELPER_LINE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "helper line exceeds limit",
+        ));
+    }
+    out.push_str(&String::from_utf8_lossy(&raw));
+    Ok(n)
+}
+
 fn drive_helper_protocol<R: BufRead, W: Write>(
     reader: &mut R,
     writer: &mut W,
@@ -157,8 +183,7 @@ fn drive_helper_protocol<R: BufRead, W: Write>(
     let mut password_sent = false;
 
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
+        match read_bounded_line(reader, &mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {
                 let trimmed = line.trim();
@@ -332,6 +357,24 @@ fi
             authenticate_with_paths(&missing_sock.0, None, "alice", "ck\nEXTRA", b"pw"),
             HelperOutcome::Failure(_)
         ));
+        assert!(matches!(
+            authenticate_with_paths(&missing_sock.0, None, "alice", "ck", b"pw\ninject"),
+            HelperOutcome::Failure(_)
+        ));
+        assert!(matches!(
+            authenticate_with_paths(&missing_sock.0, None, "alice", "ck", b"pw\0nul"),
+            HelperOutcome::Failure(_)
+        ));
+    }
+
+    #[test]
+    fn oversized_helper_line_fails_cleanly_without_oom() {
+        let huge = vec![b'A'; MAX_HELPER_LINE_BYTES + 128];
+        let mut reader = BufReader::new(&huge[..]);
+        let mut sink = Vec::new();
+        let outcome = drive_helper_protocol(&mut reader, &mut sink, b"secret");
+        assert!(matches!(outcome, HelperOutcome::Failure(_)));
+        assert!(sink.is_empty());
     }
 
     #[test]

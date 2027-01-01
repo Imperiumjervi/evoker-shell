@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -32,6 +33,9 @@ pub const DEFAULT_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Worker inactivity timeout after which the thread exits (`0` threads at rest).
 pub const IDLE_WORKER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Maximum validated HTTPS redirect hops followed manually on `GET` requests.
+const MAX_REDIRECTS: usize = 5;
 
 /// Expected payload category, governing the strict body-size cap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +171,7 @@ pub struct HttpEvent {
     pub result: Result<HttpResponse, HttpError>,
 }
 
-/// Validates that `url` is strictly `https://` with a non-empty host and no control/whitespace chars.
+/// Validates that `url` is strictly `https://` with a non-empty, public host (anti-SSRF).
 pub fn validate_https_url(url: &str) -> Result<(), HttpError> {
     if url.is_empty() || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err(HttpError::InvalidUrl);
@@ -178,11 +182,104 @@ pub fn validate_https_url(url: &str) -> Result<(), HttpError> {
             .map_or_else(|| "<missing>".to_owned(), |(prefix, _)| prefix.to_owned());
         return Err(HttpError::UnsupportedScheme(scheme));
     };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if host.is_empty() {
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = host_port.rsplit('@').next().unwrap_or("");
+    let host_raw = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let end = after_bracket.find(']').ok_or(HttpError::InvalidUrl)?;
+        &after_bracket[..end]
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = host_raw.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.parse::<u32>().is_ok()
+    {
         return Err(HttpError::InvalidUrl);
     }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        let blocked = match ip {
+            IpAddr::V4(v4) => is_blocked_ipv4(v4),
+            IpAddr::V6(v6) => is_blocked_ipv6(v6),
+        };
+        if blocked {
+            return Err(HttpError::InvalidUrl);
+        }
+    }
     Ok(())
+}
+
+fn is_blocked_ipv4(v4: Ipv4Addr) -> bool {
+    let [a, b, _, _] = v4.octets();
+    v4.is_private()
+        || v4.is_loopback()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_documentation()
+        || a == 0
+        || (a == 100 && (b & 0b1100_0000) == 64)
+        || a >= 240
+}
+
+fn is_blocked_ipv6(v6: Ipv6Addr) -> bool {
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return is_blocked_ipv4(v4);
+    }
+    if let Some(v4) = v6.to_ipv4() {
+        return is_blocked_ipv4(v4);
+    }
+    v6.is_loopback()
+        || v6.is_unspecified()
+        || v6.is_multicast()
+        || v6.is_unique_local()
+        || v6.is_unicast_link_local()
+}
+
+fn url_origin(url: &str) -> &str {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return "";
+    };
+    let authority_len = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    &url[.."https://".len() + authority_len]
+}
+
+/// Resolves a redirect `Location` header against `base_url` and re-validates HTTPS + anti-SSRF.
+pub fn resolve_redirect_url(base_url: &str, location: &str) -> Result<String, HttpError> {
+    let loc = location.trim();
+    if loc.is_empty() || loc.bytes().any(|b| b.is_ascii_control() || b == b' ') {
+        return Err(HttpError::InvalidUrl);
+    }
+    let candidate = if loc.starts_with("//") {
+        format!("https:{loc}")
+    } else if loc.contains("://") {
+        loc.to_owned()
+    } else {
+        let origin = url_origin(base_url);
+        if origin.is_empty() {
+            return Err(HttpError::InvalidUrl);
+        }
+        if loc.starts_with('/') {
+            format!("{origin}{loc}")
+        } else {
+            let no_query = base_url.split(['?', '#']).next().unwrap_or(base_url);
+            let dir = match no_query.rfind('/') {
+                Some(idx) if idx >= origin.len() => &no_query[..=idx],
+                _ => origin,
+            };
+            if dir.ends_with('/') {
+                format!("{dir}{loc}")
+            } else {
+                format!("{dir}/{loc}")
+            }
+        }
+    };
+    validate_https_url(&candidate)?;
+    Ok(candidate)
 }
 
 /// Reads at most `max_bytes` from `reader`, returning [`HttpError::BodyTooLarge`] if more bytes exist.
@@ -226,13 +323,41 @@ impl HttpTransport for UreqTransport {
             .timeout_global(Some(req.timeout))
             .user_agent(USER_AGENT)
             .https_only(true)
+            .max_redirects(0)
             .http_status_as_error(false)
             .tls_config(tls)
             .build()
             .into();
 
-        let call_result = match &req.method {
-            HttpMethod::Get => agent.get(&req.url).call(),
+        let response = match &req.method {
+            HttpMethod::Get => {
+                let mut current = req.url.clone();
+                let mut final_resp = None;
+                for hop in 0..=MAX_REDIRECTS {
+                    let resp = agent.get(&current).call().map_err(|err| match err {
+                        ureq::Error::Timeout(_) => HttpError::Timeout(req.timeout),
+                        other => HttpError::Transport(other.to_string()),
+                    })?;
+                    let status = resp.status().as_u16();
+                    if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                        if hop == MAX_REDIRECTS {
+                            return Err(HttpError::Transport("too many redirects".to_owned()));
+                        }
+                        let loc = resp
+                            .headers()
+                            .get("location")
+                            .and_then(|v| v.to_str().ok())
+                            .ok_or_else(|| {
+                                HttpError::Transport(format!("redirect {status} missing Location"))
+                            })?;
+                        current = resolve_redirect_url(&current, loc)?;
+                        continue;
+                    }
+                    final_resp = Some(resp);
+                    break;
+                }
+                final_resp.ok_or_else(|| HttpError::Transport("too many redirects".to_owned()))?
+            }
             HttpMethod::Post { headers, body } => {
                 let mut builder = agent
                     .post(&req.url)
@@ -240,13 +365,12 @@ impl HttpTransport for UreqTransport {
                 for (name, value) in headers {
                     builder = builder.header(name.as_str(), value.as_str());
                 }
-                builder.send(body.as_slice())
+                builder.send(body.as_slice()).map_err(|err| match err {
+                    ureq::Error::Timeout(_) => HttpError::Timeout(req.timeout),
+                    other => HttpError::Transport(other.to_string()),
+                })?
             }
         };
-        let response = call_result.map_err(|err| match err {
-            ureq::Error::Timeout(_) => HttpError::Timeout(req.timeout),
-            other => HttpError::Transport(other.to_string()),
-        })?;
 
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
@@ -483,15 +607,35 @@ mod tests {
             validate_https_url("file:///etc/passwd"),
             Err(HttpError::UnsupportedScheme(s)) if s == "file"
         ));
-        assert!(matches!(validate_https_url(""), Err(HttpError::InvalidUrl)));
-        assert!(matches!(
-            validate_https_url("https://"),
-            Err(HttpError::InvalidUrl)
-        ));
-        assert!(matches!(
-            validate_https_url("https://example.com/a\nb"),
-            Err(HttpError::InvalidUrl)
-        ));
+        for bad in [
+            "",
+            "https://",
+            "https://example.com/a\nb",
+            "https://localhost/secret",
+            "https://127.0.0.1/a",
+            "https://10.0.0.1/a",
+            "https://172.16.0.1/a",
+            "https://192.168.1.1/a",
+            "https://169.254.169.254/latest",
+            "https://[::1]/a",
+            "https://[::ffff:127.0.0.1]/a",
+            "https://[fe80::1]/a",
+        ] {
+            assert!(
+                matches!(validate_https_url(bad), Err(HttpError::InvalidUrl)),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            super::resolve_redirect_url("https://cdn.example/a.png", "/b.png").as_deref(),
+            Ok("https://cdn.example/b.png")
+        );
+        assert!(
+            super::resolve_redirect_url("https://cdn.example/a", "http://cdn.example/b").is_err()
+        );
+        assert!(
+            super::resolve_redirect_url("https://cdn.example/a", "https://127.0.0.1/b").is_err()
+        );
     }
 
     #[test]

@@ -295,16 +295,11 @@ fn spawn_spicetify_apply(theme: &str, scheme: &str, refresh_only: bool) {
             .status();
     }
     let arg = if refresh_only { "refresh" } else { "apply" };
-    let mut cmd = Command::new("spicetify");
-    cmd.arg(arg);
+    let mut argv = vec!["spicetify".to_owned(), arg.to_owned()];
     if !refresh_only {
-        cmd.arg("-n");
+        argv.push("-n".to_owned());
     }
-    let _ = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    let _ = crate::sources::desktop_entries::spawn_detached(&argv, None);
 }
 
 #[cfg(test)]

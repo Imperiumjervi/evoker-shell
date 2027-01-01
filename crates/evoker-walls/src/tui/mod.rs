@@ -25,8 +25,8 @@ use ratatui_image::protocol::StatefulProtocol;
 
 use crate::collections::{self, Collection};
 use crate::env::{
-    WallsConfig, WallsPaths, apply_wallpaper_via_evoker, load_evoker_palette, palette_fingerprint,
-    rgb_to_hex,
+    WallsConfig, WallsPaths, apply_wallpaper_via_evoker, collapse_home_tilde, load_evoker_palette,
+    palette_fingerprint, rgb_to_hex,
 };
 use crate::http::{
     DownloadOutcome, HttpClient, REQUEST_TIMEOUT_SECS, download_wallpaper, fetch_thumbnail_cached,
@@ -370,11 +370,14 @@ impl TuiApp {
                     self.items = outcome.items;
                     self.selected = 0;
                     if outcome.warnings.is_empty() {
+                        let shown_dir = collapse_home_tilde(
+                            &self.paths.wallpaper_dir,
+                            self.paths.home_dir.as_deref(),
+                        );
                         self.status = format!(
-                            "{} wallpapers (page {}) · Dir: {}",
+                            "{} wallpapers (page {}) · Dir: {shown_dir}",
                             self.items.len(),
                             self.filter.page,
-                            self.paths.wallpaper_dir.display()
                         );
                     } else {
                         self.status = format!(
@@ -422,12 +425,15 @@ impl TuiApp {
                                         }
                                     }
                                     Err(e) => {
+                                        let shown =
+                                            collapse_home_tilde(&p, self.paths.home_dir.as_deref());
                                         self.status =
-                                            format!("{verb}: {} (apply skipped: {e})", p.display());
+                                            format!("{verb}: {shown} (apply skipped: {e})");
                                     }
                                 }
                             } else {
-                                self.status = format!("{verb}: {}", p.display());
+                                let shown = collapse_home_tilde(&p, self.paths.home_dir.as_deref());
+                                self.status = format!("{verb}: {shown}");
                             }
                         }
                         Err(e) => self.status = format!("Download failed: {e}"),

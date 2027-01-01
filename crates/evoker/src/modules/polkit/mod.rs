@@ -130,6 +130,7 @@ impl PolkitDialogState {
                     std::ptr::write_volatile(byte, 0);
                 }
             }
+            std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
             self.password.truncate(idx);
         }
         true
@@ -164,6 +165,7 @@ impl PolkitDialogState {
                 std::ptr::write_volatile(byte, 0);
             }
         }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
         self.password.clear();
     }
 
