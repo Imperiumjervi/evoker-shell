@@ -152,6 +152,7 @@ pub(super) struct LauncherOverlay {
     pub(super) surface: OutputSurface,
     pub(super) state: LauncherState,
     pub(super) layout: LauncherLayout,
+    pub(super) showcase_preview: Option<Pixmap>,
 }
 
 /// Ephemeral `evoker:power-profile` popup (top-right under `bar-top`); owns a dedicated

@@ -216,4 +216,108 @@ impl WallpaperController {
         self.restore_committed_wallpaper();
         false
     }
+
+    /// Produces a compact cover-cropped `Pixmap` (`dst_w × dst_h`) of the current wallpaper for
+    /// `evoker:launcher` (`showcase` style) without retaining a 4K duplicate in RAM.
+    ///
+    /// Reuses an existing in-memory `current_bgra` buffer when available; otherwise decodes the
+    /// active static wallpaper (or cached live poster), immediately scales down, and trims heap.
+    #[must_use]
+    pub fn crop_showcase_preview(
+        &self,
+        output_id: u64,
+        dst_w: u32,
+        dst_h: u32,
+    ) -> Option<crate::render::Pixmap> {
+        if dst_w == 0 || dst_h == 0 {
+            return None;
+        }
+        // Fast path: sample directly from an existing output BGRA buffer with zero disk decode.
+        let in_mem = self
+            .outputs
+            .get(&output_id)
+            .into_iter()
+            .chain(self.outputs.values())
+            .find_map(|entry| {
+                let bgra = entry.buffers.current_bgra.as_deref()?;
+                let (sw, sh) = entry.buffers.loaded_physical_size?;
+                Some((sw, sh, bgra))
+            });
+        if let Some((sw, sh, bgra)) = in_mem {
+            return cover_crop_bgra_to_pixmap(sw, sh, bgra, dst_w, dst_h);
+        }
+
+        // Rest path: decode once, cover-scale to tiny target size, drop full-res image, trim heap.
+        let path = self.current_path.as_deref()?;
+        let decoded = crate::render::image::decode_image(path).ok()?;
+        let bgra = crate::render::image::cover_resize_bgra(&decoded, dst_w, dst_h).ok()?;
+        drop(decoded);
+        crate::sources::thumbs::trim_allocator_heap();
+        bgra_slice_to_pixmap(dst_w, dst_h, &bgra)
+    }
+}
+
+fn bgra_slice_to_pixmap(w: u32, h: u32, bgra: &[u8]) -> Option<crate::render::Pixmap> {
+    let mut pm = crate::render::Pixmap::new(w, h)?;
+    let pixels = pm.pixels_mut();
+    if bgra.len() < pixels.len().saturating_mul(4) {
+        return None;
+    }
+    for (dst, chunk) in pixels.iter_mut().zip(bgra.as_chunks::<4>().0) {
+        *dst = crate::render::PremultipliedColorU8::from_rgba(chunk[2], chunk[1], chunk[0], 0xFF)?;
+    }
+    Some(pm)
+}
+
+fn cover_crop_bgra_to_pixmap(
+    src_w: u32,
+    src_h: u32,
+    src_bgra: &[u8],
+    dst_w: u32,
+    dst_h: u32,
+) -> Option<crate::render::Pixmap> {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return None;
+    }
+    let expected = usize::try_from(src_w)
+        .ok()?
+        .checked_mul(usize::try_from(src_h).ok()?)?
+        .checked_mul(4)?;
+    if src_bgra.len() < expected {
+        return None;
+    }
+    let mut pm = crate::render::Pixmap::new(dst_w, dst_h)?;
+    let sw = u64::from(src_w);
+    let sh = u64::from(src_h);
+    let dw = u64::from(dst_w);
+    let dh = u64::from(dst_h);
+    // Centered cover crop rectangle inside `(src_w, src_h)` matching `dst_w / dst_h` aspect.
+    let (crop_w, crop_h) = if sw.saturating_mul(dh) >= sh.saturating_mul(dw) {
+        let cw = (sh.saturating_mul(dw) / dh).max(1).min(sw);
+        (cw, sh)
+    } else {
+        let ch = (sw.saturating_mul(dh) / dw).max(1).min(sh);
+        (sw, ch)
+    };
+    let crop_x0 = (sw.saturating_sub(crop_w)) / 2;
+    let crop_y0 = (sh.saturating_sub(crop_h)) / 2;
+
+    let pixels = pm.pixels_mut();
+    let src_stride = usize::try_from(src_w).ok()?;
+    for dy in 0..dst_h {
+        let sy = crop_y0 + (u64::from(dy) * crop_h) / dh;
+        let sy_u = usize::try_from(sy.min(sh - 1)).ok()?;
+        let row_dst = usize::try_from(dy).ok()? * usize::try_from(dst_w).ok()?;
+        for dx in 0..dst_w {
+            let sx = crop_x0 + (u64::from(dx) * crop_w) / dw;
+            let sx_u = usize::try_from(sx.min(sw - 1)).ok()?;
+            let off = (sy_u * src_stride + sx_u) * 4;
+            let b = src_bgra[off];
+            let g = src_bgra[off + 1];
+            let r = src_bgra[off + 2];
+            pixels[row_dst + usize::try_from(dx).ok()?] =
+                crate::render::PremultipliedColorU8::from_rgba(r, g, b, 0xFF)?;
+        }
+    }
+    Some(pm)
 }

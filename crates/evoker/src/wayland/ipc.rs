@@ -62,7 +62,9 @@ impl WaylandState {
             IpcRequest::Reload => self.handle_reload(stderr),
             IpcRequest::BarToggle { target } => self.handle_bar_toggle(target),
             IpcRequest::Gallery { action } => self.handle_gallery_ipc(action),
-            IpcRequest::Launcher { action, tab } => self.handle_launcher_ipc(action, tab),
+            IpcRequest::Launcher { action, tab, style } => {
+                self.handle_launcher_ipc(action, tab, style)
+            }
             IpcRequest::Clip { action } => self.handle_clip_ipc(action),
             IpcRequest::Osd {
                 action,

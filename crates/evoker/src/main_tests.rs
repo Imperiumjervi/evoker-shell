@@ -194,6 +194,15 @@ fn cli_parses_supported_arguments() {
         Ok(Command::Ctl(IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: None,
+            style: None,
+        }))
+    );
+    assert_eq!(
+        parse_args(["ctl", "launcher", "--style", "hub"]),
+        Ok(Command::Ctl(IpcRequest::Launcher {
+            action: LauncherAction::Toggle,
+            tab: None,
+            style: Some(evoker_core::config::LauncherStyle::Hub),
         }))
     );
     assert_eq!(
@@ -201,6 +210,7 @@ fn cli_parses_supported_arguments() {
         Ok(Command::Ctl(IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Apps),
+            style: None,
         }))
     );
     assert_eq!(
@@ -208,6 +218,7 @@ fn cli_parses_supported_arguments() {
         Ok(Command::Ctl(IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Ascii),
+            style: None,
         }))
     );
     assert_eq!(
@@ -215,6 +226,7 @@ fn cli_parses_supported_arguments() {
         Ok(Command::Ctl(IpcRequest::Launcher {
             action: LauncherAction::Toggle,
             tab: Some(LauncherTab::Clip),
+            style: None,
         }))
     );
     assert_eq!(
@@ -222,6 +234,7 @@ fn cli_parses_supported_arguments() {
         Ok(Command::Ctl(IpcRequest::Launcher {
             action: LauncherAction::Close,
             tab: None,
+            style: None,
         }))
     );
     assert_eq!(

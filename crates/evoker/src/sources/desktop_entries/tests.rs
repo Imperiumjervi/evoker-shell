@@ -66,6 +66,8 @@ fn terminal_entry_prepends_configured_terminal_without_shell() {
         desktop_id: "htop.desktop".to_owned(),
         name: "Htop".to_owned(),
         generic_name: Some("Process Viewer".to_owned()),
+        comment: None,
+        categories: vec!["System".to_owned()],
         keywords: vec!["monitor".to_owned()],
         exec_argv: vec!["htop".to_owned(), "--tree".to_owned()],
         terminal: true,
@@ -102,7 +104,7 @@ fn parser_skips_nodisplay_hidden_non_app_and_malformed_entries() {
     let malformed = "not even an ini\n====\n[Broken\nName=Oops\n";
     assert!(parse_desktop_entry("broken.desktop", file, malformed).is_none());
 
-    let valid = "[Desktop Entry]\nType=Application\nName=Firefox\nGenericName=Web Browser\nKeywords=web;browser;internet;\nExec=/usr/bin/firefox %u\nTerminal=false\nPath=/tmp\n\n[Desktop Action new-window]\nName=New Window\nExec=/usr/bin/firefox --new-window\n";
+    let valid = "[Desktop Entry]\nType=Application\nName=Firefox\nGenericName=Web Browser\nComment=Browse the World Wide Web\nCategories=Network;WebBrowser;\nKeywords=web;browser;internet;\nExec=/usr/bin/firefox %u\nTerminal=false\nPath=/tmp\n\n[Desktop Action new-window]\nName=New Window\nExec=/usr/bin/firefox --new-window\n";
     let parsed = parse_desktop_entry("firefox.desktop", file, valid);
     assert_eq!(
         parsed,
@@ -110,6 +112,8 @@ fn parser_skips_nodisplay_hidden_non_app_and_malformed_entries() {
             desktop_id: "firefox.desktop".to_owned(),
             name: "Firefox".to_owned(),
             generic_name: Some("Web Browser".to_owned()),
+            comment: Some("Browse the World Wide Web".to_owned()),
+            categories: vec!["Network".to_owned(), "WebBrowser".to_owned()],
             keywords: vec![
                 "web".to_owned(),
                 "browser".to_owned(),
@@ -288,6 +292,8 @@ fn resolve_pinned_apps_matches_id_stem_and_name_in_order_without_duplicates() {
             desktop_id: "firefox.desktop".to_owned(),
             name: "Mozilla Firefox".to_owned(),
             generic_name: None,
+            comment: None,
+            categories: Vec::new(),
             keywords: Vec::new(),
             exec_argv: vec!["firefox".to_owned()],
             terminal: false,
@@ -297,6 +303,8 @@ fn resolve_pinned_apps_matches_id_stem_and_name_in_order_without_duplicates() {
             desktop_id: "Alacritty.desktop".to_owned(),
             name: "Alacritty".to_owned(),
             generic_name: None,
+            comment: None,
+            categories: Vec::new(),
             keywords: Vec::new(),
             exec_argv: vec!["alacritty".to_owned()],
             terminal: false,

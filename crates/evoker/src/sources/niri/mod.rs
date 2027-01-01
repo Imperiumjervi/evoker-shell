@@ -482,6 +482,46 @@ impl NiriState {
             }
         }
     }
+
+    /// Lightweight snapshot for `evoker:launcher` (`split`/`hub`): returns
+    /// `(active_workspace_label, active_window_title, open_windows[(app_id_lower, ws_label)])`.
+    #[must_use]
+    pub fn launcher_snapshot(&self) -> (String, String, Vec<(String, String)>) {
+        let active_ws = self
+            .workspaces
+            .iter()
+            .find(|w| w.is_focused)
+            .or_else(|| self.workspaces.iter().find(|w| w.is_active));
+        let ws_label = |ws: &Workspace| {
+            ws.name
+                .as_deref()
+                .filter(|n| !n.trim().is_empty())
+                .map_or_else(|| ws.idx.to_string(), str::to_owned)
+        };
+        let active_ws_label = active_ws.map_or_else(String::new, ws_label);
+        let active_win_title = self
+            .windows
+            .iter()
+            .find(|w| w.is_focused)
+            .and_then(|w| w.title.clone())
+            .unwrap_or_default();
+        let open_windows = self
+            .windows
+            .iter()
+            .filter_map(|win| {
+                let app_id = win.app_id.as_deref()?.trim().to_ascii_lowercase();
+                if app_id.is_empty() {
+                    return None;
+                }
+                let wsl = win
+                    .workspace_id
+                    .and_then(|id| self.workspaces.iter().find(|ws| ws.id == id))
+                    .map_or_else(|| "?".to_owned(), ws_label);
+                Some((app_id, wsl))
+            })
+            .collect();
+        (active_ws_label, active_win_title, open_windows)
+    }
 }
 
 mod ipc;

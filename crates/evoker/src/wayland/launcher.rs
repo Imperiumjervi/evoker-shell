@@ -50,8 +50,32 @@ impl WaylandState {
                 Some(new_opaque_pixmap(physical_w, physical_h, self.palette.bg)?);
         }
         let lang = evoker_core::i18n::resolve_language(self.config.general.language);
+        let (active_workspace, active_window_title, open_windows) =
+            self.niri.state.launcher_snapshot();
+        let vol = self.audio.volume();
+        let cpu_pct = self.metrics.label().and_then(parse_metrics_cpu);
+        let ram_pct = self.metrics.last_ram_percent();
+        let bat_pct = self.battery.label().and_then(parse_first_u8);
+        let brightness_pct =
+            crate::sources::brightness::read_system_brightness().map(|b| b.percent);
+        let wifi_enabled = self.wifi.is_enabled();
+        let bt_enabled = self.bluetooth.snapshot().map(|s| s.powered);
+        let ctx = LauncherContext {
+            active_workspace,
+            active_window_title,
+            open_windows,
+            cpu_pct,
+            ram_pct,
+            bat_pct,
+            volume_pct: vol.percent,
+            volume_muted: vol.muted,
+            brightness_pct,
+            wifi_enabled,
+            bt_enabled,
+            showcase_preview: launcher.showcase_preview.as_ref(),
+        };
         if let Some(ref mut pixmap) = launcher.surface.pixmap {
-            launcher.layout = draw_launcher(
+            launcher.layout = draw_launcher_styled(
                 pixmap,
                 &mut self.text_engine,
                 &launcher.state,
@@ -59,6 +83,7 @@ impl WaylandState {
                 render_scale,
                 &self.config.tui,
                 lang,
+                &ctx,
             );
             launcher.surface.canvas.paint_pixmap_alpha(
                 wl_surface,
@@ -74,10 +99,20 @@ impl WaylandState {
         &mut self,
         action: LauncherAction,
         tab: Option<LauncherTab>,
+        style: Option<evoker_core::config::LauncherStyle>,
     ) -> IpcResponse {
         match action {
             LauncherAction::Toggle => {
                 if let Some(ref mut launcher) = self.launcher {
+                    if let Some(req_style) = style
+                        && launcher.state.style() != req_style
+                    {
+                        let target_tab = tab.unwrap_or_else(|| launcher.state.tab());
+                        return match self.open_launcher(target_tab, Some(req_style)) {
+                            Ok(()) => IpcResponse::visible(true),
+                            Err(err) => IpcResponse::error(err),
+                        };
+                    }
                     if let Some(target_tab) = tab
                         && launcher.state.tab() != target_tab
                     {
@@ -88,7 +123,7 @@ impl WaylandState {
                     self.close_launcher();
                     IpcResponse::visible(false)
                 } else {
-                    match self.open_launcher(tab.unwrap_or(LauncherTab::Apps)) {
+                    match self.open_launcher(tab.unwrap_or(LauncherTab::Apps), style) {
                         Ok(()) => IpcResponse::visible(true),
                         Err(err) => IpcResponse::error(err),
                     }
@@ -101,7 +136,11 @@ impl WaylandState {
         }
     }
 
-    pub(super) fn open_launcher(&mut self, tab: LauncherTab) -> Result<(), String> {
+    pub(super) fn open_launcher(
+        &mut self,
+        tab: LauncherTab,
+        style_override: Option<evoker_core::config::LauncherStyle>,
+    ) -> Result<(), String> {
         // Mutual exclusion with gallery, tray popup, power popup, quick panel and power modal.
         self.close_gallery();
         self.close_tray_popup();
@@ -126,12 +165,14 @@ impl WaylandState {
             .cloned()
             .ok_or_else(|| "active Wayland output proxy unavailable".to_owned())?;
 
-        let scale = self
+        let (scale, output_logical) = self
             .tracker
             .get(output_id)
-            .map(|o| o.scale)
+            .map(|o| (o.scale, o.logical_size))
             .unwrap_or_default();
-        let requested_size = (LAUNCHER_WIDTH, LAUNCHER_HEIGHT);
+        let style = style_override.unwrap_or(self.config.launcher.style);
+        let geom = compute_launcher_geometry(style, output_logical);
+        let requested_size = (geom.width, geom.height);
 
         let qh = self.qh.clone();
         // Dedicated wl_shm SlotPool created exclusively for this launcher session.
@@ -153,17 +194,37 @@ impl WaylandState {
             Some(evoker_core::namespace("launcher")),
             Some(&output),
         );
-        // Anchored to BOTTOM centered horizontally over the bottom bar `[ APPS ]` button.
-        let bottom_margin = self.effective_bottom_bar_inset().saturating_add(8);
-        layer.set_anchor(Anchor::BOTTOM);
-        layer.set_margin(0, 0, bottom_margin, 0);
+        match geom.placement {
+            LauncherPlacement::Bottom => {
+                let bottom_margin = self.effective_bottom_bar_inset().saturating_add(8);
+                layer.set_anchor(Anchor::BOTTOM);
+                layer.set_margin(0, 0, bottom_margin, 0);
+            }
+            LauncherPlacement::Top => {
+                let top_margin = self.effective_top_bar_inset().saturating_add(4);
+                layer.set_anchor(Anchor::TOP);
+                layer.set_margin(top_margin, 0, 0, 0);
+            }
+            LauncherPlacement::Center => {
+                layer.set_anchor(Anchor::empty());
+                layer.set_margin(0, 0, 0, 0);
+            }
+        }
         layer.set_size(requested_size.0, requested_size.1);
         layer.set_exclusive_zone(0);
         layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         layer.commit();
 
         let apps = scan_desktop_entries(self.home_dir.as_deref());
-        let state = LauncherState::new(tab, apps, self.clipboard_history.snapshot());
+        let state = LauncherState::with_style(style, tab, apps, self.clipboard_history.snapshot());
+        let showcase_preview = if style == evoker_core::config::LauncherStyle::Showcase {
+            let preview_w = ((geom.width * 48) / 100).clamp(160, 400);
+            let preview_h = geom.height.saturating_sub(36).clamp(160, 400);
+            self.wallpaper
+                .crop_showcase_preview(output_id, preview_w, preview_h)
+        } else {
+            None
+        };
 
         self.launcher = Some(LauncherOverlay {
             output_id,
@@ -179,6 +240,7 @@ impl WaylandState {
             },
             state,
             layout: LauncherLayout::default(),
+            showcase_preview,
         });
         self.mark_all_bars_dirty();
 
@@ -297,7 +359,130 @@ impl WaylandState {
     /// remains pasteable until cancelled by the compositor or replaced.
     pub(super) fn close_launcher(&mut self) {
         if self.launcher.take().is_some() {
+            crate::sources::thumbs::trim_allocator_heap();
             self.mark_all_bars_dirty();
+        }
+    }
+
+    pub(super) fn execute_launcher_applet(&mut self, applet: LauncherQuickApplet) {
+        self.close_launcher();
+        let _ = match applet {
+            LauncherQuickApplet::Power => self.handle_power_ipc(PowerAction::Toggle),
+            LauncherQuickApplet::Wallpaper => self.handle_gallery_ipc(GalleryAction::Toggle),
+            LauncherQuickApplet::Volume | LauncherQuickApplet::Brightness => {
+                self.handle_audio_ipc(AudioAction::Toggle)
+            }
+            LauncherQuickApplet::Wifi | LauncherQuickApplet::Bluetooth => {
+                self.handle_quick_ipc(QuickAction::Toggle)
+            }
+        };
+    }
+
+    pub(super) fn handle_launcher_key(
+        &mut self,
+        keysym: Keysym,
+        utf8: Option<&str>,
+        seat_id: Option<&ObjectId>,
+    ) {
+        let ctrl = self.keyboard_modifiers.ctrl;
+        let alt = self.keyboard_modifiers.alt;
+        let logo = self.keyboard_modifiers.logo;
+
+        match keysym {
+            Keysym::Escape => self.close_launcher(),
+            Keysym::Tab => {
+                if let Some(ref mut launcher) = self.launcher {
+                    launcher.state.toggle_tab();
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::ISO_Left_Tab => {
+                if let Some(ref mut launcher) = self.launcher {
+                    launcher.state.toggle_tab_prev();
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::Up => {
+                if let Some(ref mut launcher) = self.launcher
+                    && launcher.state.move_up()
+                {
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::Down => {
+                if let Some(ref mut launcher) = self.launcher
+                    && launcher.state.move_down()
+                {
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::Left => {
+                if let Some(ref mut launcher) = self.launcher
+                    && launcher.state.move_left()
+                {
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::Right => {
+                if let Some(ref mut launcher) = self.launcher
+                    && launcher.state.move_right()
+                {
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::p | Keysym::P if ctrl && !alt && !logo => {
+                if let Some(ref mut launcher) = self.launcher
+                    && launcher.state.move_up()
+                {
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::n | Keysym::N if ctrl && !alt && !logo => {
+                if let Some(ref mut launcher) = self.launcher
+                    && launcher.state.move_down()
+                {
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::BackSpace => {
+                if let Some(ref mut launcher) = self.launcher
+                    && launcher.state.backspace()
+                {
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                let selection = self.launcher.as_ref().and_then(|l| l.state.activate());
+                self.execute_launcher_selection(selection, seat_id, self.last_key_serial);
+            }
+            Keysym::_1 | Keysym::_2 | Keysym::_3 | Keysym::_4 | Keysym::_5 | Keysym::_6
+                if alt && !ctrl && !logo =>
+            {
+                let slot = match keysym {
+                    Keysym::_1 => 0,
+                    Keysym::_2 => 1,
+                    Keysym::_3 => 2,
+                    Keysym::_4 => 3,
+                    Keysym::_5 => 4,
+                    _ => 5,
+                };
+                let selection = self
+                    .launcher
+                    .as_mut()
+                    .and_then(|l| l.state.activate_quick_slot(slot));
+                self.execute_launcher_selection(selection, seat_id, self.last_key_serial);
+            }
+            _ => {
+                if !ctrl
+                    && !alt
+                    && !logo
+                    && let Some(text) = utf8
+                    && let Some(ref mut launcher) = self.launcher
+                    && launcher.state.push_text(text)
+                {
+                    launcher.surface.redraw.mark_dirty();
+                }
+            }
         }
     }
 
@@ -340,6 +525,9 @@ impl WaylandState {
                 }
             }
             LauncherSelection::ShellCommand(cmd) => {
+                if cmd.trim().is_empty() || cmd.contains('\0') {
+                    return;
+                }
                 let argv = ["sh".to_owned(), "-c".to_owned(), cmd];
                 if let Err(err) = spawn_detached(&argv, None) {
                     let mut stderr = io::stderr();
@@ -351,6 +539,9 @@ impl WaylandState {
                 }
             }
             LauncherSelection::WebSearch(query) => {
+                if query.trim().is_empty() || query.contains('\0') {
+                    return;
+                }
                 let url = build_web_search_url(&query);
                 let argv = ["xdg-open".to_owned(), url];
                 if let Err(err) = spawn_detached(&argv, None) {
@@ -378,4 +569,23 @@ impl WaylandState {
             }
         }
     }
+}
+
+fn parse_first_u8(raw: &str) -> Option<u8> {
+    let digits: String = raw
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse::<u8>().ok()
+}
+
+fn parse_metrics_cpu(raw: &str) -> Option<u8> {
+    for part in raw.split(['·', '|']) {
+        let p = part.trim();
+        if let Some(rest) = p.strip_prefix("CPU") {
+            return parse_first_u8(rest);
+        }
+    }
+    parse_first_u8(raw)
 }
