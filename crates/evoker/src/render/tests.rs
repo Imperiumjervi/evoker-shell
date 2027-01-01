@@ -287,9 +287,12 @@ fn ui_symbols_resolve_via_lightweight_fallback_without_loading_cjk() {
     assert!(!engine.is_symbols_loaded());
     assert!(!engine.is_cjk_loaded());
 
-    // Gallery/Lyrics UI symbols (`★`, `☆`, `♪`, `↵`) lazily load the lightweight symbol font
-    // without touching the ~19 MiB CJK font.
-    for sym in ['★', '☆', '♪', '↵'] {
+    // Gallery/Lyrics/Settings UI symbols (`★`, `☆`, `♪`, `↵`, `┃`, arrows, shapes) lazily load
+    // the lightweight symbol font without touching the ~19 MiB CJK font.
+    for sym in [
+        '★', '☆', '♪', '↵', '┃', '◆', '●', '■', '▶', '▪', '←', '→', '↑', '↓', '•', '…', '—', '×',
+        '°', '·', '▁', '▄', '█',
+    ] {
         assert!(
             engine.has_glyph(sym),
             "expected valid glyph for UI symbol {sym:?}"
